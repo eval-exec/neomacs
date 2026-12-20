@@ -389,7 +389,7 @@ fn insert_describe_text(eval: &mut Context, text: &str) -> EvalResult {
 /// GNU `describe_key_maybe_fontify` with `keymap_p` true: the key description,
 /// carrying the `help-key-binding` face that `*Help*` renders keys in.
 fn insert_fontified_key(eval: &mut Context, key: Value, prefix: Value) -> EvalResult {
-    let description = builtin_key_description(vec![key, prefix], eval.symbol_mode())?;
+    let description = builtin_key_description(&vec![key, prefix], eval.symbol_mode())?;
     let length = eval.apply(Value::symbol("length"), vec![description])?;
     eval.apply(
         Value::symbol("add-text-properties"),

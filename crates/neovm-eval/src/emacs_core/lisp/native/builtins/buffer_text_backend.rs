@@ -33,16 +33,7 @@ fn buffer_text_backend_kind_value(kind: BufferTextBackendKind) -> Value {
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_buffer_text_backend(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_buffer_text_backend_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_buffer_text_backend_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -56,16 +47,7 @@ pub fn builtin_neomacs_buffer_text_backend_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_default_buffer_text_backend(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_default_buffer_text_backend_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_default_buffer_text_backend_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -76,16 +58,7 @@ pub fn builtin_neomacs_default_buffer_text_backend_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_set_default_buffer_text_backend(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_set_default_buffer_text_backend_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_set_default_buffer_text_backend_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -96,16 +69,7 @@ pub fn builtin_neomacs_set_default_buffer_text_backend_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_set_buffer_text_backend(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_set_buffer_text_backend_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_set_buffer_text_backend_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

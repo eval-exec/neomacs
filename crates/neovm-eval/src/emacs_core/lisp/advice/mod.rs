@@ -181,19 +181,7 @@ use neovm_value::error::EvalResult;
 ///
 /// Arrange to call WATCH-FUNCTION when SYMBOL is set.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_add_variable_watcher(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_add_variable_watcher_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_add_variable_watcher_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_add_variable_watcher(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("add-variable-watcher", &args, 2)?;
 
     let symbol = super::builtins::symbols::expect_symbol_id(&args[0], eval.symbol_mode())?;
@@ -211,16 +199,7 @@ pub fn builtin_add_variable_watcher_slice(
 ///
 /// Remove WATCH-FUNCTION from the watchers of SYMBOL.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_remove_variable_watcher(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_remove_variable_watcher_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_remove_variable_watcher_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -243,16 +222,7 @@ pub fn builtin_remove_variable_watcher_slice(
 ///
 /// Return a list of watcher callbacks registered for SYMBOL.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_get_variable_watchers(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_get_variable_watchers_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_get_variable_watchers_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {

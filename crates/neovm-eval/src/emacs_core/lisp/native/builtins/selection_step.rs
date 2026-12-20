@@ -1011,9 +1011,8 @@ mod tests {
         assert_eq!(ctx.selection_phase(), SelectionPhase::Local);
         assert_eq!(installed(&ctx), SelectionInstaller::OwnedLocalMain);
 
-        let set =
-            super::super::builtin_neomacs_clipboard_set(&mut ctx, vec![Value::string("wire")]);
-        let got = super::super::builtin_neomacs_clipboard_get(&mut ctx, vec![]);
+        let set = super::super::builtin_neomacs_clipboard_set(&mut ctx, &[Value::string("wire")]);
+        let got = super::super::builtin_neomacs_clipboard_get(&mut ctx, &[]);
         assert!(set.is_ok(), "the installed arm performs the clipboard set");
         match &got {
             Ok(value) => assert_eq!(value, &Value::string("wire"), "the host holds the text"),
@@ -1037,8 +1036,8 @@ mod tests {
             "the serial arm must be built Sim (Green hosted activates the owned-local arm)"
         );
         let serial_set =
-            super::super::builtin_neomacs_clipboard_set(&mut serial, vec![Value::string("wire")]);
-        let serial_get = super::super::builtin_neomacs_clipboard_get(&mut serial, vec![]);
+            super::super::builtin_neomacs_clipboard_set(&mut serial, &[Value::string("wire")]);
+        let serial_get = super::super::builtin_neomacs_clipboard_get(&mut serial, &[]);
         assert_same_batch(set, serial_set);
         assert_same_batch(got, serial_get);
 
@@ -1309,15 +1308,15 @@ mod cut4b {
     #[test]
     fn serial_main_host_calls_still_work_in_the_same_session() {
         let (mut ctx, state) = hosted_green_context();
-        builtin_neomacs_clipboard_set(&mut ctx, vec![Value::string("main")]).unwrap();
+        builtin_neomacs_clipboard_set(&mut ctx, &[Value::string("main")]).unwrap();
         assert_eq!(state.borrow().clipboard.as_deref(), Some("main"));
-        let got = builtin_neomacs_clipboard_get(&mut ctx, vec![]).unwrap();
+        let got = builtin_neomacs_clipboard_get(&mut ctx, &[]).unwrap();
         assert_eq!(got, Value::string("main"));
-        builtin_neomacs_primary_selection_set(&mut ctx, vec![Value::string("pmain")]).unwrap();
+        builtin_neomacs_primary_selection_set(&mut ctx, &[Value::string("pmain")]).unwrap();
         assert_eq!(state.borrow().primary.as_deref(), Some("pmain"));
-        let got = builtin_neomacs_primary_selection_get(&mut ctx, vec![]).unwrap();
+        let got = builtin_neomacs_primary_selection_get(&mut ctx, &[]).unwrap();
         assert_eq!(got, Value::string("pmain"));
-        let owner = builtin_neomacs_primary_selection_owner(&mut ctx, vec![]).unwrap();
+        let owner = builtin_neomacs_primary_selection_owner(&mut ctx, &[]).unwrap();
         assert_eq!(print_value(&owner), "none");
     }
 

@@ -149,13 +149,7 @@ pub(crate) fn dispatch_subr_arity_value(name: &str) -> Value {
 
 /// `(subr-name SUBR)` -- return the name of a subroutine as a string.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_subr_name(args: Vec<Value>) -> EvalResult {
-    builtin_subr_name_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_subr_name_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_subr_name(args: &[Value]) -> EvalResult {
     expect_args("subr-name", &args, 1)?;
     match args[0].kind() {
         ValueKind::Subr(id) => Ok(Value::string(resolve_sym(id))),
@@ -217,13 +211,7 @@ fn subr_arity_from_registry(_ctx: &super::eval::Context, sym_id: SymId) -> Value
 /// NeoVM does not currently model native-compiled function objects, so this
 /// always returns nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_native_comp_function_p(args: Vec<Value>) -> EvalResult {
-    builtin_native_comp_function_p_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_native_comp_function_p_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_native_comp_function_p(args: &[Value]) -> EvalResult {
     expect_args("native-comp-function-p", &args, 1)?;
     Ok(Value::NIL)
 }
@@ -234,13 +222,7 @@ pub fn builtin_native_comp_function_p_slice(args: &[Value]) -> EvalResult {
 /// In our VM, any `Value::Lambda` is interpreted (as opposed to
 /// `Value::ByteCode`).
 #[doc(hidden)]
-#[inline]
-pub fn builtin_interpreted_function_p(args: Vec<Value>) -> EvalResult {
-    builtin_interpreted_function_p_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_interpreted_function_p_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_interpreted_function_p(args: &[Value]) -> EvalResult {
     expect_args("interpreted-function-p", &args, 1)?;
     Ok(Value::bool_val(args[0].is_lambda()))
 }

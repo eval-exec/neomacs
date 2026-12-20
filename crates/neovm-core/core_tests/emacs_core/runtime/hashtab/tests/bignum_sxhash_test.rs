@@ -21,11 +21,7 @@ fn pow2(n: u32) -> Value {
 }
 
 fn make_table(test: &str) -> Value {
-    builtin_make_hash_table(vec![
-        Value::keyword("test"),
-        Value::from_sym_id(intern(test)),
-    ])
-    .unwrap()
+    builtin_make_hash_table(&[Value::keyword("test"), Value::from_sym_id(intern(test))]).unwrap()
 }
 
 #[test]
@@ -134,19 +130,14 @@ fn sxhash_bignum_matches_gnu_oracle_fixnum_values() {
 fn sxhash_equal_of_record_does_not_panic() {
     use crate::emacs_core::builtins::symbols::builtin_record;
     crate::test_utils::init_test_tracing();
-    let rec = builtin_record(vec![
-        Value::symbol("foo"),
-        Value::fixnum(1),
-        Value::fixnum(2),
-    ])
-    .unwrap();
+    let rec = builtin_record(&[Value::symbol("foo"), Value::fixnum(1), Value::fixnum(2)]).unwrap();
     let h = builtin_sxhash_equal(rec).unwrap();
     assert!(
         h.is_fixnum(),
         "sxhash-equal of a record must be a fixnum, got {h:?}"
     );
     // A record nested inside a list must also hash without panicking.
-    let rec2 = builtin_record(vec![Value::symbol("bar"), Value::fixnum(9)]).unwrap();
+    let rec2 = builtin_record(&[Value::symbol("bar"), Value::fixnum(9)]).unwrap();
     let nested = Value::make_cons(rec2, Value::NIL);
     assert!(builtin_sxhash_equal(nested).unwrap().is_fixnum());
 }

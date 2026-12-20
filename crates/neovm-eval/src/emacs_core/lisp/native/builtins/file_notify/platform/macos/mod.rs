@@ -858,10 +858,7 @@ pub(super) use native::{KqueueBackend, KqueueRequest};
 #[cfg(target_os = "macos")]
 mod lisp;
 #[cfg(target_os = "macos")]
-pub(crate) use lisp::{
-    kqueue_add_watch, kqueue_add_watch_slice, kqueue_rm_watch, kqueue_rm_watch_slice,
-    kqueue_valid_p, kqueue_valid_p_slice,
-};
+pub(crate) use lisp::{kqueue_add_watch, kqueue_rm_watch, kqueue_valid_p};
 
 #[cfg(test)]
 #[path = "tests/macos_test.rs"]

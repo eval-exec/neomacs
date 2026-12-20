@@ -27,7 +27,7 @@ fn menu_property_roots_form_across_inhibit_redisplay_watcher_gc() {
     ));
     neovm_eval::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(inhibit),
             Value::symbol("menu-gc-watcher"),
         ],

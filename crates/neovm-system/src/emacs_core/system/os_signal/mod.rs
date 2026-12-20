@@ -1733,7 +1733,7 @@ pub fn drain_pending_os_signals(
     {
         neovm_eval::emacs_core::builtins::symbols::builtin_kill_emacs(
             eval,
-            vec![neovm_value::value::Value::fixnum(i64::from(sig))],
+            &[neovm_value::value::Value::fixnum(i64::from(sig))],
         )?;
     }
 

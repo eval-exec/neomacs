@@ -273,7 +273,7 @@ fn variable_watchers_run_only_when_the_vector_is_reallocated() {
         .eval_str("(lambda (&rest _) (setq neb-unit-watch-count (+ neb-unit-watch-count 1)))")
         .expect("watcher lambda");
     builtin_fset(&mut eval, vec![Value::symbol("neb-unit-watch"), watcher]).unwrap();
-    builtin_add_variable_watcher(&mut eval, vec![var, Value::symbol("neb-unit-watch")]).unwrap();
+    builtin_add_variable_watcher(&mut eval, &[var, Value::symbol("neb-unit-watch")]).unwrap();
     let watcher_count = |eval: &mut Context| {
         builtin_symbol_value_1(eval, counter)
             .expect("watcher counter")

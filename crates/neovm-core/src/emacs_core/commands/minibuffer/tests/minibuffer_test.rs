@@ -921,7 +921,7 @@ fn builtin_try_completion_unique_exact() {
     // Exact unique match should return t.
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("unique"), Value::string("other")]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string("unique"), coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[Value::string("unique"), coll]).unwrap();
     assert!(result.is_t());
 }
 
@@ -930,7 +930,7 @@ fn builtin_try_completion_common_prefix() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("application"), Value::string("apple")]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string("app"), coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[Value::string("app"), coll]).unwrap();
     assert!(result.as_utf8_str().unwrap() == "appl");
 }
 
@@ -949,7 +949,7 @@ fn builtin_try_completion_ignore_case_matches_gnu_bestmatch_case() {
         Value::string("ABC"),
         Value::string("abd"),
     ]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string("A"), coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[Value::string("A"), coll]).unwrap();
     assert_eq!(result.as_utf8_str().unwrap(), "AB");
 
     // coll = '("Alpha" "ALPHA" "alpha" "Beta").
@@ -962,15 +962,15 @@ fn builtin_try_completion_ignore_case_matches_gnu_bestmatch_case() {
         ])
     };
     // (try-completion "a" coll) => "alpha"  (exact-case match preferred).
-    let r = builtin_try_completion(&mut eval, vec![Value::string("a"), coll()]).unwrap();
+    let r = builtin_try_completion(&mut eval, &[Value::string("a"), coll()]).unwrap();
     assert_eq!(r.as_utf8_str().unwrap(), "alpha");
     // (try-completion "A" coll) => "Alpha".
-    let r = builtin_try_completion(&mut eval, vec![Value::string("A"), coll()]).unwrap();
+    let r = builtin_try_completion(&mut eval, &[Value::string("A"), coll()]).unwrap();
     assert_eq!(r.as_utf8_str().unwrap(), "Alpha");
 
     // (try-completion "FOO" '("foobar" "FOOBAR")) => "FOOBAR".
     let coll = Value::list(vec![Value::string("foobar"), Value::string("FOOBAR")]);
-    let r = builtin_try_completion(&mut eval, vec![Value::string("FOO"), coll]).unwrap();
+    let r = builtin_try_completion(&mut eval, &[Value::string("FOO"), coll]).unwrap();
     assert_eq!(r.as_utf8_str().unwrap(), "FOOBAR");
 }
 
@@ -987,8 +987,8 @@ fn builtin_try_completion_ignore_case_all_completions_lengths() {
             Value::string("Beta"),
         ])
     };
-    let a = builtin_all_completions(&mut eval, vec![Value::string("a"), coll()]).unwrap();
-    let upper_a = builtin_all_completions(&mut eval, vec![Value::string("A"), coll()]).unwrap();
+    let a = builtin_all_completions(&mut eval, &[Value::string("a"), coll()]).unwrap();
+    let upper_a = builtin_all_completions(&mut eval, &[Value::string("A"), coll()]).unwrap();
     assert_eq!(crate::emacs_core::value::list_to_vec(&a).unwrap().len(), 3);
     assert_eq!(
         crate::emacs_core::value::list_to_vec(&upper_a)
@@ -1003,7 +1003,7 @@ fn builtin_try_completion_no_match() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("foo"), Value::string("bar")]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string("zzz"), coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[Value::string("zzz"), coll]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1013,7 +1013,7 @@ fn builtin_try_completion_handles_raw_unibyte_candidates_without_panicking() {
     let mut eval = crate::test_utils::new_context();
     let raw = Value::heap_string(crate::heap_types::LispString::from_unibyte(vec![0xFF]));
     let coll = Value::list(vec![raw]);
-    let result = builtin_try_completion(&mut eval, vec![Value::string(""), coll]);
+    let result = builtin_try_completion(&mut eval, &[Value::string(""), coll]);
     assert!(result.is_ok(), "try-completion should return a Lisp result");
 }
 
@@ -1029,7 +1029,7 @@ fn builtin_try_completion_accepts_gnu_obarray_objects() {
     ];
     assert!(crate::emacs_core::builtins::symbols::replace_obarray_buckets(obarray, buckets));
 
-    let result = builtin_try_completion(&mut eval, vec![Value::string("neo-obarray-"), obarray])
+    let result = builtin_try_completion(&mut eval, &[Value::string("neo-obarray-"), obarray])
         .expect("try-completion should accept GNU obarray objects");
     assert_eq!(result.as_utf8_str().unwrap(), "neo-obarray-");
 }
@@ -1041,7 +1041,7 @@ fn builtin_try_completion_rejects_more_than_three_args() {
     let coll = Value::list(vec![Value::string("a")]);
     let result = builtin_try_completion(
         &mut eval,
-        vec![Value::string(""), coll, Value::NIL, Value::NIL],
+        &[Value::string(""), coll, Value::NIL, Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1063,7 +1063,7 @@ fn builtin_all_completions_returns_list() {
         Value::string("application"),
         Value::string("banana"),
     ]);
-    let result = builtin_all_completions(&mut eval, vec![Value::string("app"), coll]).unwrap();
+    let result = builtin_all_completions(&mut eval, &[Value::string("app"), coll]).unwrap();
     let items = super::super::value::list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 2);
 }
@@ -1075,7 +1075,7 @@ fn builtin_all_completions_rejects_more_than_three_args() {
     let coll = Value::list(vec![Value::string("a")]);
     let result = builtin_all_completions(
         &mut eval,
-        vec![Value::string(""), coll, Value::NIL, Value::NIL],
+        &[Value::string(""), coll, Value::NIL, Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1093,7 +1093,7 @@ fn builtin_test_completion_match() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("alpha"), Value::string("beta")]);
-    let result = builtin_test_completion(&mut eval, vec![Value::string("alpha"), coll]).unwrap();
+    let result = builtin_test_completion(&mut eval, &[Value::string("alpha"), coll]).unwrap();
     assert!(result.is_t());
 }
 
@@ -1102,7 +1102,7 @@ fn builtin_test_completion_no_match() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let coll = Value::list(vec![Value::string("alpha"), Value::string("beta")]);
-    let result = builtin_test_completion(&mut eval, vec![Value::string("alp"), coll]).unwrap();
+    let result = builtin_test_completion(&mut eval, &[Value::string("alp"), coll]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1113,7 +1113,7 @@ fn builtin_test_completion_rejects_more_than_three_args() {
     let coll = Value::list(vec![Value::string("a")]);
     let result = builtin_test_completion(
         &mut eval,
-        vec![Value::string(""), coll, Value::NIL, Value::NIL],
+        &[Value::string(""), coll, Value::NIL, Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1135,7 +1135,7 @@ fn builtin_try_completion_returns_raw_unibyte_common_prefix() {
         Value::heap_string(LispString::from_unibyte(vec![0xFF, b'A'])),
         Value::heap_string(LispString::from_unibyte(vec![0xFF, b'B'])),
     ]);
-    let result = builtin_try_completion(&mut eval, vec![input, coll]).unwrap();
+    let result = builtin_try_completion(&mut eval, &[input, coll]).unwrap();
     let string = result
         .as_lisp_string()
         .expect("raw completion result string");
@@ -1155,7 +1155,7 @@ fn builtin_all_completions_preserves_raw_unibyte_candidates() {
         Value::heap_string(LispString::from_unibyte(vec![0xFF, b'B'])),
         Value::heap_string(LispString::from_unibyte(vec![0xFE, b'C'])),
     ]);
-    let result = builtin_all_completions(&mut eval, vec![input, coll]).unwrap();
+    let result = builtin_all_completions(&mut eval, &[input, coll]).unwrap();
     let items = crate::emacs_core::value::list_to_vec(&result).expect("completion list");
     assert_eq!(items.len(), 2);
     assert_eq!(
@@ -1186,7 +1186,7 @@ fn builtin_all_completions_honors_raw_unibyte_completion_regexps() {
         Value::heap_string(LispString::from_unibyte(vec![0xFF])),
         Value::heap_string(LispString::from_unibyte(vec![0xFE])),
     ]);
-    let result = builtin_all_completions(&mut eval, vec![Value::string(""), coll]).unwrap();
+    let result = builtin_all_completions(&mut eval, &[Value::string(""), coll]).unwrap();
     let items = crate::emacs_core::value::list_to_vec(&result).expect("filtered completion list");
     assert_eq!(items.len(), 1);
     assert_eq!(
@@ -1215,7 +1215,7 @@ fn builtin_all_completions_completion_regexps_fold_when_completion_ignore_case()
         Value::string("custom"),
     ]);
 
-    let result = builtin_all_completions(&mut eval, vec![Value::string(""), coll]).unwrap();
+    let result = builtin_all_completions(&mut eval, &[Value::string(""), coll]).unwrap();
     let items = crate::emacs_core::value::list_to_vec(&result).expect("filtered completion list");
     let names: Vec<&str> = items.iter().map(|v| v.as_utf8_str().unwrap()).collect();
     assert_eq!(names, vec!["CONCAP", "config"]);
@@ -1231,7 +1231,7 @@ fn builtin_all_completions_signals_invalid_completion_regexp() {
     );
     let coll = Value::list(vec![Value::string("alpha")]);
 
-    let err = builtin_all_completions(&mut eval, vec![Value::string(""), coll])
+    let err = builtin_all_completions(&mut eval, &[Value::string(""), coll])
         .expect_err("invalid completion regexp should signal");
     let err = err.into_kind();
     let crate::emacs_core::error::FlowKind::Signal(signal) = err else {
@@ -2042,9 +2042,9 @@ fn repeated_mx_completion_does_not_intern_during_candidate_scan() {
         Value::from_sym_id(crate::emacs_core::interactive::CommandpSymbol::id()),
     ];
 
-    let _ = builtin_all_completions(&mut eval, args.clone()).expect("warm M-x completion");
+    let _ = builtin_all_completions(&mut eval, &args.clone()).expect("warm M-x completion");
     crate::emacs_core::intern::reset_intern_calls();
-    let _ = builtin_all_completions(&mut eval, args).expect("steady-state M-x completion");
+    let _ = builtin_all_completions(&mut eval, &args).expect("steady-state M-x completion");
 
     assert_eq!(
         crate::emacs_core::intern::intern_calls(),
@@ -2109,7 +2109,7 @@ fn completion_regexp_list_reads_current_buffer_syntax_table() {
     );
 
     let coll = Value::list(vec![Value::string("abc"), Value::string("zzz")]);
-    let all = builtin_all_completions(&mut eval, vec![Value::string(""), coll]).unwrap();
+    let all = builtin_all_completions(&mut eval, &[Value::string(""), coll]).unwrap();
     let names: Vec<String> = crate::emacs_core::value::list_to_vec(&all)
         .expect("completion list")
         .iter()
@@ -2122,7 +2122,7 @@ fn completion_regexp_list_reads_current_buffer_syntax_table() {
     );
 
     let coll = Value::list(vec![Value::string("abc"), Value::string("zzz")]);
-    let tried = builtin_try_completion(&mut eval, vec![Value::string(""), coll]).unwrap();
+    let tried = builtin_try_completion(&mut eval, &[Value::string(""), coll]).unwrap();
     assert_eq!(
         tried.as_utf8_str(),
         Some("abc"),
@@ -2130,7 +2130,7 @@ fn completion_regexp_list_reads_current_buffer_syntax_table() {
     );
 
     let coll = Value::list(vec![Value::string("abc"), Value::string("zzz")]);
-    let tested = builtin_test_completion(&mut eval, vec![Value::string("zzz"), coll]).unwrap();
+    let tested = builtin_test_completion(&mut eval, &[Value::string("zzz"), coll]).unwrap();
     assert!(
         tested.is_nil(),
         "test-completion: zzz is not \\sw+ under the buffer table"

@@ -267,20 +267,11 @@ pub(crate) fn builtin_aset_args_in_vm_context_slot(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_make_vector_in_context(
-    context: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_make_vector_in_context_slice(context, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_make_vector_in_context_slice(
     context: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    make_vector_slice(args).map_err(|failure| failure.into_flow_in_context(context))
+    make_vector(args).map_err(|failure| failure.into_flow_in_context(context))
 }
 
 #[doc(hidden)]
@@ -293,13 +284,7 @@ pub fn builtin_make_bool_vector_in_context(
         .map_err(|failure| failure.into_flow_in_context(context))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[inline]
-fn make_vector(args: Vec<Value>) -> Result<Value, neovm_value::alloc::AllocationFailure> {
-    make_vector_slice(&args)
-}
-
-fn make_vector_slice(args: &[Value]) -> Result<Value, neovm_value::alloc::AllocationFailure> {
+fn make_vector(args: &[Value]) -> Result<Value, neovm_value::alloc::AllocationFailure> {
     expect_args("make-vector", &args, 2)?;
     let len = expect_wholenump(&args[0])? as usize;
     // GNU alloc.c:3399-3400 rejects unrepresentable vector storage and
@@ -614,14 +599,9 @@ pub(crate) fn builtin_aset_args(symbols: impl ArraySymbolPolicy, args: &[Value])
     }
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_vconcat(args: Vec<Value>) -> EvalResult {
-    builtin_vconcat_slice(&args)
-}
-
 #[doc(hidden)]
-pub fn builtin_vconcat_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_vconcat(args: &[Value]) -> EvalResult {
     let mut result = Vec::new();
     for arg in args {
         match arg.kind() {
@@ -776,11 +756,7 @@ fn hash_table_test_prop_sym() -> Value {
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_make_hash_table(args: Vec<Value>) -> EvalResult {
-    builtin_make_hash_table_slice(&args)
-}
-
-pub(crate) fn builtin_make_hash_table_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_make_hash_table(args: &[Value]) -> EvalResult {
     make_hash_table_with_symbols(args, SymbolMode::Bare)
 }
 
@@ -1806,15 +1782,7 @@ pub fn builtin_plist_put(args: Vec<Value>) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_plist_put_with_ctx(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_plist_put_with_ctx_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_plist_put_with_ctx_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_plist_put_with_ctx(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("plist-put", args, 3)?;
     expect_max_args("plist-put", args, 4)?;
     if args.get(3).is_none_or(|value| value.is_nil()) {
@@ -1975,12 +1943,7 @@ fn builtin_plist_put_eq_swp(args: &[Value], symbols_with_pos_enabled: bool) -> E
 }
 
 #[doc(hidden)]
-pub fn builtin_plist_member(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_plist_member_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_plist_member_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_plist_member(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let predicate = args
         .get(2)
         .and_then(|value| if value.is_nil() { None } else { Some(*value) });

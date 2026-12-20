@@ -7,7 +7,7 @@ use std::str::FromStr;
 fn fillarray_vector_is_in_place() {
     crate::test_utils::init_test_tracing();
     let vec = Value::vector(vec![Value::fixnum(1), Value::fixnum(2)]);
-    let out = crate::emacs_core::builtins::builtin_fillarray(vec![vec, Value::fixnum(9)]).unwrap();
+    let out = crate::emacs_core::builtins::builtin_fillarray(&[vec, Value::fixnum(9)]).unwrap();
     assert_eq!(out, vec);
     if !out.is_vector() {
         panic!("expected vector");
@@ -22,7 +22,7 @@ fn fillarray_bool_vector_preserves_layout_and_sets_bits() {
     let bv = crate::emacs_core::chartable::builtin_make_bool_vector(Value::fixnum(4), Value::NIL)
         .unwrap();
     let out =
-        crate::emacs_core::builtins::builtin_fillarray(vec![bv, Value::symbol("non-nil")]).unwrap();
+        crate::emacs_core::builtins::builtin_fillarray(&[bv, Value::symbol("non-nil")]).unwrap();
     assert_eq!(out, bv);
     assert_eq!(
         crate::emacs_core::chartable::builtin_bool_vector_p(bv).unwrap(),
@@ -33,7 +33,7 @@ fn fillarray_bool_vector_preserves_layout_and_sets_bits() {
         Value::fixnum(4)
     );
 
-    crate::emacs_core::builtins::builtin_fillarray(vec![bv, Value::NIL]).unwrap();
+    crate::emacs_core::builtins::builtin_fillarray(&[bv, Value::NIL]).unwrap();
     assert_eq!(
         crate::emacs_core::chartable::builtin_bool_vector_count_population(bv).unwrap(),
         Value::fixnum(0)
@@ -53,8 +53,7 @@ fn fillarray_char_table_preserves_shape_and_updates_default_slot() {
     )
     .unwrap();
 
-    let out =
-        crate::emacs_core::builtins::builtin_fillarray(vec![table, Value::fixnum(7)]).unwrap();
+    let out = crate::emacs_core::builtins::builtin_fillarray(&[table, Value::fixnum(7)]).unwrap();
     assert_eq!(out, table);
     assert_eq!(
         crate::emacs_core::chartable::builtin_char_table_p(table).unwrap(),
@@ -324,7 +323,7 @@ fn external_debugging_rejects_negative_fixnum() {
     let mut eval = crate::test_utils::new_context();
     let err = crate::emacs_core::builtins::builtin_external_debugging_output(
         &mut eval,
-        vec![Value::fixnum(-1)],
+        &[Value::fixnum(-1)],
     )
     .unwrap_err();
     match err.into_kind() {
@@ -355,12 +354,12 @@ fn redirect_debugging_output_captures_external_debugging_output() {
         .expect("redirect debug output to temp file");
     crate::emacs_core::builtins::builtin_external_debugging_output(
         &mut eval,
-        vec![Value::fixnum('A' as i64)],
+        &[Value::fixnum('A' as i64)],
     )
     .expect("write A");
     crate::emacs_core::builtins::builtin_external_debugging_output(
         &mut eval,
-        vec![Value::fixnum('B' as i64)],
+        &[Value::fixnum('B' as i64)],
     )
     .expect("write B");
     crate::emacs_core::system_entries::builtin_redirect_debugging_output(&mut eval, &[Value::NIL])
@@ -389,7 +388,7 @@ fn prin1_external_debugging_output_preserves_nested_unibyte_bytes_with_print_cir
     ]));
     crate::emacs_core::builtins::builtin_prin1(
         &mut eval,
-        vec![
+        &[
             Value::cons(payload, Value::NIL),
             Value::symbol("external-debugging-output"),
         ],
@@ -792,18 +791,16 @@ fn frame_scale_factor_defaults_to_one_float() {
 fn garbage_collect_maybe_requires_whole_number() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let err = crate::emacs_core::builtins::builtin_garbage_collect_maybe(&mut eval, vec![Value::T])
+    let err = crate::emacs_core::builtins::builtin_garbage_collect_maybe(&mut eval, &[Value::T])
         .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),
     }
     // A negative FACTOR is likewise not a wholenump (GNU `CHECK_FIXNAT`).
-    let neg = crate::emacs_core::builtins::builtin_garbage_collect_maybe(
-        &mut eval,
-        vec![Value::fixnum(-1)],
-    )
-    .unwrap_err();
+    let neg =
+        crate::emacs_core::builtins::builtin_garbage_collect_maybe(&mut eval, &[Value::fixnum(-1)])
+            .unwrap_err();
     match neg.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),
@@ -816,11 +813,9 @@ fn garbage_collect_maybe_collects_when_factor_scaled_threshold_exceeded() {
     let mut eval = crate::test_utils::new_context();
 
     // FACTOR 0 never collects: GNU requires `FACTOR >= 1`.
-    let out = crate::emacs_core::builtins::builtin_garbage_collect_maybe(
-        &mut eval,
-        vec![Value::fixnum(0)],
-    )
-    .unwrap();
+    let out =
+        crate::emacs_core::builtins::builtin_garbage_collect_maybe(&mut eval, &[Value::fixnum(0)])
+            .unwrap();
     assert_eq!(out, Value::NIL, "FACTOR 0 must never collect");
 
     // Allocate under a huge threshold so nothing auto-collects mid-eval;
@@ -837,11 +832,9 @@ fn garbage_collect_maybe_collects_when_factor_scaled_threshold_exceeded() {
     // Below the (still-huge) threshold, the FACTOR-scaled check does not trip:
     // no collection happens and the result is nil.
     let collections_before = eval.tagged_heap().gc_collections();
-    let out = crate::emacs_core::builtins::builtin_garbage_collect_maybe(
-        &mut eval,
-        vec![Value::fixnum(1)],
-    )
-    .unwrap();
+    let out =
+        crate::emacs_core::builtins::builtin_garbage_collect_maybe(&mut eval, &[Value::fixnum(1)])
+            .unwrap();
     assert_eq!(out, Value::NIL, "since_gc below gc_threshold => no collect");
     assert_eq!(
         eval.tagged_heap().gc_collections(),
@@ -854,11 +847,9 @@ fn garbage_collect_maybe_collects_when_factor_scaled_threshold_exceeded() {
     // (a new GC cycle completes) and returns t.
     // SAFETY: test-only owner-thread heap setup through the non-swappable mutable accessor contract; the view is used in place for allocation/policy and is never swapped or moved across Worlds.
     unsafe { eval.tagged_heap_mut() }.set_gc_threshold(1);
-    let out = crate::emacs_core::builtins::builtin_garbage_collect_maybe(
-        &mut eval,
-        vec![Value::fixnum(1)],
-    )
-    .unwrap();
+    let out =
+        crate::emacs_core::builtins::builtin_garbage_collect_maybe(&mut eval, &[Value::fixnum(1)])
+            .unwrap();
     assert_eq!(out, Value::T, "FACTOR 1 past the threshold must collect");
     assert!(
         eval.tagged_heap().gc_collections() > collections_before,
@@ -1050,7 +1041,7 @@ fn interactive_form_for_a_c_subr_returns_interactive_list() {
     // (DIVERGENCES.md 152).
     let out = crate::emacs_core::builtins::symbols::builtin_interactive_form(
         &mut eval,
-        vec![Value::symbol("make-local-variable")],
+        &[Value::symbol("make-local-variable")],
     )
     .unwrap();
     assert_eq!(
@@ -1117,7 +1108,7 @@ fn window_bottom_divider_width_rejects_non_window_designator() {
 #[test]
 fn treesit_available_p_reports_runtime_support() {
     crate::test_utils::init_test_tracing();
-    let out = crate::emacs_core::builtins::builtin_treesit_available_p(vec![]).unwrap();
+    let out = crate::emacs_core::builtins::builtin_treesit_available_p(&[]).unwrap();
     assert_eq!(out, Value::T);
 }
 
@@ -1125,9 +1116,8 @@ fn treesit_available_p_reports_runtime_support() {
 fn treesit_query_compile_validates_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let err =
-        crate::emacs_core::builtins::builtin_treesit_query_compile(&mut eval, vec![Value::NIL])
-            .unwrap_err();
+    let err = crate::emacs_core::builtins::builtin_treesit_query_compile(&mut eval, &[Value::NIL])
+        .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected signal, got {other:?}"),
@@ -1137,7 +1127,7 @@ fn treesit_query_compile_validates_arity() {
 #[test]
 fn internal_stack_stats_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let out = crate::emacs_core::builtins::builtin_internal_stack_stats(vec![]).unwrap();
+    let out = crate::emacs_core::builtins::builtin_internal_stack_stats(&[]).unwrap();
     assert_eq!(out, Value::NIL);
 }
 
@@ -1147,7 +1137,7 @@ fn internal_labeled_narrow_to_region_validates_arity() {
     let mut eval = crate::test_utils::new_context();
     let err = crate::emacs_core::builtins::builtin_internal_labeled_narrow_to_region(
         &mut eval,
-        vec![Value::NIL, Value::NIL],
+        &[Value::NIL, Value::NIL],
     )
     .unwrap_err();
     match err.into_kind() {
@@ -1159,6 +1149,6 @@ fn internal_labeled_narrow_to_region_validates_arity() {
 #[test]
 fn lossage_size_defaults_to_three_hundred() {
     crate::test_utils::init_test_tracing();
-    let out = crate::emacs_core::builtins::builtin_lossage_size(vec![]).unwrap();
+    let out = crate::emacs_core::builtins::builtin_lossage_size(&[]).unwrap();
     assert_eq!(out, Value::fixnum(300));
 }

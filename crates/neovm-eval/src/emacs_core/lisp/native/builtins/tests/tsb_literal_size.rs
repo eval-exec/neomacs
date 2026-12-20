@@ -48,11 +48,11 @@ fn converted_literal(context: &mut Context, size: Value, data: Value) -> Value {
         crate::emacs_core::print::print_value(&data),
     );
     let constant =
-        crate::emacs_core::reader::builtin_read_from_string(context, vec![Value::string(text)])
+        crate::emacs_core::reader::builtin_read_from_string(context, &[Value::string(text)])
             .expect("GNU hash-table reader literal")
             .cons_car();
     push_scratch_gc_root(constant);
-    let function = builtin_make_byte_code(vec![
+    let function = builtin_make_byte_code(&[
         Value::fixnum(0),
         Value::heap_string(LispString::from_unibyte(vec![0xc0, 0x87])),
         Value::vector(vec![constant]),

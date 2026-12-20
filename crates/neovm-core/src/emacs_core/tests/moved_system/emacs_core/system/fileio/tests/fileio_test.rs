@@ -426,7 +426,7 @@ fn auto_save_failure_time_on_the_buffer_skips_and_lisp_clears() {
         .current_buffer_mut()
         .expect("current buffer")
         .set_auto_save_failure_time(77);
-    crate::emacs_core::builtins::builtin_clear_buffer_auto_save_failure(&mut eval, vec![])
+    crate::emacs_core::builtins::builtin_clear_buffer_auto_save_failure(&mut eval, &[])
         .expect("clear-buffer-auto-save-failure");
     assert_eq!(
         eval.edit

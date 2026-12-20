@@ -269,7 +269,7 @@ pub fn builtin_read_impl(
             // Read from string
             let result = read_from_string_impl_inner(
                 ctx,
-                vec![stream],
+                &vec![stream],
                 symbol_position_mode,
                 shorthands.as_ref(),
                 ctx.symbol_mode(),
@@ -425,7 +425,7 @@ pub fn builtin_read_impl(
             let input = builtin_read_from_minibuffer(ctx, &[prompt])?;
             let result = read_from_string_impl_inner(
                 ctx,
-                vec![input],
+                &vec![input],
                 symbol_position_mode,
                 shorthands.as_ref(),
                 ctx.symbol_mode(),

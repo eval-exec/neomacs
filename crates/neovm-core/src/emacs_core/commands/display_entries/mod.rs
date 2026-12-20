@@ -754,7 +754,7 @@ pub(crate) fn builtin_internal_set_lisp_face_attribute_from_resource(
             ":box" | ":inherit" => {
                 let read_result = crate::emacs_core::reader::builtin_read_from_string(
                     eval,
-                    vec![Value::string(&resource_value)],
+                    &[Value::string(&resource_value)],
                 )?;
                 read_result.cons_car()
             }

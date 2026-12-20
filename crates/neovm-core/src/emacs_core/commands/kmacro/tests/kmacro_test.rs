@@ -158,7 +158,7 @@ fn keyboard_runtime_finalize_and_cancel_match_gnu_macro_boundary_shape() {
     builtin_store_kbd_macro_event(&mut eval, &[Value::char('a')]).expect("store a");
     eval.finalize_kbd_macro_runtime_chars();
     builtin_store_kbd_macro_event(&mut eval, &[Value::char('b')]).expect("store b");
-    crate::emacs_core::builtins::builtin_cancel_kbd_macro_events(&mut eval, vec![])
+    crate::emacs_core::builtins::builtin_cancel_kbd_macro_events(&mut eval, &[])
         .expect("cancel current command events");
     builtin_end_kbd_macro(&mut eval, &[]).expect("end");
 

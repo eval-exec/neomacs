@@ -6571,7 +6571,7 @@ fn file_name_coding_for_insert_file_contents(
 ) -> EvalResult {
     let answer = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(
         eval,
-        vec![
+        &[
             Value::symbol("insert-file-contents"),
             Value::heap_string(filename),
             visit,
@@ -8701,7 +8701,7 @@ fn auto_save_error(eval: &mut Context, flow: &Flow) -> Result<(), Flow> {
         let error_data = neovm_value::error::make_signal_binding_value(sig);
         eval.push_specpdl_root(error_data);
         let error_message =
-            neovm_eval::emacs_core::print::builtin_error_message_string(eval, vec![error_data])?;
+            neovm_eval::emacs_core::print::builtin_error_message_string(eval, &[error_data])?;
         eval.push_specpdl_root(error_message);
         let format_string = Value::string("Auto-saving %s: %s");
         eval.push_specpdl_root(format_string);
@@ -8713,7 +8713,7 @@ fn auto_save_error(eval: &mut Context, flow: &Flow) -> Result<(), Flow> {
         // GNU fileio.c:6234-6245 calls CALLN (Fformat, ...) DIRECTLY from C,
         // so advice on `format` never applies to this message. Call the
         // implementation directly (the same function the format subr runs).
-        let message = neovm_eval::emacs_core::builtins::builtin_format_slice(
+        let message = neovm_eval::emacs_core::builtins::builtin_format(
             eval,
             &[format_string, buffer_name, error_message],
         )?;

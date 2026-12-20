@@ -3099,11 +3099,9 @@ pub(crate) fn builtin_this_command_keys_vector_impl(
     Ok(Value::vector(Vec::<Value>::new()))
 }
 
-#[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::builtins::builtin_this_single_command_keys;
 #[allow(unused_imports)] // preserve the historical in-crate helper path
 pub(crate) use neovm_eval::emacs_core::builtins::builtin_this_single_command_keys_impl;
-pub(crate) use neovm_eval::emacs_core::builtins::builtin_this_single_command_keys_slice;
 use neovm_eval::emacs_core::builtins::single_command_key_vector_in_state;
 
 pub(crate) fn builtin_this_single_command_raw_keys_impl(

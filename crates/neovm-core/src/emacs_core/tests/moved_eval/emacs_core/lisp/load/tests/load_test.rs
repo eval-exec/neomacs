@@ -9680,7 +9680,7 @@ fn builtin_load_accepts_raw_unibyte_absolute_filename_values() {
         let value = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
             path_bytes.clone(),
         ));
-        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, vec![value])
+        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, &[value])
             .expect_err("a filesystem that rejects raw-byte names cannot open this file");
         assert_load_cannot_open(flow, &path_bytes);
         return;
@@ -9692,7 +9692,7 @@ fn builtin_load_accepts_raw_unibyte_absolute_filename_values() {
     let value = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
         path_bytes,
     ));
-    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, vec![value])
+    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, &[value])
         .expect("load should accept raw unibyte absolute filename values");
     assert_eq!(loaded, Value::T);
     assert_eq!(
@@ -9736,9 +9736,8 @@ fn builtin_load_resolves_raw_unibyte_load_path_entries() {
             "load-path",
             Value::list(vec![Value::heap_string(raw_path_entry(dir_bytes.clone()))]),
         );
-        let flow =
-            crate::emacs_core::builtins::builtin_load(&mut eval, vec![Value::string("probe")])
-                .expect_err("a filesystem that rejects raw-byte names cannot open this entry");
+        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, &[Value::string("probe")])
+            .expect_err("a filesystem that rejects raw-byte names cannot open this entry");
         assert_load_cannot_open(flow, b"probe");
         return;
     }
@@ -9754,7 +9753,7 @@ fn builtin_load_resolves_raw_unibyte_load_path_entries() {
         Value::list(vec![Value::heap_string(raw_path_entry(dir_bytes))]),
     );
 
-    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, vec![Value::string("probe")])
+    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, &[Value::string("probe")])
         .expect("load should resolve raw unibyte load-path entries");
     assert_eq!(loaded, Value::T);
     assert_eq!(
@@ -9802,7 +9801,7 @@ fn builtin_load_substitutes_environment_variables_before_search() {
         let mut eval = crate::test_utils::new_context();
         let flow = crate::emacs_core::builtins::builtin_load(
             &mut eval,
-            vec![Value::string(format!("${env_name}/probe"))],
+            &[Value::string(format!("${env_name}/probe"))],
         )
         .expect_err("a filesystem that rejects raw-byte names cannot open this file");
         assert_load_cannot_open(flow, &expected);
@@ -9817,7 +9816,7 @@ fn builtin_load_substitutes_environment_variables_before_search() {
     let mut eval = crate::test_utils::new_context();
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![Value::string(format!("${env_name}/probe"))],
+        &[Value::string(format!("${env_name}/probe"))],
     )
     .expect("load should substitute environment variables before search");
     assert_eq!(loaded, Value::T);
@@ -9945,7 +9944,7 @@ fn builtin_load_honors_bare_live_representation_suffix() {
 
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![Value::string("representation-probe")],
+        &[Value::string("representation-probe")],
     )
     .expect("GNU load searches representation suffixes after required suffixes");
 
@@ -9981,7 +9980,7 @@ fn builtin_load_rejects_non_string_live_suffix_entries() {
 
     let result = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![Value::string("invalid-suffix-probe")],
+        &[Value::string("invalid-suffix-probe")],
     );
 
     assert!(if matches!(
@@ -10021,7 +10020,7 @@ fn builtin_load_does_not_try_bare_name_when_representation_suffixes_are_nil() {
 
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![Value::string("bare-representation-probe"), Value::T],
+        &[Value::string("bare-representation-probe"), Value::T],
     )
     .expect("noerror load should return nil when no permitted suffix exists");
 
@@ -10057,7 +10056,7 @@ fn builtin_load_finds_representation_of_already_suffixed_name() {
 
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![
+        &[
             Value::string("represented-name.el"),
             Value::NIL,
             Value::NIL,
@@ -10086,7 +10085,7 @@ fn builtin_load_must_suffix_accepts_exact_name_with_directory() {
     let mut eval = crate::test_utils::new_context();
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![
+        &[
             Value::heap_string(runtime_path_entry(source.to_string_lossy().as_ref())),
             Value::NIL,
             Value::NIL,
@@ -10116,7 +10115,7 @@ fn builtin_load_nosuffix_does_not_read_live_suffix_variables() {
     eval.set_variable("load-file-rep-suffixes", Value::symbol("not-a-list"));
     let loaded = crate::emacs_core::builtins::builtin_load(
         &mut eval,
-        vec![
+        &[
             Value::heap_string(runtime_path_entry(source.to_string_lossy().as_ref())),
             Value::NIL,
             Value::NIL,
@@ -10552,7 +10551,7 @@ fn builtin_load_uses_hist_file_name_when_purify_flag_is_set() {
     );
     eval.set_variable("purify-flag", Value::T);
 
-    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, vec![Value::string("probe")])
+    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, &[Value::string("probe")])
         .expect("load under purify-flag");
     assert_eq!(loaded, Value::T);
 
@@ -10622,7 +10621,7 @@ fn builtin_load_records_preloaded_files_only_while_purifying() {
     let mut purifying = crate::test_utils::new_context();
     purifying.set_variable("load-path", load_path);
     purifying.set_variable("purify-flag", Value::T);
-    crate::emacs_core::builtins::builtin_load(&mut purifying, vec![Value::string("probe")])
+    crate::emacs_core::builtins::builtin_load(&mut purifying, &[Value::string("probe")])
         .expect("load under purify-flag");
     let recorded = purifying
         .obarray()
@@ -10639,7 +10638,7 @@ fn builtin_load_records_preloaded_files_only_while_purifying() {
     let mut plain = crate::test_utils::new_context();
     plain.set_variable("load-path", load_path);
     plain.set_variable("purify-flag", Value::NIL);
-    crate::emacs_core::builtins::builtin_load(&mut plain, vec![Value::string("probe")])
+    crate::emacs_core::builtins::builtin_load(&mut plain, &[Value::string("probe")])
         .expect("load without purify-flag");
     assert_eq!(
         plain
@@ -10703,7 +10702,7 @@ fn require_records_the_requested_feature_name_not_the_found_path() {
     eval.set_variable("purify-flag", Value::T);
     crate::emacs_core::builtins::misc_eval::builtin_require(
         &mut eval,
-        vec![Value::symbol("neovm-require-probe")],
+        &[Value::symbol("neovm-require-probe")],
     )
     .expect("require under purify-flag");
 
@@ -11417,7 +11416,7 @@ fn load_file_semantics_accept_raw_unibyte_filename_values() {
         let value = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
             path_bytes.clone(),
         ));
-        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, load_file_args(value))
+        let flow = crate::emacs_core::builtins::builtin_load(&mut eval, &load_file_args(value))
             .expect_err("a filesystem that rejects raw-byte names cannot open this file");
         assert_load_cannot_open(flow, &path_bytes);
         return;
@@ -11429,7 +11428,7 @@ fn load_file_semantics_accept_raw_unibyte_filename_values() {
     let value = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
         path_bytes,
     ));
-    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, load_file_args(value))
+    let loaded = crate::emacs_core::builtins::builtin_load(&mut eval, &load_file_args(value))
         .expect("load-file semantics should accept raw unibyte filename values");
     assert_eq!(loaded, Value::T);
     assert_eq!(

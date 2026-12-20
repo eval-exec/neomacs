@@ -812,14 +812,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "expt",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            builtin_expt_slice(args)
+            builtin_expt(args)
         },
         FixedMin2::Two
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_pure::IDENTITY_SUBR);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "propertize",
-        |_ctx, args| builtin_propertize_slice(args),
+        |_ctx, args| builtin_propertize(args),
         1
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -1073,7 +1073,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "make-byte-code",
-        |_ctx, args| builtin_make_byte_code_slice(args),
+        |_ctx, args| builtin_make_byte_code(args),
         4
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
@@ -1112,7 +1112,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "obarray-make",
         |_ctx, a0| {
             let args = &[a0][..];
-            builtin_obarray_make_slice(args)
+            builtin_obarray_make(args)
         },
         FixedMin1::Zero
     )));
@@ -1153,7 +1153,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_neomacs_frame_snapshot(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "record",
-        |_ctx, args| builtin_record_slice(args),
+        |_ctx, args| builtin_record(args),
         1
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -1384,7 +1384,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("this-single-command-keys", |ctx| {
-            crate::emacs_core::interactive::builtin_this_single_command_keys_slice(ctx, &[])
+            crate::emacs_core::interactive::builtin_this_single_command_keys(ctx, &[])
         }))
         .placeholder(NoEvalPlaceholder::Nil),
     );
@@ -1402,7 +1402,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "waiting-for-user-input-p",
-        |ctx| crate::emacs_core::keyboard::builtin_waiting_for_user_input_p_ctx_slice(ctx, &[])
+        |ctx| crate::emacs_core::keyboard::builtin_waiting_for_user_input_p_ctx(ctx, &[])
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "minibuffer-prompt",
@@ -1482,7 +1482,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "make-list",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::misc::builtin_make_list_slice(args)
+            crate::emacs_core::misc::builtin_make_list(args)
         },
         FixedMin2::Two
     )));
@@ -1490,12 +1490,12 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::SUBSTRING_SUBR);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "concat",
-        |_ctx, args| builtin_concat_slice(args),
+        |_ctx, args| builtin_concat(args),
         0
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "unibyte-string",
-        |_ctx, args| builtin_unibyte_string_slice(args),
+        |_ctx, args| builtin_unibyte_string(args),
         0
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::NUMBER_TO_STRING_SUBR);
@@ -1504,7 +1504,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "string-to-unibyte",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::misc::builtin_string_to_unibyte_slice(args)
+            crate::emacs_core::misc::builtin_string_to_unibyte(args)
         },
         FixedMin1::One
     )));

@@ -139,7 +139,7 @@ impl Context {
     pub fn apfp_prev_change(&mut self, pos: i64, prop: Value, begv: i64) -> Result<i64, Flow> {
         let v = super::super::builtins::misc_eval::builtin_previous_single_char_property_change(
             self,
-            vec![Value::fixnum(pos), prop, Value::NIL, Value::NIL],
+            &[Value::fixnum(pos), prop, Value::NIL, Value::NIL],
         )?;
         Ok(v.as_fixnum().unwrap_or(begv))
     }

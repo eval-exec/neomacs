@@ -715,12 +715,12 @@ mod unit_runtime {
             // same functions core publishes (`minibuffer::*` re-exports them)
             // and production registers as `try-completion`,
             // `all-completions`, and `test-completion`.
-            crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion_slice,
-            crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions_slice,
+            crate::emacs_core::eval::data::minibuffer_entry::builtin_try_completion,
+            crate::emacs_core::eval::data::minibuffer_entry::builtin_all_completions,
             // The real completion seam, not a stand-in: this is the same
             // function core publishes (`minibuffer::builtin_test_completion`
             // re-exports it) and production registers as `test-completion`.
-            crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion_slice,
+            crate::emacs_core::eval::data::minibuffer_entry::builtin_test_completion,
             s::command_menu_bar_top_level_items,
             s::command_key_binding,
             s::command_where_is_internal,
@@ -1179,7 +1179,7 @@ mod unit_runtime {
     /// `propertize`, whose body lives in this crate. The unit runtime binds
     /// the same entry shape production registers in `subrs.rs`.
     fn propertize_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
-        use crate::emacs_core::builtins::builtin_propertize_slice;
+        use crate::emacs_core::builtins::builtin_propertize;
         use crate::emacs_core::subr::{
             FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
         };
@@ -1187,7 +1187,7 @@ mod unit_runtime {
         use neovm_value::value::Value;
 
         fn bind_propertize(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_propertize_slice(args)
+            builtin_propertize(args)
         }
 
         Some(match name {
@@ -1362,11 +1362,11 @@ mod unit_runtime {
     /// The unit runtime uses the same production descriptor or entry shape.
     fn misc_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{
-            builtin_current_time_in_context_slice, builtin_this_single_command_keys_slice,
-            builtin_waiting_for_user_input_p_ctx_slice,
+            builtin_current_time_in_context, builtin_this_single_command_keys,
+            builtin_waiting_for_user_input_p_ctx,
         };
-        use crate::emacs_core::misc::{builtin_make_list_slice, builtin_string_to_unibyte_slice};
-        use crate::emacs_core::print::builtin_print_preprocess_slice;
+        use crate::emacs_core::misc::{builtin_make_list, builtin_string_to_unibyte};
+        use crate::emacs_core::print::builtin_print_preprocess;
         use crate::emacs_core::subr::{
             FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
         };
@@ -1374,10 +1374,10 @@ mod unit_runtime {
         use neovm_value::value::Value;
 
         fn bind_make_list(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_make_list_slice(args)
+            builtin_make_list(args)
         }
         fn bind_string_to_unibyte(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_string_to_unibyte_slice(args)
+            builtin_string_to_unibyte(args)
         }
 
         Some(match name {
@@ -1391,18 +1391,18 @@ mod unit_runtime {
             "command-modes" => crate::emacs_core::builtins::misc_eval::COMMAND_MODES_SUBR,
             "commandp" => crate::emacs_core::builtins::misc_eval::COMMANDP_SUBR,
             "current-time" => SubrSpec::fixed0("current-time", |ctx| {
-                builtin_current_time_in_context_slice(ctx, &[])
+                builtin_current_time_in_context(ctx, &[])
             }),
             "print--preprocess" => SubrSpec::fixed1(
                 "print--preprocess",
-                |ctx, a0| builtin_print_preprocess_slice(ctx, &[a0]),
+                |ctx, a0| builtin_print_preprocess(ctx, &[a0]),
                 FixedMin1::One,
             ),
             "this-single-command-keys" => SubrSpec::fixed0("this-single-command-keys", |ctx| {
-                builtin_this_single_command_keys_slice(ctx, &[])
+                builtin_this_single_command_keys(ctx, &[])
             }),
             "waiting-for-user-input-p" => SubrSpec::fixed0("waiting-for-user-input-p", |ctx| {
-                builtin_waiting_for_user_input_p_ctx_slice(ctx, &[])
+                builtin_waiting_for_user_input_p_ctx(ctx, &[])
             }),
             "make-char-table" => crate::emacs_core::builtins::misc_eval::MAKE_CHAR_TABLE_SUBR,
             "standard-syntax-table" => {
@@ -2905,7 +2905,7 @@ mod unit_runtime {
     /// String subrs whose bodies live in this crate. The unit runtime binds
     /// the same entry shape production registers in `subrs.rs`.
     fn strings_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
-        use crate::emacs_core::builtins::{builtin_concat_slice, builtin_unibyte_string_slice};
+        use crate::emacs_core::builtins::{builtin_concat, builtin_unibyte_string};
         use crate::emacs_core::subr::{
             FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
         };
@@ -2913,10 +2913,10 @@ mod unit_runtime {
         use neovm_value::value::Value;
 
         fn bind_concat(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_concat_slice(args)
+            builtin_concat(args)
         }
         fn bind_unibyte_string(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_unibyte_string_slice(args)
+            builtin_unibyte_string(args)
         }
 
         Some(match name {
@@ -3285,8 +3285,7 @@ mod unit_runtime {
     /// runtime binds the same entry shape production registers in `subrs.rs`.
     fn symbols_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{
-            builtin_make_byte_code_slice, builtin_make_closure, builtin_obarray_make_slice,
-            builtin_record_slice,
+            builtin_make_byte_code, builtin_make_closure, builtin_obarray_make, builtin_record,
         };
         use crate::emacs_core::subr::{
             FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
@@ -3295,16 +3294,16 @@ mod unit_runtime {
         use neovm_value::value::Value;
 
         fn bind_make_byte_code(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_make_byte_code_slice(args)
+            builtin_make_byte_code(args)
         }
         fn bind_make_closure(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_make_closure(args)
         }
         fn bind_record(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_record_slice(args)
+            builtin_record(args)
         }
         fn bind_obarray_make(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_obarray_make_slice(args)
+            builtin_obarray_make(args)
         }
 
         Some(match name {
@@ -3324,8 +3323,8 @@ mod unit_runtime {
     /// binds the same entry shape production registers in `subrs.rs`.
     fn arithmetic_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{
-            builtin_ash_slice, builtin_div, builtin_expt_slice, builtin_float,
-            builtin_logand_slice, builtin_mul,
+            builtin_ash_slice, builtin_div, builtin_expt, builtin_float, builtin_logand_slice,
+            builtin_mul,
         };
         use crate::emacs_core::subr::{
             FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
@@ -3340,7 +3339,7 @@ mod unit_runtime {
             builtin_div(args)
         }
         fn bind_expt(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_expt_slice(args)
+            builtin_expt(args)
         }
         fn bind_logand(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_logand_slice(args)

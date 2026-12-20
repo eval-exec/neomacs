@@ -272,13 +272,7 @@ fn eval_region_bounds_in_state(
 ///
 /// Evaluate all forms from BUFFER (or current buffer) and return nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_eval_buffer(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_eval_buffer_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_eval_buffer_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_eval_buffer(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("eval-buffer", &args, 5)?;
     let buffer_id = resolve_eval_buffer_id_in_state(&eval.edit.buffers, args.first())?;
     let source = eval_buffer_source_text_in_state(&eval.edit.buffers, args.first())?;
@@ -427,13 +421,7 @@ pub fn builtin_eval_buffer_slice(eval: &mut super::eval::Context, args: &[Value]
 ///
 /// Evaluate forms in the [START, END) region of the current buffer.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_eval_region(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_eval_region_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_eval_region_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_eval_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     // GNU `Feval_region' evaluates through `readevalloop', which opens a
     // fresh interpreter scope from the current buffer's `lexical-binding'.
     let specpdl_count = eval.specpdl.len();
@@ -952,17 +940,7 @@ fn readevalloop_buffer(
 /// Return a list of suffixes that `load` tries when searching for files.
 /// GNU lread.c: combines `load-suffixes` with `load-file-rep-suffixes`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_get_load_suffixes(
-    vars: crate::emacs_core::eval::VariableView<'_>,
-    buf: Option<&neovm_edit::buffer::Buffer>,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_get_load_suffixes_slice(vars, buf, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_get_load_suffixes_slice(
     vars: crate::emacs_core::eval::VariableView<'_>,
     buf: Option<&neovm_edit::buffer::Buffer>,
     args: &[Value],
@@ -1146,19 +1124,7 @@ pub(crate) fn builtin_locate_file(eval: &mut super::eval::Context, args: Vec<Val
 ///
 /// Internal variant of `locate-file`; currently uses the same lookup behavior.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_locate_file_internal(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_locate_file_internal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_locate_file_internal_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_locate_file_internal(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("locate-file-internal", &args, 2)?;
     expect_max_args("locate-file-internal", &args, 4)?;
     let filename = expect_lisp_string(&args[0])?;

@@ -172,8 +172,8 @@ pub(crate) type JitBuiltinSlice = fn(&[Value]) -> Result<Value, Flow>;
 
 pub(crate) static JIT_BUILTIN_SLICE: [JitBuiltinSlice; 3] = [
     b::builtin_nconc_slice_values, // 0
-    b::builtin_concat_slice,       // 1
-    b::builtin_substring_slice,    // 2
+    b::builtin_concat,             // 1
+    b::builtin_substring,          // 2
 ];
 
 /// `(nargs, table_index)` for ops lowered through the slice-builtin shim.

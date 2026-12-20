@@ -313,7 +313,7 @@ impl CommandLoopHost for Context {
                 Ok(value) if outermost_command_loop && self.command_loop_noninteractive() => {
                     // GNU keyboard.c:1145 — end of file in batch run
                     tracing::info!("command_loop_inner: noninteractive EOF, calling kill-emacs");
-                    match super::super::builtins::symbols::builtin_kill_emacs(self, vec![Value::T])
+                    match super::super::builtins::symbols::builtin_kill_emacs(self, &[Value::T])
                         .kinded()
                     {
                         Err(FlowKind::Shutdown(_)) | Ok(_) => {}
@@ -576,7 +576,7 @@ impl CommandLoopHost for Context {
     /// dispatches through Lisp's buffer-local `command-error-function'.
     fn command_error_message(&mut self, sig: &SignalData) -> String {
         let error_data = make_signal_binding_value(sig);
-        crate::emacs_core::print::builtin_error_message_string(self, vec![error_data])
+        crate::emacs_core::print::builtin_error_message_string(self, &[error_data])
             .ok()
             .and_then(|value| {
                 value

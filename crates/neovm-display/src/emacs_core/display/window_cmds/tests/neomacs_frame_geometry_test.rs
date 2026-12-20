@@ -195,7 +195,7 @@ fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
     // would panic instead of exercising the builtin.
     let x_geometry = builtin_x_frame_geometry(&mut ctx, &[]).expect("x-frame-geometry");
     let neomacs_geometry =
-        builtin_neomacs_frame_geometry(&mut ctx, vec![]).expect("neomacs-frame-geometry");
+        builtin_neomacs_frame_geometry(&mut ctx, &[]).expect("neomacs-frame-geometry");
     assert_eq!(
         print_value(&x_geometry),
         print_value(&neomacs_geometry),
@@ -237,7 +237,7 @@ fn x_frame_geometry_is_nil_without_a_window_system() {
             .is_nil()
     );
     assert!(
-        builtin_neomacs_frame_geometry(&mut ctx, vec![])
+        builtin_neomacs_frame_geometry(&mut ctx, &[])
             .expect("neomacs-frame-geometry")
             .is_nil()
     );
@@ -381,7 +381,7 @@ fn frame_geometry_and_edges_include_native_titlebar_insets() {
     )
     .expect("child outer-edges");
     assert_eq!(print_value(&child_outer), "(200 253 400 373)");
-    let child_geom = builtin_neomacs_frame_geometry(&mut ctx, vec![child_val]).expect("child geom");
+    let child_geom = builtin_neomacs_frame_geometry(&mut ctx, &[child_val]).expect("child geom");
     let child_geom_str = print_value(&child_geom);
     assert!(
         child_geom_str.contains("(outer-position 200 . 253)"),

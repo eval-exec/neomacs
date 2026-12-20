@@ -23,8 +23,7 @@ pub use neovm_value::time_core::{
 
 #[doc(hidden)]
 pub use neovm_eval::emacs_core::builtins::misc_eval::{
-    builtin_current_time_in_context, builtin_current_time_in_context_slice,
-    lisp_time_output_from_context,
+    builtin_current_time_in_context, lisp_time_output_from_context,
 };
 
 use malachite::integer::Integer;

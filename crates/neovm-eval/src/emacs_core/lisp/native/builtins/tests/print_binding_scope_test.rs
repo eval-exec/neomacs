@@ -159,7 +159,7 @@ fn print_target_escape_watched_refusal_preserves_binding_and_buffer_cleanup() {
     ));
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![
+        &[
             Value::from_sym_id(escape),
             Value::symbol("target-escape-watcher"),
         ],

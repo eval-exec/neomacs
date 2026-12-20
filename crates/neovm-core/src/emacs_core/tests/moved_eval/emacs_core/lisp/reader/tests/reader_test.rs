@@ -140,7 +140,7 @@ fn bootstrap_eval_all(src: &str) -> Vec<String> {
 fn read_from_string_integer() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::runtime_startup_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("42")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("42")]).unwrap();
     // Should be (42 . 2)
     match result.kind() {
         ValueKind::Cons => {
@@ -157,7 +157,7 @@ fn read_from_string_integer() {
 fn read_from_string_symbol() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::runtime_startup_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("hello")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("hello")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -181,7 +181,7 @@ fn read_accepts_a_nul_padded_decimal_wire_field_like_gnu() {
     assert!(value.is_float());
     assert_eq!(value.as_number_f64(), Some(19.875));
 
-    let pair = builtin_read_from_string(&mut ev, vec![field])
+    let pair = builtin_read_from_string(&mut ev, &[field])
         .expect("read-from-string fixed-width decimal field");
     assert_eq!(pair.cons_car().as_number_f64(), Some(19.875));
     assert_eq!(pair.cons_cdr().as_fixnum(), Some(21));
@@ -201,8 +201,7 @@ fn read_from_string_applies_read_symbol_shorthands() {
     let mut ev = crate::test_utils::runtime_startup_context();
     ev.obarray_mut()
         .set_symbol_value("read-symbol-shorthands", ical_shorthands_alist());
-    let result =
-        builtin_read_from_string(&mut ev, vec![Value::string("ical:error-regexp")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("ical:error-regexp")]).unwrap();
     assert_eq!(
         result.cons_car().as_bare_symbol_name(),
         Some("icalendar-error-regexp"),
@@ -398,8 +397,7 @@ fn read_from_marker_advances_marker_without_moving_buffer_point_like_gnu() {
 fn read_from_string_string_value() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result =
-        builtin_read_from_string(&mut ev, vec![Value::string(r#""hello world""#)]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string(r#""hello world""#)]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -416,13 +414,13 @@ fn read_from_string_unterminated_string_signals_end_of_file_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let unterminated = builtin_read_from_string(&mut ev, vec![Value::string(r#""unterminated"#)]);
+    let unterminated = builtin_read_from_string(&mut ev, &[Value::string(r#""unterminated"#)]);
     assert!(
         matches!(unterminated.kinded_ref(), Err(FlowRef::Signal(ref sig)) if sig.symbol_name() == "end-of-file"),
         "GNU read-from-string signals end-of-file for an unterminated string, got {unterminated:?}"
     );
 
-    let escape_at_eof = builtin_read_from_string(&mut ev, vec![Value::string(r#""abc\"#)]);
+    let escape_at_eof = builtin_read_from_string(&mut ev, &[Value::string(r#""abc\"#)]);
     assert!(
         matches!(escape_at_eof.kinded_ref(), Err(FlowRef::Signal(ref sig)) if sig.symbol_name() == "end-of-file"),
         "GNU read-from-string signals end-of-file for an unterminated string escape, got {escape_at_eof:?}"
@@ -433,7 +431,7 @@ fn read_from_string_unterminated_string_signals_end_of_file_like_gnu() {
 fn read_from_string_ascii_string_literals_are_unibyte() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string(r#""hello""#)]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string(r#""hello""#)]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let text_value = result.cons_car();
@@ -453,7 +451,7 @@ fn read_from_string_preserves_propertized_string_literal_intervals() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_from_string(
         &mut ev,
-        vec![Value::string(
+        &[Value::string(
             r#"#(" " 0 1 (marginalia--align t display (space :align-to (+ left 20))))"#,
         )],
     )
@@ -486,16 +484,16 @@ fn read_from_string_modifier_string_escapes_follow_gnu_rules() {
         assert_eq!(text.as_bytes(), expected);
     };
 
-    let meta = builtin_read_from_string(&mut ev, vec![Value::string(r#""\M-x""#)]).unwrap();
+    let meta = builtin_read_from_string(&mut ev, &[Value::string(r#""\M-x""#)]).unwrap();
     assert_string(meta.cons_car(), &[0xF8]);
 
-    let ctrl = builtin_read_from_string(&mut ev, vec![Value::string(r#""\C-x""#)]).unwrap();
+    let ctrl = builtin_read_from_string(&mut ev, &[Value::string(r#""\C-x""#)]).unwrap();
     assert_string(ctrl.cons_car(), &[0x18]);
 
-    let old_ctrl = builtin_read_from_string(&mut ev, vec![Value::string(r#""\^l""#)]).unwrap();
+    let old_ctrl = builtin_read_from_string(&mut ev, &[Value::string(r#""\^l""#)]).unwrap();
     assert_string(old_ctrl.cons_car(), &[0x0C]);
 
-    let shift = builtin_read_from_string(&mut ev, vec![Value::string(r#""\S-a""#)]).unwrap();
+    let shift = builtin_read_from_string(&mut ev, &[Value::string(r#""\S-a""#)]).unwrap();
     assert_string(shift.cons_car(), b"A");
 }
 
@@ -506,7 +504,7 @@ fn read_from_string_preserves_unibyte_string_literals() {
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         b'"', 0xFF, b'"',
     ]));
-    let result = builtin_read_from_string(&mut ev, vec![input]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[input]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -530,7 +528,7 @@ fn read_from_string_preserves_valid_utf8_runs_as_unibyte_bytes() {
         b'"', 0xCE, 0xBB, b'"',
     ]));
 
-    let result = builtin_read_from_string(&mut ev, vec![input]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[input]).unwrap();
     let text_value = result.cons_car();
     let text = text_value
         .as_lisp_string()
@@ -551,7 +549,7 @@ fn read_from_string_preserves_unibyte_char_literals() {
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         b'?', 0xFF,
     ]));
-    let result = builtin_read_from_string(&mut ev, vec![input]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[input]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -567,7 +565,7 @@ fn read_from_string_preserves_unibyte_char_literals() {
 fn read_from_string_list() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("(+ 1 2)")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("(+ 1 2)")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -586,8 +584,7 @@ fn read_from_string_with_start() {
     let mut ev = crate::test_utils::new_context();
     // "  42 rest" — start at 2
     let result =
-        builtin_read_from_string(&mut ev, vec![Value::string("  42 rest"), Value::fixnum(2)])
-            .unwrap();
+        builtin_read_from_string(&mut ev, &[Value::string("  42 rest"), Value::fixnum(2)]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -603,7 +600,7 @@ fn read_from_string_with_start() {
 fn read_from_string_float() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("3.125")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("3.125")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -621,7 +618,7 @@ fn read_from_string_float() {
 fn read_from_string_char() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("?a")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("?a")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -636,7 +633,7 @@ fn read_from_string_char() {
 fn read_from_string_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("nil")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("nil")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -651,7 +648,7 @@ fn read_from_string_nil() {
 fn read_from_string_t() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("t")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("t")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -666,7 +663,7 @@ fn read_from_string_t() {
 fn read_from_string_vector() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("[1 2 3]")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("[1 2 3]")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -681,7 +678,7 @@ fn read_from_string_vector() {
 fn read_from_string_unterminated_vector_signals_end_of_file_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("[1 2")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("[1 2")]);
     assert!(
         matches!(result.kinded_ref(), Err(FlowRef::Signal(ref sig)) if sig.symbol_name() == "end-of-file"),
         "GNU read-from-string signals end-of-file for an unterminated vector, got {result:?}"
@@ -692,7 +689,7 @@ fn read_from_string_unterminated_vector_signals_end_of_file_like_gnu() {
 fn read_from_string_quoted() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("'foo")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("'foo")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -709,7 +706,7 @@ fn read_from_string_quoted() {
 fn read_from_string_dotted_pair() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("(a . b)")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("(a . b)")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -725,7 +722,7 @@ fn read_from_string_dotted_pair() {
 fn read_from_string_keyword() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string(":test")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string(":test")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -740,7 +737,7 @@ fn read_from_string_keyword() {
 fn read_from_string_uninterned_symbol() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#:test")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#:test")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -761,7 +758,7 @@ fn read_from_string_uninterned_symbol() {
 fn read_from_string_empty_error() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("")]);
     assert!(result.is_err());
 }
 
@@ -769,7 +766,7 @@ fn read_from_string_empty_error() {
 fn read_from_string_whitespace_only_error() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("   ")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("   ")]);
     assert!(result.is_err());
 }
 
@@ -777,7 +774,7 @@ fn read_from_string_whitespace_only_error() {
 fn read_from_string_multiple_forms_reads_first() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("42 99")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("42 99")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -800,7 +797,7 @@ fn read_from_string_with_start_and_end() {
     // "xxx42yyy" with start=3, end=5 -> substring "42"
     let result = builtin_read_from_string(
         &mut ev,
-        vec![
+        &[
             Value::string("xxx42yyy"),
             Value::fixnum(3),
             Value::fixnum(5),
@@ -831,8 +828,7 @@ fn read_from_string_multibyte_indices_are_character_based() {
     // "αβγ 42 δ" — eight logical characters, fourteen UTF-8 bytes.
     // Read from char index 4 (just before "42").
     let result =
-        builtin_read_from_string(&mut ev, vec![Value::string("αβγ 42 δ"), Value::fixnum(4)])
-            .unwrap();
+        builtin_read_from_string(&mut ev, &[Value::string("αβγ 42 δ"), Value::fixnum(4)]).unwrap();
     let pair_car = result.cons_car();
     let pair_cdr = result.cons_cdr();
     assert_eq!(pair_car.as_fixnum(), Some(42));
@@ -855,7 +851,7 @@ fn read_from_string_negative_indices_are_character_based() {
     // "αβ 42" — five characters, seven UTF-8 bytes. Negative -2 means
     // the fourth character (the '4').
     let result =
-        builtin_read_from_string(&mut ev, vec![Value::string("αβ 42"), Value::fixnum(-2)]).unwrap();
+        builtin_read_from_string(&mut ev, &[Value::string("αβ 42"), Value::fixnum(-2)]).unwrap();
     let pair_car = result.cons_car();
     let pair_cdr = result.cons_cdr();
     assert_eq!(pair_car.as_fixnum(), Some(42));
@@ -869,7 +865,7 @@ fn read_from_string_negative_indices_are_character_based() {
 fn read_from_string_out_of_range_uses_character_count() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("α"), Value::fixnum(2)]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("α"), Value::fixnum(2)]);
     assert!(
         result.is_err(),
         "char index 2 must be out of range for a 1-char string"
@@ -883,7 +879,7 @@ fn read_from_string_unibyte_indices_are_character_based() {
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF, b' ', b'4', b'2',
     ]));
-    let result = builtin_read_from_string(&mut ev, vec![input, Value::fixnum(2)]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[input, Value::fixnum(2)]).unwrap();
     let pair_car = result.cons_car();
     let pair_cdr = result.cons_cdr();
     assert_eq!(pair_car.as_fixnum(), Some(42));
@@ -897,7 +893,7 @@ fn read_from_string_unibyte_out_of_range_uses_character_count() {
     let input = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF, b' ', b'4', b'2',
     ]));
-    let result = builtin_read_from_string(&mut ev, vec![input, Value::fixnum(5)]);
+    let result = builtin_read_from_string(&mut ev, &[input, Value::fixnum(5)]);
     assert!(
         result.is_err(),
         "char index 5 must be out of range for a 4-char unibyte string"
@@ -921,8 +917,7 @@ fn read_from_string_interns_symbols_in_global_obarray() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let result =
-        builtin_read_from_string(&mut ev, vec![Value::string("reader-obarray-side-effect")])
-            .unwrap();
+        builtin_read_from_string(&mut ev, &[Value::string("reader-obarray-side-effect")]).unwrap();
     assert_eq!(
         result.cons_car().as_bare_symbol_name(),
         Some("reader-obarray-side-effect")
@@ -4440,7 +4435,7 @@ fn waiting_for_user_input_p_eval_tracks_runtime_flag() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     eval.set_waiting_for_user_input(true);
-    let result = builtin_waiting_for_user_input_p_ctx(&mut eval, vec![]).unwrap();
+    let result = builtin_waiting_for_user_input_p_ctx(&mut eval, &[]).unwrap();
     assert!(result.is_t());
 }
 
@@ -5415,7 +5410,7 @@ fn with_output_to_string_keeps_explicit_destination_working() {
 fn read_from_string_nested_list() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("((a b) (c d))")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("((a b) (c d))")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -5431,7 +5426,7 @@ fn read_from_string_nested_list() {
 fn read_from_string_with_leading_whitespace() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("   42")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("   42")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -5448,7 +5443,7 @@ fn read_from_string_with_leading_whitespace() {
 fn read_from_string_negative_number() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("-7")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("-7")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -5463,7 +5458,7 @@ fn read_from_string_negative_number() {
 fn read_from_string_wrong_type() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::fixnum(42)]);
+    let result = builtin_read_from_string(&mut ev, &[Value::fixnum(42)]);
     assert!(result.is_err());
 }
 
@@ -5471,7 +5466,7 @@ fn read_from_string_wrong_type() {
 fn read_from_string_no_args() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![]);
+    let result = builtin_read_from_string(&mut ev, &[]);
     assert!(result.is_err());
 }
 
@@ -5479,7 +5474,7 @@ fn read_from_string_no_args() {
 fn read_from_string_hash_syntax() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#xff")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#xff")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -5495,7 +5490,7 @@ fn read_from_string_c_style_hex_token_is_symbol_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("0xc0")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("0xc0")]).unwrap();
     assert_eq!(result.cons_cdr(), Value::fixnum(4));
     let symbol = result.cons_car();
     assert_eq!(
@@ -5504,10 +5499,10 @@ fn read_from_string_c_style_hex_token_is_symbol_like_gnu() {
         "GNU reads ordinary 0x-prefixed tokens as symbols, got {symbol:?}"
     );
 
-    let hash_x = builtin_read_from_string(&mut ev, vec![Value::string("#xC0")]).unwrap();
+    let hash_x = builtin_read_from_string(&mut ev, &[Value::string("#xC0")]).unwrap();
     assert_eq!(hash_x.cons_car(), Value::fixnum(192));
 
-    let hash_radix = builtin_read_from_string(&mut ev, vec![Value::string("#16rC0")]).unwrap();
+    let hash_radix = builtin_read_from_string(&mut ev, &[Value::string("#16rC0")]).unwrap();
     assert_eq!(hash_radix.cons_car(), Value::fixnum(192));
 }
 
@@ -5515,7 +5510,7 @@ fn read_from_string_c_style_hex_token_is_symbol_like_gnu() {
 fn read_from_string_hash_space_payload_matches_oracle() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("# ")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("# ")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5530,7 +5525,7 @@ fn read_from_string_hash_unknown_dispatch_payload_matches_oracle() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#a")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#a")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5539,7 +5534,7 @@ fn read_from_string_hash_unknown_dispatch_payload_matches_oracle() {
         other => panic!("expected invalid-read-syntax, got {other:?}"),
     }
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#0")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#0")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5553,7 +5548,7 @@ fn read_from_string_hash_unknown_dispatch_payload_matches_oracle() {
 fn read_from_string_hash_radix_missing_digits_payload_matches_oracle() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#x")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#x")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5568,11 +5563,11 @@ fn read_from_string_hash_radix_n_syntax_matches_gnu() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#36rZ")])
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#36rZ")])
         .expect("#36rZ should read as radix-36 integer");
     assert_eq!(result.cons_car(), Value::fixnum(35));
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#2r2")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#2r2")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5593,7 +5588,7 @@ fn read_from_string_hash_radix_trailing_invalid_digit_errors_like_gnu() {
     let mut ev = crate::test_utils::new_context();
 
     for (src, radix) in [("#x1g", 16), ("#o18", 8), ("#b12", 2)] {
-        match builtin_read_from_string(&mut ev, vec![Value::string(src)]).kinded() {
+        match builtin_read_from_string(&mut ev, &[Value::string(src)]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "invalid-read-syntax", "src={src}");
                 assert_eq!(
@@ -5607,7 +5602,7 @@ fn read_from_string_hash_radix_trailing_invalid_digit_errors_like_gnu() {
     }
 
     // A valid token followed by a non-alphanumeric terminator still reads fine.
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#xff)")])
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#xff)")])
         .expect("#xff) should read as 255");
     assert_eq!(result.cons_car(), Value::fixnum(255));
 }
@@ -5617,7 +5612,7 @@ fn read_from_string_circular_cons_label_matches_gnu() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#1=(a . #1#)")])
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#1=(a . #1#)")])
         .expect("circular cons read label should read");
     let value = result.cons_car();
     assert!(value.is_cons());
@@ -5646,14 +5641,14 @@ fn read_from_string_read_label_identity_matches_gnu() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let list = builtin_read_from_string(&mut ev, vec![Value::string("#1=(nil)")])
+    let list = builtin_read_from_string(&mut ev, &[Value::string("#1=(nil)")])
         .expect("structurally-equal placeholder must not be treated as self-reference")
         .cons_car();
     assert!(list.is_cons());
     assert!(list.cons_car().is_nil());
     assert!(list.cons_cdr().is_nil());
 
-    let vector = builtin_read_from_string(&mut ev, vec![Value::string("#1=[#1#]")])
+    let vector = builtin_read_from_string(&mut ev, &[Value::string("#1=[#1#]")])
         .expect("GNU accepts circular vectors through read-label substitution")
         .cons_car();
     assert!(vector.is_vector());
@@ -5661,7 +5656,7 @@ fn read_from_string_read_label_identity_matches_gnu() {
     assert_eq!(slots.len(), 1);
     assert!(eq_value(&slots.at(0), &vector));
 
-    let direct_self = builtin_read_from_string(&mut ev, vec![Value::string("#1=#1#")]);
+    let direct_self = builtin_read_from_string(&mut ev, &[Value::string("#1=#1#")]);
     match direct_self.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5675,7 +5670,7 @@ fn read_from_string_read_label_identity_matches_gnu() {
 fn read_from_string_hash_s_without_list_payload_matches_oracle() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#s")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#s")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5696,7 +5691,7 @@ fn read_from_string_hash_s_followed_by_non_paren_includes_consumed_char() {
     crate::test_utils::init_test_tracing();
     for (input, expected) in [("#s[foo 1]", "#s["), ("#s5", "#s5"), ("#sf", "#sf")] {
         let mut ev = crate::test_utils::new_context();
-        let result = builtin_read_from_string(&mut ev, vec![Value::string(input)]);
+        let result = builtin_read_from_string(&mut ev, &[Value::string(input)]);
         match result.kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5715,7 +5710,7 @@ fn read_from_string_hash_s_followed_by_non_paren_includes_consumed_char() {
 fn read_from_string_unmatched_close_paren_payload_matches_oracle() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string(")")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string(")")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5729,7 +5724,7 @@ fn read_from_string_unmatched_close_paren_payload_matches_oracle() {
 fn read_from_string_char_literal_requires_gnu_emacs_delimiter() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("?child")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("?child")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5744,7 +5739,7 @@ fn read_from_string_hash_skip_without_length_signals_eof() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#@")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#@")]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty())
         {
@@ -5755,7 +5750,7 @@ fn read_from_string_hash_skip_without_length_signals_eof() {
         }
     );
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#@x")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#@x")]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty())
         {
@@ -5772,7 +5767,7 @@ fn read_from_string_hash_skip_with_payload_signals_eof() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#@0x")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#@0x")]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty())
         {
@@ -5783,7 +5778,7 @@ fn read_from_string_hash_skip_with_payload_signals_eof() {
         }
     );
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#@4data42")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#@4data42")]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty())
         {
@@ -5800,7 +5795,7 @@ fn read_from_string_hash_skip_zero_zero_reads_nil_and_skips_to_end() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#@00abc")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#@00abc")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             assert!(result.cons_car().is_nil());
@@ -5815,7 +5810,7 @@ fn read_from_string_hash_dollar_uses_load_file_name() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.set_variable("load-file-name", Value::string("/tmp/reader-probe.elc"));
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#$")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#$")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -5830,7 +5825,7 @@ fn read_from_string_hash_dollar_uses_load_file_name() {
 fn read_from_string_hash_dollar_defaults_to_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#$")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#$")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -5846,7 +5841,7 @@ fn read_from_string_hash_skip_then_hash_dollar_signals_eof() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.set_variable("load-file-name", Value::string("/tmp/reader-skip.elc"));
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#@4data#$")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#@4data#$")]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty())
         {
@@ -5862,7 +5857,7 @@ fn read_from_string_hash_skip_then_hash_dollar_signals_eof() {
 fn read_from_string_hash_hash_reads_empty_symbol() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("##")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("##")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -5878,7 +5873,7 @@ fn read_from_string_hash_hash_reads_empty_symbol() {
 fn read_from_string_escaped_hash_hash_reads_literal_symbol() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("\\#\\#")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("\\#\\#")]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -5894,7 +5889,7 @@ fn read_from_string_escaped_hash_hash_reads_literal_symbol() {
 fn read_from_string_hash_skip_bytes_signals_eof() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#@4data42 rest")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#@4data42 rest")]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty())
         {
@@ -5912,7 +5907,7 @@ fn read_from_string_hash_bracket_end_position() {
     let mut ev = crate::test_utils::new_context();
     let input = "#[(x) \"\\bT\\207\" [x] 1 (#$ . 83)] tail";
     let expected_end = input.find(" tail").unwrap() as i64;
-    let result = builtin_read_from_string(&mut ev, vec![Value::string(input)]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string(input)]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let _pair_car = result.cons_car();
@@ -5929,7 +5924,7 @@ fn read_from_string_hash_table_literal_returns_hash_table() {
     let mut ev = crate::test_utils::new_context();
     let input =
         "#s(hash-table size 3 test equal purecopy t unknown-key ignored data (\"a\" 1 \"b\" 2))";
-    let result = builtin_read_from_string(&mut ev, vec![Value::string(input)]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string(input)]).unwrap();
     if !result.is_cons() {
         panic!("Expected cons");
     };
@@ -5960,7 +5955,7 @@ fn read_from_string_hash_table_literal_errors_match_gnu() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#s(hash-table data (a))")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#s(hash-table data (a))")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -5972,7 +5967,7 @@ fn read_from_string_hash_table_literal_errors_match_gnu() {
         other => panic!("expected hash table data length error, got {other:?}"),
     }
 
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("#s(hash-table data . a)")]);
+    let result = builtin_read_from_string(&mut ev, &[Value::string("#s(hash-table data . a)")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "invalid-read-syntax");
@@ -5983,7 +5978,7 @@ fn read_from_string_hash_table_literal_errors_match_gnu() {
 
     let result = builtin_read_from_string(
         &mut ev,
-        vec![Value::string("#s(hash-table test bogus data (a 1))")],
+        &[Value::string("#s(hash-table test bogus data (a 1))")],
     );
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -6314,7 +6309,7 @@ fn read_from_string_hash_bracket_preserves_vector() {
     // bytecode object.
     let mut ev = crate::test_utils::new_context();
     let input = "#[nil \"\\300\\207\" [0] 1]";
-    let result = builtin_read_from_string(&mut ev, vec![Value::string(input)]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string(input)]).unwrap();
     match result.kind() {
         ValueKind::Cons => {
             let pair_car = result.cons_car();
@@ -6334,7 +6329,7 @@ fn read_from_string_hash_dollar_inside_dotted_pair_uses_load_file_name() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.set_variable("load-file-name", Value::string("/tmp/reader-dotted.elc"));
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("(#$ . 83)")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("(#$ . 83)")]).unwrap();
 
     match result.kind() {
         ValueKind::Cons => {
@@ -6365,7 +6360,7 @@ fn read_from_string_trailing_dot_integer_is_not_a_float() {
     let mut ev = crate::test_utils::new_context();
 
     // "5." is the integer 5, not the float 5.0.
-    let result = builtin_read_from_string(&mut ev, vec![Value::string("5.")]).unwrap();
+    let result = builtin_read_from_string(&mut ev, &[Value::string("5.")]).unwrap();
     let value = result.cons_car();
     assert!(
         value.is_integer() && !value.is_float(),
@@ -6374,14 +6369,14 @@ fn read_from_string_trailing_dot_integer_is_not_a_float() {
     assert_eq!(value.as_int(), Some(5));
 
     // Signed trailing-dot integers: GNU reads "-5." => -5, "+5." => 5.
-    let neg = builtin_read_from_string(&mut ev, vec![Value::string("-5.")]).unwrap();
+    let neg = builtin_read_from_string(&mut ev, &[Value::string("-5.")]).unwrap();
     assert!(
         neg.cons_car().is_integer() && !neg.cons_car().is_float(),
         "GNU reads \"-5.\" as an integer, got {:?}",
         neg.cons_car()
     );
     assert_eq!(neg.cons_car().as_int(), Some(-5));
-    let pos = builtin_read_from_string(&mut ev, vec![Value::string("+5.")]).unwrap();
+    let pos = builtin_read_from_string(&mut ev, &[Value::string("+5.")]).unwrap();
     assert!(
         pos.cons_car().is_integer() && !pos.cons_car().is_float(),
         "GNU reads \"+5.\" as an integer, got {:?}",
@@ -6391,7 +6386,7 @@ fn read_from_string_trailing_dot_integer_is_not_a_float() {
 
     // A magnitude wider than a fixnum becomes a bignum integer, not 1e+21.
     let big =
-        builtin_read_from_string(&mut ev, vec![Value::string("1000000000000000000000.")]).unwrap();
+        builtin_read_from_string(&mut ev, &[Value::string("1000000000000000000000.")]).unwrap();
     let big_value = big.cons_car();
     assert!(
         big_value.is_integer() && !big_value.is_float(),
@@ -6400,22 +6395,22 @@ fn read_from_string_trailing_dot_integer_is_not_a_float() {
     assert_eq!(print_value(&big_value), "1000000000000000000000");
 
     // Sanity: genuine floats still read as floats.
-    let real_float = builtin_read_from_string(&mut ev, vec![Value::string("5.0")]).unwrap();
+    let real_float = builtin_read_from_string(&mut ev, &[Value::string("5.0")]).unwrap();
     assert!(
         real_float.cons_car().is_float(),
         "\"5.0\" must still read as a float"
     );
-    let exp_float = builtin_read_from_string(&mut ev, vec![Value::string("5e0")]).unwrap();
+    let exp_float = builtin_read_from_string(&mut ev, &[Value::string("5e0")]).unwrap();
     assert!(
         exp_float.cons_car().is_float(),
         "\"5e0\" must still read as a float"
     );
-    let dot_exp_float = builtin_read_from_string(&mut ev, vec![Value::string("5.e0")]).unwrap();
+    let dot_exp_float = builtin_read_from_string(&mut ev, &[Value::string("5.e0")]).unwrap();
     assert!(
         dot_exp_float.cons_car().is_float(),
         "\"5.e0\" must still read as a float"
     );
-    let lead_dot_float = builtin_read_from_string(&mut ev, vec![Value::string(".5")]).unwrap();
+    let lead_dot_float = builtin_read_from_string(&mut ev, &[Value::string(".5")]).unwrap();
     assert!(
         lead_dot_float.cons_car().is_float(),
         "\".5\" must still read as a float"
@@ -6436,7 +6431,7 @@ fn read_from_string_backslash_space_is_a_continuation_escape() {
     let mut ev = crate::test_utils::new_context();
 
     // "a\ b" => "ab" (the backslash-space is dropped) => length 2.
-    let space = builtin_read_from_string(&mut ev, vec![Value::string("\"a\\ b\"")]).unwrap();
+    let space = builtin_read_from_string(&mut ev, &[Value::string("\"a\\ b\"")]).unwrap();
     let space_str = space.cons_car();
     assert_eq!(
         space_str.as_utf8_str(),
@@ -6445,7 +6440,7 @@ fn read_from_string_backslash_space_is_a_continuation_escape() {
     );
 
     // Backslash-newline is also dropped (pre-existing behavior, kept).
-    let newline = builtin_read_from_string(&mut ev, vec![Value::string("\"a\\\nb\"")]).unwrap();
+    let newline = builtin_read_from_string(&mut ev, &[Value::string("\"a\\\nb\"")]).unwrap();
     assert_eq!(
         newline.cons_car().as_utf8_str(),
         Some("ab"),
@@ -6453,7 +6448,7 @@ fn read_from_string_backslash_space_is_a_continuation_escape() {
     );
 
     // Backslash-tab is NOT dropped by GNU: the literal tab is kept => length 3.
-    let tab = builtin_read_from_string(&mut ev, vec![Value::string("\"a\\\tb\"")]).unwrap();
+    let tab = builtin_read_from_string(&mut ev, &[Value::string("\"a\\\tb\"")]).unwrap();
     assert_eq!(
         tab.cons_car().as_utf8_str(),
         Some("a\tb"),

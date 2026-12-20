@@ -361,7 +361,7 @@ fn match_string_preserves_raw_unibyte_bytes_with_explicit_string() {
     let mut eval = crate::test_utils::new_context();
     let pattern = Value::heap_string(LispString::from_unibyte(vec![0xFF]));
     let haystack = Value::heap_string(LispString::from_unibyte(vec![0x80, 0xFF, 0x81]));
-    let matched = builtin_string_match(&mut eval, vec![pattern, haystack]).unwrap();
+    let matched = builtin_string_match(&mut eval, &[pattern, haystack]).unwrap();
     assert_int(matched, 1);
 
     let slice = builtin_match_string(&mut eval, vec![Value::fixnum(0), haystack]).unwrap();
@@ -400,7 +400,7 @@ fn explicit_string_match_uses_public_register_positions_after_buffer_search() {
     assert_eq!(
         builtin_replace_match(
             &mut eval,
-            vec![
+            &[
                 Value::string("X"),
                 Value::NIL,
                 Value::NIL,
@@ -432,7 +432,7 @@ fn translated_buffer_match_data_expands_backrefs_in_explicit_string() {
 
     builtin_re_search_forward(&mut eval, vec![Value::string("\\(.\\)\\(.\\)")])
         .expect("regexp should match");
-    builtin_match_data_translate(&mut eval, vec![Value::fixnum(-1)])
+    builtin_match_data_translate(&mut eval, &[Value::fixnum(-1)])
         .expect("match data translation should succeed");
 
     assert_eq!(
@@ -443,7 +443,7 @@ fn translated_buffer_match_data_expands_backrefs_in_explicit_string() {
     assert_eq!(
         builtin_replace_match(
             &mut eval,
-            vec![
+            &[
                 Value::string("[\\1\\2]"),
                 Value::NIL,
                 Value::NIL,
@@ -1140,7 +1140,7 @@ fn search_test_ctx<R>(f: impl FnOnce(&mut crate::emacs_core::eval::Context) -> R
 }
 
 fn call_string_match(args: Vec<Value>) -> EvalResult {
-    search_test_ctx(|ctx| builtin_string_match(ctx, args))
+    search_test_ctx(|ctx| builtin_string_match(ctx, &args))
 }
 
 fn call_replace_regexp_in_string(args: Vec<Value>) -> EvalResult {

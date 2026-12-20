@@ -137,7 +137,7 @@ fn rassq_circular_alist_signals_circular_list() {
 #[test]
 fn make_list_basic() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_make_list(vec![Value::fixnum(3), Value::symbol("x")]).unwrap();
+    let result = builtin_make_list(&[Value::fixnum(3), Value::symbol("x")]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 3);
     for item in &items {
@@ -148,15 +148,15 @@ fn make_list_basic() {
 #[test]
 fn make_list_zero() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_make_list(vec![Value::fixnum(0), Value::fixnum(1)]).unwrap();
+    let result = builtin_make_list(&[Value::fixnum(0), Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn make_list_validates_wholenump_length() {
     crate::test_utils::init_test_tracing();
-    let negative = builtin_make_list(vec![Value::fixnum(-1), Value::fixnum(1)]).unwrap_err();
-    let float = builtin_make_list(vec![Value::make_float(3.2), Value::fixnum(1)]).unwrap_err();
+    let negative = builtin_make_list(&[Value::fixnum(-1), Value::fixnum(1)]).unwrap_err();
+    let float = builtin_make_list(&[Value::make_float(3.2), Value::fixnum(1)]).unwrap_err();
     match negative.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -333,7 +333,7 @@ fn string_to_multibyte_converts_unibyte_high_bytes_to_raw_byte_chars() {
 #[test]
 fn string_to_unibyte_ascii_storage() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_string_to_unibyte(vec![Value::string("world")]).unwrap();
+    let result = builtin_string_to_unibyte(&[Value::string("world")]).unwrap();
     let ls = result.as_lisp_string().unwrap();
     assert!(!ls.is_multibyte());
     assert_eq!(ls.sbytes(), 5);
@@ -343,7 +343,7 @@ fn string_to_unibyte_ascii_storage() {
 #[test]
 fn string_to_unibyte_rejects_unicode_scalar() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_string_to_unibyte(vec![Value::string("é")]);
+    let result = builtin_string_to_unibyte(&[Value::string("é")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -365,7 +365,7 @@ fn string_to_unibyte_preserves_existing_unibyte_storage() {
     let v = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let result = builtin_string_to_unibyte(vec![v]).unwrap();
+    let result = builtin_string_to_unibyte(&[v]).unwrap();
     let ls = result.as_lisp_string().unwrap();
     assert!(!ls.is_multibyte());
     assert_eq!(ls.sbytes(), 1);
@@ -434,21 +434,21 @@ fn string_as_multibyte_converts_unibyte_high_bytes_to_raw_byte_chars() {
 #[test]
 fn unibyte_char_to_multibyte_ascii_identity() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_unibyte_char_to_multibyte(vec![Value::fixnum(65)]).unwrap();
+    let result = builtin_unibyte_char_to_multibyte(&[Value::fixnum(65)]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(65)));
 }
 
 #[test]
 fn unibyte_char_to_multibyte_high_byte_maps_to_raw_range() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_unibyte_char_to_multibyte(vec![Value::fixnum(255)]).unwrap();
+    let result = builtin_unibyte_char_to_multibyte(&[Value::fixnum(255)]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(0x3FFFFF)));
 }
 
 #[test]
 fn unibyte_char_to_multibyte_rejects_non_unibyte_code() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_unibyte_char_to_multibyte(vec![Value::fixnum(256)]);
+    let result = builtin_unibyte_char_to_multibyte(&[Value::fixnum(256)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -464,21 +464,21 @@ fn unibyte_char_to_multibyte_rejects_non_unibyte_code() {
 #[test]
 fn multibyte_char_to_unibyte_ascii_passthrough() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_multibyte_char_to_unibyte(vec![Value::fixnum(65)]).unwrap();
+    let result = builtin_multibyte_char_to_unibyte(&[Value::fixnum(65)]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(65)));
 }
 
 #[test]
 fn multibyte_char_to_unibyte_raw_range_maps_to_byte() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_multibyte_char_to_unibyte(vec![Value::fixnum(0x3FFFFF)]).unwrap();
+    let result = builtin_multibyte_char_to_unibyte(&[Value::fixnum(0x3FFFFF)]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(255)));
 }
 
 #[test]
 fn multibyte_char_to_unibyte_returns_minus_one_for_non_unibyte_unicode() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_multibyte_char_to_unibyte(vec![Value::fixnum(256)]).unwrap();
+    let result = builtin_multibyte_char_to_unibyte(&[Value::fixnum(256)]).unwrap();
     assert!(eq_value(&result, &Value::fixnum(-1)));
 }
 
@@ -511,14 +511,14 @@ fn locale_info_item_domain_matches_gnu_symbols() {
 #[test]
 fn locale_info_codeset_returns_utf8() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_locale_info(vec![Value::symbol("codeset")]).unwrap();
+    let result = builtin_locale_info(&[Value::symbol("codeset")]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("UTF-8"));
 }
 
 #[test]
 fn locale_info_days_months_and_paper_return_oracle_shapes() {
     crate::test_utils::init_test_tracing();
-    let days = builtin_locale_info(vec![Value::symbol("days")]).unwrap();
+    let days = builtin_locale_info(&[Value::symbol("days")]).unwrap();
     let days_vec = match days.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => days.as_vector_data().unwrap().clone(),
         other => panic!("days should be a vector, got {other:?}"),
@@ -527,7 +527,7 @@ fn locale_info_days_months_and_paper_return_oracle_shapes() {
     assert_eq!(days_vec[0], Value::string("Sunday"));
     assert_eq!(days_vec[6], Value::string("Saturday"));
 
-    let months = builtin_locale_info(vec![Value::symbol("months")]).unwrap();
+    let months = builtin_locale_info(&[Value::symbol("months")]).unwrap();
     let months_vec = match months.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => months.as_vector_data().unwrap().clone(),
         other => panic!("months should be a vector, got {other:?}"),
@@ -536,7 +536,7 @@ fn locale_info_days_months_and_paper_return_oracle_shapes() {
     assert_eq!(months_vec[0], Value::string("January"));
     assert_eq!(months_vec[11], Value::string("December"));
 
-    let paper = builtin_locale_info(vec![Value::symbol("paper")]).unwrap();
+    let paper = builtin_locale_info(&[Value::symbol("paper")]).unwrap();
     assert_eq!(
         paper,
         Value::list(vec![Value::fixnum(210), Value::fixnum(297)])
@@ -546,11 +546,11 @@ fn locale_info_days_months_and_paper_return_oracle_shapes() {
 #[test]
 fn locale_info_unknown_or_non_symbol_items_return_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_locale_info(vec![Value::symbol("time")]).unwrap();
+    let result = builtin_locale_info(&[Value::symbol("time")]).unwrap();
     assert!(result.is_nil());
-    let result = builtin_locale_info(vec![Value::string("codeset")]).unwrap();
+    let result = builtin_locale_info(&[Value::string("codeset")]).unwrap();
     assert!(result.is_nil());
-    let result = builtin_locale_info(vec![Value::fixnum(1)]).unwrap();
+    let result = builtin_locale_info(&[Value::fixnum(1)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -573,7 +573,7 @@ fn display_line_numbers_update_width_arity() {
 fn recursion_depth_zero() {
     crate::test_utils::init_test_tracing();
     let mut eval = super::super::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_recursion_depth(&mut eval, vec![]).unwrap();
+    let result = builtin_recursion_depth(&mut eval, &[]).unwrap();
     // At top level, depth is 0
     assert!(eq_value(&result, &Value::fixnum(0)));
 }
@@ -586,7 +586,7 @@ fn recursion_depth_counts_recursive_command_loops_like_gnu() {
     // A second active level is therefore one recursive edit.
     eval.command_loop.recursive_depth = 2;
 
-    let result = builtin_recursion_depth(&mut eval, vec![]).unwrap();
+    let result = builtin_recursion_depth(&mut eval, &[]).unwrap();
 
     assert_eq!(result, Value::fixnum(1));
 }
@@ -605,7 +605,7 @@ fn recursion_depth_includes_active_minibuffers_like_gnu() {
         .read_from_minibuffer(minibuffer, "Prompt: ", None, None)
         .unwrap();
 
-    let result = builtin_recursion_depth(&mut eval, vec![]).unwrap();
+    let result = builtin_recursion_depth(&mut eval, &[]).unwrap();
 
     assert_eq!(result, Value::fixnum(2));
 }
@@ -640,7 +640,7 @@ fn backtrace_frame_internal_surfaces_live_frame() {
         .expect("build callback");
     let result = super::builtin_backtrace_frame_internal(
         &mut eval,
-        vec![callback, Value::fixnum(0), Value::NIL],
+        &[callback, Value::fixnum(0), Value::NIL],
     )
     .expect("walk");
 
@@ -797,7 +797,7 @@ fn backtrace_frame_internal_surfaces_unevalled_frame() {
         .expect("build callback");
     let result = super::builtin_backtrace_frame_internal(
         &mut eval,
-        vec![callback, Value::fixnum(0), Value::NIL],
+        &[callback, Value::fixnum(0), Value::NIL],
     )
     .expect("walk");
 
@@ -923,30 +923,30 @@ fn handler_bind_sees_eval_symbol_frame_before_feval_unwind() {
 fn backtrace_helper_shape_and_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = super::super::eval::Context::new(crate::test_utils::unit_runtime());
-    let thread = super::super::threads::builtin_current_thread(&mut eval, vec![]).unwrap();
-    let frames = builtin_backtrace_frames_from_thread(&mut eval, vec![thread]).unwrap();
+    let thread = super::super::threads::builtin_current_thread(&mut eval, &[]).unwrap();
+    let frames = builtin_backtrace_frames_from_thread(&mut eval, &[thread]).unwrap();
     assert!(frames.is_list());
     assert!(matches!(
-        builtin_backtrace_frames_from_thread(&mut eval, vec![Value::NIL]).kinded(),
+        builtin_backtrace_frames_from_thread(&mut eval, &[Value::NIL]).kinded(),
         Err(FlowKind::Signal(sig))
             if sig.symbol_name() == "wrong-type-argument"
                 && sig.data == vec![Value::symbol("threadp"), Value::NIL]
     ));
 
     assert!(matches!(
-        builtin_backtrace_locals(&mut eval, vec![Value::NIL]).kinded(),
+        builtin_backtrace_locals(&mut eval, &[Value::NIL]).kinded(),
         Err(FlowKind::Signal(sig))
             if sig.symbol_name() == "wrong-type-argument"
                 && sig.data == vec![Value::symbol("wholenump"), Value::NIL]
     ));
     assert!(matches!(
-        builtin_backtrace_locals(&mut eval, vec![Value::fixnum(0)]).kinded(),
+        builtin_backtrace_locals(&mut eval, &[Value::fixnum(0)]).kinded(),
         Err(FlowKind::Signal(sig))
             if sig.symbol_name() == "wrong-type-argument"
                 && sig.data == vec![Value::symbol("wholenump"), Value::fixnum(-1)]
     ));
     assert!(matches!(
-        builtin_backtrace_eval(&mut eval, vec![Value::fixnum(0), Value::NIL]).kinded(),
+        builtin_backtrace_eval(&mut eval, &[Value::fixnum(0), Value::NIL]).kinded(),
         Err(FlowKind::Signal(sig))
             if sig.symbol_name() == "wrong-type-argument"
                 && sig.data == vec![Value::symbol("wholenump"), Value::NIL]
@@ -955,17 +955,14 @@ fn backtrace_helper_shape_and_errors() {
     eval.push_backtrace_frame(Value::symbol("outer-frame"), &[]);
     eval.push_backtrace_frame(Value::symbol("base-frame"), &[]);
     assert_eq!(
-        builtin_backtrace_locals(
-            &mut eval,
-            vec![Value::fixnum(1), Value::symbol("base-frame")]
-        )
-        .expect("base function should be accepted"),
+        builtin_backtrace_locals(&mut eval, &[Value::fixnum(1), Value::symbol("base-frame")])
+            .expect("base function should be accepted"),
         Value::NIL
     );
     assert_eq!(
         builtin_backtrace_debug(
             &mut eval,
-            vec![Value::fixnum(1), Value::T, Value::symbol("base-frame")]
+            &[Value::fixnum(1), Value::T, Value::symbol("base-frame")]
         )
         .expect("backtrace-debug should accept a non-numeric flag and function base"),
         Value::T
@@ -973,7 +970,7 @@ fn backtrace_helper_shape_and_errors() {
     assert_eq!(
         builtin_backtrace_eval(
             &mut eval,
-            vec![
+            &[
                 Value::fixnum(42),
                 Value::fixnum(1),
                 Value::symbol("base-frame")
@@ -1086,19 +1083,19 @@ fn backtrace_helper_stubs_arity_checks() {
     crate::test_utils::init_test_tracing();
     let mut eval = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     assert!(matches!(
-        builtin_backtrace_debug(&mut eval, vec![]).kinded(),
+        builtin_backtrace_debug(&mut eval, &[]).kinded(),
         Err(FlowKind::Signal(sig))
             if sig.symbol_name() == "wrong-number-of-arguments"
                 && sig.data == vec![Value::symbol("backtrace-debug"), Value::fixnum(0)]
     ));
     assert!(matches!(
-        builtin_backtrace_debug(&mut eval, vec![Value::fixnum(0)]).kinded(),
+        builtin_backtrace_debug(&mut eval, &[Value::fixnum(0)]).kinded(),
         Err(FlowKind::Signal(sig))
             if sig.symbol_name() == "wrong-number-of-arguments"
                 && sig.data == vec![Value::symbol("backtrace-debug"), Value::fixnum(1)]
     ));
     assert!(matches!(
-        builtin_backtrace_frame_internal(&mut eval, vec![]).kinded(),
+        builtin_backtrace_frame_internal(&mut eval, &[]).kinded(),
         Err(FlowKind::Signal(sig))
             if sig.symbol_name() == "wrong-number-of-arguments"
                 && sig.data == vec![Value::symbol("backtrace-frame--internal"), Value::fixnum(0)]

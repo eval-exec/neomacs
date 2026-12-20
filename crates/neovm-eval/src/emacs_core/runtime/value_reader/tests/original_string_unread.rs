@@ -70,18 +70,18 @@ fn native_same_source_read_observes_error_cache_and_fresh_control() {
         neovm_value::string_pos_cache::reset_string_pos_cache();
         crate::emacs_core::reader::builtin_read_from_string(
             &mut context,
-            vec![identity, Value::fixnum(0), Value::fixnum(3)],
+            &[identity, Value::fixnum(0), Value::fixnum(3)],
         )
         .expect_err("initial dispatch error");
         crate::emacs_core::reader::builtin_read_from_string(
             &mut context,
-            vec![identity, Value::fixnum(1), Value::fixnum(2)],
+            &[identity, Value::fixnum(1), Value::fixnum(2)],
         )
         .expect_err("same source maps to cached byte zero");
         let fresh = original(prefix, 3);
         let pair = crate::emacs_core::reader::builtin_read_from_string(
             &mut context,
-            vec![fresh, Value::fixnum(1), Value::fixnum(2)],
+            &[fresh, Value::fixnum(1), Value::fixnum(2)],
         )
         .expect("fresh source maps forward");
         assert!(pair.cons_car().is_symbol_named(name, context.symbol_mode()));

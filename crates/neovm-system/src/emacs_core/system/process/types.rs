@@ -2697,7 +2697,8 @@ pub(super) fn find_network_operation_coding_system(
     for value in &args {
         eval.push_specpdl_root(*value);
     }
-    let result = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(eval, args);
+    let result =
+        neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(eval, &args);
     eval.restore_specpdl_roots(roots);
     result
 }

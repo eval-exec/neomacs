@@ -275,13 +275,7 @@ pub fn builtin_base64_encode_string(args: Vec<Value>) -> EvalResult {
 
 /// (base64-decode-string STRING &optional BASE64URL IGNORE-INVALID)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_base64_decode_string(args: Vec<Value>) -> EvalResult {
-    builtin_base64_decode_string_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_base64_decode_string_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_base64_decode_string(args: &[Value]) -> EvalResult {
     expect_args_range("base64-decode-string", &args, 1, 3)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -310,13 +304,7 @@ pub fn builtin_base64_decode_string_slice(args: &[Value]) -> EvalResult {
 
 /// (base64url-encode-string STRING &optional NO-PAD)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_base64url_encode_string(args: Vec<Value>) -> EvalResult {
-    builtin_base64url_encode_string_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_base64url_encode_string_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_base64url_encode_string(args: &[Value]) -> EvalResult {
     expect_args_range("base64url-encode-string", &args, 1, 2)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
         signal(
@@ -461,19 +449,7 @@ pub(crate) fn replace_buffer_region_lisp_string_in_manager(
 
 /// (base64-encode-region START END &optional NO-LINE-BREAK)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_base64_encode_region(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_base64_encode_region_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_base64_encode_region_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_base64_encode_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("base64-encode-region", &args, 2, 3)?;
     let (buffer_id, byte_range) =
         normalize_current_buffer_region_bounds_in_manager(&eval.edit.buffers, &args[0], &args[1])?;
@@ -498,16 +474,7 @@ pub fn builtin_base64_encode_region_slice(
 
 /// (base64url-encode-region START END &optional NO-PAD)
 #[doc(hidden)]
-#[inline]
 pub fn builtin_base64url_encode_region(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_base64url_encode_region_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_base64url_encode_region_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -535,19 +502,7 @@ pub fn builtin_base64url_encode_region_slice(
 
 /// (base64-decode-region START END &optional BASE64URL NOERROR)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_base64_decode_region(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_base64_decode_region_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_base64_decode_region_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_base64_decode_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("base64-decode-region", &args, 2, 4)?;
     let (buffer_id, byte_range) =
         normalize_current_buffer_region_bounds_in_manager(&eval.edit.buffers, &args[0], &args[1])?;
@@ -595,13 +550,7 @@ pub fn builtin_base64_decode_region_slice(
 ///
 /// Context-aware implementation that also supports buffer objects.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_md5(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_md5_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_md5_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_md5(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("md5", &args, 1, 5)?;
     let object = &args[0];
     // GNU only reads CODING-SYSTEM for strings and buffers, so `iv-auto'
@@ -929,13 +878,7 @@ fn secure_hash_digest_bytes(algo_name: &str, input: &[u8]) -> Result<Vec<u8>, Fl
 ///
 /// Context-aware implementation that also supports buffer objects.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_secure_hash(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_secure_hash_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_secure_hash_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_secure_hash(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("secure-hash", &args, 2, 5)?;
     let algo_name = secure_hash_algorithm_name(&args[0], eval.symbol_mode())?;
 
@@ -973,13 +916,7 @@ pub fn builtin_secure_hash_slice(eval: &mut super::eval::Context, args: &[Value]
 /// (buffer-hash &optional BUFFER-OR-NAME)
 /// Context-aware implementation used at runtime.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_buffer_hash(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_buffer_hash_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_buffer_hash_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_buffer_hash(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("buffer-hash", &args, 0, 1)?;
 
     let buffer_id = if args.is_empty() || args[0].is_nil() {
@@ -1183,13 +1120,7 @@ pub(crate) fn builtin_widget_apply(
 
 /// (string-make-multibyte STRING) -- convert unibyte storage bytes to multibyte chars.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_make_multibyte(args: Vec<Value>) -> EvalResult {
-    builtin_string_make_multibyte_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_make_multibyte_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_string_make_multibyte(args: &[Value]) -> EvalResult {
     use neovm_value::emacs_char;
     expect_args("string-make-multibyte", &args, 1)?;
     let ls = args[0].as_lisp_string().ok_or_else(|| {
@@ -1213,13 +1144,7 @@ pub fn builtin_string_make_multibyte_slice(args: &[Value]) -> EvalResult {
 
 /// (string-make-unibyte STRING) -- convert each character code to a single byte.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_make_unibyte(args: Vec<Value>) -> EvalResult {
-    builtin_string_make_unibyte_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_make_unibyte_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_string_make_unibyte(args: &[Value]) -> EvalResult {
     expect_args("string-make-unibyte", &args, 1)?;
     match args[0].kind() {
         ValueKind::String => {
@@ -1277,13 +1202,7 @@ fn read_compare_strings_pos_cache_knob() -> bool {
 /// Compare substrings of STR1 and STR2.
 /// Returns t if they are equal, or the 1-based index of the first differing
 /// character (negative if STR1 is less, positive if STR1 is greater).
-#[cfg(any(test, feature = "test-support"))]
-#[inline]
-pub(crate) fn builtin_compare_strings(args: Vec<Value>) -> EvalResult {
-    builtin_compare_strings_slice(&args)
-}
-
-pub(crate) fn builtin_compare_strings_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_compare_strings(args: &[Value]) -> EvalResult {
     expect_args_range("compare-strings", &args, 6, 7)?;
 
     let s1 = borrow_lisp_string(&args[0])?;
@@ -1374,18 +1293,12 @@ fn read_compare_strings_parity_knob() -> bool {
 
 /// Buffer-aware entry point. A case-sensitive call never reads the parity knob
 /// and continues through the unchanged comparison and START-cache path.
-#[inline]
 #[doc(hidden)]
-pub fn builtin_compare_strings_in_state(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_compare_strings_in_state_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_compare_strings_in_state_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_compare_strings_in_state(ctx: &mut Context, args: &[Value]) -> EvalResult {
     if args.get(6).is_some_and(|value| value.is_truthy()) && compare_strings_parity_enabled() {
         compare_strings_with_current_case_table(ctx, args)
     } else {
-        builtin_compare_strings_slice(args)
+        builtin_compare_strings(args)
     }
 }
 
@@ -1398,7 +1311,7 @@ fn compare_strings_in_state_with_parity(
     if parity && args.get(6).is_some_and(|value| value.is_truthy()) {
         compare_strings_with_current_case_table(ctx, &args)
     } else {
-        builtin_compare_strings_slice(&args)
+        builtin_compare_strings(&args)
     }
 }
 
@@ -1740,13 +1653,7 @@ fn require_lisp_string(value: &Value) -> Result<neovm_value::heap_types::LispStr
 
 /// (string-version-lessp S1 S2) -- version-aware string comparison.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_version_lessp(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_string_version_lessp_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_version_lessp_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_string_version_lessp(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("string-version-lessp", &args, 2)?;
     let s1 = StringDesignator::from_value(eval, args[0])?
         .text()
@@ -2026,13 +1933,7 @@ fn string_collate_compare(
 
 /// (string-collate-lessp S1 S2 &optional LOCALE IGNORE-CASE)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_collate_lessp(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_string_collate_lessp_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_collate_lessp_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_string_collate_lessp(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("string-collate-lessp", &args, 2, 4)?;
     if STRING_COLLATION == StringCollation::ByteComparison {
         // GNU's macOS build compiles `return Fstring_lessp (s1, s2)'
@@ -2054,13 +1955,7 @@ pub fn builtin_string_collate_lessp_slice(eval: &mut Context, args: &[Value]) ->
 
 /// (string-collate-equalp S1 S2 &optional LOCALE IGNORE-CASE)
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_collate_equalp(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_string_collate_equalp_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_collate_equalp_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_string_collate_equalp(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("string-collate-equalp", &args, 2, 4)?;
     if STRING_COLLATION == StringCollation::ByteComparison {
         // GNU's macOS build compiles `return Fstring_equal (s1, s2)'

@@ -8400,7 +8400,7 @@ pub(crate) fn invisible_source_run_end_byte(
 
     let next = neovm_eval::emacs_core::builtins::builtin_next_char_property_change(
         eval,
-        vec![Value::fixnum(lisp_pos)],
+        &[Value::fixnum(lisp_pos)],
     )?;
     let next_byte = {
         let Some(buf) = eval.edit.buffers.get(buffer_id) else {
@@ -9981,9 +9981,7 @@ pub fn builtin_move_to_window_line(
         lines / 2
     } else {
         let numeric =
-            neovm_eval::emacs_core::builtins::misc_pure::builtin_prefix_numeric_value(vec![
-                args[0],
-            ])?;
+            neovm_eval::emacs_core::builtins::misc_pure::builtin_prefix_numeric_value(&[args[0]])?;
         let value = numeric.as_fixnum().unwrap_or(0);
         if value < 0 { value + lines } else { value }
     };

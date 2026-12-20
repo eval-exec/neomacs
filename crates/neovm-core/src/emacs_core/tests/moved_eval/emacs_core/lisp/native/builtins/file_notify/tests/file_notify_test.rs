@@ -325,7 +325,7 @@ fn kqueue_file_watch_reports_a_write_action_with_gnus_event_shape() {
     // (lisp/filenotify.el:361-372).
     let descriptor = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(watched_file.display().to_string()),
             Value::list(vec![
                 Value::symbol("revoke"),
@@ -373,7 +373,7 @@ fn kqueue_file_watch_reports_a_write_action_with_gnus_event_shape() {
         "a file watch reports the watched file's own name"
     );
 
-    kqueue_rm_watch(&mut eval, vec![descriptor]).expect("remove watch");
+    kqueue_rm_watch(&mut eval, &[descriptor]).expect("remove watch");
 }
 
 /// GNU generates directory events by diffing directory listings
@@ -402,7 +402,7 @@ fn kqueue_directory_watch_reports_relative_names_from_snapshot_diffs() {
 
     let descriptor = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(directory.path().display().to_string()),
             Value::list(vec![Value::symbol("create"), Value::symbol("write")]),
             Value::symbol("neovm-test-kqueue-callback"),
@@ -432,7 +432,7 @@ fn kqueue_directory_watch_reports_relative_names_from_snapshot_diffs() {
         }),
         "a directory watch reports the created file's relative name: {events:?}"
     );
-    kqueue_rm_watch(&mut eval, vec![descriptor]).expect("remove watch");
+    kqueue_rm_watch(&mut eval, &[descriptor]).expect("remove watch");
 }
 
 /// `Fkqueue_rm_watch` (src/kqueue.c:475) answers t and unregisters; a
@@ -462,7 +462,7 @@ fn kqueue_rm_watch_and_valid_p_follow_gnu_and_a_deleted_file_invalidates_its_wat
 
     let descriptor = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(removable.display().to_string()),
             Value::list(vec![Value::symbol("delete"), Value::symbol("write")]),
             Value::symbol("neovm-test-kqueue-callback"),
@@ -470,21 +470,15 @@ fn kqueue_rm_watch_and_valid_p_follow_gnu_and_a_deleted_file_invalidates_its_wat
     )
     .expect("add kqueue watch");
 
+    assert_eq!(kqueue_valid_p(&mut eval, &[descriptor]).unwrap(), Value::T);
+    assert_eq!(kqueue_rm_watch(&mut eval, &[descriptor]).unwrap(), Value::T);
     assert_eq!(
-        kqueue_valid_p(&mut eval, vec![descriptor]).unwrap(),
-        Value::T
-    );
-    assert_eq!(
-        kqueue_rm_watch(&mut eval, vec![descriptor]).unwrap(),
-        Value::T
-    );
-    assert_eq!(
-        kqueue_valid_p(&mut eval, vec![descriptor]).unwrap(),
+        kqueue_valid_p(&mut eval, &[descriptor]).unwrap(),
         Value::NIL
     );
 
     let signal =
-        expect_signal(kqueue_rm_watch(&mut eval, vec![descriptor]).expect_err("stale descriptor"));
+        expect_signal(kqueue_rm_watch(&mut eval, &[descriptor]).expect_err("stale descriptor"));
     assert_eq!(signal.symbol, intern("file-notify-error"), "{signal:?}");
     assert_eq!(
         signal.data[0]
@@ -497,7 +491,7 @@ fn kqueue_rm_watch_and_valid_p_follow_gnu_and_a_deleted_file_invalidates_its_wat
 
     let descriptor = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(removable.display().to_string()),
             Value::list(vec![Value::symbol("delete"), Value::symbol("write")]),
             Value::symbol("neovm-test-kqueue-callback"),
@@ -523,7 +517,7 @@ fn kqueue_rm_watch_and_valid_p_follow_gnu_and_a_deleted_file_invalidates_its_wat
         "deleting the watched file reports a delete action: {events:?}"
     );
     assert_eq!(
-        kqueue_valid_p(&mut eval, vec![descriptor]).unwrap(),
+        kqueue_valid_p(&mut eval, &[descriptor]).unwrap(),
         Value::NIL,
         "GNU cancels the monitor when the watched file is deleted (src/kqueue.c:330-333)"
     );
@@ -551,7 +545,7 @@ fn kqueue_add_watch_checks_arguments_like_gnu_and_ignores_unknown_flags() {
 
     let err = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(directory.path().join("missing.txt").display().to_string()),
             Value::list(vec![Value::symbol("write")]),
             Value::symbol("neovm-test-kqueue-callback"),
@@ -563,7 +557,7 @@ fn kqueue_add_watch_checks_arguments_like_gnu_and_ignores_unknown_flags() {
 
     let err = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(watched_file.display().to_string()),
             Value::fixnum(5),
             Value::symbol("neovm-test-kqueue-callback"),
@@ -576,7 +570,7 @@ fn kqueue_add_watch_checks_arguments_like_gnu_and_ignores_unknown_flags() {
 
     let err = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(watched_file.display().to_string()),
             Value::cons(Value::symbol("write"), Value::symbol("dotted-tail")),
             Value::symbol("neovm-test-kqueue-callback"),
@@ -589,7 +583,7 @@ fn kqueue_add_watch_checks_arguments_like_gnu_and_ignores_unknown_flags() {
 
     let err = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(watched_file.display().to_string()),
             Value::list(vec![Value::symbol("write")]),
             Value::fixnum(42),
@@ -606,14 +600,14 @@ fn kqueue_add_watch_checks_arguments_like_gnu_and_ignores_unknown_flags() {
 
     let descriptor = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(watched_file.display().to_string()),
             Value::list(vec![Value::symbol("frobnicate"), Value::symbol("write")]),
             Value::symbol("neovm-test-kqueue-callback"),
         ],
     )
     .expect("an unknown flag symbol is ignored, not an error");
-    kqueue_rm_watch(&mut eval, vec![descriptor]).expect("remove watch");
+    kqueue_rm_watch(&mut eval, &[descriptor]).expect("remove watch");
 }
 
 /// GNU normalizes kqueue FILE before checking or storing it:
@@ -658,7 +652,7 @@ fn kqueue_watch_expands_relative_file_against_default_directory() {
 
     let descriptor = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string("relative.txt"),
             Value::list(vec![Value::symbol("write")]),
             Value::symbol("neovm-test-relative-kqueue-callback"),
@@ -683,5 +677,5 @@ fn kqueue_watch_expands_relative_file_against_default_directory() {
         "kqueue stores and reports GNU's normalized absolute FILE: {events:?}"
     );
 
-    kqueue_rm_watch(&mut eval, vec![descriptor]).expect("remove watch");
+    kqueue_rm_watch(&mut eval, &[descriptor]).expect("remove watch");
 }
