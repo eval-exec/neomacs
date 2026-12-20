@@ -145,6 +145,7 @@ pub(super) fn through_composition_ring(
             ),
             pane_blits,
             frame.background,
+            frame.background_alpha,
         );
     }
     render_frame_transitions(
@@ -216,6 +217,7 @@ pub(super) fn place_pane_composition(
     logical_size: (f32, f32),
     pane_blits: &[PaneBlit],
     paper: Color,
+    background_alpha: f32,
 ) {
     let candidate = render
         .compositor
@@ -234,6 +236,7 @@ pub(super) fn place_pane_composition(
         logical_size,
         pane_blits,
         paper,
+        background_alpha,
     );
 }
 

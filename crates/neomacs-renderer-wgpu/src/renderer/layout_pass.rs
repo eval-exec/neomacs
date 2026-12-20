@@ -215,6 +215,41 @@ fn slot_cover(pane: &PaneBlit) -> Option<Rect> {
     (pane.bounds.width > 0.0 && pane.bounds.height > 0.0).then_some(pane.bounds)
 }
 
+/// How the slot cover is drawn.
+///
+/// `color` is the vertex color. `output_alpha` is the frame opacity the
+/// background blend writes. `replaces` selects that blend: the covered
+/// pixels become the premultiplied frame background, and the window that
+/// was there does not show through. An opaque frame keeps the ordinary
+/// rect blend and the paper color unchanged.
+struct SlotCoverInk {
+    color: Color,
+    output_alpha: f32,
+    replaces: bool,
+}
+
+/// The slot cover for `paper` at `background_alpha`.
+///
+/// The glyph pass clears with `paper.a * background_alpha` and premultiplied
+/// RGB. The cover has to land on that same color. Blending a translucent
+/// paper over the finished frame would leave the settled window visible, and
+/// painting `paper` as stored would make a translucent frame opaque.
+fn slot_cover_ink(paper: Color, background_alpha: f32) -> SlotCoverInk {
+    if background_alpha >= 1.0 - 1e-6 {
+        return SlotCoverInk {
+            color: paper,
+            output_alpha: 1.0,
+            replaces: false,
+        };
+    }
+    let alpha = (paper.a * background_alpha).clamp(0.0, 1.0);
+    SlotCoverInk {
+        color: Color::new(paper.r * alpha, paper.g * alpha, paper.b * alpha, 1.0),
+        output_alpha: alpha,
+        replaces: true,
+    }
+}
+
 /// The overlap of `rect` and `bounds`, when it has area.
 fn clip_to(rect: Rect, bounds: Rect) -> Option<Rect> {
     let x = rect.x.max(bounds.x);
@@ -231,8 +266,9 @@ impl WgpuRenderer {
     ///
     /// `frame_size` is the composed picture's logical size, which is what the
     /// source coordinates are relative to. `paper` is the frame background.
-    /// A pop-in's border and shadow are shades of it, faded with the window,
-    /// while that window is still smaller than its slot.
+    /// `background_alpha` is the frame opacity the glyph pass multiplies into
+    /// that background. A pop-in's border and shadow are shades of `paper`,
+    /// faded with the window, while that window is still smaller than its slot.
     pub fn render_pane_layout(
         &mut self,
         source: &wgpu::BindGroup,
@@ -241,6 +277,7 @@ impl WgpuRenderer {
         frame_size: (f32, f32),
         panes: &[PaneBlit],
         paper: Color,
+        background_alpha: f32,
     ) {
         let (frame_width, frame_height) = frame_size;
         if frame_width <= 0.0 || frame_height <= 0.0 || panes.is_empty() {
@@ -350,6 +387,7 @@ impl WgpuRenderer {
         // A closing window's marks travel with its picture, before the windows
         // that are resizing, so those boxes cover the card. An opening
         // window's marks stay with its picture, after those boxes.
+        let cover_ink = slot_cover_ink(paper, background_alpha);
         let mut mask = Vec::new();
         let mut close_under = Vec::new();
         let mut close_over = Vec::new();
@@ -364,9 +402,17 @@ impl WgpuRenderer {
                 continue;
             }
             if let Some(fill) = slot_cover(pane) {
-                // Opaque frame background. The card is drawn later, over it,
-                // so the settled window does not show around the card.
-                self.add_rect(&mut mask, fill.x, fill.y, fill.width, fill.height, &paper);
+                // The card is drawn later, over this. The color matches the
+                // frame clear, so a translucent frame stays translucent and
+                // the settled window does not show around the card.
+                self.add_rect(
+                    &mut mask,
+                    fill.x,
+                    fill.y,
+                    fill.width,
+                    fill.height,
+                    &cover_ink.color,
+                );
                 continue;
             }
             let Some(slot) = pane.mat else {
@@ -490,8 +536,27 @@ impl WgpuRenderer {
             };
             // Paper over an opening slot, before any card. A closing card is
             // drawn after it, so the close stays visible where the two meet.
-            // The windows that did not move were cut out of this rect.
-            draw_ink(&mut pass, 0, mask_end);
+            // The windows that did not move were cut out of this rect. A
+            // translucent frame replaces the slot with the premultiplied
+            // background; blending the paper on top would leave the window.
+            if cover_ink.replaces {
+                if mask_end > 0
+                    && let Some(ink) = ink.as_ref()
+                {
+                    pass.set_blend_constant(wgpu::Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: cover_ink.output_alpha as f64,
+                    });
+                    pass.set_pipeline(&self.pipelines.background_rect);
+                    pass.set_bind_group(0, frame_params.binding(), &[]);
+                    pass.set_vertex_buffer(0, ink.buffer_slice());
+                    pass.draw(0..mask_end, 0..1);
+                }
+            } else {
+                draw_ink(&mut pass, 0, mask_end);
+            }
             draw_ink(&mut pass, mask_end, close_under_end);
             if let Some(previous) = previous {
                 draw_range(&mut pass, popin_prev_start, vertex_end, previous);

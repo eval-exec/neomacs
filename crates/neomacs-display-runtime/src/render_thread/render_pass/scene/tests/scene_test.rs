@@ -723,6 +723,7 @@ fn production_split_delete_placements_keep_background_opacity() {
                 mat: None,
             }],
             expected.background,
+            expected.background_alpha,
         );
         px(&pixels(&renderer, &reference_target), 80, 60)
     };
@@ -814,6 +815,7 @@ fn production_split_delete_placements_keep_background_opacity() {
                 (W as f32, H as f32),
                 &composition.blits,
                 after.background,
+                after.background_alpha,
             );
             let data = pixels(&renderer, &target);
             renderer.render_pane_layout(
@@ -823,6 +825,7 @@ fn production_split_delete_placements_keep_background_opacity() {
                 (W as f32, H as f32),
                 &composition.blits,
                 after.background,
+                after.background_alpha,
             );
             let reference_data = pixels(&renderer, &reference_target);
             // A pop-in's slot is the card, not the flat background. The blend

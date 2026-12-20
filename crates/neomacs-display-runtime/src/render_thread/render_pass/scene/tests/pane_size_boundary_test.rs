@@ -160,6 +160,7 @@ fn fractional_outgoing_panes_use_final_native_conversion_and_settle_direct() {
                 (W as f32, H as f32),
                 &composition.blits,
                 after.background,
+                after.background_alpha,
             );
             if let Some(native) = &native {
                 renderer.place_native_content_with_opacity(
@@ -395,6 +396,7 @@ fn pane_conversion_refuses_before_motion_and_recovers_under_held_pressure() {
                 (W as f32, H as f32),
                 &composition.blits,
                 after.background,
+                after.background_alpha,
             );
             drop(new);
             drop(native);

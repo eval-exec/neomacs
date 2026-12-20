@@ -30,6 +30,7 @@ fn pane_previous_patches_interpolate_complete_colored_pictures() {
                 mat: None,
             }],
             new_frame.background,
+            new_frame.background_alpha,
         );
         let pixels = read_back(&h);
         let bg = px(&pixels, 70, 45);
@@ -56,6 +57,7 @@ fn pane_previous_patches_interpolate_complete_colored_pictures() {
                         mat: None,
                     }],
                     new_frame.background,
+                    new_frame.background_alpha,
                 );
             });
         let reference_bg = px(&reference, 70, 45);

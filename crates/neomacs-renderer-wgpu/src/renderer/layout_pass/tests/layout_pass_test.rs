@@ -411,6 +411,33 @@ fn a_decoration_envelope_is_not_a_textured_quad() {
 }
 
 #[test]
+fn a_translucent_frame_replaces_the_slot_with_premultiplied_paper() {
+    // An opaque frame keeps the paper color and the ordinary rect blend.
+    // A frame at half opacity writes the same premultiplied background the
+    // glyph pass clears with, and the vertex alpha stays 1 so that blend
+    // replaces the window instead of mixing with it.
+    let paper = Color::new(0.2, 0.4, 0.6, 1.0);
+    let opaque = slot_cover_ink(paper, 1.0);
+    assert!(!opaque.replaces);
+    assert_eq!(opaque.color, paper);
+    assert_eq!(opaque.output_alpha, 1.0);
+    let faded = slot_cover_ink(paper, 0.5);
+    assert!(faded.replaces);
+    assert_eq!(faded.output_alpha, 0.5);
+    assert_eq!(faded.color, Color::new(0.1, 0.2, 0.3, 1.0));
+    let thin = slot_cover_ink(Color::new(0.2, 0.4, 0.6, 0.5), 0.5);
+    assert!(thin.replaces);
+    assert!((thin.output_alpha - 0.25).abs() < 1e-6);
+    assert!((thin.color.r - 0.05).abs() < 1e-6);
+    assert_eq!(thin.color.a, 1.0);
+    let source = include_str!("../../layout_pass.rs");
+    assert!(
+        source.contains("self.pipelines.background_rect"),
+        "a translucent cover must replace the slot, not blend over the window"
+    );
+}
+
+#[test]
 fn a_departing_pane_is_covered_by_the_panes_that_replace_it() {
     // A bind group cannot change within a draw call, so each source is its own
     // range. A closing window is drawn before the windows that stay, and those
