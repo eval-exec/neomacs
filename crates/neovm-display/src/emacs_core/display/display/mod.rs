@@ -595,20 +595,6 @@ pub(crate) fn gui_frame_outer_root_position(
         .map(|(x, y)| (x as f32, y as f32)))
 }
 
-/// Live root-relative origin of the X11 frame's WM container, for GNU's
-/// `outer-position` (the `outer-edges` top-left).  Unlike
-/// `gui_frame_native_root_position` this is the container `D` origin used by
-/// `frame-geometry`, while native edges use the frame window `E` origin.
-pub(crate) fn gui_frame_geometry_outer_position(
-    eval: &mut Context,
-    fid: FrameId,
-) -> Result<Option<(i64, i64)>, Flow> {
-    Ok(
-        gui_frame_outer_root_position(eval, fid)?
-            .map(|(x, y)| (x.round() as i64, y.round() as i64)),
-    )
-}
-
 /// Resolve the live outer-window-id for an X11 frame.  GNU's
 /// `FRAME_OUTER_WINDOW` is the frame's own X window (or its parent frame's
 /// window for a child frame), not the window-manager container; EXWM records

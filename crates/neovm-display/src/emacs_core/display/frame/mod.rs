@@ -4073,7 +4073,7 @@ fn resolve_frame_size_parameter(
     let parent_pixels = if horizontal {
         parent.width
     } else {
-        parent.height
+        parent.native_height_px()
     };
     let non_text_pixels = if horizontal {
         frame_non_text_total_width_pixels_in_state(frames, fid)

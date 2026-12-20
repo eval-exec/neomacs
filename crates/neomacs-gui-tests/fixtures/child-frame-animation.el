@@ -45,6 +45,7 @@
                                        :slowdown))
                (popup-width-before . ,child-frame-animation-popup-size-before)
                (popup-width-after . ,child-frame-animation-popup-size-after)
+               (parent-native-top . ,(nth 1 (frame-edges (selected-frame) 'native-edges)))
                (snapshot-env . ,(getenv "NEOMACS_GUI_ANIMATION_SNAPSHOT_JSON")))))))
 
 (defun child-frame-animation-setup ()

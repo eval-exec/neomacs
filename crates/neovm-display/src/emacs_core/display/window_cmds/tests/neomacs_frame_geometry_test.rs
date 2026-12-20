@@ -364,26 +364,32 @@ fn frame_geometry_and_edges_include_native_titlebar_insets() {
         child.left_pos = 20;
         child.top_pos = 30;
     }
-    // Rendering origin remains content-relative
-    // (parent 140 + 51 external bars + 20 tab bar + 30 child = 241).
+    // Rendering origin stays surface-content-relative in the parent's native
+    // coordinate space (parent 140 + 51 external bars + 30 child = 221; the
+    // 20 px tab bar is inside the parent's native frame and does not shift
+    // child frames, matching GNU `src/xfns.c:6814-6900`).
     assert_eq!(
         ctx.frame_manager().frame_origin_in_root(child_id),
-        Some((200.0, 241.0))
+        Some((200.0, 221.0))
     );
     // Display-relative child edges add the parent's 32 px native titlebar
-    // (241 + 32 = 273).
+    // (221 + 32 = 253 == parent native top 223 + child top 30).
     let child_val = Value::make_frame(child_id.0);
     let child_outer = crate::emacs_core::display::builtin_x_frame_edges(
         &mut ctx,
         vec![child_val, Value::symbol("outer-edges")],
     )
     .expect("child outer-edges");
-    assert_eq!(print_value(&child_outer), "(200 273 400 393)");
+    assert_eq!(print_value(&child_outer), "(200 253 400 373)");
     let child_geom = builtin_neomacs_frame_geometry(&mut ctx, vec![child_val]).expect("child geom");
+    let child_geom_str = print_value(&child_geom);
     assert!(
-        print_value(&child_geom).contains("(title-bar-size 0 . 0)"),
-        "child frame must report 0 titlebar: {}",
-        print_value(&child_geom)
+        child_geom_str.contains("(outer-position 200 . 253)"),
+        "child frame-geometry outer-position must match outer-edges top-left: {child_geom_str}"
+    );
+    assert!(
+        child_geom_str.contains("(title-bar-size 0 . 0)"),
+        "child frame must report 0 titlebar: {child_geom_str}"
     );
 }
 

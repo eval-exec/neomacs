@@ -207,14 +207,9 @@ fn run_gui(demo: &str) {
     for (index, s) in scene.iter().enumerate() {
         let mut state = s.clone();
         state.presentation_id = neomacs_display_protocol::PresentationId::new(index as u64 + 1);
-        let placement = state.frame_placement;
-        state.frame_placement = neomacs_display_protocol::PresentedFramePlacement::new(
-            placement.frame(),
-            state.presentation_id,
-            placement.parent(),
-            placement.outer_in_parent(),
-            placement.z_order(),
-        );
+        state.frame_placement = state
+            .frame_placement
+            .with_presentation(state.presentation_id);
         state.presented_hit_index = neomacs_display_protocol::PresentedHitIndex::from_parts(
             state.presentation_id,
             vec![],

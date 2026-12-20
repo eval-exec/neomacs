@@ -71,6 +71,7 @@ pub(crate) struct FrameOutputIdentity {
     pub(crate) parent_id: u64,
     pub(crate) parent_x: f32,
     pub(crate) parent_y: f32,
+    pub(crate) child_origin_in_frame: neomacs_display_protocol::ChildFrameOrigin,
     pub(crate) z_order: i32,
     pub(crate) undecorated: bool,
     pub(crate) border_width: f32,
@@ -182,14 +183,7 @@ impl FrameOutputOwner {
         let presentation_id = self.presentation_id;
         let (mut state, seal) = self.session().finish(frame_params, table)?;
         state.presentation_id = presentation_id;
-        let placement = state.frame_placement;
-        state.frame_placement = neomacs_display_protocol::PresentedFramePlacement::new(
-            placement.frame(),
-            presentation_id,
-            placement.parent(),
-            placement.outer_in_parent(),
-            placement.z_order(),
-        );
+        state.frame_placement = state.frame_placement.with_presentation(presentation_id);
         Ok((state, seal))
     }
 
@@ -348,6 +342,7 @@ impl<'a> FrameOutputTarget<'a> {
             identity.parent_id,
             identity.parent_x,
             identity.parent_y,
+            identity.child_origin_in_frame,
             identity.z_order,
             identity.undecorated,
             identity.border_width,

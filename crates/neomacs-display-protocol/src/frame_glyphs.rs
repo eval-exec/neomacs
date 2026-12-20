@@ -1943,6 +1943,12 @@ impl FrameGlyphBuffer {
         self.background_alpha = background_alpha;
     }
 
+    /// Set the origin of child frames' coordinate system inside this frame's
+    /// surface (below any client-drawn external menu/tool/compact bars).
+    pub fn set_child_origin_in_frame(&mut self, origin: crate::presented_frame::ChildFrameOrigin) {
+        self.frame_placement = self.frame_placement.with_child_origin(origin);
+    }
+
     /// Set current face attributes for subsequent char glyphs (with font family).
     ///
     /// This also synthesizes a baseline `Face` entry for `face_id`, so the
