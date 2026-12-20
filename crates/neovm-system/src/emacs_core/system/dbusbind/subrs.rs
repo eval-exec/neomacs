@@ -7,32 +7,32 @@ std::cfg_select! {
         neovm_eval::emacs_core::subr::define_subrs! {
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "dbus--init-bus",
-                NativeFn::ContextVec(super::connection::init_bus),
+                NativeFn::ContextSlice(super::connection::init_bus),
                 SubrArity::new(1, Some(2)),
             )),
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "dbus-get-unique-name",
-                NativeFn::NoContextVec(super::connection::get_unique_name),
+                NativeFn::ContextSlice(|_ctx, args| super::connection::get_unique_name(args)),
                 SubrArity::new(1, Some(1)),
             )),
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "dbus-message-internal",
-                NativeFn::ContextVec(super::message::message_internal),
+                NativeFn::ContextSlice(super::message::message_internal),
                 SubrArity::new(3, None),
             )),
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "dbus--fd-open",
-                NativeFn::ContextVec(super::fd::fd_open),
+                NativeFn::ContextSlice(super::fd::fd_open),
                 SubrArity::new(1, Some(1)),
             )),
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "dbus--fd-close",
-                NativeFn::NoContextVec(super::fd::fd_close),
+                NativeFn::ContextSlice(|_ctx, args| super::fd::fd_close(args)),
                 SubrArity::new(1, Some(1)),
             )),
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "dbus--registered-fds",
-                NativeFn::NoContextVec(super::fd::registered_fds),
+                NativeFn::ContextSlice(|_ctx, args| super::fd::registered_fds(args)),
                 SubrArity::new(0, Some(0)),
             )),
         }

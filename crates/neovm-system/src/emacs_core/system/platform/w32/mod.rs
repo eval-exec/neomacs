@@ -17,8 +17,8 @@ pub(crate) mod select;
 pub mod select;
 #[cfg(windows)]
 pub(crate) use select::{
-    w32_get_clipboard_data, w32_get_clipboard_data_media, w32_selection_exists_p,
-    w32_selection_targets, w32_set_clipboard_data,
+    w32_get_clipboard_data_media_slice, w32_get_clipboard_data_slice, w32_selection_exists_p_slice,
+    w32_selection_targets_slice, w32_set_clipboard_data_slice,
 };
 #[cfg(not(feature = "test-support"))]
 mod shell;
@@ -28,7 +28,7 @@ mod shell;
 #[cfg(feature = "test-support")]
 pub mod shell;
 #[cfg(windows)]
-pub(crate) use shell::w32_shell_execute;
+pub(crate) use shell::w32_shell_execute_slice;
 #[cfg(windows)]
 #[doc(hidden)]
 pub mod subrs;

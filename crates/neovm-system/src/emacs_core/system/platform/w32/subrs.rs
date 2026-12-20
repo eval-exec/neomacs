@@ -29,32 +29,32 @@ neovm_eval::emacs_core::subr::define_subrs! {
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "w32-shell-execute",
-        NativeFn::ContextVec(w32_shell_execute),
+        NativeFn::ContextSlice(w32_shell_execute_slice),
         SubrArity::new(2, Some(4)),
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "w32-set-clipboard-data",
-        NativeFn::ContextVec(w32_set_clipboard_data),
+        NativeFn::ContextSlice(w32_set_clipboard_data_slice),
         SubrArity::new(1, Some(2)),
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "w32-get-clipboard-data",
-        NativeFn::ContextVec(w32_get_clipboard_data),
+        NativeFn::ContextSlice(w32_get_clipboard_data_slice),
         SubrArity::new(0, Some(1)),
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "w32-selection-exists-p",
-        NativeFn::ContextVec(w32_selection_exists_p),
+        NativeFn::ContextSlice(w32_selection_exists_p_slice),
         SubrArity::new(0, Some(2)),
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "w32-selection-targets",
-        NativeFn::ContextVec(w32_selection_targets),
+        NativeFn::ContextSlice(w32_selection_targets_slice),
         SubrArity::new(0, Some(2)),
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "w32--get-clipboard-data-media",
-        NativeFn::ContextVec(w32_get_clipboard_data_media),
+        NativeFn::ContextSlice(w32_get_clipboard_data_media_slice),
         SubrArity::new(3, Some(3)),
     )),
 }

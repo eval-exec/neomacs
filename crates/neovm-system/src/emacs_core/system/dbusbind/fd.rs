@@ -11,7 +11,7 @@ thread_local! {
     static REGISTERED: RefCell<Vec<(i64, String)>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(super) fn fd_open(ctx: &mut Context, args: Vec<Value>) -> Result<Value, Flow> {
+pub(super) fn fd_open(ctx: &mut Context, args: &[Value]) -> Result<Value, Flow> {
     let _ = ctx;
     expect_args("dbus--fd-open", &args, 1)?;
     let filename = args[0].as_utf8_str().map(str::to_owned).ok_or_else(|| {
@@ -32,7 +32,7 @@ pub(super) fn fd_open(ctx: &mut Context, args: Vec<Value>) -> Result<Value, Flow
     open_and_register(&expanded)
 }
 
-pub(super) fn fd_close(args: Vec<Value>) -> Result<Value, Flow> {
+pub(super) fn fd_close(args: &[Value]) -> Result<Value, Flow> {
     expect_args("dbus--fd-close", &args, 1)?;
     let Some(fd) = args[0].as_fixnum() else {
         return Err(signal(
@@ -53,7 +53,7 @@ pub(super) fn fd_close(args: Vec<Value>) -> Result<Value, Flow> {
     Ok(Value::bool_val(close_fd(raw)))
 }
 
-pub(super) fn registered_fds(args: Vec<Value>) -> Result<Value, Flow> {
+pub(super) fn registered_fds(args: &[Value]) -> Result<Value, Flow> {
     expect_args("dbus--registered-fds", &args, 0)?;
     let entries = REGISTERED.with(|slot| slot.borrow().clone());
     Ok(Value::list(

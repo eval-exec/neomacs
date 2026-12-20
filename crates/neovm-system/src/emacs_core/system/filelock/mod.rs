@@ -773,9 +773,18 @@ fn file_locked_p(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_lock_file(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_lock_file_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_lock_file_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("lock-file", &args, 1)?;
     let _ = eval.expect_lisp_string(args[0])?;
@@ -783,19 +792,38 @@ pub fn builtin_lock_file(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_unlock_file(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_unlock_file_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_unlock_file_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("unlock-file", &args, 1)?;
     let _ = eval.expect_lisp_string(args[0])?;
     unlock_file(eval, args[0])
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
+#[inline]
 pub(crate) fn builtin_file_locked_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_file_locked_p_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub(crate) fn builtin_file_locked_p_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("file-locked-p", &args, 1)?;
     let _ = eval.expect_lisp_string(args[0])?;
@@ -803,9 +831,18 @@ pub(crate) fn builtin_file_locked_p(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_lock_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_lock_buffer_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_lock_buffer_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("lock-buffer", &args, 0, 1)?;
     // GNU filelock.c:Flock_buffer defaults both omission and NIL to the
@@ -839,9 +876,18 @@ pub fn builtin_lock_buffer(
 }
 
 #[doc(hidden)]
+#[inline]
 pub fn builtin_unlock_buffer(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_unlock_buffer_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub fn builtin_unlock_buffer_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("unlock-buffer", &args, 0)?;
     let Some(current) = eval.edit.buffers.current_buffer() else {

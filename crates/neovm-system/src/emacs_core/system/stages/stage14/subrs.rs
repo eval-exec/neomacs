@@ -9,12 +9,12 @@ neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "delete-directory-internal",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_delete_directory_internal),
+            NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_delete_directory_internal_slice),
             SubrArity::new(1, Some(1)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "make-directory-internal",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_make_directory_internal),
+            NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_make_directory_internal_slice),
             SubrArity::new(1, Some(1)),
         )),
 }

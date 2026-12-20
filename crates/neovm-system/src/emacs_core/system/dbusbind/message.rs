@@ -10,7 +10,7 @@ use neovm_value::value::Value;
 use super::connection::{self, BusKey, dbus_error};
 use super::types::{append_arg, is_type_keyword, object_to_arg_type};
 
-pub(super) fn message_internal(ctx: &mut Context, args: Vec<Value>) -> Result<Value, Flow> {
+pub(super) fn message_internal(ctx: &mut Context, args: &[Value]) -> Result<Value, Flow> {
     expect_min_args("dbus-message-internal", &args, 3)?;
     let mtype = args[0].as_fixnum().ok_or_else(|| {
         signal(

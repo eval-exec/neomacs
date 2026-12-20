@@ -9,7 +9,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "gnutls-peer-status",
-            NativeFn::ContextVec(crate::emacs_core::process::builtin_gnutls_peer_status),
+            NativeFn::ContextSlice(crate::emacs_core::process::builtin_gnutls_peer_status),
             SubrArity::new(1, Some(1)),
         )),
 }

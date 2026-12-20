@@ -9,101 +9,101 @@ neovm_eval::emacs_core::subr::define_subrs! {
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-open",
-        NativeFn::ContextVec(open),
+        NativeFn::ContextSlice(open_slice),
         SubrArity::new(0, Some(3)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-close",
-        NativeFn::NoContextVec(close),
+        NativeFn::ContextSlice(|_ctx, args| close_slice(args)),
         SubrArity::new(1, Some(1)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-execute",
-        NativeFn::ContextVec(execute),
+        NativeFn::ContextSlice(execute_slice),
         SubrArity::new(2, Some(3)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-select",
-        NativeFn::ContextVec(select),
+        NativeFn::ContextSlice(select_slice),
         SubrArity::new(2, Some(4)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-execute-batch",
-        NativeFn::ContextVec(execute_batch),
+        NativeFn::ContextSlice(execute_batch_slice),
         SubrArity::new(2, Some(2)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-transaction",
-        NativeFn::NoContextVec(transaction),
+        NativeFn::ContextSlice(|_ctx, args| transaction_slice(args)),
         SubrArity::new(1, Some(1)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-commit",
-        NativeFn::NoContextVec(commit),
+        NativeFn::ContextSlice(|_ctx, args| commit_slice(args)),
         SubrArity::new(1, Some(1)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-rollback",
-        NativeFn::NoContextVec(rollback),
+        NativeFn::ContextSlice(|_ctx, args| rollback_slice(args)),
         SubrArity::new(1, Some(1)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-pragma",
-        NativeFn::NoContextVec(pragma),
+        NativeFn::ContextSlice(|_ctx, args| pragma_slice(args)),
         SubrArity::new(2, Some(2)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-load-extension",
-        NativeFn::ContextVec(load_extension),
+        NativeFn::ContextSlice(load_extension_slice),
         SubrArity::new(2, Some(2)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-next",
-        NativeFn::NoContextVec(next),
+        NativeFn::ContextSlice(|_ctx, args| next_slice(args)),
         SubrArity::new(1, Some(1)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-columns",
-        NativeFn::NoContextVec(columns),
+        NativeFn::ContextSlice(|_ctx, args| columns_slice(args)),
         SubrArity::new(1, Some(1)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-more-p",
-        NativeFn::NoContextVec(more_p),
+        NativeFn::ContextSlice(|_ctx, args| more_p_slice(args)),
         SubrArity::new(1, Some(1)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-finalize",
-        NativeFn::NoContextVec(finalize),
+        NativeFn::ContextSlice(|_ctx, args| finalize_slice(args)),
         SubrArity::new(1, Some(1)),
     )),
     #[cfg(feature = "sqlite")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-version",
-        NativeFn::NoContextVec(version),
+        NativeFn::ContextSlice(|_ctx, args| version_slice(args)),
         SubrArity::new(0, Some(0)),
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlitep",
-        NativeFn::NoContextVec(is_sqlite_object),
+        NativeFn::ContextSlice(|_ctx, args| is_sqlite_object_slice(args)),
         SubrArity::new(1, Some(1)),
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "sqlite-available-p",
-        NativeFn::NoContextVec(available_p),
+        NativeFn::ContextSlice(|_ctx, args| available_p_slice(args)),
         SubrArity::new(0, Some(0)),
     )),
 }

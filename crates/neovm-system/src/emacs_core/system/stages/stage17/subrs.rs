@@ -9,55 +9,55 @@ neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "time-add",
-            NativeFn::ContextVec(|_ctx, args| crate::emacs_core::timefns::builtin_time_add(args)),
+            NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::timefns::builtin_time_add_slice(args)),
             SubrArity::new(2, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "time-subtract",
-            NativeFn::ContextVec(|_ctx, args| crate::emacs_core::timefns::builtin_time_subtract(args)),
+            NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::timefns::builtin_time_subtract_slice(args)),
             SubrArity::new(2, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "time-less-p",
-            NativeFn::ContextVec(|_ctx, args| crate::emacs_core::timefns::builtin_time_less_p(args)),
+            NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::timefns::builtin_time_less_p_slice(args)),
             SubrArity::new(2, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "time-equal-p",
-            NativeFn::ContextVec(|_ctx, args| crate::emacs_core::timefns::builtin_time_equal_p(args)),
+            NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::timefns::builtin_time_equal_p_slice(args)),
             SubrArity::new(2, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "current-time-string",
-            NativeFn::ContextVec(|_ctx, args| {
-                crate::emacs_core::timefns::builtin_current_time_string(args)
+            NativeFn::ContextSlice(|_ctx, args| {
+                crate::emacs_core::timefns::builtin_current_time_string_slice(args)
             }),
             SubrArity::new(0, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "current-time-zone",
-            NativeFn::ContextVec(crate::emacs_core::timefns::builtin_current_time_zone_in_context),
+            NativeFn::ContextSlice(crate::emacs_core::timefns::builtin_current_time_zone_in_context_slice),
             SubrArity::new(0, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "encode-time",
-            NativeFn::ContextVec(|_ctx, args| crate::emacs_core::timefns::builtin_encode_time(args)),
+            NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::timefns::builtin_encode_time_slice(args)),
             SubrArity::new(1, None),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "decode-time",
-            NativeFn::ContextVec(|_ctx, args| crate::emacs_core::timefns::builtin_decode_time(args)),
+            NativeFn::ContextSlice(|_ctx, args| crate::emacs_core::timefns::builtin_decode_time_slice(args)),
             SubrArity::new(0, Some(3)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "time-convert",
-            NativeFn::ContextVec(crate::emacs_core::timefns::builtin_time_convert_in_context),
+            NativeFn::ContextSlice(crate::emacs_core::timefns::builtin_time_convert_in_context_slice),
             SubrArity::new(1, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "set-time-zone-rule",
-            NativeFn::ContextVec(|_ctx, args| {
-                crate::emacs_core::timefns::builtin_set_time_zone_rule(args)
+            NativeFn::ContextSlice(|_ctx, args| {
+                crate::emacs_core::timefns::builtin_set_time_zone_rule_slice(args)
             }),
             SubrArity::new(1, Some(1)),
         )),

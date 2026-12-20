@@ -9,7 +9,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "getenv-internal",
-            NativeFn::ContextVec(crate::emacs_core::process::builtin_getenv_internal),
+            NativeFn::ContextSlice(crate::emacs_core::process::builtin_getenv_internal_slice),
             SubrArity::new(1, Some(2)),
         )),
 }

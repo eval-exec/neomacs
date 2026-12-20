@@ -9,12 +9,12 @@ neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "insert-file-contents",
-            NativeFn::ContextVec(crate::emacs_core::fileio::builtin_insert_file_contents),
+            NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_insert_file_contents_slice),
             SubrArity::new(1, Some(5)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
                 "write-region",
-                NativeFn::ContextVec(crate::emacs_core::fileio::builtin_write_region),
+                NativeFn::ContextSlice(crate::emacs_core::fileio::builtin_write_region_slice),
                 SubrArity::new(3, Some(7)),
             ))
             .interactive(

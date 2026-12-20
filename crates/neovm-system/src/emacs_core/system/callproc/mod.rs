@@ -276,9 +276,9 @@ fn validate_subprocess_current_directory(
     };
 
     // `dir = Funhandled_file_name_directory (curdir)`; nil => remote/handled.
-    let unhandled = super::fileio::builtin_unhandled_file_name_directory_eval(
+    let unhandled = super::fileio::builtin_unhandled_file_name_directory_eval_slice(
         eval,
-        vec![Value::heap_string(curdir.clone())],
+        &[Value::heap_string(curdir.clone())],
     )?;
     if unhandled.is_nil() {
         // Remote/handled directory: GNU uses "~" and does not validate.
@@ -1206,7 +1206,7 @@ fn encode_call_process_args(
 
 fn builtin_call_process_impl(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("call-process", &args, 1)?;
     let program = neovm_eval::emacs_core::builtins::expect_lisp_string(&args[0])?.clone();
@@ -1220,20 +1220,12 @@ fn builtin_call_process_impl(
     };
     // GNU passes `Fcall_process`'s own argument vector to
     // `find-operation-coding-system` (src/callproc.c:740-744).
-    let operation_args = args.clone();
-    run_process_command_in_state(
-        eval,
-        &program,
-        infile,
-        &destination,
-        &cmd_args,
-        &operation_args,
-    )
+    run_process_command_in_state(eval, &program, infile, &destination, &cmd_args, args)
 }
 
 fn builtin_call_process_region_impl(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("call-process-region", &args, 3)?;
     // GNU `Fcall_process_region` (src/callproc.c:1099-1147) runs in this order:
@@ -1486,11 +1478,21 @@ fn builtin_call_process_region_impl(
     Ok(call_process_status_value(output.status))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn builtin_call_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_call_process_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub(crate) fn builtin_call_process_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     let destination = args.get(2).copied().unwrap_or(Value::NIL);
     let display = args.get(3).is_some_and(|v| v.is_truthy());
@@ -1622,11 +1624,21 @@ pub(crate) fn builtin_process_file_shell_command(
     Ok(result)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(crate) fn builtin_call_process_region(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
+) -> EvalResult {
+    builtin_call_process_region_slice(eval, &args)
+}
+
+#[doc(hidden)]
+pub(crate) fn builtin_call_process_region_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("call-process-region", &args, 3)?;
     let destination = args.get(4).copied().unwrap_or(Value::NIL);
