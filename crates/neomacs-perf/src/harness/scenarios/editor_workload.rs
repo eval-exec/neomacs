@@ -625,6 +625,12 @@ pub(crate) fn validate_editor_workload_result(
         | ScenarioId::BuiltinCallMultibyteStringP
         | ScenarioId::BuiltinCallCharOrStringP
         | ScenarioId::BuiltinCallMaxChar
+        | ScenarioId::BuiltinCallLookupKey
+        | ScenarioId::BuiltinCallOverlayStart
+        | ScenarioId::BuiltinCallCharTableRange
+        | ScenarioId::BuiltinCallBoolVectorCountPopulation
+        | ScenarioId::BuiltinCallBufferLiveP
+        | ScenarioId::BuiltinCallFaceAttributeRelativeP
         | ScenarioId::SearchLiteralForward
         | ScenarioId::SearchLiteralBackward
         | ScenarioId::SearchRegexpForward
