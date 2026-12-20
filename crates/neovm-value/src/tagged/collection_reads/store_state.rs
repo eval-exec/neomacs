@@ -119,6 +119,10 @@ struct WorldObservations {
     // Per-World monotonic tick bumped (post-mutation) when a category-watched
     // bool-vector or sub-char-table is mutated under the World Baton.
     category_watched_tick: Cell<u64>,
+    // Per-World monotonic tick bumped when a text-property table whose private
+    // or clean-exposed interval plist spines were read unobserved during a
+    // collection-read capture is mutated via typed TextPropertyTable writes.
+    text_prop_watched_tick: Cell<u64>,
 }
 
 /// Allocation lifetime only. Executing authority is the existing World Baton
@@ -141,6 +145,7 @@ impl Default for ObservationWorld {
             bound: Cell::new(false),
             journal_id: Cell::new(NEXT_JOURNAL_ID.fetch_add(1, Ordering::Relaxed)),
             category_watched_tick: Cell::new(0),
+            text_prop_watched_tick: Cell::new(0),
         }))
     }
 }
@@ -191,6 +196,18 @@ impl ObservationWorld {
         self.0
             .category_watched_tick
             .set(self.0.category_watched_tick.get().wrapping_add(1));
+    }
+
+    #[inline(always)]
+    pub(super) fn text_prop_watched_tick(&self) -> u64 {
+        self.0.text_prop_watched_tick.get()
+    }
+
+    #[inline(always)]
+    pub(super) fn bump_text_prop_watched_tick(&self) {
+        self.0
+            .text_prop_watched_tick
+            .set(self.0.text_prop_watched_tick.get().wrapping_add(1));
     }
 
     fn has_captures(&self) -> bool {
@@ -517,6 +534,35 @@ pub(super) fn current_category_watched_tick() -> u64 {
 #[inline]
 pub(super) fn bump_current_category_watched_tick() {
     let _ = STATE.try_with(|slot| slot.owner.borrow().bump_category_watched_tick());
+}
+
+#[inline]
+pub(super) fn current_text_prop_watched_tick() -> u64 {
+    STATE.with(|slot| slot.owner.borrow().text_prop_watched_tick())
+}
+
+#[inline]
+pub(super) fn bump_current_text_prop_watched_tick() {
+    let _ = STATE.try_with(|slot| slot.owner.borrow().bump_text_prop_watched_tick());
+}
+
+/// Record both `text_prop_watched_tick` and `exposed_plist_epoch` dependencies
+/// on every active capture in the current World with a single TLS borrow and
+/// zero `Rc` clone/drop traffic.
+#[inline]
+pub(super) fn record_text_prop_and_exposed_plist_in_current_world(
+    epoch: super::super::gc::ExposedPlistMutationEpoch,
+) {
+    STATE.with(|slot| {
+        let owner = slot.owner.borrow();
+        let tick = owner.text_prop_watched_tick();
+        if let Some(cold) = owner.0.cold.get() {
+            for capture in &mut cold.borrow_mut().captures {
+                capture.text_prop_watched_tick.get_or_insert(tick);
+                capture.exposed_plist_epoch.get_or_insert(epoch);
+            }
+        }
+    });
 }
 
 /// Single-TLS-lookup fast path for `observe_new_owner`: registers the recent

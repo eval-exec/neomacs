@@ -60,6 +60,14 @@ pub(crate) struct OutputSourceAttemptCheckpoint {
 /// Face identities remain in the same monotonic arena lineage on rejection.
 pub(crate) struct OutputLeafAttemptCheckpoint(OutputSourceAttemptCheckpoint);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum EditSyncStopCheck {
+    Inactive,
+    Pending,
+    Overshot { window_y: f32 },
+    Reached,
+}
+
 pub(crate) struct DisplayOutputBuilder {
     window_state: OutputWindowBuildState,
     frame_state: OutputFrameBuildState,
@@ -105,25 +113,61 @@ impl DisplayOutputBuilder {
         self.edit_sync_reached.take()
     }
 
-    /// Whether the row about to begin is where an armed edit-replay walk
-    /// synchronizes; records the point and disarms when it is.
+    /// Outcome of checking an armed edit/scroll synchronization stop at a row
+    /// boundary before starting the next row.
     #[inline]
-    pub(crate) fn edit_sync_stops_before(
+    pub(crate) fn check_edit_sync_before(
         &mut self,
         start: crate::types::LayoutCharPos0,
         y: f32,
         display_row_index: usize,
-    ) -> bool {
+    ) -> EditSyncStopCheck {
         let Some(stop) = self.edit_sync else {
-            return false;
+            return EditSyncStopCheck::Inactive;
         };
-        let window_y = self.window_state.current_window_pixel_bounds().y;
-        let Some(reached) = stop.reached_at(start, y - window_y, display_row_index) else {
-            return false;
+        let Ok(start_pos) = usize::try_from(start.get()) else {
+            return EditSyncStopCheck::Pending;
+        };
+        if start_pos < stop.stop_charpos() {
+            return EditSyncStopCheck::Pending;
+        }
+        let window_y = y - self.window_state.current_window_pixel_bounds().y;
+        if start_pos > stop.stop_charpos() {
+            return EditSyncStopCheck::Overshot { window_y };
+        }
+        let Some(reached) = stop.reached_at(start, window_y, display_row_index) else {
+            return EditSyncStopCheck::Pending;
         };
         self.edit_sync = None;
         self.edit_sync_reached = Some(reached);
-        true
+        EditSyncStopCheck::Reached
+    }
+
+    /// Update the armed synchronization stop when a backward-scroll walk
+    /// advances past an overshot row boundary to a later retained target.
+    #[inline]
+    pub(crate) fn update_edit_sync_stop(
+        &mut self,
+        stop: crate::incremental_layout::edit_sync::EditSyncStop,
+    ) {
+        self.edit_sync = Some(stop);
+    }
+
+    /// Record a synchronization reach found while advancing a backward-scroll
+    /// target past an overshot row boundary, and disarm the builder stop.
+    #[inline]
+    pub(crate) fn record_edit_sync_reached(
+        &mut self,
+        reached: crate::incremental_layout::edit_sync::EditSyncReached,
+    ) {
+        self.edit_sync = None;
+        self.edit_sync_reached = Some(reached);
+    }
+
+    /// Disarm the synchronization stop without recording a reach.
+    #[inline]
+    pub(crate) fn clear_edit_sync_stop(&mut self) {
+        self.edit_sync = None;
     }
 
     #[inline]

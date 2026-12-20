@@ -34,6 +34,7 @@ struct CertificateStorage {
     reads: FxHashSet<usize>,
     revision: LispCollectionRevision,
     category_watched_tick: Option<u64>,
+    text_prop_watched_tick: Option<u64>,
     exposed_plist_epoch: Option<ExposedPlistMutationEpoch>,
     holder: CertificateHolder,
     validation: Cell<ValidationState>,
@@ -154,6 +155,7 @@ impl CertificatePool {
         reads: &CaptureReads,
         revision: LispCollectionRevision,
         category_watched_tick: Option<u64>,
+        text_prop_watched_tick: Option<u64>,
         exposed_plist_epoch: Option<ExposedPlistMutationEpoch>,
         holder: CertificateHolder,
     ) -> CertificateLease {
@@ -166,6 +168,7 @@ impl CertificatePool {
                 reads: FxHashSet::default(),
                 revision,
                 category_watched_tick,
+                text_prop_watched_tick,
                 exposed_plist_epoch,
                 holder,
                 validation: Cell::new(ValidationState::Unchecked),
@@ -178,6 +181,7 @@ impl CertificatePool {
         storage.reads.extend(reads.keys().copied());
         storage.revision = revision;
         storage.category_watched_tick = category_watched_tick;
+        storage.text_prop_watched_tick = text_prop_watched_tick;
         storage.exposed_plist_epoch = exposed_plist_epoch;
         storage.holder = holder;
         storage.validation.set(ValidationState::Unchecked);
@@ -252,6 +256,12 @@ impl CertificateLease {
             .is_some_and(|storage| storage.category_watched_tick.is_some())
     }
 
+    pub(super) fn has_text_prop_watched_dependency(&self) -> bool {
+        self.storage
+            .as_ref()
+            .is_some_and(|storage| storage.text_prop_watched_tick.is_some())
+    }
+
     pub(super) fn exposed_plist_epoch_dependency(&self) -> Option<ExposedPlistMutationEpoch> {
         self.storage
             .as_ref()
@@ -262,6 +272,7 @@ impl CertificateLease {
         &self,
         store: &super::StoreState,
         current_category_watched_tick: u64,
+        current_text_prop_watched_tick: u64,
         current_exposed_plist_epoch: ExposedPlistMutationEpoch,
     ) -> bool {
         let Some(storage) = self.storage.as_ref() else {
@@ -269,6 +280,12 @@ impl CertificateLease {
         };
         if let Some(expected_tick) = storage.category_watched_tick
             && current_category_watched_tick != expected_tick
+        {
+            storage.validation.set(ValidationState::Invalid);
+            return false;
+        }
+        if let Some(expected_tick) = storage.text_prop_watched_tick
+            && current_text_prop_watched_tick != expected_tick
         {
             storage.validation.set(ValidationState::Invalid);
             return false;
@@ -442,7 +459,14 @@ mod tests {
             for &bits in &expected {
                 assert!(reads.insert_first(bits, revision));
             }
-            let mut lease = pool.acquire(&reads, revision, None, None, CertificateHolder::Pinned);
+            let mut lease = pool.acquire(
+                &reads,
+                revision,
+                None,
+                None,
+                None,
+                CertificateHolder::Pinned,
+            );
             assert_eq!(lease.dependencies().unwrap().1, revision);
             assert_eq!(lease.iter().count(), count);
             for bits in 0..=((512 << 8) | generation) {
@@ -460,7 +484,14 @@ mod tests {
         let revision = LispCollectionRevision::from_sequence(0);
         assert!(reads.insert_first(7, revision));
         let mut pool = CertificatePool::default();
-        let mut lease = pool.acquire(&reads, revision, None, None, CertificateHolder::Pinned);
+        let mut lease = pool.acquire(
+            &reads,
+            revision,
+            None,
+            None,
+            None,
+            CertificateHolder::Pinned,
+        );
         assert!(lease.contains(&7));
         assert_eq!(lease.dependencies().unwrap().1, revision);
         pool.recycle(&mut lease);
@@ -479,12 +510,19 @@ mod tests {
         let mut reads = CaptureReads::default();
         let original = LispCollectionRevision::current();
         assert!(reads.insert_first(8, original));
-        let mut lease = pool.acquire(&reads, original, None, None, CertificateHolder::Pinned);
+        let mut lease = pool.acquire(
+            &reads,
+            original,
+            None,
+            None,
+            None,
+            CertificateHolder::Pinned,
+        );
         let epoch = crate::tagged::gc::current_exposed_plist_mutation_epoch();
         super::super::with_store(|store| {
             let revision = store.advance();
             store.record(8, revision);
-            assert!(!lease.validate(store, 0, epoch));
+            assert!(!lease.validate(store, 0, 0, epoch));
             assert_eq!(lease.full_validation_invocations_for_test(), 1);
             let sequence = store.sequence();
             pool.recycle(&mut lease);
@@ -492,11 +530,12 @@ mod tests {
             reads.clear();
             let current = LispCollectionRevision::from_sequence(sequence);
             assert!(reads.insert_first(16, current));
-            let mut next = pool.acquire(&reads, current, None, None, CertificateHolder::Pinned);
+            let mut next =
+                pool.acquire(&reads, current, None, None, None, CertificateHolder::Pinned);
             assert_eq!(next.full_validation_invocations_for_test(), 0);
             assert_eq!(store.sequence(), sequence);
             assert!(
-                next.validate(store, 0, epoch),
+                next.validate(store, 0, 0, epoch),
                 "a prior rejection at this sequence belongs to the retired lease"
             );
             assert_eq!(next.full_validation_invocations_for_test(), 1);
@@ -521,6 +560,7 @@ mod tests {
             rev,
             None,
             None,
+            None,
             CertificateHolder::ReleasableMemo(ReleasableMemoKind::Layout),
         );
         assert_eq!(pool.availability(), CertificateAvailability::Leased);
@@ -541,7 +581,7 @@ mod tests {
             CertificateHolder::ReleasableMemo(ReleasableMemoKind::Layout)
         );
 
-        let mut pinned = pool.acquire(&reads, rev, None, None, CertificateHolder::Pinned);
+        let mut pinned = pool.acquire(&reads, rev, None, None, None, CertificateHolder::Pinned);
         assert!(pool.has_pinned_leases());
         assert_eq!(
             format!("{}", pool.live_holders(false)),
@@ -565,7 +605,8 @@ mod tests {
         );
 
         pool.recycle(&mut layout_memo);
-        let mut pinned_reused = pool.acquire(&reads, rev, None, None, CertificateHolder::Pinned);
+        let mut pinned_reused =
+            pool.acquire(&reads, rev, None, None, None, CertificateHolder::Pinned);
         assert!(pool.has_pinned_leases());
         pool.recycle(&mut pinned_reused);
         assert!(!pool.has_pinned_leases());

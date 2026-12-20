@@ -2243,7 +2243,7 @@ impl RetainedWindowMatrix {
             } else {
                 0
             };
-            let plan = edit_sync::backward_scroll_plan(self, &body[clean_start..])?;
+            let preparation = edit_sync::prepare_backward_scroll(self, &body[clean_start..])?;
             let (first_index, first_row) = body[0];
             return Some(ScrollReplay {
                 // The real shift is what the walk produces; the install
@@ -2269,7 +2269,7 @@ impl RetainedWindowMatrix {
                 chrome: None,
                 chrome_memo: None,
                 one_line_contract: None,
-                sync: Some(plan.into()),
+                sync: Some(preparation),
                 edit: false,
                 face_generation: self.face_generation,
             });

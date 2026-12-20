@@ -4768,6 +4768,10 @@ fn invisible_status_with_origin(
     InvisibleStatus::from_invisibility(invisibility, origin)
 }
 
+pub(crate) fn invisible_property_is_hidden(prop: Value, spec: Value) -> bool {
+    !matches!(text_prop_means_invisible(prop, spec), Invisibility::Visible)
+}
+
 impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
     /// Create a new text property accessor.
     pub fn new(buffer: &'a B) -> Self {
@@ -4834,12 +4838,19 @@ impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
         if !status.hidden() {
             return Some((status, charpos));
         }
-        // Acquisition already bounds the number of source characters. Avoid
-        // check_invisible's intentional coalescing all the way to buffer-end.
-        for position in charpos + 1..limit {
+        // Acquisition already bounds the number of source characters. Step by
+        // invisible property/overlay boundaries within `limit` instead of
+        // probing every character, while avoiding coalescing past `limit`.
+        let mut position = self.next_invisible_boundary(charpos).min(limit);
+        while position < limit {
             if !self.invisible_status_at(position).hidden() {
                 return Some((status, position));
             }
+            let next = self.next_invisible_boundary(position).min(limit);
+            if next <= position {
+                break;
+            }
+            position = next;
         }
         None
     }
