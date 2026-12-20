@@ -66,6 +66,12 @@ impl Context {
         self.command_loop.recursive_depth.saturating_sub(1)
     }
 
+    /// GNU `command_loop_level`, typed for minibuffer entry.
+    #[inline]
+    pub fn command_loop_level(&self) -> super::data::minibuffer::CommandLoopLevel {
+        super::data::minibuffer::CommandLoopLevel::new(self.recursive_command_loop_depth())
+    }
+
     /// Lisp-visible recursive-edit depth, matching GNU's
     /// `command_loop_level + minibuf_level`.
     #[doc(hidden)]

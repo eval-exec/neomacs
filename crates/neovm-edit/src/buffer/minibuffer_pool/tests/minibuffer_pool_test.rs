@@ -95,3 +95,57 @@ fn the_inactive_minibuffer_is_taken_without_a_reuse() {
         MinibufferAcquisition::Reused(mini)
     );
 }
+
+#[test]
+fn the_active_depth_is_searched_in_one_to_innermost() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let inactive = buffers.inactive_minibuffer();
+    let one = buffers.acquire_minibuffer(depth(1)).minibuffer();
+    let two = buffers.acquire_minibuffer(depth(2)).minibuffer();
+
+    assert_eq!(buffers.active_minibuffer(one.buffer(), depth(2)), Some(one));
+    assert_eq!(buffers.active_minibuffer(two.buffer(), depth(2)), Some(two));
+    assert_eq!(
+        buffers.active_minibuffer(two.buffer(), depth(1)),
+        None,
+        "a depth beyond `minibuf_level` is not active"
+    );
+    assert_eq!(
+        buffers.active_minibuffer(inactive.buffer(), depth(2)),
+        None,
+        "slot 0 is never an active depth"
+    );
+    assert!(buffers.is_live_minibuffer(one.buffer(), depth(1)));
+    assert!(!buffers.is_live_minibuffer(inactive.buffer(), depth(2)));
+}
+
+/// GNU `live_minibuffer_p` rejects the car of `Vminibuffer_list` before it
+/// looks at the active slots, while `this_minibuffer_depth` starts at slot 1.
+/// A ` *Minibuf-0*` renamed to ` *Minibuf-1*` is adopted for depth 1 too.
+#[test]
+fn a_buffer_in_slot_zero_and_an_active_slot_is_active_but_not_live() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let inactive = buffers.inactive_minibuffer();
+    buffers
+        .rename_buffer(inactive.buffer(), Value::string(" *Minibuf-1*"))
+        .expect("rename");
+    let one = buffers.acquire_minibuffer(depth(1)).minibuffer();
+    assert_eq!(one.buffer(), inactive.buffer(), "adopted by name");
+
+    assert_eq!(
+        buffers.active_minibuffer(inactive.buffer(), depth(1)),
+        Some(one)
+    );
+    assert!(!buffers.is_live_minibuffer(inactive.buffer(), depth(1)));
+}
+
+#[test]
+#[should_panic(expected = "already serves minibuffer depth")]
+fn a_fixture_cannot_put_one_buffer_at_two_depths() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let inactive = buffers.inactive_minibuffer();
+    let _ = buffers.install_minibuffer_for_test(depth(1), inactive.buffer());
+}

@@ -5,10 +5,13 @@
 //! command module for `MinibufferManagerExt`.
 
 use super::minibuffer::{
-    CompletionStyle, CompletionTable, MinibufferHistory, MinibufferManager, MinibufferState,
+    CommandLoopLevel, CompletionStyle, CompletionTable, MinibufferHistory, MinibufferManager,
+    MinibufferState,
 };
 use crate::emacs_core::eval::VariableView;
-use neovm_edit::buffer::{BufferId, BufferManager, CharPos0, EmacsByteLen, PooledMinibuffer};
+use neovm_edit::buffer::{
+    BufferManager, CharPos0, EmacsByteLen, MinibufferDepth, PooledMinibuffer,
+};
 use neovm_value::error::{
     EvalResult, Flow, LispCondition, expect_max_args, expect_min_args, signal,
 };
@@ -110,19 +113,19 @@ impl MinibufferInitialContents {
 
 pub trait MinibufferStateExt {
     fn new(
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
+        command_loop_level: CommandLoopLevel,
         prompt: LispString,
         initial: Option<&MinibufferInitialContents>,
-        depth: usize,
     ) -> Self;
 }
 
 impl MinibufferStateExt for MinibufferState {
     fn new(
-        buffer_id: BufferId,
+        minibuffer: PooledMinibuffer,
+        command_loop_level: CommandLoopLevel,
         prompt: LispString,
         initial: Option<&MinibufferInitialContents>,
-        depth: usize,
     ) -> Self {
         let initial_text = initial
             .map(|contents| contents.text.clone())
@@ -133,7 +136,8 @@ impl MinibufferStateExt for MinibufferState {
             .get();
         let prompt_end = prompt.sbytes();
         Self {
-            buffer_id,
+            minibuffer,
+            command_loop_level,
             prompt,
             prompt_end,
             initial_input: initial_text.clone(),
@@ -145,8 +149,6 @@ impl MinibufferStateExt for MinibufferState {
             require_match: Value::NIL,
             default_value: None,
             active: true,
-            depth,
-            command_loop_depth: 0,
         }
     }
 }
@@ -227,11 +229,14 @@ pub trait MinibufferManagerExt {
         &mut self,
         permit: MinibufferEntryPermit,
         minibuffer: PooledMinibuffer,
+        command_loop_level: CommandLoopLevel,
         prompt: &LispString,
         initial: Option<&MinibufferInitialContents>,
         history_name: Option<SymId>,
     ) -> &mut MinibufferState;
 
+    /// Enter a session at the top-level command loop (a fixture entry for
+    /// callers with no command loop running).
     fn read_from_minibuffer_lisp(
         &mut self,
         minibuffer: PooledMinibuffer,
@@ -278,9 +283,14 @@ pub trait MinibufferManagerExt {
 
     fn current_mut(&mut self) -> Option<&mut MinibufferState>;
 
-    fn is_active(&self) -> bool;
+    /// GNU `minibuf_level` as a pool depth: the innermost active depth, or
+    /// [`MinibufferDepth::INACTIVE`] when no minibuffer is active.
+    fn innermost_depth(&self) -> MinibufferDepth;
 
-    fn has_buffer(&self, buffer_id: BufferId) -> bool;
+    /// The session serving DEPTH, `1..=minibuf_level`.
+    fn session(&self, depth: MinibufferDepth) -> Option<&MinibufferState>;
+
+    fn is_active(&self) -> bool;
 
     fn set_completion_style(&mut self, style: CompletionStyle);
 }
@@ -331,6 +341,7 @@ impl MinibufferManagerExt for MinibufferManager {
         &mut self,
         permit: MinibufferEntryPermit,
         minibuffer: PooledMinibuffer,
+        command_loop_level: CommandLoopLevel,
         prompt: &LispString,
         initial: Option<&MinibufferInitialContents>,
         history_name: Option<SymId>,
@@ -348,12 +359,8 @@ impl MinibufferManagerExt for MinibufferManager {
             permit.minibuffer_depth(),
             "a minibuffer session must edit the pool buffer of its own depth"
         );
-        let mut state = MinibufferState::new(
-            minibuffer.buffer(),
-            prompt.clone(),
-            initial,
-            permit.depth.get(),
-        );
+        let mut state =
+            MinibufferState::new(minibuffer, command_loop_level, prompt.clone(), initial);
 
         if let Some(name) = history_name {
             state.history = self.history.get(name).to_vec();
@@ -380,7 +387,14 @@ impl MinibufferManagerExt for MinibufferManager {
             .prepare_entry(RecursiveMinibufferPolicy::Allow)
             .map_err(MinibufferEntryRejection::into_flow)?;
         let initial = initial.cloned().map(MinibufferInitialContents::at_end);
-        Ok(self.enter_with_permit(permit, minibuffer, prompt, initial.as_ref(), history_name))
+        Ok(self.enter_with_permit(
+            permit,
+            minibuffer,
+            CommandLoopLevel::TOP_LEVEL,
+            prompt,
+            initial.as_ref(),
+            history_name,
+        ))
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -551,10 +565,17 @@ impl MinibufferManagerExt for MinibufferManager {
         self.state_stack.last().is_some_and(|s| s.active)
     }
 
-    fn has_buffer(&self, buffer_id: BufferId) -> bool {
-        self.state_stack
-            .iter()
-            .any(|state| state.buffer_id == buffer_id)
+    fn innermost_depth(&self) -> MinibufferDepth {
+        MinibufferDepth::new(self.state_stack.len())
+    }
+
+    fn session(&self, depth: MinibufferDepth) -> Option<&MinibufferState> {
+        // Session N sits at index N - 1: `enter_with_permit` admits depth
+        // `len + 1` only and asserts the pool depth matches.
+        depth
+            .get()
+            .checked_sub(1)
+            .and_then(|index| self.state_stack.get(index))
     }
 
     /// Set the completion style.

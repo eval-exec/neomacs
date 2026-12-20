@@ -155,8 +155,8 @@ fn read_buffer_prompt(vars: VariableView<'_>, raw_prompt: Value, default: Value)
 // ---------------------------------------------------------------------------
 
 pub use crate::emacs_core::eval::data::minibuffer::{
-    CompletionDirectory, CompletionStyle, CompletionTable, MinibufferHistory, MinibufferManager,
-    MinibufferState,
+    CommandLoopLevel, CompletionDirectory, CompletionStyle, CompletionTable, MinibufferHistory,
+    MinibufferManager, MinibufferState,
 };
 
 #[cfg(test)]
@@ -685,13 +685,15 @@ pub(crate) fn builtin_minibufferp(args: Vec<Value>) -> EvalResult {
     Ok(Value::NIL)
 }
 
-/// GNU `live_minibuffer_p` (`src/minibuf.c:387-400`): BUFFER serves an
-/// active depth, `1..=minibuf_level`. ` *Minibuf-0*` is never active.
-fn is_live_minibuffer(buffers: &BufferManager, minibuf_level: usize, buffer: BufferId) -> bool {
-    buffers.pooled_minibuffer(buffer).is_some_and(|minibuffer| {
-        let depth = minibuffer.depth();
-        depth != MinibufferDepth::INACTIVE && depth.get() <= minibuf_level
-    })
+/// GNU `this_minibuffer_depth` (`src/minibuf.c:457-470`): the active
+/// session BUFFER serves, if any.
+fn active_minibuffer_session<'a>(
+    buffers: &BufferManager,
+    minibuffers: &'a MinibufferManager,
+    buffer: BufferId,
+) -> Option<&'a MinibufferState> {
+    let minibuffer = buffers.active_minibuffer(buffer, minibuffers.innermost_depth())?;
+    minibuffers.session(minibuffer.depth())
 }
 
 pub(crate) fn builtin_minibufferp_ctx(
@@ -707,7 +709,7 @@ pub(crate) fn builtin_minibufferp_ctx(
     // `Vminibuffer_list` by identity, never by name.
     let buffers = &eval.edit.buffers;
     Ok(Value::bool_val(if live_only {
-        is_live_minibuffer(buffers, eval.minibuffers().depth(), buffer_id)
+        buffers.is_live_minibuffer(buffer_id, eval.minibuffers().innermost_depth())
     } else {
         buffers.pooled_minibuffer(buffer_id).is_some()
     }))
@@ -721,15 +723,12 @@ pub(crate) fn builtin_minibuffer_innermost_command_loop_p_ctx(
     let Some(buffer_id) = resolve_minibuffer_buffer_arg(&eval.edit.buffers, args.first())? else {
         return Ok(Value::NIL);
     };
-    let recursive_depth = eval.recursive_command_loop_depth();
-    let command_loop_depth = eval
-        .minibuffers()
-        .state_stack
-        .iter()
-        .find(|state| state.buffer_id == buffer_id)
-        .map(|state| state.command_loop_depth);
+    // GNU (`src/minibuf.c:444-450`): `minibuf_c_loop_level (depth) ==
+    // command_loop_level` for the active depth BUFFER serves.
+    let current = eval.command_loop_level();
     Ok(Value::bool_val(
-        command_loop_depth.is_some_and(|depth| depth == recursive_depth),
+        active_minibuffer_session(&eval.edit.buffers, eval.minibuffers(), buffer_id)
+            .is_some_and(|session| session.command_loop_level() == current),
     ))
 }
 
@@ -896,17 +895,14 @@ pub(crate) fn builtin_abort_minibuffers(args: Vec<Value>) -> EvalResult {
     Err(signal("error", vec![Value::string("Not in a minibuffer")]))
 }
 
-/// GNU minibuf.c `this_minibuffer_depth`: the 1-based minibuffer level of the
-/// current buffer, or 0 when it is not one of the active minibuffers.
-fn this_minibuffer_depth(eval: &super::eval::Context) -> usize {
-    let Some(buffer_id) = eval.edit.buffers.current_buffer_id() else {
-        return 0;
-    };
-    eval.minibuffers()
-        .state_stack
-        .iter()
-        .position(|state| state.buffer_id == buffer_id)
-        .map_or(0, |index| index + 1)
+/// GNU minibuf.c `this_minibuffer_depth (Qnil)`: the active depth the
+/// current buffer serves.
+fn current_minibuffer_depth(eval: &super::eval::Context) -> Option<MinibufferDepth> {
+    let buffer = eval.edit.buffers.current_buffer_id()?;
+    eval.edit
+        .buffers
+        .active_minibuffer(buffer, eval.minibuffers().innermost_depth())
+        .map(|minibuffer| minibuffer.depth())
 }
 
 /// Mirrors GNU minibuf.c `Fabort_minibuffers`.
@@ -920,10 +916,9 @@ pub(crate) fn builtin_abort_minibuffers_ctx(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("abort-minibuffers", &args, 0)?;
-    let minibuf_depth = this_minibuffer_depth(eval);
-    if minibuf_depth == 0 {
+    let Some(minibuf_depth) = current_minibuffer_depth(eval) else {
         return Err(signal("error", vec![Value::string("Not in a minibuffer")]));
-    }
+    };
     if builtin_minibuffer_innermost_command_loop_p_ctx(eval, vec![])?.is_nil() {
         return Err(signal(
             "error",
@@ -931,12 +926,12 @@ pub(crate) fn builtin_abort_minibuffers_ctx(
         ));
     }
 
-    let minibuf_level = eval.minibuffers().depth();
+    let minibuf_level = eval.minibuffers().innermost_depth();
     let quit_recursive_edit = Value::symbol("minibuffer-quit-recursive-edit");
     if minibuf_depth < minibuf_level {
         // Aborting this minibuffer also aborts every one nested inside it, so
         // GNU confirms first and then quits that many recursive edits at once.
-        let levels = minibuf_level - minibuf_depth + 1;
+        let levels = minibuf_level.get() - minibuf_depth.get() + 1;
         let prompt = Value::string(format!("Abort {levels} minibuffer levels? "));
         if eval
             .apply(Value::symbol("yes-or-no-p"), vec![prompt])?

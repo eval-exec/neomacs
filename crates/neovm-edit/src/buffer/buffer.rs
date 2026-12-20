@@ -7893,7 +7893,35 @@ impl BufferManager {
         depth: MinibufferDepth,
         buffer: BufferId,
     ) -> PooledMinibuffer {
+        // One buffer serves one depth. A fixture that hands the pool a buffer
+        // it already holds elsewhere (typically ` *Minibuf-0*` for a depth-1
+        // session) builds a state `get_minibuffer` never would.
+        let held = self.minibuffer_pool.depth_of(buffer);
+        assert!(
+            held.is_none_or(|held| held == depth),
+            "fixture buffer {buffer:?} already serves minibuffer depth {held:?}, not {depth:?}"
+        );
         self.storage_mut().minibuffer_pool.install(depth, buffer)
+    }
+
+    /// GNU `this_minibuffer_depth` (`src/minibuf.c:457-470`): the active
+    /// session BUFFER serves, at a depth in `1..=innermost`.
+    pub fn active_minibuffer(
+        &self,
+        buffer: BufferId,
+        innermost: MinibufferDepth,
+    ) -> Option<PooledMinibuffer> {
+        self.minibuffer_pool
+            .active_depth_of(buffer, innermost)
+            .map(|depth| PooledMinibuffer::new(depth, buffer))
+    }
+
+    /// GNU `live_minibuffer_p` (`src/minibuf.c:387-400`): BUFFER serves an
+    /// active depth. ` *Minibuf-0*` is never live, even if it also fills an
+    /// active slot.
+    pub fn is_live_minibuffer(&self, buffer: BufferId, innermost: MinibufferDepth) -> bool {
+        self.minibuffer_pool.slot(MinibufferDepth::INACTIVE) != Some(buffer)
+            && self.active_minibuffer(buffer, innermost).is_some()
     }
 
     /// `(nth DEPTH Vminibuffer_list)`: the buffer in DEPTH's slot, live or

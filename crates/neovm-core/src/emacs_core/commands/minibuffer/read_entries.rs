@@ -1000,7 +1000,9 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         .unwrap_or(Value::from_sym_id(intern("minibuffer-history")));
     let saved_minibuffer_history_position = shared.builtin_var_value_by_name("minibuffer-history-position")
         .unwrap_or(Value::NIL);
-    let recursive_depth = shared.recursive_command_loop_depth();
+    // GNU `get_minibuffer` records `command_loop_level` for the depth it
+    // hands out (`src/minibuf.c:1043`), before any hook can run.
+    let command_loop_level = shared.command_loop_level();
 
     // GNU read_minibuf initializes an unbound requested history in the
     // caller's runtime environment before switching to the minibuffer and
@@ -1089,16 +1091,14 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
             .map(|frame| frame.selected_window)
     );
 
-    {
-        let state = shared.minibuffers_mut().enter_with_permit(
-            entry_permit,
-            minibuffer,
-            &prompt,
-            initial_input.as_ref(),
-            history_spec.history_name,
-        );
-        state.command_loop_depth = recursive_depth;
-    }
+    shared.minibuffers_mut().enter_with_permit(
+        entry_permit,
+        minibuffer,
+        command_loop_level,
+        &prompt,
+        initial_input.as_ref(),
+        history_spec.history_name,
+    );
 
     // GNU `read_minibuf' clears the echo area HERE -- `clear_message (1, 1)'
     // at src/minibuf.c:894, after the prompt and any initial input are in the

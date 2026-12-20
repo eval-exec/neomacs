@@ -121,6 +121,22 @@ impl MinibufferPool {
         PooledMinibuffer::new(depth, buffer)
     }
 
+    /// GNU `this_minibuffer_depth` (`src/minibuf.c:457-470`): the first depth
+    /// in `1..=innermost` whose slot holds BUFFER. Slot 0 is never searched.
+    pub(crate) fn active_depth_of(
+        &self,
+        buffer: BufferId,
+        innermost: MinibufferDepth,
+    ) -> Option<MinibufferDepth> {
+        self.slots
+            .iter()
+            .enumerate()
+            .take(innermost.get().saturating_add(1))
+            .skip(1)
+            .find(|(_, slot)| **slot == Some(buffer))
+            .map(|(index, _)| MinibufferDepth::new(index))
+    }
+
     /// The depth whose slot holds BUFFER (`Fmemq` on `Vminibuffer_list`).
     pub(crate) fn depth_of(&self, buffer: BufferId) -> Option<MinibufferDepth> {
         self.slots
