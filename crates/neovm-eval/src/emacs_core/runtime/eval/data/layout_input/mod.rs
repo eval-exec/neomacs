@@ -111,3 +111,33 @@ pub struct WindowDisplaySnapshotFreshness {
     /// it does not prove that overlay modifications preserve row geometry.
     pub overlays_face_only: bool,
 }
+
+/// Scope of row-geometry inputs compared when checking whether a retained or
+/// cached `WindowDisplaySnapshot` matches the live window state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotReuseScope {
+    /// Every field matches (including `redisplay_generation` and `window.point`).
+    Exact,
+    /// Viewport body rows match, ignoring only generic repaint requests
+    /// (`redisplay_generation`).
+    ViewportRows,
+    /// Viewport body rows match while ignoring `redisplay_generation` and
+    /// `window.point` (requires the caller to certify point-independent geometry).
+    ViewportRowsIgnoringPoint,
+    /// Position rows match while ignoring `redisplay_generation` and
+    /// `window.point`, additionally requiring `overlays_face_only` on both tokens
+    /// (requires the caller to certify point-independent chrome/line numbers).
+    PositionRowsIgnoringPoint,
+}
+
+/// How `buffer.fontification_functions` participates in a snapshot freshness check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontificationHookMatch {
+    /// Require identical `buffer.fontification_functions` Lisp value identity.
+    RequireSameIdentity,
+    /// Defer `buffer.fontification_functions` to a paired pending-fontification
+    /// proof over the snapshot's covered buffer span (`src/xdisp.c:4679-4689`).
+    /// Sound ONLY when paired with a verified `SnapshotFontificationStatus::Satisfied`
+    /// check over the same snapshot and buffer.
+    DeferredToPendingFontificationCheck,
+}

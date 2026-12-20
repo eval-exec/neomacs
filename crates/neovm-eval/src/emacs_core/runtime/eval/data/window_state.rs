@@ -5259,15 +5259,11 @@ impl WindowDisplaySnapshotFreshness {
     /// caller must separately rule out point-dependent chrome and line-number
     /// metrics: unchanged format/face definitions can still yield new geometry.
     pub fn same_position_rows_ignoring_point(&self, current: &Self) -> bool {
-        if !(self.overlays_face_only && current.overlays_face_only) {
-            return false;
-        }
-        let mut expected = current.clone();
-        // Point-dependent geometry is checked by the position-query caller.
-        expected.window.point = self.window.point;
-        // A request to repaint is not a body-content mutation.
-        expected.redisplay_generation = self.redisplay_generation;
-        self == &expected
+        self.matches_for_reuse(
+            current,
+            super::layout_input::SnapshotReuseScope::PositionRowsIgnoringPoint,
+            super::layout_input::FontificationHookMatch::RequireSameIdentity,
+        )
     }
 
     /// A committed scroll may move start/point and hide part of the first row.
@@ -5292,8 +5288,53 @@ impl WindowDisplaySnapshotFreshness {
     /// display variables, fontification hooks, and window/frame placement must
     /// still match.
     pub fn same_viewport_rows(&self, current: &Self) -> bool {
+        self.matches_for_reuse(
+            current,
+            super::layout_input::SnapshotReuseScope::ViewportRows,
+            super::layout_input::FontificationHookMatch::RequireSameIdentity,
+        )
+    }
+
+    /// Compare layout freshness under an explicit [`SnapshotReuseScope`] and
+    /// [`FontificationHookMatch`] policy.
+    ///
+    /// Using [`FontificationHookMatch::DeferredToPendingFontificationCheck`]
+    /// keeps every text, property, overlay, accessibility, face, font, and
+    /// display-variable field strictly checked while deferring only
+    /// `buffer.fontification_functions` to a paired pending-fontification check
+    /// matching GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`).
+    pub fn matches_for_reuse(
+        &self,
+        current: &Self,
+        scope: super::layout_input::SnapshotReuseScope,
+        fontification: super::layout_input::FontificationHookMatch,
+    ) -> bool {
+        use super::layout_input::{FontificationHookMatch, SnapshotReuseScope};
+
+        if matches!(scope, SnapshotReuseScope::PositionRowsIgnoringPoint)
+            && !(self.overlays_face_only && current.overlays_face_only)
+        {
+            return false;
+        }
         let mut expected = current.clone();
-        expected.redisplay_generation = self.redisplay_generation;
+        match scope {
+            SnapshotReuseScope::Exact => {}
+            SnapshotReuseScope::ViewportRows => {
+                expected.redisplay_generation = self.redisplay_generation;
+            }
+            SnapshotReuseScope::ViewportRowsIgnoringPoint
+            | SnapshotReuseScope::PositionRowsIgnoringPoint => {
+                expected.window.point = self.window.point;
+                expected.redisplay_generation = self.redisplay_generation;
+            }
+        }
+        match fontification {
+            FontificationHookMatch::RequireSameIdentity => {}
+            FontificationHookMatch::DeferredToPendingFontificationCheck => {
+                expected.buffer.fontification_functions =
+                    self.buffer.fontification_functions.clone();
+            }
+        }
         self == &expected
     }
 }

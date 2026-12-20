@@ -507,3 +507,150 @@ fn position_query_chrome_edits_the_body_before_its_only_walk() {
         "body geometry must carry the post-chrome source owner"
     );
 }
+
+#[test]
+fn position_query_cache_hits_with_fontified_span_and_live_mode_line_1166() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+
+    let text = "line0\nline1\nline2\nline3\n";
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(text, 800, 600);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    // Simulate a live mode-line `:eval` that reads and mutates a mode-line-only
+    // cons cell on every chrome measurement (as Emacs's default mode-line does),
+    // paired with a jit-lock-style `fontification-functions` hook.
+    eval.eval_str(
+        r#"(progn
+             (setq header-line-format nil
+                   tab-line-format nil
+                   position-ml-scratch (cons 0 nil)
+                   mode-line-format
+                   '(:eval (progn
+                             (setcar position-ml-scratch (1+ (car position-ml-scratch)))
+                             (format "ML-%d" (car position-ml-scratch))))
+                   position-fontify-calls 0
+                   fontification-functions
+                   (list (lambda (start)
+                           (setq position-fontify-calls (1+ position-fontify-calls))
+                           (put-text-property start (min (point-max) (+ start 20)) 'fontified t))))
+             (goto-char 1))"#,
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // First Position query runs fontification once and populates query_cache.
+    let first = query(&mut eval, &mut engine, frame, window, 1);
+    assert_eq!(
+        eval.default_value_only_by_name("position-fontify-calls"),
+        Some(Value::fixnum(1)),
+        "first Position query must invoke fontification-functions on unfontified row 0"
+    );
+
+    // Second and third Position queries must still evaluate mode-line chrome
+    // (GNU pos_visible_p) AND hit query_cache for the body without re-walking
+    // or re-calling fontification-functions.
+    probe::reset();
+    let second = query(&mut eval, &mut engine, frame, window, 1);
+    assert_eq!(
+        probe::max_depth(),
+        0,
+        "second Position query must reuse cached body when target row is already fontified"
+    );
+    assert_eq!(second, first);
+    assert_eq!(
+        eval.default_value_only_by_name("position-fontify-calls"),
+        Some(Value::fixnum(1)),
+        "fontified span must not re-invoke fontification-functions"
+    );
+    assert_eq!(
+        eval.eval_str("(car position-ml-scratch)").unwrap(),
+        Value::fixnum(2),
+        "chrome measurement must still run on every Position query"
+    );
+
+    // Stripping `fontified` on row 0 (simulating `jit-lock-after-change`) must
+    // invalidate reuse and run fontification-functions again; the call after
+    // that must hit query_cache again.
+    eval.eval_str("(put-text-property 1 6 'fontified nil)")
+        .unwrap();
+    probe::reset();
+    let after_unfontify = query(&mut eval, &mut engine, frame, window, 1);
+    assert!(
+        probe::max_depth() > 0,
+        "unfontifying row 0 must miss query_cache and run the canonical walk"
+    );
+    assert_eq!(
+        eval.default_value_only_by_name("position-fontify-calls"),
+        Some(Value::fixnum(2)),
+        "unfontified row 0 must re-invoke fontification-functions"
+    );
+    probe::reset();
+    let after_refontify = query(&mut eval, &mut engine, frame, window, 1);
+    assert_eq!(
+        probe::max_depth(),
+        0,
+        "subsequent Position query after refontification must hit query_cache again"
+    );
+    assert_eq!(after_refontify, after_unfontify);
+    assert_eq!(
+        eval.default_value_only_by_name("position-fontify-calls"),
+        Some(Value::fixnum(2))
+    );
+}
+
+#[test]
+fn position_query_cache_invalidates_when_chrome_mutates_body_collection_1166() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+
+    let text = "abcde\n";
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(text, 800, 600);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    // A display property cons cell read by the body walk; chrome mutates it on
+    // the second Position query without bumping buffer ticks.
+    eval.eval_str(
+        r#"(progn
+             (setq position-body-display (list 'space :width 2)
+                   position-mutate-body nil
+                   header-line-format nil
+                   tab-line-format nil
+                   mode-line-format
+                   '(:eval (progn
+                             (if position-mutate-body
+                                 (setcar (cdr (cdr position-body-display)) 8))
+                             "ML")))
+             (put-text-property 1 2 'display position-body-display)
+             (goto-char 1))"#,
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let narrow = query(&mut eval, &mut engine, frame, window, 3);
+    let narrow_x = narrow.point_for_buffer_pos(LispCharPos1::new(3)).unwrap().x;
+
+    // Unchanged body collection hits query_cache.
+    probe::reset();
+    let repeated = query(&mut eval, &mut engine, frame, window, 3);
+    assert_eq!(probe::max_depth(), 0);
+    assert_eq!(repeated, narrow);
+
+    // Chrome mutating the body's display cons MUST invalidate query_cache and
+    // recompute the wider space.
+    eval.eval_str("(setq position-mutate-body t)").unwrap();
+    probe::reset();
+    let wide = query(&mut eval, &mut engine, frame, window, 3);
+    assert!(
+        probe::max_depth() > 0,
+        "chrome mutating a body-read cons cell must invalidate query_cache"
+    );
+    let wide_x = wide.point_for_buffer_pos(LispCharPos1::new(3)).unwrap().x;
+    assert!(
+        wide_x > narrow_x,
+        "recomputed body must observe the mutated display width ({wide_x} > {narrow_x})"
+    );
+}

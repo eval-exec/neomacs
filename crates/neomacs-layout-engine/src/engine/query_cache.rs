@@ -3,11 +3,17 @@
 use super::position_chrome::{PositionBodyPartition, PositionQueryPartition};
 use super::rows_lifetime::{CertifiedRowsHit, PublicationCandidate, StoredRows};
 use crate::buffer_source::render_attempt::QueryRowCoverage;
-use neovm_core::window::display::{WindowDisplayContextExt, layout_query_plists_are_current};
+use neovm_core::window::display::{
+    SnapshotFontificationStatus, WindowDisplayContextExt, layout_query_plists_are_current,
+    snapshot_fontification_status,
+};
 use neovm_core::{
     buffer::LispCharPos1,
     emacs_core::Context,
-    window::{FrameId, WindowDisplaySnapshot, WindowId, WindowLayoutQuery, WindowLayoutQueryScope},
+    window::{
+        FontificationHookMatch, FrameId, SnapshotReuseScope, WindowDisplaySnapshot, WindowId,
+        WindowLayoutQuery, WindowLayoutQueryScope,
+    },
 };
 use std::collections::VecDeque;
 
@@ -199,14 +205,6 @@ impl QueryCache {
         );
         let required_content_kind = scope.content_kind(backend);
         let buffer = frame_owner.find_window(window)?.buffer_id()?;
-        // Scalar symbol values are not captured collection reads. A hook
-        // installed after a callback-free prefix must run the full viewport,
-        // even when all of that prefix's geometry inputs still match.
-        if matches!(scope, WindowLayoutQueryScope::Position { .. })
-            && super::window_source_has_fontification_callbacks(evaluator, buffer.0)
-        {
-            return None;
-        }
         let current = evaluator.window_display_snapshot_freshness(frame, window, buffer)?;
         let source = evaluator.buffer_manager().get(buffer)?;
         let source_point = source.point_lisp_char_pos();
@@ -244,7 +242,11 @@ impl QueryCache {
             // or prove placement after a viewport change.
             if entry.row_coverage == QueryRowCoverage::TargetPrefix
                 && (entry.scope != scope
-                    || query.geometry()?.layout_freshness.as_ref() != Some(&current))
+                    || !query.geometry()?.layout_freshness.as_ref()?.matches_for_reuse(
+                        &current,
+                        SnapshotReuseScope::Exact,
+                        FontificationHookMatch::DeferredToPendingFontificationCheck,
+                    ))
             {
                 return None;
             }
@@ -322,25 +324,11 @@ impl QueryCache {
             {
                 return None;
             }
-            // A larger range does not certify arbitrary callbacks invoked
-            // with a different fontification extent.
-            if entry.scope != scope {
-                let fontification = crate::neovm_bridge::visible_display_value(
-                    evaluator,
-                    buffer,
-                    crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
-                );
-                if fontification.is_some_and(|value| !value.is_nil()) {
-                    return None;
-                }
-            }
             // A native absent-property shortcut can avoid reading any cons.
             // Publishing that spine later makes the shortcut revocable even
             // when every recorded collection and native input still matches.
-            let source_start = query_source_start(
-                entry.scope,
-                snapshot.layout_freshness.as_ref()?.window.window_start,
-            );
+            let recorded = snapshot.layout_freshness.as_ref()?;
+            let source_start = query_source_start(entry.scope, recorded.window.window_start);
             if !layout_query_plists_are_current(
                 evaluator,
                 source,
@@ -348,6 +336,22 @@ impl QueryCache {
                 source_start,
                 query.end(),
             ) {
+                return None;
+            }
+            // GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`) only calls
+            // `fontification-functions` when a visited buffer character `< Z`
+            // lacks a non-nil `fontified` property. Pin buffer identity, ticks,
+            // and accessible bounds before consulting `snapshot_fontification_status`
+            // so `snapshot.fontified_span_memo` remains sound.
+            let buffer_span_pinned = recorded.buffer.id == current.buffer.id
+                && recorded.buffer.props_modified_tick == current.buffer.props_modified_tick
+                && recorded.buffer.chars_modified_tick == current.buffer.chars_modified_tick
+                && recorded.buffer.accessible_chars == current.buffer.accessible_chars
+                && recorded.buffer.total_chars == current.buffer.total_chars;
+            if !buffer_span_pinned
+                || snapshot_fontification_status(evaluator, source, snapshot)
+                    != SnapshotFontificationStatus::Satisfied
+            {
                 return None;
             }
             if let (
@@ -373,8 +377,17 @@ impl QueryCache {
                     &entry.restart_rows,
                 );
             }
-            if query.geometry()?.layout_freshness.as_ref() == Some(&current) {
-                return Some(query.clone());
+            if recorded.matches_for_reuse(
+                &current,
+                SnapshotReuseScope::Exact,
+                FontificationHookMatch::DeferredToPendingFontificationCheck,
+            ) {
+                if recorded == &current {
+                    return Some(query.clone());
+                }
+                let mut updated = snapshot.clone();
+                updated.layout_freshness = Some(current.clone());
+                return Some(WindowLayoutQuery::new(query.end(), Some(updated)));
             }
             if let WindowLayoutQueryScope::Position { target } = scope {
                 // A full observation keeps the existing viewport-edge proof.
@@ -406,14 +419,6 @@ impl QueryCache {
                     | WindowLayoutQueryScope::PixelsGeometry { .. }
                     | WindowLayoutQueryScope::PixelsGeometryUntil { .. }
             ) {
-                let fontification = crate::neovm_bridge::visible_display_value(
-                    evaluator,
-                    buffer,
-                    crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
-                );
-                if fontification.is_some_and(|value| !value.is_nil()) {
-                    return None;
-                }
                 return placement::absolute_rows(query, &current);
             }
             placement::reposition(query, &current, source_point)

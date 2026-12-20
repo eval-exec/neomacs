@@ -1544,6 +1544,7 @@ fn f2_synchronous_viewport_query_gc_between_passes_preserves_replayed_chrome() {
             &crate::engine::rows_face_services::NoopFaceServiceFactory,
             None,
             Some(&mut ledger),
+            None,
         );
         let display_win = DisplayWindowId::new(window.0 as i64);
         let captured_val = ledger
@@ -1585,6 +1586,7 @@ fn f2_synchronous_viewport_query_gc_between_passes_preserves_replayed_chrome() {
             &crate::engine::rows_face_services::NoopFaceServiceFactory,
             None,
             Some(&mut ledger),
+            None,
         );
         assert_eq!(
             eval.eval_str("g6-gc-ml-n").expect("read g6-gc-ml-n"),
