@@ -30,6 +30,9 @@ use strum::{EnumString, IntoStaticStr};
 mod desktop;
 #[doc(hidden)]
 pub use desktop::monitor_rect_in_display_pixels;
+mod monitors;
+#[doc(hidden)]
+pub use monitors::builtin_neomacs_display_monitor_attributes_list;
 mod selection_step;
 mod tooltip;
 mod x11_compat;
@@ -4004,12 +4007,39 @@ pub fn builtin_x_display_mm_width(
 }
 
 /// Context-aware variant of `x-display-monitor-attributes-list`.
+///
+/// X11-dispatched monitor attributes: when the target is an active graphical
+/// X11 display (omitted/nil on a GUI frame, a live GUI frame, or a live GUI
+/// terminal), return the live Neomacs physical monitor snapshot instead of the
+/// batch/no-X error. All non-X targets and invalid designators fall through to
+/// `x_optional_display_query_error_eval` for GNU-faithful error shapes.
+#[doc(hidden)]
+pub fn builtin_x_display_monitor_attributes_list_slice(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_max_args("x-display-monitor-attributes-list", args, 1)?;
+    let can_query_gui = match args.first() {
+        None => true,
+        Some(v) if v.is_nil() => true,
+        Some(v) => live_frame_designator_p(eval, v) || terminal_designator_p(v),
+    };
+    if can_query_gui
+        && display_window_system_symbol_eval(eval, args.first())?
+            .is_some_and(gui_window_system_active_value)
+    {
+        return builtin_neomacs_display_monitor_attributes_list(eval, args);
+    }
+    x_optional_display_query_error_eval(eval, "x-display-monitor-attributes-list", args.to_vec())
+}
+
+/// Context-aware variant of `x-display-monitor-attributes-list`.
 #[doc(hidden)]
 pub fn builtin_x_display_monitor_attributes_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    x_optional_display_query_error_eval(eval, "x-display-monitor-attributes-list", args)
+    builtin_x_display_monitor_attributes_list_slice(eval, &args)
 }
 
 /// Context-aware variant of `x-display-planes`.

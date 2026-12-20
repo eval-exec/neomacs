@@ -1622,10 +1622,12 @@ const SPEC_FRAME_PARAMETER_19: SubrSpec =
 const SPEC_FRAME_PARAMETER_20: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "x-display-monitor-attributes-list",
-        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_x_display_monitor_attributes_list(
-            ctx,
-            ::std::vec![fixed_arg_0]
-        ),
+        |ctx, fixed_arg_0| {
+            crate::emacs_core::display::builtin_x_display_monitor_attributes_list_slice(
+                ctx,
+                std::slice::from_ref(&fixed_arg_0),
+            )
+        },
         FixedMin1::Zero,
     ));
 #[cfg(windows)]
