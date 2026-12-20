@@ -2000,8 +2000,12 @@ fn snapshot_prefix_source_char_range(
     let mut min_pos: Option<LispCharPos1> = None;
     let mut max_pos: Option<LispCharPos1> = None;
     let mut target_row = None;
+    let mut next_row: Option<&crate::window::DisplayRowSnapshot> = None;
     for row in &snapshot.rows {
         if row.row > pt.row {
+            if next_row.is_none_or(|cur| row.row < cur.row) {
+                next_row = Some(row);
+            }
             continue;
         }
         if row.row == pt.row {
@@ -2020,33 +2024,34 @@ fn snapshot_prefix_source_char_range(
         }
     }
     let target_row = target_row?;
-    let (min_lisp, max_lisp) = (min_pos?, max_pos?);
-    let range = motion_source_char_range(buffer, min_lisp, max_lisp);
+    let (min_lisp, mut max_lisp) = (min_pos?, max_pos?);
+    // `DisplayRowSnapshot::end_buffer_pos` is the row's own inclusive last
+    // displayed position (e.g. its `\n` terminator for newline-terminated rows,
+    // or the last character drawn before wrapping for wrapped rows).
+    //
     // GNU `line_bottom_y` (`src/xdisp.c:1824`):
-    // - On a clean newline-terminated row (`\n` immediately before `max_lisp`,
-    //   no wrap/truncation, and `target < max_lisp`), GNU stops at `\n` and
-    //   does NOT visit `max_lisp` (the first char of the next row).
-    // - On a wrapped or truncated row, GNU inspects `max_lisp` to detect wrap,
-    //   so keep the inclusive `range.end()`.
-    let clean_newline_row = target_row.end_source == crate::window::DisplayRowEndSource::Buffer
+    // - On a clean newline-terminated row (the character AT `max_lisp` is `\n`,
+    //   no wrap/truncation), GNU stops at that `\n` and does NOT visit the
+    //   following row's first character.
+    // - On a wrapped (or otherwise non-newline-terminated) row, GNU inspects
+    //   the wrap-boundary character that starts `next_row`, so include
+    //   `next_row.start_buffer_pos` when `next_row` exists.
+    let ends_at_buffer_newline = target_row.end_source
+        == crate::window::DisplayRowEndSource::Buffer
         && target_row.truncated_end_buffer_pos.is_none()
         && target_row.end_buffer_pos == Some(max_lisp)
-        && target < max_lisp
         && {
             let end_char = max_lisp.to_char_pos();
-            let end_byte = buffer.char_pos_to_emacs_byte_pos_clamped(end_char);
-            let begv_byte = buffer.accessible_emacs_byte_region().start();
-            end_byte > begv_byte
-                && buffer
-                    .emacs_byte_at_pos(neovm_edit::buffer::EmacsBytePos::new(end_byte.get() - 1))
+            end_char < z
+                && buffer.emacs_byte_at_pos(buffer.char_pos_to_emacs_byte_pos_clamped(end_char))
                     == Some(b'\n')
         };
-    if clean_newline_row {
-        let exclusive_end = max_lisp.to_char_pos().clamp(range.start(), z);
-        Some(CharRange::new(range.start(), exclusive_end))
-    } else {
-        Some(range)
+    if !ends_at_buffer_newline
+        && let Some(next_start) = next_row.and_then(|row| row.start_buffer_pos)
+    {
+        max_lisp = max_lisp.max(next_start);
     }
+    Some(motion_source_char_range(buffer, min_lisp, max_lisp))
 }
 
 fn snapshot_motion_source_char_range(

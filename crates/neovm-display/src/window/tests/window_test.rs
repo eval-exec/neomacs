@@ -5909,10 +5909,10 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
             layout_freshness: Some(freshness),
             display_when_status: SnapshotDisplayWhenStatus::NoSites,
             rows: vec![
-                make_row(0, 1, 6),
-                make_row(1, 6, 11),
-                make_row(2, 11, 16),
-                make_row(3, 16, 21),
+                make_row(0, 1, 5),
+                make_row(1, 6, 10),
+                make_row(2, 11, 15),
+                make_row(3, 16, 20),
             ],
             points: vec![make_pt(0, 1), make_pt(1, 6), make_pt(1, 10), make_pt(2, 11)],
             ..WindowDisplaySnapshot::default()
@@ -6033,7 +6033,7 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
             window_id: wid2,
             layout_freshness: Some(freshness2),
             display_when_status: SnapshotDisplayWhenStatus::NoSites,
-            rows: vec![make_row(0, 1, 6), make_row(1, 6, 12)],
+            rows: vec![make_row(0, 1, 5), make_row(1, 6, 11)],
             points: vec![make_pt(0, 1), make_pt(1, 6)],
             ..WindowDisplaySnapshot::default()
         }]);
@@ -6050,6 +6050,66 @@ fn retained_snapshot_prefix_fontification_reuses_fontified_prefix_with_unfontifi
             FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
         )
         .is_none(),
-        "wrapped row must check continuation char 6 and refuse reuse when char 6 is unfontified"
+        "wrapped row must check next_row.start_buffer_pos (char 6) and refuse reuse when char 6 is unfontified"
+    );
+
+    // 7. Hidden newline followed by unfontified visible terminator (`"a\n\nb\n"`,
+    //    pos 2 invisible, row 0 ends at visible `\n` pos 3; attested GNU 31.1:
+    //    `HIDNL posn1=(3) vis1=(3)`): pos 3 MUST be checked and refused.
+    let buf3 = eval.edit.buffers.create_buffer("prefix-hidden-nl-1171");
+    eval.edit.buffers.set_current(buf3);
+    eval.edit
+        .buffers
+        .get_mut(buf3)
+        .expect("buffer")
+        .insert("a\n\nb\n");
+    {
+        let buf = eval.edit.buffers.get_mut(buf3).expect("buffer");
+        // Fontify pos 1..=2 ("a\n", bytes 0..2); leave visible terminator pos 3 (`\n`) unfontified.
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::new(
+                neovm_edit::buffer::EmacsBytePos::new(0),
+                neovm_edit::buffer::EmacsBytePos::new(2),
+            ),
+            Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id()),
+            Value::T,
+        );
+    }
+    let fid3 = eval
+        .frame_manager_mut()
+        .create_frame("F-hidnl-1171", 800, 600, buf3);
+    let wid3 = eval
+        .frame_manager()
+        .get(fid3)
+        .expect("frame")
+        .selected_window;
+    let freshness3 = eval
+        .window_display_snapshot_freshness_at_live_point(fid3, wid3, buf3)
+        .expect("freshness");
+    eval.frame_manager_mut()
+        .get_mut(fid3)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+            window_id: wid3,
+            layout_freshness: Some(freshness3),
+            display_when_status: SnapshotDisplayWhenStatus::NoSites,
+            rows: vec![make_row(0, 1, 3), make_row(1, 4, 5)],
+            points: vec![make_pt(0, 1), make_pt(1, 4)],
+            ..WindowDisplaySnapshot::default()
+        }]);
+    eval.eval_str("(set (make-local-variable 'fontification-functions) (list 'ignore))")
+        .expect("set hook on hidden-newline buffer");
+    let current3 = eval
+        .window_display_snapshot_freshness_at_live_point(fid3, wid3, buf3)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for_span(
+            fid3,
+            wid3,
+            &current3,
+            FontificationSpan::PrefixThrough(LispCharPos1::new(1)),
+        )
+        .is_none(),
+        "visible newline terminator at pos 3 must be checked and refuse reuse when unfontified"
     );
 }
