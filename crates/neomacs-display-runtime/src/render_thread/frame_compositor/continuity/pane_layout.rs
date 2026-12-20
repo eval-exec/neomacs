@@ -47,9 +47,15 @@ use neomacs_display_protocol::types::{LiveDisplayWindowId, Rect};
 #[strum(serialize_all = "snake_case")]
 pub(in crate::render_thread) enum PaneChange {
     /// The same window, in a different place. Its content can be moved.
+    ///
+    /// `from` is where the box is on screen when this motion starts. `source`
+    /// is that window's rect in the pinned previous picture. A fresh morph
+    /// sets them equal. A splice moves `from` to the rect the pane occupies
+    /// now and keeps `source`, because the picture is not repinned.
     Persisted {
         window: LiveDisplayWindowId,
         from: Rect,
+        source: Rect,
         to: Rect,
         /// How thick this pane's chrome was in the picture being animated
         /// away. Cutting the outgoing blit on these is what lets a mode line
@@ -82,13 +88,20 @@ pub(in crate::render_thread) enum PaneChange {
     /// The same pop-in, run backward. It scales down toward half size around
     /// the center of `from` and fades out, sampled from the previous picture.
     ///
+    /// `from` is the screen rect the card scales around. `source` is the rect
+    /// in the pinned previous picture. A fresh close sets them equal. A pane
+    /// deleted while it is resizing keeps `from` at the rect it occupies and
+    /// `source` at the picture it is sampling, so the card does not jump and
+    /// does not read pixels from its current screen position.
+    ///
     /// `resume` is the fade already shown. A fresh close is 0. A splice keeps
-    /// `from` as this source rect and carries the mix, so the card does not
-    /// jump back to full size. Replacing `from` with the scaled card would
-    /// sample the wrong part of the picture.
+    /// both rects and carries the mix, so the card does not jump back to full
+    /// size. Replacing `from` with the scaled card would sample the wrong
+    /// part of the picture and shrink a card that is already small.
     Exited {
         window: LiveDisplayWindowId,
         from: Rect,
+        source: Rect,
         resume: f32,
     },
 }
@@ -143,8 +156,21 @@ pub(in crate::render_thread) struct PaneLayoutMorph {
 struct StillPane {
     window: LiveDisplayWindowId,
     rect: Rect,
+    /// Where this window sits in the pinned previous picture.
+    ///
+    /// Equal to `rect` when the window has not travelled. A splice that
+    /// parks a pane where it currently is keeps the picture rect, so a
+    /// later close still samples the pinned picture.
+    source: Rect,
     /// Chrome of the picture this window is still showing.
     insets: ChromeInsets,
+}
+
+/// A pane's rect on screen, and the rect it samples in the pinned picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CarriedPane {
+    bounds: Rect,
+    source: Rect,
 }
 
 /// Where the panes must go next, once there is a frame to splice at.
@@ -312,6 +338,7 @@ impl PaneLayoutMorph {
                     changes.push(PaneChange::Persisted {
                         window: *window,
                         from,
+                        source: from,
                         to: *to,
                         insets: previous_insets,
                     });
@@ -321,6 +348,7 @@ impl PaneLayoutMorph {
                 Some(&(_, previous_insets)) => still.push(StillPane {
                     window: *window,
                     rect: *to,
+                    source: *to,
                     insets: previous_insets,
                 }),
                 None => changes.push(PaneChange::Entered {
@@ -336,6 +364,7 @@ impl PaneLayoutMorph {
                 changes.push(PaneChange::Exited {
                     window: *window,
                     from: *from,
+                    source: *from,
                     resume: 0.0,
                 });
             }
@@ -452,26 +481,42 @@ impl PaneLayoutMorph {
         let sample = self.motion.sample(frame);
         let vacated = self.vacated_at(sample);
         let mix = sample.content_mix.get();
-        // Where the panes actually are on screen right now. This, not the
-        // committed layout, is what the next motion must start from. An
-        // opening or closing card is not this rect: `at` reports the gap or
-        // the source picture, and the scale lives in the mix.
-        let placed: std::collections::HashMap<LiveDisplayWindowId, Rect> = self
+        // Where the panes actually are on screen right now, and which rect
+        // of the pinned picture they sample. The screen rect is what the
+        // next motion starts from. The picture rect stays, because a
+        // retarget does not repin that picture. An opening or closing card
+        // is not this screen rect: `at` reports the gap or the home, and
+        // the scale lives in the mix.
+        let placed: std::collections::HashMap<LiveDisplayWindowId, CarriedPane> = self
             .changes()
-            .filter_map(|change| match PanePlacement::at(change, sample, &vacated) {
-                Some(placement) => Some((placement.window, placement.bounds)),
-                // A growing pane whose rect has not yet met its slot has no
-                // placement: the reveal is a clip of the destination, and
-                // there is nothing to clip. The pane is still on screen, at
-                // `placed_bounds`. Dropping it here restarts it as a pop-in
-                // at mix 0, which draws nothing, and a morph of only that
-                // pop-in is not a morph at all, so the pane snaps to its slot.
-                None => match change {
-                    PaneChange::Persisted { window, .. } => {
-                        Some((window, placed_bounds(change, sample)))
-                    }
-                    PaneChange::Entered { .. } | PaneChange::Exited { .. } => None,
-                },
+            .filter_map(|change| {
+                let carried = |bounds: Rect| CarriedPane {
+                    bounds,
+                    source: match change {
+                        PaneChange::Persisted { source, .. }
+                        | PaneChange::Exited { source, .. } => source,
+                        // An opening window is not in the previous picture.
+                        // A close that drops it samples the gap, which is
+                        // the rect `at` reports.
+                        PaneChange::Entered { .. } => bounds,
+                    },
+                };
+                match PanePlacement::at(change, sample, &vacated) {
+                    Some(placement) => Some((placement.window, carried(placement.bounds))),
+                    // A growing pane whose rect has not yet met its slot has
+                    // no placement: the reveal is a clip of the destination,
+                    // and there is nothing to clip. The pane is still on
+                    // screen, at `placed_bounds`. Dropping it here restarts
+                    // it as a pop-in at mix 0, which draws nothing, and a
+                    // morph of only that pop-in is not a morph at all, so
+                    // the pane snaps to its slot.
+                    None => match change {
+                        PaneChange::Persisted { window, .. } => {
+                            Some((window, carried(placed_bounds(change, sample))))
+                        }
+                        PaneChange::Entered { .. } | PaneChange::Exited { .. } => None,
+                    },
+                }
             })
             .collect();
 
@@ -502,7 +547,7 @@ impl PaneLayoutMorph {
             .collect();
         let mut opening: std::collections::HashMap<LiveDisplayWindowId, (ChromeInsets, f32)> =
             std::collections::HashMap::new();
-        let mut closing: std::collections::HashMap<LiveDisplayWindowId, (Rect, f32)> =
+        let mut closing: std::collections::HashMap<LiveDisplayWindowId, (Rect, Rect, f32)> =
             std::collections::HashMap::new();
         for change in self.changes() {
             match change {
@@ -520,9 +565,10 @@ impl PaneLayoutMorph {
                 PaneChange::Exited {
                     window,
                     from,
+                    source,
                     resume,
                 } => {
-                    closing.insert(window, (from, shown_mix(resume, mix)));
+                    closing.insert(window, (from, source, shown_mix(resume, mix)));
                 }
                 PaneChange::Persisted { .. } => {}
             }
@@ -540,11 +586,12 @@ impl PaneLayoutMorph {
                 });
                 continue;
             }
-            if let Some(&(from, _)) = closing.get(&window) {
+            if let Some(&(from, source, _)) = closing.get(&window) {
                 if rect_changed(from, to) {
                     changes.push(PaneChange::Persisted {
                         window,
                         from,
+                        source,
                         to,
                         insets: insets_before
                             .get(&window)
@@ -555,24 +602,29 @@ impl PaneLayoutMorph {
                     still.push(StillPane {
                         window,
                         rect: to,
+                        source,
                         insets,
                     });
                 }
                 continue;
             }
             match placed.get(&window) {
-                Some(&from) if rect_changed(from, to) => changes.push(PaneChange::Persisted {
-                    window,
-                    from,
-                    to,
-                    insets: insets_before
-                        .get(&window)
-                        .copied()
-                        .unwrap_or(ChromeInsets::ZERO),
-                }),
-                Some(_) => still.push(StillPane {
+                Some(&carried) if rect_changed(carried.bounds, to) => {
+                    changes.push(PaneChange::Persisted {
+                        window,
+                        from: carried.bounds,
+                        source: carried.source,
+                        to,
+                        insets: insets_before
+                            .get(&window)
+                            .copied()
+                            .unwrap_or(ChromeInsets::ZERO),
+                    })
+                }
+                Some(&carried) => still.push(StillPane {
                     window,
                     rect: to,
+                    source: carried.source,
                     insets: insets_before.get(&window).copied().unwrap_or(insets),
                 }),
                 None => match held.get(&window) {
@@ -580,6 +632,7 @@ impl PaneLayoutMorph {
                         changes.push(PaneChange::Persisted {
                             window,
                             from: pane.rect,
+                            source: pane.source,
                             to,
                             insets: pane.insets,
                         });
@@ -587,6 +640,7 @@ impl PaneLayoutMorph {
                     Some(pane) => still.push(StillPane {
                         window,
                         rect: to,
+                        source: pane.source,
                         insets: pane.insets,
                     }),
                     None => changes.push(PaneChange::Entered {
@@ -605,15 +659,16 @@ impl PaneLayoutMorph {
         // is left out. An opening window the new layout drops starts a fresh
         // close from the gap: its pixels are in the destination picture, and a
         // close samples the previous one.
-        for (window, from) in &placed {
+        for (window, carried) in &placed {
             if pending.destination.iter().any(|(id, _, _)| id == window) {
                 continue;
             }
-            if let Some(&(source, reached)) = closing.get(window) {
+            if let Some(&(from, source, reached)) = closing.get(window) {
                 if reached < POPIN_ARRIVED {
                     changes.push(PaneChange::Exited {
                         window: *window,
-                        from: source,
+                        from,
+                        source,
                         resume: reached,
                     });
                 }
@@ -621,7 +676,8 @@ impl PaneLayoutMorph {
             }
             changes.push(PaneChange::Exited {
                 window: *window,
-                from: *from,
+                from: carried.bounds,
+                source: carried.source,
                 resume: 0.0,
             });
         }
@@ -638,6 +694,7 @@ impl PaneLayoutMorph {
             changes.push(PaneChange::Exited {
                 window: pane.window,
                 from: pane.rect,
+                source: pane.source,
                 resume: 0.0,
             });
         }
@@ -848,11 +905,16 @@ impl PanePlacement {
             // The source rect a close scales around. [`place`] draws the
             // card; this rect stays the whole picture so a splice can keep
             // sampling it. The fade lives on `resume`, not here.
-            PaneChange::Exited { window, from, .. } => Self {
+            PaneChange::Exited {
+                window,
+                from,
+                source,
+                ..
+            } => Self {
                 window,
                 bounds: from,
                 painted: from,
-                content_origin: (from.x, from.y),
+                content_origin: (source.x, source.y),
                 sample_size: None,
                 mat: None,
                 opacity: 1.0,
@@ -992,6 +1054,7 @@ fn place(
     if let PaneChange::Exited {
         window,
         from,
+        source,
         resume,
     } = change
     {
@@ -1008,8 +1071,8 @@ fn place(
             window,
             bounds: drawn,
             painted: drawn,
-            content_origin: (from.x, from.y),
-            sample_size: Some((from.width, from.height)),
+            content_origin: (source.x, source.y),
+            sample_size: Some((source.width, source.height)),
             mat: (scale < 1.0).then_some(from),
             opacity: 1.0 - t,
             source: neomacs_renderer_wgpu::PaneSource::Previous,
@@ -1017,18 +1080,23 @@ fn place(
         return;
     }
     if let PaneChange::Persisted {
-        window, from, to, ..
+        window,
+        from,
+        source,
+        to,
+        ..
     } = change
         && ((from.width - to.width).abs() > REFLOW_WIDTH_EPSILON
             || (from.height - to.height).abs() > REFLOW_WIDTH_EPSILON)
     {
         // The old picture, opaque, chrome pinned to the current edges. It is
         // drawn after the destination, so the settled mode line stays covered
-        // until the edge that carries the old one arrives.
+        // until the edge that carries the old one arrives. `source` is the
+        // rect in the pinned picture; `bounds` is where the pane is now.
         push_fitted(
             out,
             window,
-            from,
+            source,
             bounds,
             insets_of(change),
             neomacs_renderer_wgpu::PaneSource::Previous,

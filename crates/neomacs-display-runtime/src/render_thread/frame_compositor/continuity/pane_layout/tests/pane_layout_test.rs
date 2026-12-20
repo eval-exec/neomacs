@@ -429,6 +429,7 @@ fn a_shrinking_panes_mode_line_travels_to_its_new_edge_instead_of_being_clipped(
     let change = PaneChange::Persisted {
         window: live(1),
         from: rect(0.0, 0.0, 1200.0, 600.0),
+        source: rect(0.0, 0.0, 1200.0, 600.0),
         to: rect(0.0, 0.0, 1200.0, 300.0),
         insets,
     };
@@ -485,6 +486,7 @@ fn a_narrowing_panes_right_edge_chrome_travels_with_the_divider() {
     let change = PaneChange::Persisted {
         window: live(1),
         from: rect(0.0, 0.0, 1200.0, 600.0),
+        source: rect(0.0, 0.0, 1200.0, 600.0),
         to: rect(0.0, 0.0, 600.0, 600.0),
         insets: ChromeInsets::for_test(0.0, 0.0, 8.0, 24.0),
     };
@@ -632,6 +634,7 @@ fn a_split_pins_both_mode_lines_to_the_edges_they_belong_to() {
     let shrinking = PaneChange::Persisted {
         window: live(1),
         from: rect(0.0, 0.0, 800.0, 600.0),
+        source: rect(0.0, 0.0, 800.0, 600.0),
         to: rect(0.0, 0.0, 800.0, 300.0),
         insets,
     };
@@ -948,6 +951,7 @@ fn an_overshooting_pane_never_gets_a_negative_extent_or_a_strip_it_is_not_owed()
         PaneChange::Persisted {
             window: live(1),
             from: rect(0.0, 0.0, 400.0, 600.0),
+            source: rect(0.0, 0.0, 400.0, 600.0),
             to: rect(0.0, 0.0, 800.0, 600.0),
             insets: ChromeInsets::default(),
         },
@@ -978,6 +982,7 @@ fn an_overshooting_pane_never_gets_a_negative_extent_or_a_strip_it_is_not_owed()
         PaneChange::Persisted {
             window: live(1),
             from: rect(0.0, 0.0, 600.0, 600.0),
+            source: rect(0.0, 0.0, 600.0, 600.0),
             to: rect(0.0, 0.0, 20.0, 600.0),
             insets: ChromeInsets::default(),
         },
@@ -1353,9 +1358,18 @@ fn a_window_the_new_layout_drops_keeps_the_position_it_had_reached() {
         .find(|change| matches!(change, PaneChange::Exited { window, .. } if *window == live(2)))
         .expect("window 2 is recorded as leaving");
     assert!(
-        matches!(exited, PaneChange::Exited { from, .. } if (from.x - travelled.x).abs() < 1e-3),
-        "the leaving pane is recorded where it had travelled to, not where it started"
+        matches!(
+            exited,
+            PaneChange::Exited { from, source, .. }
+                if (from.x - travelled.x).abs() < 1e-3
+                    && (source.x - 400.0).abs() < 1e-3
+                    && (source.width - 400.0).abs() < 1e-3
+        ),
+        "the card starts where the pane had travelled, and samples the original patch: {exited:?}"
     );
+    let leaving = departing(&spliced.sample(frame_at(origin, 50), grid()), 2);
+    assert_eq!(leaving.content_origin, (400.0, 0.0));
+    assert_eq!(leaving.sample_size, Some((400.0, 600.0)));
 }
 
 #[test]
@@ -1508,13 +1522,18 @@ fn a_growing_pane_that_has_not_reached_its_slot_stays_visible_across_a_splice() 
     // placement is the rect it occupies, which misses the destination, so
     // recording only placements drops it. The splice then starts it as a
     // fresh pop-in at mix 0, and that frame draws nothing.
+    //
+    // The screen rect at 20ms is x=80 width 160. The pinned picture still
+    // holds the original 100px patch at x=0. Using the screen rect as that
+    // patch would sample x=80..240.
     let origin = origin();
     let before = [window(1, rect(0.0, 0.0, 100.0, 600.0))];
     let after = [window(1, rect(400.0, 0.0, 400.0, 600.0))];
     let mut morph =
         PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let before_splice = morph.sample(frame_at(origin, 20), grid());
     morph.retarget(
-        &after,
+        &[window(1, rect(450.0, 0.0, 350.0, 600.0))],
         linear_100ms(),
         origin.plus(Duration::from_millis(20)),
     );
@@ -1524,33 +1543,96 @@ fn a_growing_pane_that_has_not_reached_its_slot_stays_visible_across_a_splice() 
     assert!(
         spliced.changes().any(|change| matches!(
             change,
-            PaneChange::Persisted { window, .. } if window == live(1)
+            PaneChange::Persisted { window, from, source, .. }
+                if window == live(1)
+                    && (from.x - 80.0).abs() < 1.0
+                    && (from.width - 160.0).abs() < 1.0
+                    && source.x.abs() < 1e-3
+                    && (source.width - 100.0).abs() < 1e-3
         )),
-        "a pane already on screen stays a move, it does not pop in again"
+        "the motion restarts on screen and keeps sampling the original patch"
     );
     let sample = spliced.sample(frame_at(origin, 20), grid());
-    let panes: Vec<_> = sample
+    let previous: Vec<_> = sample
         .panes
         .iter()
         .filter(|pane| {
-            pane.window == live(1) && pane.bounds.width > 1.0 && pane.bounds.height > 1.0
+            pane.window == live(1)
+                && pane.source == neomacs_renderer_wgpu::PaneSource::Previous
+                && pane.bounds.width > 1.0
         })
+        .copied()
+        .collect();
+    let earlier: Vec<_> = before_splice
+        .panes
+        .iter()
+        .filter(|pane| {
+            pane.window == live(1)
+                && pane.source == neomacs_renderer_wgpu::PaneSource::Previous
+                && pane.bounds.width > 1.0
+        })
+        .copied()
         .collect();
     assert!(
-        !panes.is_empty(),
-        "the splice frame must still draw the pane"
+        !previous.is_empty() && previous.len() == earlier.len(),
+        "the splice frame must still draw the old picture"
     );
-    let left = panes
+    for (pane, prior) in previous.iter().zip(earlier.iter()) {
+        assert!(
+            (pane.bounds.x - prior.bounds.x).abs() < 1.0
+                && (pane.bounds.width - prior.bounds.width).abs() < 1.0
+                && (pane.content_origin.0 - prior.content_origin.0).abs() < 1.0
+                && pane.content_origin.0.abs() < 1.0
+                && (pane.bounds.x - 80.0).abs() < 1.0,
+            "the old picture stays the x=0 patch drawn at x=80, not the screen rect: {:?} vs {:?}",
+            pane.content_origin,
+            pane.bounds
+        );
+    }
+}
+
+#[test]
+fn a_resizing_pane_keeps_sampling_its_original_patch_across_a_splice() {
+    // A pane that has a placement still used that placement's screen rect
+    // as the source patch. At one fifth this window covers x=320..680, and
+    // the pinned picture still has it at x=400..800.
+    let origin = origin();
+    let before = [window(1, rect(400.0, 0.0, 400.0, 600.0))];
+    let after = [window(1, rect(0.0, 0.0, 200.0, 600.0))];
+    let mut morph =
+        PaneLayoutMorph::try_new(&before, &after, linear_100ms(), origin).expect("a morph");
+    let before_splice = morph.sample(frame_at(origin, 20), grid());
+    morph.retarget(
+        &[window(1, rect(50.0, 0.0, 150.0, 600.0))],
+        linear_100ms(),
+        origin.plus(Duration::from_millis(20)),
+    );
+    let spliced = morph
+        .spliced(frame_at(origin, 20))
+        .expect("the pane is still travelling");
+    let sample = spliced.sample(frame_at(origin, 20), grid());
+    let previous = sample
+        .panes
         .iter()
-        .map(|pane| pane.bounds.x)
-        .fold(f32::MAX, f32::min);
-    let right = panes
+        .find(|pane| {
+            pane.window == live(1) && pane.source == neomacs_renderer_wgpu::PaneSource::Previous
+        })
+        .expect("the old picture is still fitted onto the pane");
+    let earlier = before_splice
+        .panes
         .iter()
-        .map(|pane| pane.bounds.x + pane.bounds.width)
-        .fold(0.0, f32::max);
+        .find(|pane| {
+            pane.window == live(1) && pane.source == neomacs_renderer_wgpu::PaneSource::Previous
+        })
+        .expect("the pre-splice frame fitted the old picture");
     assert!(
-        (left - 80.0).abs() < 1.0 && (right - 240.0).abs() < 1.0,
-        "at one fifth the pane is x=80 width 160, not a vanished pop-in: {left}..{right}"
+        (previous.content_origin.0 - 400.0).abs() < 1.0
+            && (previous.bounds.x - 320.0).abs() < 1.0
+            && (previous.content_origin.0 - earlier.content_origin.0).abs() < 1.0
+            && (previous.bounds.x - earlier.bounds.x).abs() < 1.0,
+        "sampling restarts at the picture's x=400, drawn where the pane is: origin {:?} bounds {:?}",
+        previous.content_origin,
+        previous.bounds
     );
 }
 
