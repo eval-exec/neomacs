@@ -332,7 +332,12 @@ impl<'run> QueryRun<'run> {
         }
     }
 
-    pub(super) fn normalize(&mut self) {
+    /// Measure chrome BEFORE opening `CollectionReadScope`: every `Position`
+    /// query re-evaluates chrome fresh (GNU `pos_visible_p`,
+    /// `src/xdisp.c:1732-1770`), so chrome's internal Lisp reads and mutations
+    /// are never skipped on a `query_cache` hit and must not pollute the body's
+    /// `CollectionReads` certificate.
+    pub(super) fn measure_chrome(&mut self) {
         let Request {
             frame,
             window,
@@ -351,6 +356,11 @@ impl<'run> QueryRun<'run> {
                 Err(reason) => QueryPreparation::Refused(reason),
             }
         };
+    }
+
+    pub(super) fn sync_faces(&mut self) {
+        self.evaluator
+            .sync_runtime_faces_for_frame(self.request.frame);
     }
 
     fn measure(
@@ -460,7 +470,10 @@ impl<'run> QueryRun<'run> {
         Ok((chrome, inputs, layout))
     }
 
-    pub(super) fn read(&mut self) -> Option<neovm_core::window::WindowLayoutQuery> {
+    pub(super) fn read(
+        &mut self,
+        retry_reset: &mut neovm_core::tagged::collection_reads::CaptureRetryReset<'_>,
+    ) -> Option<neovm_core::window::WindowLayoutQuery> {
         let Request {
             frame,
             window,
@@ -516,6 +529,7 @@ impl<'run> QueryRun<'run> {
                 &rows_face_services::NoopFaceServiceFactory,
                 chrome,
                 Some(self.lisp_ledger),
+                Some(retry_reset),
             )
             .into_query()
     }
@@ -525,9 +539,10 @@ impl<'run> QueryRun<'run> {
 /// `WindowLayoutQueryScope::Position` query AFTER `MeasuredPositionChrome` has
 /// evaluated chrome and verified post-chrome freshness.
 ///
-/// Shares the `#840` Wave 3 point-freshness gate (`fresh_scroll_carried_snapshot_for_motion`)
-/// and fails closed on any hscroll, vscroll, line numbers, top chrome, active
-/// fontification callbacks, chrome/region mismatch, or missing point coverage.
+/// Shares the `#840` Wave 3 point-freshness gate (`fresh_scroll_carried_snapshot_for_motion`),
+/// which enforces `SnapshotFontificationStatus::Satisfied`, and fails closed on
+/// any hscroll, vscroll, line numbers, top chrome, chrome/region mismatch, or
+/// missing point coverage.
 fn try_reuse_scroll_carried_position_query(
     evaluator: &neovm_core::emacs_core::Context,
     frame: neovm_core::window::FrameId,
@@ -541,7 +556,6 @@ fn try_reuse_scroll_carried_position_query(
         || params.display_line_numbers != crate::types::DisplayLineNumbersMode::Off
         || layout.chrome().header_line_height != 0.0
         || layout.chrome().tab_line_height != 0.0
-        || window_source_has_fontification_callbacks(evaluator, params.buffer_id)
     {
         return None;
     }

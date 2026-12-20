@@ -5693,3 +5693,151 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
         .is_some_and(|v| !v.is_nil());
     assert!(restored);
 }
+
+#[test]
+fn retained_snapshot_reuse_when_fontification_functions_changes_after_display_1166() {
+    use crate::window::display::WindowDisplayContextExt;
+
+    let mut eval = crate::test_utils::unit_context();
+    let buf_id = eval
+        .edit
+        .buffers
+        .create_buffer(" *snapshot-fontification-after-display-1166*");
+    eval.set_current_buffer_unrecorded(buf_id)
+        .expect("switch buffer");
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("line1\nline2\nline3\n");
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
+    let fid = eval.frame_manager_mut().create_frame("F", 640, 480, buf_id);
+    let wid = eval
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .selected_window;
+
+    let install_snapshot = |eval: &mut neovm_eval::emacs_core::eval::Context| {
+        let freshness = eval
+            .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+            .expect("freshness");
+        eval.frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame")
+            .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+                window_id: wid,
+                layout_freshness: Some(freshness),
+                display_when_status: SnapshotDisplayWhenStatus::NoSites,
+                rows: vec![DisplayRowSnapshot {
+                    row: 0,
+                    y: 0,
+                    height: 16,
+                    start_buffer_pos: Some(LispCharPos1::new(1)),
+                    end_buffer_pos: Some(LispCharPos1::new(18)),
+                    ..DisplayRowSnapshot::default()
+                }],
+                ..WindowDisplaySnapshot::default()
+            }]);
+    };
+
+    let set_all_fontified = |eval: &mut neovm_eval::emacs_core::eval::Context, val: Value| {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        let region = buf.accessible_emacs_byte_region();
+        let range = neovm_edit::buffer::EmacsByteRange::new(region.start(), region.end());
+        buf.text_props_put_property_in_emacs_byte_range(
+            range,
+            Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id()),
+            val,
+        );
+    };
+
+    // Case 1: Buffer already has `fontified = t` across the visible span,
+    // snapshot was published with `fontification-functions = nil`, and then
+    // `fontification-functions` becomes non-nil after display (issue #1166).
+    // GNU `handle_fontified_prop` (`src/xdisp.c:4679-4689`) invokes zero
+    // callbacks on already-fontified text, so retained snapshots stay reusable.
+    set_all_fontified(&mut eval, Value::T);
+    install_snapshot(&mut eval);
+    eval.eval_str("(set (make-local-variable 'fontification-functions) (list 'ignore))")
+        .expect("set fontification-functions after display");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &current)
+            .is_some(),
+        "fontified span must stay reusable after fontification-functions is set post-display"
+    );
+    assert!(
+        eval.fresh_viewport_display_snapshot(fid, wid, buf_id)
+            .is_some(),
+        "viewport snapshot must stay reusable after fontification-functions is set post-display"
+    );
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for(fid, wid, &current)
+            .is_some(),
+        "viewport-or-scroll snapshot must stay reusable on fontified span"
+    );
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &current)
+            .is_some(),
+        "motion snapshot must stay reusable on fontified span"
+    );
+    assert!(
+        eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &current),
+        "point-ignoring position rows must stay reusable on fontified span"
+    );
+
+    // Case 2: Replacing one non-nil hook list with another on an already-fontified
+    // span must also stay reusable.
+    eval.eval_str("(setq fontification-functions (list (lambda (_p) nil)))")
+        .expect("replace fontification-functions");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &current)
+            .is_some(),
+        "replacing fontification-functions on a fontified span must stay reusable"
+    );
+
+    // Case 3: Unfontified span with `fontification-functions` set after display
+    // MUST still deny reuse so GNU `handle_fontified_prop` runs.
+    eval.eval_str("(setq fontification-functions nil)")
+        .expect("clear hook");
+    set_all_fontified(&mut eval, Value::NIL);
+    install_snapshot(&mut eval);
+    eval.eval_str("(setq fontification-functions (list 'ignore))")
+        .expect("set fontification-functions on unfontified span");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &current)
+            .is_none(),
+        "unfontified span must still reject reuse when fontification-functions is non-nil"
+    );
+    assert!(
+        !eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &current),
+        "unfontified span must still reject point-ignoring reuse"
+    );
+
+    // Case 4: Clearing `fontification-functions` to nil after a snapshot was
+    // published with a non-nil hook must allow reuse even if text is unfontified.
+    install_snapshot(&mut eval);
+    eval.eval_str("(setq fontification-functions nil)")
+        .expect("clear fontification-functions");
+    let current = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &current)
+            .is_some(),
+        "clearing fontification-functions to nil must allow reuse"
+    );
+}

@@ -784,6 +784,7 @@ fn unchanged_in_range(
 #[must_use = "dropping the guard ends this mutator's collection-read capture"]
 struct CollectionReadScope {
     active: bool,
+    depth: usize,
     owner: ObservationWorld,
     _not_send: std::marker::PhantomData<*const ()>,
 }
@@ -795,7 +796,7 @@ impl CollectionReadScope {
         initialize();
         HISTORY_REQUIRED.store(true, Ordering::Relaxed);
         let owner = ObservationWorld::current();
-        let admitted = with_state(|state| {
+        let admitted_depth = with_state(|state| {
             let mut state = state.borrow_mut();
             with_store(|store| {
                 store.mutator.policy.set(JournalPolicy::JournalAndObserve);
@@ -808,9 +809,10 @@ impl CollectionReadScope {
                         capture.overflow = CaptureOverflowReason::DepthLimit;
                     }
                 }
-                return false;
+                return None;
             }
             clear_recent_reads();
+            let depth = state.captures.len();
             let reads = state.capture_pool.acquire();
             state.captures.push(Capture {
                 reads,
@@ -821,20 +823,30 @@ impl CollectionReadScope {
                 overflow: CaptureOverflowReason::None,
                 publication_epoch: recent_publication_epoch(),
             });
-            true
+            Some(depth)
         });
         ACTIVE.with(|active| {
             if active.get() == ActiveFlag::Inactive {
                 active.set(ActiveFlag::Active);
             }
         });
-        if admitted {
+        if admitted_depth.is_some() {
             CAPTURE_SCOPES.fetch_add(SCOPE_INCREMENT, Ordering::Relaxed);
         }
         Self {
-            active: admitted,
+            active: admitted_depth.is_some(),
+            depth: admitted_depth.unwrap_or(0),
             owner,
             _not_send: std::marker::PhantomData,
+        }
+    }
+
+    fn retry_reset(&mut self) -> CaptureRetryReset<'_> {
+        CaptureRetryReset {
+            depth: self.depth,
+            owner: self.owner.clone(),
+            active: self.active,
+            _scope: std::marker::PhantomData,
         }
     }
 
@@ -1932,6 +1944,53 @@ pub fn capture_normalized<S, T>(
     capture_normalized_with_holder(CertificateHolder::Pinned, state, normalize, read)
 }
 
+/// Scoped capability to restart the owning `CollectionReadScope`'s capture
+/// when a speculative read-and-retry loop discards its previous attempt and
+/// starts a fresh pass from the current state (for example, after
+/// `fontification-functions` mutated buffer text properties and layout retried
+/// from scratch).
+///
+/// Bound to the exact capture slot pushed by its owning `CollectionReadScope`:
+/// resetting clears only this capture (never any enclosing parent capture),
+/// clears `RECENT_READS` so the fresh pass re-observes every collection it
+/// reads, and rebases `started`, watched ticks, and overflow state to now.
+pub struct CaptureRetryReset<'scope> {
+    depth: usize,
+    owner: ObservationWorld,
+    active: bool,
+    _scope: std::marker::PhantomData<&'scope mut CollectionReadScope>,
+}
+
+static_assertions::assert_not_impl_any!(CaptureRetryReset<'static>: Send, Sync);
+
+impl CaptureRetryReset<'_> {
+    /// Discard reads recorded by a speculative attempt that is being retried
+    /// from scratch, and start recording the fresh attempt from the current
+    /// revision.
+    pub fn reset_for_retry(&mut self) {
+        if !self.active || !self.owner.is_current() {
+            return;
+        }
+        self.owner.with_state(|state| {
+            let mut state = state.borrow_mut();
+            if state.captures.len() != self.depth + 1 {
+                return;
+            }
+            let Some(capture) = state.captures.get_mut(self.depth) else {
+                return;
+            };
+            clear_recent_reads();
+            capture.reads.clear();
+            capture.started = LispCollectionRevision::from_sequence(self.owner.store().sequence());
+            capture.category_watched_tick = None;
+            capture.text_prop_watched_tick = None;
+            capture.exposed_plist_epoch = None;
+            capture.overflow = CaptureOverflowReason::None;
+            capture.publication_epoch = recent_publication_epoch();
+        });
+    }
+}
+
 /// Like [`capture_normalized`], classifying the leased certificate as owned by
 /// an audited releasable memo cache (`ReleasableMemoKind`).
 pub fn capture_normalized_for_memo<S, T>(
@@ -1940,7 +1999,25 @@ pub fn capture_normalized_for_memo<S, T>(
     normalize: impl FnOnce(&mut S),
     read: impl FnOnce(&mut S) -> T,
 ) -> (T, Option<CollectionReads>) {
-    capture_normalized_with_holder(
+    capture_normalized_with_holder_and_retry(
+        CertificateHolder::ReleasableMemo(memo),
+        state,
+        normalize,
+        |state, _| read(state),
+    )
+}
+
+/// Like [`capture_normalized_for_memo`], also supplying a scoped
+/// [`CaptureRetryReset`] capability to the `read` closure so a converging
+/// layout/query retry loop that discards an entire speculative attempt can
+/// restart this capture cleanly for the fresh pass.
+pub fn capture_normalized_with_retry_for_memo<S, T>(
+    memo: ReleasableMemoKind,
+    state: &mut S,
+    normalize: impl FnOnce(&mut S),
+    read: impl FnOnce(&mut S, &mut CaptureRetryReset<'_>) -> T,
+) -> (T, Option<CollectionReads>) {
+    capture_normalized_with_holder_and_retry(
         CertificateHolder::ReleasableMemo(memo),
         state,
         normalize,
@@ -1954,7 +2031,16 @@ fn capture_normalized_with_holder<S, T>(
     normalize: impl FnOnce(&mut S),
     read: impl FnOnce(&mut S) -> T,
 ) -> (T, Option<CollectionReads>) {
-    let scope = CollectionReadScope::begin();
+    capture_normalized_with_holder_and_retry(holder, state, normalize, |state, _| read(state))
+}
+
+fn capture_normalized_with_holder_and_retry<S, T>(
+    holder: CertificateHolder,
+    state: &mut S,
+    normalize: impl FnOnce(&mut S),
+    read: impl FnOnce(&mut S, &mut CaptureRetryReset<'_>) -> T,
+) -> (T, Option<CollectionReads>) {
+    let mut scope = CollectionReadScope::begin();
     normalize(state);
     if scope.active {
         scope.owner.with_state(|state| {
@@ -1975,7 +2061,10 @@ fn capture_normalized_with_holder<S, T>(
             }
         });
     }
-    let value = read(state);
+    let value = {
+        let mut retry_reset = scope.retry_reset();
+        read(state, &mut retry_reset)
+    };
     (value, scope.finish_with_holder(holder))
 }
 

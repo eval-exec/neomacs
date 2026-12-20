@@ -324,7 +324,8 @@ pub use neovm_eval::emacs_core::eval::data::window_state::{
 };
 
 pub use neovm_eval::emacs_core::eval::data::layout_input::{
-    BufferLayoutInputState, DisplayVarFingerprint, LayoutPrefixInputs, SkipDisplayVarFingerprint,
+    BufferLayoutInputState, DisplayVarFingerprint, FontificationHookMatch, LayoutPrefixInputs,
+    PinnedBufferSpanProof, SkipDisplayVarFingerprint, SnapshotReuseScope,
     WindowDisplaySnapshotFreshness,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::layout_input::{

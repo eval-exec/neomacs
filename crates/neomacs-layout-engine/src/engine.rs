@@ -720,20 +720,6 @@ impl InactiveMiniWindowSource {
     }
 }
 
-fn window_source_has_fontification_callbacks(
-    evaluator: &neovm_core::emacs_core::Context,
-    buffer_id: u64,
-) -> bool {
-    // GNU reads Vfontification_functions with the window's buffer current
-    // (xdisp.c:4681-4697).
-    crate::neovm_bridge::visible_display_value(
-        evaluator,
-        neovm_core::buffer::BufferId(buffer_id),
-        crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
-    )
-    .is_some_and(|value| !value.is_nil())
-}
-
 fn position_query_span_may_have_invisible(
     evaluator: &neovm_core::emacs_core::Context,
     buf_id: neovm_core::buffer::BufferId,
@@ -3477,6 +3463,7 @@ impl LayoutEngine {
             &rows_face_services::NoopFaceServiceFactory,
             None,
             None,
+            None,
         );
         self.retire_removed_frame_owners(evaluator);
         if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending() {
@@ -3720,6 +3707,7 @@ impl LayoutEngine {
             &rows_face_services::NoopFaceServiceFactory,
             None,
             None,
+            None,
         )
         .into_query()
     }
@@ -3737,6 +3725,9 @@ impl LayoutEngine {
         face_services: &F,
         position_chrome: Option<&position_chrome::MeasuredPositionChrome>,
         external_lisp_ledger: Option<&mut RedisplayLispLedger>,
+        capture_retry_reset: Option<
+            &mut neovm_core::tagged::collection_reads::CaptureRetryReset<'_>,
+        >,
     ) -> FrameLayoutInnerOutcome {
         let mut font_scope = self.frame_font_scope(evaluator, frame_id);
         let in_scope = font_scope.proof();
@@ -3751,6 +3742,7 @@ impl LayoutEngine {
             face_services,
             position_chrome,
             external_lisp_ledger,
+            capture_retry_reset,
         )
     }
 
@@ -3768,6 +3760,9 @@ impl LayoutEngine {
         face_services: &F,
         position_chrome: Option<&position_chrome::MeasuredPositionChrome>,
         mut external_lisp_ledger: Option<&mut RedisplayLispLedger>,
+        mut capture_retry_reset: Option<
+            &mut neovm_core::tagged::collection_reads::CaptureRetryReset<'_>,
+        >,
     ) -> FrameLayoutInnerOutcome {
         // Anything recorded since the last pass that no pass has reported yet.
         // The drain below covers what this pass observes; this one covers
@@ -3968,6 +3963,15 @@ impl LayoutEngine {
                     $request,
                 ) {
                     RelayoutDecision::Retry => {
+                        if let Some(retry_reset) = capture_retry_reset.as_deref_mut() {
+                            // The entire speculative attempt is discarded on
+                            // retry; restart the query's CollectionReads
+                            // capture so pre-fontification watched ticks and
+                            // reads do not self-invalidate the final converged
+                            // attempt's cache certificate.
+                            retry_reset.reset_for_retry();
+                            evaluator.sync_runtime_faces_for_frame(frame_id);
+                        }
                         continue $label;
                     }
                     RelayoutDecision::EnterExhaustionSnapshot => {
@@ -8384,11 +8388,12 @@ impl LayoutEngine {
                             &mut query_lisp_ledger,
                             request,
                         );
-                        neovm_core::tagged::collection_reads::capture_normalized_for_memo(
+                        run.measure_chrome();
+                        neovm_core::tagged::collection_reads::capture_normalized_with_retry_for_memo(
                             neovm_core::tagged::collection_reads::ReleasableMemoKind::Query,
                             &mut run,
-                            |run| run.normalize(),
-                            |run| run.read(),
+                            |run| run.sync_faces(),
+                            |run, retry_reset| run.read(retry_reset),
                         )
                     } else if matches!(
                         scope,
@@ -8397,13 +8402,13 @@ impl LayoutEngine {
                     ) {
                         let face_services = rows_face_services::RowsFaceServiceFactory::new();
                         let captured =
-                            neovm_core::tagged::collection_reads::capture_normalized_for_memo(
+                            neovm_core::tagged::collection_reads::capture_normalized_with_retry_for_memo(
                                 neovm_core::tagged::collection_reads::ReleasableMemoKind::Query,
                                 evaluator,
                                 |evaluator| {
                                     evaluator.sync_runtime_faces_for_frame(frame_id);
                                 },
-                                |evaluator| {
+                                |evaluator, retry_reset| {
                                     self.layout_frame_rust_with_face_services(
                                         evaluator,
                                         frame_id,
@@ -8414,6 +8419,7 @@ impl LayoutEngine {
                                         &face_services,
                                         None,
                                         Some(&mut query_lisp_ledger),
+                                        Some(retry_reset),
                                     )
                                     .into_query()
                                 },
@@ -8438,17 +8444,18 @@ impl LayoutEngine {
                                 &rows_face_services::NoopFaceServiceFactory,
                                 None,
                                 Some(&mut query_lisp_ledger),
+                                None,
                             )
                             .into_query();
                         (query, None)
                     } else {
-                        neovm_core::tagged::collection_reads::capture_normalized_for_memo(
+                        neovm_core::tagged::collection_reads::capture_normalized_with_retry_for_memo(
                             neovm_core::tagged::collection_reads::ReleasableMemoKind::Query,
                             evaluator,
                             |evaluator| {
                                 evaluator.sync_runtime_faces_for_frame(frame_id);
                             },
-                            |evaluator| {
+                            |evaluator, retry_reset| {
                                 self.layout_frame_rust_with_face_services(
                                     evaluator,
                                     frame_id,
@@ -8459,6 +8466,7 @@ impl LayoutEngine {
                                     &rows_face_services::NoopFaceServiceFactory,
                                     None,
                                     Some(&mut query_lisp_ledger),
+                                    Some(retry_reset),
                                 )
                                 .into_query()
                             },

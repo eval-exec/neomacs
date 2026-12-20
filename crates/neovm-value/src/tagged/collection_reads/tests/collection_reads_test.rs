@@ -691,6 +691,66 @@ fn capture_normalized_rebases_category_watched_tick_for_inner_scope_only() {
     );
 }
 
+#[test]
+fn capture_retry_reset_clears_only_inner_attempt_and_preserves_enclosing_capture() {
+    let pass1_only = Value::cons(Value::fixnum(1), Value::NIL);
+    let pass2_read = Value::cons(Value::fixnum(2), Value::NIL);
+
+    // 1. Standalone retry reset: pass 1 reads `pass1_only` and records a
+    //    text-prop watched dependency, then mutates both before retrying.
+    //    `reset_for_retry` drops pass 1's stale reads and ticks so pass 2's
+    //    certificate is valid and still detects post-capture writes to `pass2_read`.
+    let mut state = (pass1_only, pass2_read);
+    let (_, cert) = capture_normalized_with_retry_for_memo(
+        ReleasableMemoKind::Query,
+        &mut state,
+        |_| {},
+        |(c1, c2), retry_reset| {
+            let _ = c1.cons_car();
+            record_text_prop_watched_dependency();
+            c1.set_car(Value::fixnum(10));
+            store_state::bump_current_text_prop_watched_tick();
+            retry_reset.reset_for_retry();
+            // Fresh pass 2 reads `c2` and records post-mutation text-prop tick.
+            let _ = c2.cons_car();
+            record_text_prop_watched_dependency();
+        },
+    );
+    let cert = cert.expect("retry reset must yield a valid certificate for pass 2");
+    assert!(cert.unchanged());
+    // Mutating `pass1_only` after capture does not invalidate pass 2.
+    pass1_only.set_car(Value::fixnum(11));
+    assert!(cert.unchanged());
+    // Mutating `pass2_read` after capture MUST invalidate pass 2.
+    pass2_read.set_car(Value::fixnum(20));
+    assert!(!cert.unchanged());
+
+    // 2. Inside an enclosing capture: resetting the inner capture must NOT
+    //    clear or rebase the outer capture's pre-mutation reads.
+    let (_, outer) = capture(|| {
+        let _ = pass1_only.cons_car();
+        let (_, inner) = capture_normalized_with_retry_for_memo(
+            ReleasableMemoKind::Query,
+            &mut state,
+            |_| {},
+            |(c1, c2), retry_reset| {
+                let _ = c1.cons_car();
+                c1.set_car(Value::fixnum(12));
+                retry_reset.reset_for_retry();
+                let _ = c2.cons_car();
+            },
+        );
+        assert!(
+            inner.as_ref().is_some_and(CollectionReads::unchanged),
+            "inner retry certificate must stay valid"
+        );
+    });
+    assert!(
+        outer.is_none(),
+        "enclosing capture must still detect mutations made before inner reset_for_retry"
+    );
+}
+
 #[cfg(test)]
 #[path = "fast_paths_test.rs"]
 mod fast_paths;

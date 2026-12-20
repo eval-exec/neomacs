@@ -507,3 +507,289 @@ fn position_query_chrome_edits_the_body_before_its_only_walk() {
         "body geometry must carry the post-chrome source owner"
     );
 }
+
+#[test]
+fn position_query_cache_hits_with_fontified_span_and_live_mode_line_1166() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+
+    let text = "line0\nline1\nline2\nline3\n";
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(text, 800, 600);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    // Simulate a live mode-line `:eval` that reads and mutates a mode-line-only
+    // cons cell on every chrome measurement (as Emacs's default mode-line does),
+    // paired with a jit-lock-style `fontification-functions` hook.
+    eval.eval_str(
+        r#"(progn
+             (setq header-line-format nil
+                   tab-line-format nil
+                   position-ml-scratch (cons 0 nil)
+                   mode-line-format
+                   '(:eval (progn
+                             (setcar position-ml-scratch (1+ (car position-ml-scratch)))
+                             (format "ML-%d" (car position-ml-scratch))))
+                   position-fontify-calls 0
+                   fontification-functions
+                   (list (lambda (start)
+                           (setq position-fontify-calls (1+ position-fontify-calls))
+                           (put-text-property start (min (point-max) (+ start 20)) 'fontified t))))
+             (goto-char 1))"#,
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // First Position query runs fontification once and populates query_cache.
+    let first = query(&mut eval, &mut engine, frame, window, 1);
+    assert_eq!(
+        eval.default_value_only_by_name("position-fontify-calls"),
+        Some(Value::fixnum(1)),
+        "first Position query must invoke fontification-functions on unfontified row 0"
+    );
+
+    // Second and third Position queries must still evaluate mode-line chrome
+    // (GNU pos_visible_p) AND hit query_cache for the body without re-walking
+    // or re-calling fontification-functions.
+    probe::reset();
+    let second = query(&mut eval, &mut engine, frame, window, 1);
+    assert_eq!(
+        probe::max_depth(),
+        0,
+        "second Position query must reuse cached body when target row is already fontified"
+    );
+    assert_eq!(second, first);
+    assert_eq!(
+        eval.default_value_only_by_name("position-fontify-calls"),
+        Some(Value::fixnum(1)),
+        "fontified span must not re-invoke fontification-functions"
+    );
+    assert_eq!(
+        eval.eval_str("(car position-ml-scratch)").unwrap(),
+        Value::fixnum(2),
+        "chrome measurement must still run on every Position query"
+    );
+
+    // Stripping `fontified` on row 0 (simulating `jit-lock-after-change`) must
+    // invalidate reuse and run fontification-functions again; the call after
+    // that must hit query_cache again.
+    eval.eval_str("(put-text-property 1 6 'fontified nil)")
+        .unwrap();
+    probe::reset();
+    let after_unfontify = query(&mut eval, &mut engine, frame, window, 1);
+    assert!(
+        probe::max_depth() > 0,
+        "unfontifying row 0 must miss query_cache and run the canonical walk"
+    );
+    assert_eq!(
+        eval.default_value_only_by_name("position-fontify-calls"),
+        Some(Value::fixnum(2)),
+        "unfontified row 0 must re-invoke fontification-functions"
+    );
+    probe::reset();
+    let after_refontify = query(&mut eval, &mut engine, frame, window, 1);
+    assert_eq!(
+        probe::max_depth(),
+        0,
+        "subsequent Position query after refontification must hit query_cache again"
+    );
+    assert_eq!(after_refontify, after_unfontify);
+    assert_eq!(
+        eval.default_value_only_by_name("position-fontify-calls"),
+        Some(Value::fixnum(2))
+    );
+}
+
+#[test]
+fn position_query_cache_invalidates_when_chrome_mutates_body_collection_1166() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+
+    let text = "abcde\n";
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(text, 800, 600);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    // A display property cons cell read by the body walk; chrome mutates it on
+    // the second Position query without bumping buffer ticks.
+    eval.eval_str(
+        r#"(progn
+             (setq position-body-display (list 'space :width 2)
+                   position-mutate-body nil
+                   header-line-format nil
+                   tab-line-format nil
+                   mode-line-format
+                   '(:eval (progn
+                             (if position-mutate-body
+                                 (setcar (cdr (cdr position-body-display)) 8))
+                             "ML")))
+             (put-text-property 1 2 'display position-body-display)
+             (goto-char 1))"#,
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let narrow = query(&mut eval, &mut engine, frame, window, 3);
+    let narrow_x = narrow.point_for_buffer_pos(LispCharPos1::new(3)).unwrap().x;
+
+    // Unchanged body collection hits query_cache.
+    probe::reset();
+    let repeated = query(&mut eval, &mut engine, frame, window, 3);
+    assert_eq!(probe::max_depth(), 0);
+    assert_eq!(repeated, narrow);
+
+    // Chrome mutating the body's display cons MUST invalidate query_cache and
+    // recompute the wider space.
+    eval.eval_str("(setq position-mutate-body t)").unwrap();
+    probe::reset();
+    let wide = query(&mut eval, &mut engine, frame, window, 3);
+    assert!(
+        probe::max_depth() > 0,
+        "chrome mutating a body-read cons cell must invalidate query_cache"
+    );
+    let wide_x = wide.point_for_buffer_pos(LispCharPos1::new(3)).unwrap().x;
+    assert!(
+        wide_x > narrow_x,
+        "recomputed body must observe the mutated display width ({wide_x} > {narrow_x})"
+    );
+}
+
+#[test]
+fn query_cache_rows_reuses_fontified_span_under_active_fontification_functions_1166() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use std::num::NonZeroUsize;
+
+    let text = "row0\nrow1\nrow2\nrow3\nrow4\nrow5\nrow6\nrow7\n";
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(text, 800, 600);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str(
+        "(progn
+           (setq mode-line-format nil header-line-format nil tab-line-format nil
+                 fontification-functions (list 'ignore))
+           (put-text-property 1 (point-max) 'fontified t)
+           (goto-char 1))",
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let rows_scope = WindowLayoutQueryScope::Rows {
+        start: LispCharPos1::ONE,
+        count: NonZeroUsize::new(4).unwrap(),
+    };
+    let first = engine
+        .query_window_layout(&mut eval, frame, window, rows_scope)
+        .unwrap();
+
+    // Moving `window-start` routes `Rows` through
+    // `placement::absolute_rows_with_cleared_fontification` while
+    // `fontification-functions` is non-nil on a fontified span.
+    eval.eval_str("(set-window-start nil 6 t)").unwrap();
+    probe::reset();
+    let reused = engine
+        .query_window_layout(&mut eval, frame, window, rows_scope)
+        .unwrap();
+    assert_eq!(
+        probe::max_depth(),
+        0,
+        "absolute_rows must reuse fontified Rows cache entry while fontification-functions is active"
+    );
+    assert_eq!(reused.end(), first.end());
+
+    // Stripping `fontified` on the cached span refuses reuse; moreover, once
+    // that unfontified span is cached under the unchanged noop hook (`ignore`),
+    // a subsequent query with unchanged `props_modified_tick` and unchanged
+    // `fontification-functions` must still walk strictly because
+    // `snapshot_fontification_status` reports `Pending`.
+    eval.eval_str("(put-text-property 1 5 'fontified nil)")
+        .unwrap();
+    probe::reset();
+    let _refreshed = engine
+        .query_window_layout(&mut eval, frame, window, rows_scope)
+        .unwrap();
+    assert!(
+        probe::max_depth() > 0,
+        "unfontifying the cached span must refuse reuse and run the canonical walk"
+    );
+    probe::reset();
+    let _still_pending = engine
+        .query_window_layout(&mut eval, frame, window, rows_scope)
+        .unwrap();
+    assert!(
+        probe::max_depth() > 0,
+        "an unfontified cached span with unchanged props_modified_tick must still miss strictly via snapshot_fontification_status"
+    );
+}
+
+#[test]
+fn retained_rows_query_reuses_fontified_gui_rows_after_hook_installed_1166() {
+    use std::num::NonZeroUsize;
+
+    let text = "row0\nrow1\nrow2\nrow3\nrow4\nrow5\n";
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(text, 800, 600);
+    realize_test_gui_frame(&mut eval, frame);
+    eval.eval_str(
+        "(progn
+           (setq mode-line-format nil header-line-format nil tab-line-format nil
+                 cursor-type nil fontification-functions nil)
+           (put-text-property 1 (point-max) 'fontified t)
+           (goto-char 1))",
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    // Interior row slice: starts at "row1\n" (pos 6), spans 2 rows, bracketed
+    // by "row0\n" before and "row3\n" after.
+    let scope = WindowLayoutQueryScope::Rows {
+        start: LispCharPos1::new(6),
+        count: NonZeroUsize::new(2).unwrap(),
+    };
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame, window, scope)
+            .is_some(),
+        "baseline published GUI rows must serve an interior slice"
+    );
+
+    // Setting `fontification-functions` post-display on an already-fontified
+    // buffer must still allow `query_published_gui_rows` to serve the slice.
+    eval.eval_str("(setq fontification-functions (list 'ignore))")
+        .unwrap();
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame, window, scope)
+            .is_some(),
+        "published GUI rows must stay reusable after setting fontification-functions on a fontified buffer"
+    );
+
+    // Republish an unfontified buffer with `fontification-functions = nil`,
+    // then ONLY install `fontification-functions` without touching any text
+    // properties. Because `props_modified_tick` is unchanged, `match_for_reuse`
+    // succeeds and refusal isolates `snapshot_fontification_status`.
+    eval.eval_str(
+        "(progn
+           (setq fontification-functions nil)
+           (put-text-property 6 10 'fontified nil))",
+    )
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame, window, scope)
+            .is_some(),
+        "published unfontified GUI rows must serve while fontification-functions is nil"
+    );
+    eval.eval_str("(setq fontification-functions (list 'ignore))")
+        .unwrap();
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame, window, scope)
+            .is_none(),
+        "installing fontification-functions on an unfontified published buffer must refuse reuse strictly via snapshot_fontification_status"
+    );
+}
