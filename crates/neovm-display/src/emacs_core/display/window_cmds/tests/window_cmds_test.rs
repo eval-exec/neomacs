@@ -5114,7 +5114,7 @@ fn iconify_top_level_gui_frame_reports_iconified_state() {
 }
 
 #[test]
-fn select_frame_switches_active_kboard_to_frame_terminal() {
+fn select_frame_moves_the_binding_owner_but_not_the_current_kboard() {
     crate::test_utils::init_test_tracing();
     let mut ev = Context::new(crate::test_utils::unit_runtime());
     let buf = ev.edit.buffers.create_buffer("*scratch*");
@@ -5144,33 +5144,39 @@ fn select_frame_switches_active_kboard_to_frame_terminal() {
         .expect("select secondary frame"),
         Value::make_frame(secondary.0)
     );
-    assert_eq!(ev.command_loop().keyboard.active_terminal_id(), 7);
-    // GNU init_kboard (src/keyboard.c:13130) initializes each new terminal's
-    // input-decode-map to a fresh sparse keymap, isolated from terminal 0.
-    let secondary_initial_idm = ev.command_loop().keyboard.input_decode_map();
-    assert_ne!(secondary_initial_idm, Value::symbol("primary-map"));
-    assert_eq!(secondary_initial_idm.cons_car(), Value::symbol("keymap"));
-    assert_eq!(
-        secondary_initial_idm,
-        ev.eval_str("input-decode-map").unwrap()
-    );
-
-    ev.command_loop_mut()
-        .keyboard
-        .set_input_decode_map(Value::symbol("secondary-map"));
-
-    assert_eq!(
-        crate::emacs_core::frame::builtin_select_frame(&mut ev, vec![Value::make_frame(primary.0)])
-            .expect("reselect primary frame"),
-        Value::make_frame(primary.0)
-    );
+    // GNU `do_switch_frame` leaves `current_kboard` alone; Lisp reads go to
+    // the selected frame's keyboard (`kboard_for_bindings`).
+    assert_eq!(ev.current_kboard(), ev.terminal_kboard(0));
     assert_eq!(
         ev.command_loop().keyboard.input_decode_map(),
         Value::symbol("primary-map")
     );
+    // GNU init_kboard (src/keyboard.c:13130) initializes each new terminal's
+    // input-decode-map to a fresh sparse keymap, isolated from terminal 0.
+    let secondary_initial_idm = ev.eval_str("input-decode-map").unwrap();
+    assert_ne!(secondary_initial_idm, Value::symbol("primary-map"));
+    assert_eq!(secondary_initial_idm.cons_car(), Value::symbol("keymap"));
 
-    crate::emacs_core::frame::builtin_select_frame(&mut ev, vec![Value::make_frame(secondary.0)])
-        .expect("reselect secondary frame");
+    // Input from the secondary terminal makes its keyboard current, with the
+    // board holding that keyboard's map.
+    ev.set_current_kboard(ev.terminal_kboard(7));
+    assert_eq!(
+        ev.command_loop().keyboard.input_decode_map(),
+        secondary_initial_idm
+    );
+    ev.command_loop_mut()
+        .keyboard
+        .set_input_decode_map(Value::symbol("secondary-map"));
+
+    crate::emacs_core::frame::builtin_select_frame(&mut ev, vec![Value::make_frame(primary.0)])
+        .expect("reselect primary frame");
+    assert_eq!(ev.current_kboard(), ev.terminal_kboard(7));
+    ev.set_current_kboard(ev.terminal_kboard(0));
+    assert_eq!(
+        ev.command_loop().keyboard.input_decode_map(),
+        Value::symbol("primary-map")
+    );
+    ev.set_current_kboard(ev.terminal_kboard(7));
     assert_eq!(
         ev.command_loop().keyboard.input_decode_map(),
         Value::symbol("secondary-map")

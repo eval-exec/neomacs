@@ -227,7 +227,13 @@ pub(crate) fn builtin_call_last_kbd_macro(
     // `last-kbd-macro' (KVAR(current_kboard, Vlast_kbd_macro)), not an internal
     // field, so `(setq last-kbd-macro ...)' then call-last-kbd-macro works. A
     // nil value signals "No kbd macro has been defined".
-    let last = eval.eval_symbol("last-kbd-macro").unwrap_or(Value::NIL);
+    let kb = eval.current_kboard();
+    let last = eval
+        .kvar(
+            kb,
+            crate::emacs_core::forward::KeyboardVariable::LastKbdMacro,
+        )
+        .unwrap_or(Value::NIL);
     if last.is_nil() {
         return Err(signal(
             "error",
@@ -237,12 +243,22 @@ pub(crate) fn builtin_call_last_kbd_macro(
     let macro_keys = resolve_macro_events(eval, &last)?;
     let repeat = args.first().map_or(1i64, prefix_numeric_value);
     let loopfunc = args.get(1).copied().unwrap_or(Value::NIL);
-    let previous_last_command = eval.eval_symbol("last-command").unwrap_or(Value::NIL);
+    // `Vthis_command = KVAR (current_kboard, Vlast_command)` (macros.c:242).
+    let previous_last_command = eval
+        .kvar(
+            kb,
+            crate::emacs_core::forward::KeyboardVariable::LastCommand,
+        )
+        .unwrap_or(Value::NIL);
     let macro_value = Value::vector(macro_keys.clone());
     eval.assign("this-command", previous_last_command);
     eval.assign("real-this-command", macro_value);
     let result = execute_kbd_macro_events_with_runtime_state(eval, &macro_keys, repeat, loopfunc);
-    if let Ok(last_command) = eval.eval_symbol("last-command") {
+    // macros.c:256 reads the keyboard current after the macro ran.
+    if let Some(last_command) = eval.kvar(
+        eval.current_kboard(),
+        crate::emacs_core::forward::KeyboardVariable::LastCommand,
+    ) {
         eval.assign("this-command", last_command);
     }
     result

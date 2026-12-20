@@ -1995,6 +1995,14 @@ pub fn open_tty_main_job_on_main(
     if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
         frame.terminal_id = terminal_id;
     }
+    // GNU `init_tty` (`src/term.c:4789-4793`): "Don't let the initial kboard
+    // remain current longer than necessary."  The new terminal's keyboard
+    // becomes current while the selected frame stays where it is.
+    if super::terminal::pure::live_terminal_output_method_for_id(eval.current_kboard().terminal())
+        == Some(super::terminal::pure::TerminalOutputMethod::Initial)
+    {
+        eval.set_current_kboard(eval.terminal_kboard(terminal_id));
+    }
     // The host is open. Arm batch redisplay only now: doing it at startup
     // built the display runtime (and its font database) for every batch
     // process, including ones that never call make-terminal-frame.

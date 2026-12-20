@@ -14,6 +14,7 @@ use neovm_text::emacs_core::chartable::{
     builtin_char_table_range_with_style, builtin_set_char_table_range_with_style, is_char_table,
     make_char_table_value,
 };
+use neovm_value::forward::KeyboardVariable;
 use neovm_value::keyboard_pure::{
     KEY_CHAR_ALT, KEY_CHAR_CODE_MASK, KEY_CHAR_CTRL, KEY_CHAR_HYPER, KEY_CHAR_META,
     KEY_CHAR_MOD_MASK, KEY_CHAR_SHIFT, KEY_CHAR_SUPER, reorder_event_symbol_modifiers,
@@ -2093,9 +2094,9 @@ impl<'a> KeymapLookupEnv<'a> {
 /// GNU `DEFVAR_LISP` keymap state variables that may hold buffer-local
 /// bindings (`setq-local` / `make-local-variable`).
 ///
-/// Separate from [`KeymapTerminalVariable`] at the type level so callers must
-/// supply a target buffer (or `Context`) and can never silently bypass
-/// buffer-local storage.
+/// Separate from the terminal-local [`KeyboardVariable`]s at the type level so
+/// callers must supply a target buffer (or `Context`) and can never silently
+/// bypass buffer-local storage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub enum KeymapBufferVariable {
@@ -2160,36 +2161,6 @@ impl KeymapBufferVariable {
     }
 }
 
-/// GNU `DEFVAR_KBOARD` terminal-local keymap variables that can never be
-/// buffer-local (`src/keyboard.c:14109`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, IntoStaticStr)]
-#[strum(serialize_all = "kebab-case")]
-pub enum KeymapTerminalVariable {
-    OverridingTerminalLocalMap,
-}
-
-impl KeymapTerminalVariable {
-    pub fn symbol_id(self) -> SymId {
-        use std::sync::OnceLock;
-
-        static OVERRIDING_TERMINAL_LOCAL_MAP: OnceLock<SymId> = OnceLock::new();
-
-        match self {
-            Self::OverridingTerminalLocalMap => {
-                *OVERRIDING_TERMINAL_LOCAL_MAP.get_or_init(|| intern(self.into()))
-            }
-        }
-    }
-
-    /// Read this terminal-local variable from `vars`.
-    pub fn value(self, vars: VariableView<'_>) -> Option<Value> {
-        vars.value_without_buffer(
-            neovm_value::symbol::BufferlessAccess::TerminalLocal,
-            self.symbol_id(),
-        )
-    }
-}
-
 /// Whether `current-active-maps` obeys `overriding-local-map` and
 /// `overriding-terminal-local-map` (GNU `Fcurrent_active_maps`'s `OLP` arg).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2205,6 +2176,21 @@ pub enum OverridingMapPolicy {
 impl From<bool> for OverridingMapPolicy {
     fn from(obey: bool) -> Self {
         if obey { Self::Obey } else { Self::Ignore }
+    }
+}
+
+/// `KVAR (current_kboard, Voverriding_terminal_local_map)`, read once by the
+/// caller that has the [`Context`] (`src/keymap.c:1701`, `1715`): C code
+/// consults the keyboard input comes from, not the selected frame's.
+#[derive(Clone, Copy, Debug)]
+struct TerminalLocalOverride(Option<Value>);
+
+impl TerminalLocalOverride {
+    fn of_current_kboard(ctx: &Context) -> Self {
+        Self(ctx.kvar(
+            ctx.current_kboard(),
+            KeyboardVariable::OverridingTerminalLocalMap,
+        ))
     }
 }
 
@@ -2224,6 +2210,7 @@ enum ActiveOverridingMap {
 impl ActiveOverridingMap {
     fn resolve(
         policy: OverridingMapPolicy,
+        terminal_local: TerminalLocalOverride,
         vars: VariableView<'_>,
         buffers: &neovm_edit::buffer::BufferManager,
         target_buffer_id: Option<neovm_edit::buffer::BufferId>,
@@ -2231,10 +2218,7 @@ impl ActiveOverridingMap {
         match policy {
             OverridingMapPolicy::Ignore => Self::None,
             OverridingMapPolicy::Obey => {
-                if let Some(terminal_map) = KeymapTerminalVariable::OverridingTerminalLocalMap
-                    .value(vars)
-                    .filter(|value| !value.is_nil())
-                {
+                if let Some(terminal_map) = terminal_local.0.filter(|value| !value.is_nil()) {
                     return Self::TerminalLocal(terminal_map);
                 }
                 if let Some(local_override) = KeymapBufferVariable::OverridingLocalMap
@@ -3641,6 +3625,7 @@ fn position_map_layers(
 
 #[allow(clippy::too_many_arguments)] // explicit keymap layers preserve GNU precedence ordering
 fn current_active_maps_from_parts(
+    terminal_local: TerminalLocalOverride,
     vars: VariableView<'_>,
     frames: &crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
@@ -3657,8 +3642,13 @@ fn current_active_maps_from_parts(
     // integer/marker `position`.
     let designator = PositionDesignator::parse(position, symbol_mode);
     let target_buffer_id = designator.target_buffer_id(frames, buffers);
-    let overriding =
-        ActiveOverridingMap::resolve(overriding_policy, vars, buffers, target_buffer_id);
+    let overriding = ActiveOverridingMap::resolve(
+        overriding_policy,
+        terminal_local,
+        vars,
+        buffers,
+        target_buffer_id,
+    );
 
     if let ActiveOverridingMap::BufferLocal(overriding_local_map) = overriding {
         return Ok(vec![overriding_local_map, global_map]);
@@ -3721,6 +3711,7 @@ pub fn current_active_maps_for_position_read_only(
     let global_map = ctx.current_global_map();
 
     current_active_maps_from_parts(
+        TerminalLocalOverride::of_current_kboard(ctx),
         ctx.variables(),
         &ctx.frames,
         &ctx.edit.buffers,

@@ -2124,9 +2124,16 @@ fn read_key_sequence_translates_function_keys_on_daemon_created_gui_terminal() {
                        (read-key-sequence-vector nil))))))",
         )
         .unwrap();
+    // Selecting the initial frame does not change the current keyboard
+    // (GNU `select-frame` leaves `current_kboard` alone), and
+    // `read_key_sequence` translates with the current keyboard's maps
+    // (`src/keyboard.c:11028-11029`), so the last three reads still use
+    // the graphical terminal's.  The GNU oracle shows the same rule in
+    // `oracle_kboard_per_terminal::kboard_c_code_uses_the_current_keyboard_not_the_selected_frames`
+    // (`:read-key`).
     assert_eq!(
         format_eval_result(&Ok(translated)),
-        "OK ([13] [9] [127] [134217855] [88] [89] ([f24] [f23] [13]))",
+        "OK ([13] [9] [127] [134217855] [88] [89] ([88] [89] [13]))",
     );
 }
 

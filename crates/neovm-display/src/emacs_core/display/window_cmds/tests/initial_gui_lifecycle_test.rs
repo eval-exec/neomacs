@@ -31,6 +31,15 @@ fn initial_host() -> RecordingDisplayHost {
     }
 }
 
+/// Make FRAME's keyboard current, as GNU does when input arrives from its
+/// terminal (`read_char`).  `select-frame` alone moves only the binding
+/// owner (`kboard_for_bindings`), not `current_kboard`, whose board the key
+/// reader translates with.
+fn make_frame_input_current(eval: &mut Context, frame: FrameId) {
+    let kb = eval.frame_kboard(frame).expect("live frame");
+    eval.set_current_kboard(kb);
+}
+
 fn terminal_startup_context() -> Context {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let buffer = eval.edit.buffers.create_buffer("*scratch*");
@@ -434,6 +443,11 @@ fn daemon_created_gui_frame_translates_function_keys_with_isolated_kboard_maps()
         .eval_str("(x-create-frame '((visibility . nil)))")
         .unwrap();
     eval.set_variable("issue894-gui", graphical);
+    let gui_frame = FrameId(
+        graphical
+            .as_frame_id()
+            .expect("x-create-frame returns a frame"),
+    );
 
     // Run x-setup-function-keys-style splicing inside a selected GUI frame
     // and verify both per-terminal isolation and KBoard synchronization.
@@ -503,6 +517,12 @@ fn daemon_created_gui_frame_translates_function_keys_with_isolated_kboard_maps()
     // The daemon's initial terminal 1 must NOT have received the GUI terminal's
     // f24 / f23 translations, while still inheriting function-key-map.
     eval.eval_str("(select-frame issue894-initial)").unwrap();
+    assert_eq!(
+        eval.command_loop().keyboard.local_function_key_map(),
+        gui_lfkm,
+        "select-frame leaves the GUI terminal's keyboard current",
+    );
+    make_frame_input_current(&mut eval, initial_frame);
     let init_lfkm = eval.eval_str("local-function-key-map").unwrap();
     let init_idm = eval.eval_str("input-decode-map").unwrap();
     assert_eq!(
@@ -541,6 +561,7 @@ fn daemon_created_gui_frame_translates_function_keys_with_isolated_kboard_maps()
            (select-frame issue894-gui))",
     )
     .unwrap();
+    make_frame_input_current(&mut eval, gui_frame);
     let depth = eval.specpdl().len();
     let temp_map = eval.eval_str("issue894-temp-map").unwrap();
     eval.try_specbind(
@@ -554,6 +575,7 @@ fn daemon_created_gui_frame_translates_function_keys_with_isolated_kboard_maps()
         "let-bound local-function-key-map must update the bound GUI terminal's KBoard",
     );
     eval.eval_str("(select-frame issue894-initial)").unwrap();
+    make_frame_input_current(&mut eval, initial_frame);
     assert_eq!(
         eval.command_loop().keyboard.local_function_key_map(),
         init_lfkm,
@@ -561,6 +583,7 @@ fn daemon_created_gui_frame_translates_function_keys_with_isolated_kboard_maps()
     );
     eval.unbind_to(depth);
     eval.eval_str("(select-frame issue894-gui)").unwrap();
+    make_frame_input_current(&mut eval, gui_frame);
     assert_eq!(
         eval.command_loop().keyboard.local_function_key_map(),
         gui_lfkm,

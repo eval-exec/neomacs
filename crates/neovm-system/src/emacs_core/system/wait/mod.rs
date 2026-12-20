@@ -1649,7 +1649,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
     fn swallow_events(&mut self, do_display: bool) -> Result<(), Flow> {
         // GNU `swallow_events` (`src/keyboard.c:4675-4686`) never re-syncs
         // `current_kboard`; frame/terminal switches already own kboard sync,
-        // keeping the fast and slow paths identical after `select_input_terminal_kboard`.
+        // keeping the fast and slow paths identical after `set_current_kboard`.
         //
         // GNU `process_special_events ()` (`src/keyboard.c:4679`):
         // stage ready transport and thread events without discarding readable

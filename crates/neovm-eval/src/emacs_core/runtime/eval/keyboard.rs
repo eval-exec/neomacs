@@ -67,10 +67,9 @@ pub(crate) trait FatalSignalShutdown {
 pub(crate) use crate::emacs_core::eval::data::command_loop::{
     AUTO_SAVE_TIMEOUT, COMMAND_EXECUTE, ECHO_KEYSTROKES, ECHO_KEYSTROKES_HELP, EXECUTING_KBD_MACRO,
     HELP_CHAR, HELP_EVENT_LIST, INPUT_METHOD_FUNCTION, INTERNAL_TIMER_START_IDLE,
-    KEY_TRANSLATION_MAP, KEYBOARD_TRANSLATE_TABLE, KeyEchoDecoration, KeyEchoState,
-    KeyboardRuntime, LAST_INPUT_EVENT, LAST_KBD_MACRO, LAST_NONMENU_EVENT, LastMouseClick,
-    MouseEventPayload, MousePressState, NonmacroInputEvent, PREFIX_HELP_COMMAND,
-    PresentedMouseObservation, SPECIAL_EVENT_MAP, SuspendedKeyReaderState,
+    KEY_TRANSLATION_MAP, KeyEchoDecoration, KeyEchoState, KeyboardRuntime, LAST_INPUT_EVENT,
+    LAST_NONMENU_EVENT, LastMouseClick, MouseEventPayload, MousePressState, NonmacroInputEvent,
+    PREFIX_HELP_COMMAND, PresentedMouseObservation, SPECIAL_EVENT_MAP, SuspendedKeyReaderState,
     THIS_COMMAND_KEYS_SHIFT_TRANSLATED, TRANSLATE_UPPER_CASE_KEY_BINDINGS, UNDEFINED_SYMBOL,
     UNREAD_INPUT_METHOD_EVENTS, UNREAD_POST_INPUT_METHOD_EVENTS, help_event_echo_suffix,
     num_nonmacro_input_events_symbol,
@@ -6327,8 +6326,13 @@ impl crate::emacs_core::eval::Context {
         if event.as_fixnum().is_none() {
             return event;
         }
+        // `KVAR (current_kboard, Vkeyboard_translate_table)`
+        // (`src/keyboard.c:3149-3159`).
         let table = self
-            .eval_symbol_by_id(KEYBOARD_TRANSLATE_TABLE.id())
+            .kvar(
+                self.current_kboard(),
+                neovm_value::forward::KeyboardVariable::KeyboardTranslateTable,
+            )
             .unwrap_or(Value::NIL);
         let indexable = match table.kind() {
             // A char-table is indexed by any character; GNU's guard is
@@ -10067,8 +10071,14 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn sync_keyboard_macro_runtime_vars(&mut self) {
-        self.assign(
-            "defining-kbd-macro",
+        use neovm_value::forward::KeyboardVariable;
+        // The board below is the current keyboard's, so its Lisp slots are
+        // too: GNU's macros.c sets `KVAR (current_kboard, ...)` with
+        // `kset_defining_kbd_macro` and `kset_last_kbd_macro`.
+        let kb = self.current_kboard();
+        self.kset(
+            kb,
+            KeyboardVariable::DefiningKbdMacro,
             if self.command_loop.keyboard.kboard.defining_kbd_macro {
                 if self.command_loop.keyboard.kboard.appending_kbd_macro {
                     Value::symbol("append")
@@ -10086,7 +10096,7 @@ impl crate::emacs_core::eval::Context {
         // (running a macro must not reset it to nil).
         if let Some(events) = self.command_loop.last_kbd_macro() {
             let last_kbd_macro = Value::vector(events.to_vec());
-            self.assign_by_id(LAST_KBD_MACRO.id(), last_kbd_macro);
+            self.kset(kb, KeyboardVariable::LastKbdMacro, last_kbd_macro);
         }
         let executing_kbd_macro = self
             .command_loop

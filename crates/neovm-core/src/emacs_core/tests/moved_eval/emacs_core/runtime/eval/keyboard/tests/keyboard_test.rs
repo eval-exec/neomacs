@@ -2003,6 +2003,38 @@ fn keyboard_runtime_preserves_kboard_state_per_terminal() {
 }
 
 #[test]
+fn deleting_the_current_kboard_makes_the_successor_current_without_parking_it() {
+    crate::test_utils::init_test_tracing();
+    reset_keyboard_test_terminals();
+    ensure_keyboard_test_terminal(7);
+    let mut runtime = KeyboardRuntime::new();
+    runtime.unread_event(Value::fixnum(1));
+    runtime.select_terminal(7);
+    runtime.unread_event(Value::fixnum(7));
+
+    // GNU `delete_kboard`: the deleted current keyboard hands over to the
+    // selected frame's, here the initial terminal's parked board.
+    runtime.delete_terminal_kboard(7, TERMINAL_ID);
+    assert_eq!(runtime.active_terminal_id(), TERMINAL_ID);
+    assert_eq!(
+        runtime.kboard.unread_events.pop_front(),
+        Some(Value::fixnum(1)),
+        "the successor's own board becomes current"
+    );
+    assert!(
+        runtime.parked_terminal_ids().is_empty(),
+        "no board of the deleted terminal is parked"
+    );
+
+    // Deleting a parked board leaves the current one alone.
+    runtime.select_terminal(7);
+    runtime.select_terminal(TERMINAL_ID);
+    runtime.delete_terminal_kboard(7, TERMINAL_ID);
+    assert_eq!(runtime.active_terminal_id(), TERMINAL_ID);
+    assert!(runtime.parked_terminal_ids().is_empty());
+}
+
+#[test]
 fn keyboard_runtime_polls_parked_kboards_after_active_one() {
     crate::test_utils::init_test_tracing();
     reset_keyboard_test_terminals();

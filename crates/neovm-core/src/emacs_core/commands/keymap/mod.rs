@@ -32,8 +32,8 @@ pub(crate) use menu_bar_items::{builtin_menu_bar_menu_at_x_y, menu_bar_top_level
 pub use crate::emacs_core::eval::keymap_lookup::{
     ActiveKeyBindingResolution, CommandRemappingProbe, DefaultBindingMode, KeyEvent,
     KeymapBufferVariable, KeymapElement, KeymapLookupEvent, KeymapMarker, KeymapMutationEpoch,
-    KeymapResolution, KeymapTerminalVariable, LocalMapProperty, MenuItemProperty,
-    OverridingMapPolicy, collect_map_entries_from_alist_in_state, collect_minor_mode_maps_in_state,
+    KeymapResolution, LocalMapProperty, MenuItemProperty, OverridingMapPolicy,
+    collect_map_entries_from_alist_in_state, collect_minor_mode_maps_in_state,
     command_remapping_command_name, command_remapping_in_active_maps,
     command_remapping_lookup_in_keymaps, command_remapping_lookup_in_keymaps_autoload,
     command_remapping_lookup_in_keymaps_in_obarray, command_remapping_lookup_in_lisp_keymap,

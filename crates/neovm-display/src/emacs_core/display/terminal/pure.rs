@@ -1465,10 +1465,7 @@ pub fn retire_unattached_initial_terminal(
         return Err("reserved graphical terminal is not an unused initial terminal".to_owned());
     }
     delete_terminal_record(TERMINAL_ID);
-    eval.forget_terminal_keyboards(TERMINAL_ID);
-    eval.command_loop_mut()
-        .keyboard
-        .delete_terminal_kboard(TERMINAL_ID);
+    eval.delete_kboard(eval.terminal_kboard(TERMINAL_ID));
     eval.sync_keyboard_terminal_owner();
     Ok(())
 }
@@ -2248,15 +2245,14 @@ pub(crate) fn delete_terminal_owned(
         )?;
     }
     delete_terminal_record(terminal_id);
-    eval.forget_terminal_keyboards(terminal_id);
-    eval.command_loop_mut()
-        .keyboard
-        .delete_terminal_kboard(terminal_id);
     if eval.frame_manager().selected_frame().is_none()
         && let Some(next_selected) = eval.frame_manager().frame_list().into_iter().next()
     {
         let _ = eval.frame_manager_mut().select_frame(next_selected);
     }
+    // After the reselection: a deleted current keyboard hands over to the
+    // selected frame's (`delete_kboard`, `src/keyboard.c:13174-13182`).
+    eval.delete_kboard(eval.terminal_kboard(terminal_id));
     eval.sync_keyboard_terminal_owner();
     Ok(Value::NIL)
 }
@@ -2313,10 +2309,7 @@ pub(crate) fn rollback_opened_tty_for_frame(
         );
     }
     delete_terminal_record(terminal_id);
-    eval.forget_terminal_keyboards(terminal_id);
-    eval.command_loop_mut()
-        .keyboard
-        .delete_terminal_kboard(terminal_id);
+    eval.delete_kboard(eval.terminal_kboard(terminal_id));
     eval.sync_keyboard_terminal_owner();
 }
 
