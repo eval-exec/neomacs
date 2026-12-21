@@ -4206,3 +4206,92 @@ fn walk_newline_plain_policy_classifies_defaults_aliases_categories_and_line_spa
         assert!(!policy.allows_direct_newline(&view, EmacsBytePos::new(5)));
     }
 }
+
+#[test]
+fn bounded_display_scan_skips_face_intervals_and_stops_at_first_hazard() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let text = "0123456789abcdef\nsecond line\n";
+    let buf_id = buffer_with_text(&mut eval, text);
+    eval.buffer_manager_mut().set_current(buf_id);
+
+    // Dense alternating `face` intervals across the entire first line AND a
+    // single shared `display` string spanning multiple `face` intervals
+    // (1-based [5, 11) = 0-based 4..10).
+    eval.eval_str(
+        r#"(let ((disp "REPL")
+                 (i 0))
+             (while (< i 16)
+               (put-text-property (1+ i) (+ i 2) 'face (if (= (% i 2) 0) 'bold 'italic))
+               (setq i (1+ i)))
+             (put-text-property 5 11 'display disp))"#,
+    )
+    .expect("setup face + display properties");
+
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(true),
+    );
+    let scan = super::scan::routed_row_replacement_scan(&view, 0, 0, 16)
+        .expect("display scan should succeed");
+    assert!(scan.first_hazard.is_none());
+    assert_eq!(scan.replacements.len(), 1);
+    assert_eq!(scan.replacements[0].start, 4);
+    assert_eq!(scan.replacements[0].end(), 10);
+
+    // Putting an unroutable display spec (height) at 1-based [3, 4) (offset 2)
+    // must record `first_hazard` at offset 2 and stop BEFORE scanning the
+    // replacement at offset 4.
+    eval.eval_str("(put-text-property 3 4 'display '(height 2.0))")
+        .expect("insert earlier hazard");
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(true),
+    );
+    let scan = super::scan::routed_row_replacement_scan(&view, 0, 0, 16)
+        .expect("display scan should record first hazard");
+    assert_eq!(
+        scan.first_hazard,
+        Some(super::scan::RoutedDisplayHazard {
+            offset: 2,
+            reason: RouteRefusal::HazardProp,
+        })
+    );
+    assert!(
+        scan.replacements.is_empty(),
+        "scan must break at first hazard before later replacements"
+    );
+
+    // Putting an unroutable display prop on the newline itself (1-based [17, 18),
+    // byte 16 == line_end_byte) must still be detected by the bounded scan.
+    eval.eval_str(
+        r#"(progn
+             (remove-text-properties 1 18 '(display nil))
+             (put-text-property 17 18 'display "NL"))"#,
+    )
+    .expect("put display on newline");
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(true),
+    );
+    let scan = super::scan::routed_row_replacement_scan(&view, 0, 0, 16)
+        .expect("newline display prop should record hazard");
+    assert_eq!(
+        scan.first_hazard,
+        Some(super::scan::RoutedDisplayHazard {
+            offset: 16,
+            reason: RouteRefusal::Replacement,
+        })
+    );
+}
