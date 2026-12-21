@@ -125,8 +125,9 @@ filter = 'package(neovm-oracle-tests) and (test(ucs_normalize) or test(oracle_pr
 slow-timeout = { period = "120s", terminate-after = 1 }
 
 # The full regex sweep evaluates roughly 54k generated cases in 180 release
-# Neomacs subprocesses. Keep the widened 120s watchdog while letting it run
-# in parallel with other oracle tests.
+# Neomacs subprocesses, split into one test per seed stream
+# (`regex_parity_proptest_full_seed_*`, about 13.5k cases each) so the four
+# run in parallel. Keep the widened 120s watchdog for each.
 [[profile.default.overrides]]
 filter = 'package(neovm-oracle-tests) and test(regex_parity_proptest_full)'
 slow-timeout = { period = "120s", terminate-after = 1 }

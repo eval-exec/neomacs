@@ -33236,12 +33236,14 @@ fn ft_eternal_font_lock_fontify_functionp_deep() {
 fn ft_eternal_face_overlay_face_priority_string_comparison() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
-    // Strings are never compared lexicographically: GNU's `make_sortvec_item'
-    // reads a non-numeric PRIORITY as 0, so "zzz" equals "aaa" and the winner
-    // between them is the unspecified address tie-break.  Compare a string
-    // against a definite number instead: 0 loses to 1.
+    // A bare non-integer PRIORITY has no GNU contract: `make_sortvec_item'
+    // (buffer.c:3285) assigns `priority' only for nil, a fixnum or a cons, and
+    // `get_char_property_and_overlay' (textprop.c:638) passes an uninitialized
+    // stack `sortvec', so a bare "zzz" compares as stack garbage.  The cons
+    // form is defined: a non-fixnum car reads as 0 (buffer.c:3307), and 0
+    // loses to 1.
     let expect = expect_test::expect![[
-        r#""OK (prio1 \"zzz\" prio2 1 winning (:foreground \"green\") cleaned)""#
+        r#""OK (prio1 (\"zzz\") prio2 1 winning (:foreground \"green\") cleaned)""#
     ]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33250,7 +33252,7 @@ fn ft_eternal_face_overlay_face_priority_string_comparison() {
     (let ((ov1 (make-overlay 1 6))
           (ov2 (make-overlay 1 6)))
       (overlay-put ov1 'face '(:foreground "red"))
-      (overlay-put ov1 'priority "zzz")
+      (overlay-put ov1 'priority '("zzz"))
       (overlay-put ov2 'face '(:foreground "green"))
       (overlay-put ov2 'priority 1)
       (list
@@ -35231,13 +35233,16 @@ fn ft_current_face_text_property_property_chain_length_deep() {
 fn ft_now_face_overlay_face_priority_float_comparison() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
+    // A bare float PRIORITY is left unassigned by `make_sortvec_item'
+    // (buffer.c:3285), so GNU compares stack garbage.  A float car of a cons
+    // is defined to read as 0 (buffer.c:3307) and loses to the fixnum 2.
     let expect = expect_test::expect![[r#""OK (higher-wins (:foreground \"float2\") cleaned)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
   (with-temp-buffer
     (insert "AAAAA")
-    (let ((f1 (make-overlay 1 6))) (overlay-put f1 'face '(:foreground "float1")) (overlay-put f1 'priority 1.9))
-    (let ((f2 (make-overlay 1 6))) (overlay-put f2 'face '(:foreground "float2")) (overlay-put f2 'priority 2.0))
+    (let ((f1 (make-overlay 1 6))) (overlay-put f1 'face '(:foreground "float1")) (overlay-put f1 'priority '(1.9)))
+    (let ((f2 (make-overlay 1 6))) (overlay-put f2 'face '(:foreground "float2")) (overlay-put f2 'priority 2))
     (list
      'higher-wins (get-char-property 3 'face)
      (progn (mapc #'delete-overlay (overlays-in 1 6)) 'cleaned))))"##,

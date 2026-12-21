@@ -1127,8 +1127,11 @@ fn oracle_source_mutation_fixed_optional_padding_keeps_native_defaults() {
 // eval.c:2664-2691 and 3323-3330 retain the policy's CURRENT/frozen-NEXT cursor.
 // eval/mod.rs:5975-6170 computes symbol lookup/errors without delivery; the
 // signal dispatcher can run arbitrary Lisp/GC. These hooks detach the carrier
-// during that delivery. The unrelated weak key's zero count checks that setup
-// and retained call arguments do not accidentally keep arbitrary keys alive.
+// during that delivery. The unrelated weak keys check that setup and retained
+// call arguments do not keep arbitrary keys alive: 64 unowned keys must be
+// swept down to at most two. GNU marks the C stack conservatively
+// (alloc.c mark_memory), so a stale frame word may keep the last key or two
+// it allocated; a single unowned key made that control GNU-build dependent.
 #[test]
 fn oracle_source_mutation_atom_carrier_many() {
     return_if_neovm_enable_oracle_proptest_not_set!();
@@ -1147,7 +1150,7 @@ fn oracle_source_mutation_atom_carrier_many() {
     (setq itu-carrier-dead-table (make-hash-table :test 'eq :weakness 'key))
     (setq itu-carrier-code (list 'list 0 'itu-carrier-unbound 22))
     (puthash (cdddr itu-carrier-code) t itu-carrier-table)
-    (puthash (list 'unowned-key) t itu-carrier-dead-table)
+    (dotimes (_ 64) (puthash (list 'unowned-key) t itu-carrier-dead-table))
     (makunbound 'itu-carrier-unbound)
     nil) t))
 (fset 'itu-carrier-signal-hook
@@ -1160,7 +1163,8 @@ fn oracle_source_mutation_atom_carrier_many() {
       (garbage-collect)
       (setq itu-carrier-observed (hash-table-count itu-carrier-table))
       (setq itu-carrier-dead-observed
-            (hash-table-count itu-carrier-dead-table)))) t))
+            (let ((dead (hash-table-count itu-carrier-dead-table)))
+              (if (<= dead 2) 'swept dead))))) t))
 (itu-carrier-setup)
 ;; End setup argument/root retention before the active source call.
 (identity nil)
@@ -1173,7 +1177,7 @@ fn oracle_source_mutation_atom_carrier_many() {
                  itu-carrier-hook-count err)))
 )"###,
         "list",
-        expect_test::expect![[r###""OK (1 0 1 (void-variable itu-carrier-unbound))""###]],
+        expect_test::expect![[r###""OK (1 swept 1 (void-variable itu-carrier-unbound))""###]],
     );
 }
 
@@ -1195,7 +1199,7 @@ fn oracle_source_mutation_atom_carrier_fixed() {
     (setq itu-carrier-dead-table (make-hash-table :test 'eq :weakness 'key))
     (setq itu-carrier-code (list 'cons 0 'itu-carrier-unbound))
     (puthash (cddr itu-carrier-code) t itu-carrier-table)
-    (puthash (list 'unowned-key) t itu-carrier-dead-table)
+    (dotimes (_ 64) (puthash (list 'unowned-key) t itu-carrier-dead-table))
     (makunbound 'itu-carrier-unbound)
     nil) t))
 (fset 'itu-carrier-signal-hook
@@ -1208,7 +1212,8 @@ fn oracle_source_mutation_atom_carrier_fixed() {
       (garbage-collect)
       (setq itu-carrier-observed (hash-table-count itu-carrier-table))
       (setq itu-carrier-dead-observed
-            (hash-table-count itu-carrier-dead-table)))) t))
+            (let ((dead (hash-table-count itu-carrier-dead-table)))
+              (if (<= dead 2) 'swept dead))))) t))
 (itu-carrier-setup)
 ;; End setup argument/root retention before the active source call.
 (identity nil)
@@ -1221,7 +1226,7 @@ fn oracle_source_mutation_atom_carrier_fixed() {
                  itu-carrier-hook-count err)))
 )"###,
         "cons",
-        expect_test::expect![[r###""OK (1 0 1 (void-variable itu-carrier-unbound))""###]],
+        expect_test::expect![[r###""OK (1 swept 1 (void-variable itu-carrier-unbound))""###]],
     );
 }
 
@@ -1243,7 +1248,7 @@ fn oracle_source_mutation_atom_carrier_lambda() {
     (setq itu-carrier-dead-table (make-hash-table :test 'eq :weakness 'key))
     (setq itu-carrier-code (list 'itu-carrier-target 0 'itu-carrier-unbound 22))
     (puthash (cdddr itu-carrier-code) t itu-carrier-table)
-    (puthash (list 'unowned-key) t itu-carrier-dead-table)
+    (dotimes (_ 64) (puthash (list 'unowned-key) t itu-carrier-dead-table))
     (makunbound 'itu-carrier-unbound)
     nil) t))
 (fset 'itu-carrier-signal-hook
@@ -1256,7 +1261,8 @@ fn oracle_source_mutation_atom_carrier_lambda() {
       (garbage-collect)
       (setq itu-carrier-observed (hash-table-count itu-carrier-table))
       (setq itu-carrier-dead-observed
-            (hash-table-count itu-carrier-dead-table)))) t))
+            (let ((dead (hash-table-count itu-carrier-dead-table)))
+              (if (<= dead 2) 'swept dead))))) t))
 (itu-carrier-setup)
 ;; End setup argument/root retention before the active source call.
 (identity nil)
@@ -1269,7 +1275,7 @@ fn oracle_source_mutation_atom_carrier_lambda() {
                  itu-carrier-hook-count err)))
 )"###,
         "itu-carrier-target",
-        expect_test::expect![[r###""OK (1 0 1 (void-variable itu-carrier-unbound))""###]],
+        expect_test::expect![[r###""OK (1 swept 1 (void-variable itu-carrier-unbound))""###]],
     );
 }
 
@@ -1301,6 +1307,8 @@ fn oracle_source_mutation_atom_lookup_controls() {
 // GNU eval.c2616-2618 explicitly protects original_args with UNEVALLED frame;
 // eval.c2685-2692 evaluates fixed maxargs1, reads final cdr, then promotes;
 // eval.c1965-1975 runs the signal hook before handling, fns.c49-55 identity1->1.
+// The unowned weak keys follow the atom-carrier rows above: 64 keys swept to
+// at most two, since GNU's conservative stack marking can keep a single key.
 #[test]
 fn oracle_source_mutation_fixed_one_argument_frame_preserves_source() {
     return_if_neovm_enable_oracle_proptest_not_set!();
@@ -1318,7 +1326,7 @@ fn oracle_source_mutation_fixed_one_argument_frame_preserves_source() {
     (setq itu-one-carrier-dead-table (make-hash-table :test 'eq :weakness 'key))
     (setq itu-one-carrier-code (list 'identity 'itu-one-carrier-unbound))
     (puthash (cdr itu-one-carrier-code) t itu-one-carrier-table)
-    (puthash (list 'unowned-key) t itu-one-carrier-dead-table)
+    (dotimes (_ 64) (puthash (list 'unowned-key) t itu-one-carrier-dead-table))
     (makunbound 'itu-one-carrier-unbound)
     nil) t))
 (fset 'itu-one-carrier-signal-hook
@@ -1331,7 +1339,8 @@ fn oracle_source_mutation_fixed_one_argument_frame_preserves_source() {
       (garbage-collect)
       (setq itu-one-carrier-observed (hash-table-count itu-one-carrier-table))
       (setq itu-one-carrier-dead-observed
-            (hash-table-count itu-one-carrier-dead-table)))) t))
+            (let ((dead (hash-table-count itu-one-carrier-dead-table)))
+              (if (<= dead 2) 'swept dead))))) t))
 (itu-one-carrier-setup)
 ;; End setup argument/root retention before the active source call.
 (identity nil)
@@ -1352,7 +1361,9 @@ fn oracle_source_mutation_fixed_one_argument_frame_preserves_source() {
   (eval itu-one-success-code t))
 )"###,
         "identity",
-        expect_test::expect![[r###""OK ((1 0 1 (void-variable itu-one-carrier-unbound)) 17)""###]],
+        expect_test::expect![[
+            r###""OK ((1 swept 1 (void-variable itu-one-carrier-unbound)) 17)""###
+        ]],
     );
 }
 
