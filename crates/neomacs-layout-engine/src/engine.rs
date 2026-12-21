@@ -9496,6 +9496,13 @@ impl LayoutEngine {
         curr_key: &RetainedWindowKey,
         evaluator: &neovm_core::emacs_core::Context,
     ) -> Option<CursorOnlyReplay> {
+        if !self.allow_below_reuse
+            || crate::incremental_layout::edit_sync::edit_sync_mode()
+                != crate::incremental_layout::edit_sync::EditSyncMode::Sync
+            || self.retained_frame != Some(frame_id)
+        {
+            return None;
+        }
         let window_id = DisplayWindowId::new(params.window_id);
         let prev = self.retained_window_matrices.get(&window_id)?;
         if prev.key.overlay_digest != curr_key.overlay_digest {
