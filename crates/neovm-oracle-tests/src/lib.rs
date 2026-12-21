@@ -286,6 +286,7 @@ mod matching_paren_advanced;
 mod math;
 mod max;
 mod max_char_operations;
+mod md5_list_error_parity;
 mod md5_semantics;
 mod member;
 mod member_alist_semantics;
