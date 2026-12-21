@@ -3,13 +3,13 @@ use crate::{PerfHarness, RunVerdict};
 use serde_json::{Value, json};
 use std::num::NonZeroU32;
 
-fn valid_result(variant: Variant, n: u32) -> Value {
+fn valid_result(variant: GreenThreadScenario, n: u32) -> Value {
     let minimum_waits = match variant {
-        Variant::Yield => u64::from(n - 1),
-        Variant::MutexHandoff => 0,
+        GreenThreadScenario::Yield => u64::from(n - 1),
+        GreenThreadScenario::MutexHandoff => 0,
     };
     json!({
-        "schema_version": 1, "scenario": variant.scenario(), "variant": variant,
+        "schema_version": 1, "scenario": variant.scenario_id(), "variant": variant,
         "status": "ok", "error": null, "iterations": n, "elapsed_wall_us": 80,
         "completed_operations": u64::from(n) * 2, "counts": [n, n],
         "sequence": u64::from(n) * 2, "final_turn": 0,
@@ -22,9 +22,9 @@ fn valid_result(variant: Variant, n: u32) -> Value {
     })
 }
 
-fn request(variant: Variant, n: u32) -> RunRequest {
+fn request(variant: GreenThreadScenario, n: u32) -> RunRequest {
     RunRequest::new(
-        variant.scenario(),
+        variant.scenario_id(),
         "/unused/editor",
         NonZeroU32::new(n).unwrap(),
     )
@@ -40,9 +40,12 @@ fn input_provenance_preserves_request_editor_arguments_verbatim() {
         "--eval".to_owned(),
         "(setq perf-ping-pong-note \"space = unicode λ; $(literal)\")".to_owned(),
     ];
-    for variant in [Variant::Yield, Variant::MutexHandoff] {
+    for variant in [
+        GreenThreadScenario::Yield,
+        GreenThreadScenario::MutexHandoff,
+    ] {
         let request = RunRequest::new(
-            variant.scenario(),
+            variant.scenario_id(),
             "/explicit artifact/neomacs",
             NonZeroU32::new(1).unwrap(),
         )
@@ -51,7 +54,7 @@ fn input_provenance_preserves_request_editor_arguments_verbatim() {
         let manifest = InputProvenance {
             editor: test_editor(),
             host: test_host(),
-            workload_source: "crates/neomacs-perf/src/harness/scenarios/green_ping_pong.rs",
+            workload_source: "crates/neomacs-perf/src/harness/scenarios/green_thread.rs",
             workload_source_sha256: "generator-sha".to_owned(),
             generated_fixture_sha256: "fixture-sha".to_owned(),
             variant,
@@ -75,8 +78,11 @@ fn input_provenance_preserves_request_editor_arguments_verbatim() {
 #[test]
 fn generated_programs_match_the_complete_reviewable_elisp() {
     for (variant, expected) in [
-        (Variant::Yield, include_str!("yield.el")),
-        (Variant::MutexHandoff, include_str!("mutex-handoff.el")),
+        (GreenThreadScenario::Yield, include_str!("yield.el")),
+        (
+            GreenThreadScenario::MutexHandoff,
+            include_str!("mutex-handoff.el"),
+        ),
     ] {
         let program = generate(variant);
         assert_eq!(program, expected);
@@ -90,10 +96,13 @@ fn generated_programs_match_the_complete_reviewable_elisp() {
 
 #[test]
 fn typed_results_use_two_n_turns_and_do_not_require_a_fixed_wait_count() {
-    for variant in [Variant::Yield, Variant::MutexHandoff] {
+    for variant in [
+        GreenThreadScenario::Yield,
+        GreenThreadScenario::MutexHandoff,
+    ] {
         for n in [1, 10, u32::MAX] {
             let result: PingPongResult = serde_json::from_value(valid_result(variant, n)).unwrap();
-            assert!(validate(&request(variant, n), &result).is_empty());
+            assert!(validate(&request(variant, n), variant, &result).is_empty());
             let values = measurements(&result, 100);
             let metric = |name| values.iter().find(|m| m.name == name).unwrap().value;
             assert_eq!(metric(MetricName::Iterations), f64::from(n));
@@ -117,14 +126,17 @@ fn incorrect_progress_or_worker_proof_never_publishes_measurements() {
         .tempdir_in(workspace_tmp)
         .unwrap();
     let harness = PerfHarness::new(scratch.path());
-    for variant in [Variant::Yield, Variant::MutexHandoff] {
+    for variant in [
+        GreenThreadScenario::Yield,
+        GreenThreadScenario::MutexHandoff,
+    ] {
         let mut mutations = vec![
             ("/schema_version", json!(2)),
             ("/elapsed_wall_us", json!(0)),
             ("/scenario", json!("startup")),
             (
                 "/variant",
-                json!(if variant == Variant::Yield {
+                json!(if variant == GreenThreadScenario::Yield {
                     "mutex-handoff"
                 } else {
                     "yield"
@@ -147,7 +159,7 @@ fn incorrect_progress_or_worker_proof_never_publishes_measurements() {
             ("/workers/0/status", json!("error")),
             ("/workers/1/error", json!("worker failed")),
         ];
-        if variant == Variant::Yield {
+        if variant == GreenThreadScenario::Yield {
             mutations.push(("/workers/0/wait_calls", json!(8)));
         }
         for (pointer, replacement) in mutations {
@@ -173,7 +185,7 @@ fn incorrect_progress_or_worker_proof_never_publishes_measurements() {
 
 #[test]
 fn wire_requires_all_fields_and_consistent_error_state() {
-    let good = valid_result(Variant::Yield, 10);
+    let good = valid_result(GreenThreadScenario::Yield, 10);
     for key in good.as_object().unwrap().keys() {
         let mut raw = good.clone();
         raw.as_object_mut().unwrap().remove(key);
@@ -224,12 +236,22 @@ fn wire_requires_all_fields_and_consistent_error_state() {
     failure["status"] = json!("error");
     failure["error"] = json!("explicit worker failure");
     let result: PingPongResult = serde_json::from_value(failure).unwrap();
-    assert!(!validate(&request(Variant::Yield, 10), &result).is_empty());
+    assert!(
+        !validate(
+            &request(GreenThreadScenario::Yield, 10),
+            GreenThreadScenario::Yield,
+            &result
+        )
+        .is_empty()
+    );
 }
 
 #[test]
 fn unsupported_frontends_and_counter_scopes_fail_before_editor_discovery() {
-    for variant in [Variant::Yield, Variant::MutexHandoff] {
+    for variant in [
+        GreenThreadScenario::Yield,
+        GreenThreadScenario::MutexHandoff,
+    ] {
         for request in [
             request(variant, 1).with_frontend(Frontend::Tui {
                 rows: 24,
@@ -242,6 +264,7 @@ fn unsupported_frontends_and_counter_scopes_fail_before_editor_discovery() {
                 prepare(
                     Path::new("/unused/workspace"),
                     &request,
+                    variant,
                     Path::new("/unused/run")
                 )
                 .err()

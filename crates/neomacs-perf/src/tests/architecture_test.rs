@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use strum::VariantArray;
 
-use crate::catalog::ScenarioFamily;
+use crate::catalog::ScenarioHarness;
 
 fn crate_root() -> PathBuf {
     neomacs_infra::crate_root!()
@@ -66,8 +66,8 @@ fn harness_stays_an_engine_after_the_scenario_split() {
 #[test]
 fn scenario_modules_stay_family_sized() {
     const CEILING: usize = 900;
-    for family in ScenarioFamily::VARIANTS {
-        let relative = format!("src/harness/scenarios/{}.rs", family.module_name());
+    for harness in ScenarioHarness::VARIANTS {
+        let relative = format!("src/harness/scenarios/{}.rs", harness.module_name());
         let lines = count_lines(&relative);
         assert!(
             lines <= CEILING,
@@ -78,8 +78,9 @@ fn scenario_modules_stay_family_sized() {
 }
 
 /// The registry stays closed: `harness/scenarios/mod.rs` must match
-/// `ScenarioFamily::VARIANTS` (derived by `strum::VariantArray`) 1-to-1, so
-/// adding a scenario family is a single typed registration.
+/// `ScenarioHarness::VARIANTS` (derived by `strum::EnumDiscriminants` +
+/// `strum::VariantArray` on `ScenarioTarget`) 1-to-1, so adding a scenario
+/// harness is a single typed registration.
 #[test]
 fn scenario_module_registry_is_pinned() {
     let registered: Vec<&str> = include_str!("../harness/scenarios/mod.rs")
@@ -87,12 +88,12 @@ fn scenario_module_registry_is_pinned() {
         .filter_map(|line| line.strip_prefix("pub(crate) mod "))
         .map(|rest| rest.trim_end_matches(';'))
         .collect();
-    let expected: Vec<&str> = ScenarioFamily::VARIANTS
+    let expected: Vec<&str> = ScenarioHarness::VARIANTS
         .iter()
-        .map(|family| family.module_name())
+        .map(|harness| harness.module_name())
         .collect();
     assert_eq!(
         registered, expected,
-        "harness/scenarios/mod.rs must match ScenarioFamily::VARIANTS"
+        "harness/scenarios/mod.rs must match ScenarioHarness::VARIANTS"
     );
 }

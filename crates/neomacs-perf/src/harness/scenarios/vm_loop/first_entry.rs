@@ -47,6 +47,7 @@ impl FirstHotLoopResult {
 
 pub(crate) fn validate(
     request: &RunRequest,
+    scenario: FirstEntryLoop,
     result: &FirstHotLoopResult,
 ) -> Vec<CorrectnessMismatch> {
     let mut mismatches = Vec::new();
@@ -64,10 +65,7 @@ pub(crate) fn validate(
         &ScenarioOutcome::Ok,
         &result.outcome,
     );
-    let inner_iterations = request
-        .scenario
-        .first_hot_loop_iterations()
-        .expect("first-call result requires a first-call scenario");
+    let inner_iterations = scenario.inner_iterations();
     let count = request.iterations.get();
     mismatch(&mut mismatches, "iterations", count, r.iterations);
     mismatch(
@@ -100,7 +98,7 @@ pub(crate) fn validate(
         true,
         r.bytecode_compiled,
     );
-    let branches = request.scenario.first_call_branches();
+    let branches = scenario.branches();
     mismatch(
         &mut mismatches,
         "branches-per-iteration",

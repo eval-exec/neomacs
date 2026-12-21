@@ -7,8 +7,8 @@ use std::path::Path;
 
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
-use strum::VariantArray;
 
+use crate::catalog::BuiltinCallScenario;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -138,159 +138,83 @@ impl BuiltinCallResult {
     }
 }
 
-/// Closed set of scenarios owned by the `builtin-call` adapter.
-///
-/// Kept in 1-to-1 correspondence with `ScenarioId` variants in
-/// `ScenarioFamily::BuiltinCall` (enforced by unit tests) so adding a catalog
-/// row without wiring its alias and expected result cannot go unnoticed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, VariantArray)]
-pub(crate) enum BuiltinCallScenario {
-    Point,
-    StringBytes,
-    StringLessp,
-    GetTextProperty,
-    GetTextPropertyHit,
-    MultibyteStringP,
-    CharOrStringP,
-    MaxChar,
-    LookupKey,
-    OverlayStart,
-    CharTableRange,
-    BoolVectorCountPopulation,
-    BufferLiveP,
-    FaceAttributeRelativeP,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct BuiltinCallExpectation {
     pub(crate) alias: &'static str,
     pub(crate) result_value: &'static str,
 }
 
-impl BuiltinCallScenario {
-    #[cfg(test)]
-    pub(crate) const fn scenario_id(self) -> ScenarioId {
-        match self {
-            Self::Point => ScenarioId::BuiltinCallPoint,
-            Self::StringBytes => ScenarioId::BuiltinCallStringBytes,
-            Self::StringLessp => ScenarioId::BuiltinCallStringLessp,
-            Self::GetTextProperty => ScenarioId::BuiltinCallGetTextProperty,
-            Self::GetTextPropertyHit => ScenarioId::BuiltinCallGetTextPropertyHit,
-            Self::MultibyteStringP => ScenarioId::BuiltinCallMultibyteStringP,
-            Self::CharOrStringP => ScenarioId::BuiltinCallCharOrStringP,
-            Self::MaxChar => ScenarioId::BuiltinCallMaxChar,
-            Self::LookupKey => ScenarioId::BuiltinCallLookupKey,
-            Self::OverlayStart => ScenarioId::BuiltinCallOverlayStart,
-            Self::CharTableRange => ScenarioId::BuiltinCallCharTableRange,
-            Self::BoolVectorCountPopulation => ScenarioId::BuiltinCallBoolVectorCountPopulation,
-            Self::BufferLiveP => ScenarioId::BuiltinCallBufferLiveP,
-            Self::FaceAttributeRelativeP => ScenarioId::BuiltinCallFaceAttributeRelativeP,
-        }
+const fn expected(scenario: BuiltinCallScenario) -> BuiltinCallExpectation {
+    match scenario {
+        BuiltinCallScenario::Point => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-zero",
+            result_value: "1",
+        },
+        BuiltinCallScenario::StringBytes => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-one",
+            result_value: "3",
+        },
+        BuiltinCallScenario::StringLessp => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-two",
+            result_value: "t",
+        },
+        BuiltinCallScenario::GetTextProperty => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-three",
+            result_value: "nil",
+        },
+        BuiltinCallScenario::GetTextPropertyHit => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-get-text-property-hit",
+            result_value: "bold",
+        },
+        BuiltinCallScenario::MultibyteStringP => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-multibyte",
+            result_value: "t",
+        },
+        BuiltinCallScenario::CharOrStringP => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-character",
+            result_value: "t",
+        },
+        BuiltinCallScenario::MaxChar => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-vector-control",
+            result_value: "1114111",
+        },
+        BuiltinCallScenario::LookupKey => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-lookup-key",
+            result_value: "ignore",
+        },
+        BuiltinCallScenario::OverlayStart => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-overlay-start",
+            result_value: "2",
+        },
+        BuiltinCallScenario::CharTableRange => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-char-table-range",
+            result_value: "42",
+        },
+        BuiltinCallScenario::BoolVectorCountPopulation => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-bool-vector-count-population",
+            result_value: "256",
+        },
+        BuiltinCallScenario::BufferLiveP => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-buffer-live-p",
+            result_value: "t",
+        },
+        BuiltinCallScenario::FaceAttributeRelativeP => BuiltinCallExpectation {
+            alias: "neomacs-perf-builtin-call-face-attribute-relative-p",
+            result_value: "t",
+        },
     }
-
-    pub(crate) const fn expectation(self) -> BuiltinCallExpectation {
-        match self {
-            Self::Point => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-zero",
-                result_value: "1",
-            },
-            Self::StringBytes => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-one",
-                result_value: "3",
-            },
-            Self::StringLessp => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-two",
-                result_value: "t",
-            },
-            Self::GetTextProperty => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-three",
-                result_value: "nil",
-            },
-            Self::GetTextPropertyHit => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-get-text-property-hit",
-                result_value: "bold",
-            },
-            Self::MultibyteStringP => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-multibyte",
-                result_value: "t",
-            },
-            Self::CharOrStringP => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-character",
-                result_value: "t",
-            },
-            Self::MaxChar => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-vector-control",
-                result_value: "1114111",
-            },
-            Self::LookupKey => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-lookup-key",
-                result_value: "ignore",
-            },
-            Self::OverlayStart => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-overlay-start",
-                result_value: "2",
-            },
-            Self::CharTableRange => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-char-table-range",
-                result_value: "42",
-            },
-            Self::BoolVectorCountPopulation => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-bool-vector-count-population",
-                result_value: "256",
-            },
-            Self::BufferLiveP => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-buffer-live-p",
-                result_value: "t",
-            },
-            Self::FaceAttributeRelativeP => BuiltinCallExpectation {
-                alias: "neomacs-perf-builtin-call-face-attribute-relative-p",
-                result_value: "t",
-            },
-        }
-    }
-}
-
-impl TryFrom<ScenarioId> for BuiltinCallScenario {
-    type Error = ScenarioId;
-
-    fn try_from(scenario: ScenarioId) -> Result<Self, Self::Error> {
-        match scenario {
-            ScenarioId::BuiltinCallPoint => Ok(Self::Point),
-            ScenarioId::BuiltinCallStringBytes => Ok(Self::StringBytes),
-            ScenarioId::BuiltinCallStringLessp => Ok(Self::StringLessp),
-            ScenarioId::BuiltinCallGetTextProperty => Ok(Self::GetTextProperty),
-            ScenarioId::BuiltinCallGetTextPropertyHit => Ok(Self::GetTextPropertyHit),
-            ScenarioId::BuiltinCallMultibyteStringP => Ok(Self::MultibyteStringP),
-            ScenarioId::BuiltinCallCharOrStringP => Ok(Self::CharOrStringP),
-            ScenarioId::BuiltinCallMaxChar => Ok(Self::MaxChar),
-            ScenarioId::BuiltinCallLookupKey => Ok(Self::LookupKey),
-            ScenarioId::BuiltinCallOverlayStart => Ok(Self::OverlayStart),
-            ScenarioId::BuiltinCallCharTableRange => Ok(Self::CharTableRange),
-            ScenarioId::BuiltinCallBoolVectorCountPopulation => Ok(Self::BoolVectorCountPopulation),
-            ScenarioId::BuiltinCallBufferLiveP => Ok(Self::BufferLiveP),
-            ScenarioId::BuiltinCallFaceAttributeRelativeP => Ok(Self::FaceAttributeRelativeP),
-            other => Err(other),
-        }
-    }
-}
-
-fn expected(scenario: ScenarioId) -> BuiltinCallExpectation {
-    BuiltinCallScenario::try_from(scenario)
-        .unwrap_or_else(|other| {
-            unreachable!("builtin call adapter requires a builtin call scenario, got {other}")
-        })
-        .expectation()
 }
 
 pub(crate) fn validate(
     request: &RunRequest,
+    scenario: BuiltinCallScenario,
     result: &BuiltinCallResult,
 ) -> Vec<CorrectnessMismatch> {
     let r = &result.wire;
     let BuiltinCallExpectation {
         alias,
         result_value: value,
-    } = expected(request.scenario);
+    } = expected(scenario);
     let mut mismatches = Vec::new();
     mismatch(
         &mut mismatches,

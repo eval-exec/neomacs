@@ -13,6 +13,7 @@ use std::path::Path;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::GreenThreadScenario;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -22,44 +23,13 @@ use crate::harness::{
 };
 use crate::{CounterScope, Frontend};
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Variant {
-    Yield,
-    MutexHandoff,
-}
-
-impl Variant {
-    const fn for_scenario(scenario: ScenarioId) -> Option<Self> {
-        match scenario {
-            ScenarioId::GreenThreadYieldPingPong => Some(Self::Yield),
-            ScenarioId::GreenThreadMutexHandoffPingPong => Some(Self::MutexHandoff),
-            _ => None,
-        }
-    }
-
-    const fn mode(self) -> &'static str {
-        match self {
-            Self::Yield => "yield",
-            Self::MutexHandoff => "mutex-handoff",
-        }
-    }
-
-    const fn scenario(self) -> ScenarioId {
-        match self {
-            Self::Yield => ScenarioId::GreenThreadYieldPingPong,
-            Self::MutexHandoff => ScenarioId::GreenThreadMutexHandoffPingPong,
-        }
-    }
-}
-
 /// Closed variant substitutions only; N and result paths use the harness env.
-fn generate(variant: Variant) -> String {
+fn generate(variant: GreenThreadScenario) -> String {
     let mut source = String::with_capacity(KERNEL.len() + ENVELOPE.len());
     source.push_str(KERNEL);
     source.push_str(
         &ENVELOPE
-            .replace("@SCENARIO@", variant.scenario().as_str())
+            .replace("@SCENARIO@", variant.scenario_id().as_str())
             .replace("@MODE@", variant.mode()),
     );
     source
@@ -68,10 +38,9 @@ fn generate(variant: Variant) -> String {
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
+    variant: GreenThreadScenario,
     run_directory: &Path,
 ) -> Result<PreparedScenario, String> {
-    let variant = Variant::for_scenario(request.scenario)
-        .ok_or_else(|| "not a Green ping-pong scenario".to_owned())?;
     if request.frontend() != Frontend::Batch
         || request
             .counters()
@@ -81,7 +50,7 @@ pub(crate) fn prepare(
     }
     let sandbox = MelpaSandbox::new(&format!("perf-{}", request.scenario))?;
     let editor = collect_editor_provenance(request.editor(), &sandbox)?;
-    let generator_source = "crates/neomacs-perf/src/harness/scenarios/green_ping_pong.rs";
+    let generator_source = "crates/neomacs-perf/src/harness/scenarios/green_thread.rs";
     let fixture = run_directory.join("green-ping-pong.el");
     #[expect(
         clippy::disallowed_methods,
@@ -128,7 +97,7 @@ pub(crate) fn prepare(
         gui_weston_log: run_directory.join("weston.log"),
         gui_runtime_directory: prepare_gui_runtime_directory(workspace_root)?,
         sandbox,
-        workload: PreparedWorkload::GreenPingPong,
+        workload: PreparedWorkload::GreenThread,
     })
 }
 
@@ -139,7 +108,7 @@ struct InputProvenance<'a> {
     workload_source: &'static str,
     workload_source_sha256: String,
     generated_fixture_sha256: String,
-    variant: Variant,
+    variant: GreenThreadScenario,
     rounds_per_worker: u32,
     logical_turns: u64,
     execution_policy: &'static str,
@@ -160,7 +129,7 @@ pub(crate) struct PingPongResult {
 struct ResultWire {
     schema_version: u32,
     scenario: ScenarioId,
-    variant: Variant,
+    variant: GreenThreadScenario,
     status: ScenarioStatus,
     #[serde(deserialize_with = "deserialize_optional_error")]
     error: Option<String>,
@@ -212,7 +181,11 @@ impl PingPongResult {
     }
 }
 
-pub(crate) fn validate(request: &RunRequest, result: &PingPongResult) -> Vec<CorrectnessMismatch> {
+pub(crate) fn validate(
+    request: &RunRequest,
+    variant: GreenThreadScenario,
+    result: &PingPongResult,
+) -> Vec<CorrectnessMismatch> {
     let r = &result.wire;
     let n = request.iterations.get();
     let turns = u64::from(n) * 2;
@@ -226,12 +199,7 @@ pub(crate) fn validate(request: &RunRequest, result: &PingPongResult) -> Vec<Cor
     mismatch(&mut out, "scenario", request.scenario, r.scenario);
     mismatch(&mut out, "outcome", &ScenarioOutcome::Ok, &result.outcome);
     crate::harness::require_positive_phase(&mut out, "elapsed-wall-time", r.elapsed_wall_us);
-    mismatch(
-        &mut out,
-        "variant",
-        true,
-        Variant::for_scenario(request.scenario) == Some(r.variant),
-    );
+    mismatch(&mut out, "variant", true, variant == r.variant);
     mismatch(&mut out, "iterations-per-worker", n, r.iterations);
     mismatch(
         &mut out,
@@ -270,7 +238,7 @@ pub(crate) fn validate(request: &RunRequest, result: &PingPongResult) -> Vec<Cor
         // The yield kernel calls thread-yield between turns; extra predicate
         // waits vary with scheduling. Neither count establishes physical parks.
         let minimum_yield_calls = u64::from(n - 1);
-        if r.variant == Variant::Yield && worker.wait_calls < minimum_yield_calls {
+        if r.variant == GreenThreadScenario::Yield && worker.wait_calls < minimum_yield_calls {
             out.push(CorrectnessMismatch {
                 invariant: format!("worker{id}-lisp-yield-call-lower-bound"),
                 expected: format!(
@@ -470,5 +438,5 @@ const ENVELOPE: &str = r###"
 "###;
 
 #[cfg(test)]
-#[path = "green_ping_pong/tests/green_ping_pong_test.rs"]
+#[path = "green_thread/tests/green_thread_test.rs"]
 mod tests;

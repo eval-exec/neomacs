@@ -9,6 +9,7 @@ use std::path::Path;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::BoundedSearchScenario;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -20,6 +21,7 @@ use crate::harness::{
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
+    scenario: BoundedSearchScenario,
     run_directory: &Path,
 ) -> Result<PreparedScenario, String> {
     let sandbox = MelpaSandbox::new(&format!("perf-{}", request.scenario))?;
@@ -49,7 +51,7 @@ pub(crate) fn prepare(
         host: collect_host_provenance(request.machine_policy()),
         workload_source: "crates/neomacs-perf/fixtures/bounded-search.el",
         workload_source_sha256: sha256_file(&fixture_source)?,
-        settings: settings(request.scenario),
+        settings: settings(scenario),
         environment_policy: "closed-v1",
         passthrough_environment: request
             .benchmark_environment()
@@ -79,7 +81,7 @@ pub(crate) fn prepare(
         gui_weston_log: run_directory.join("weston.log"),
         gui_runtime_directory: prepare_gui_runtime_directory(workspace_root)?,
         sandbox,
-        workload: PreparedWorkload::BoundedSearch(settings(request.scenario)),
+        workload: PreparedWorkload::BoundedSearch(settings(scenario)),
     })
 }
 
@@ -90,29 +92,28 @@ pub(crate) struct Settings {
     pub(crate) search: bool,
 }
 
-pub(crate) const fn settings(scenario: ScenarioId) -> Settings {
+pub(crate) const fn settings(scenario: BoundedSearchScenario) -> Settings {
     match scenario {
-        ScenarioId::BoundedSearchEditSmall => Settings {
+        BoundedSearchScenario::EditSmall => Settings {
             buffer_size: 1024,
             edit: true,
             search: true,
         },
-        ScenarioId::BoundedSearchEditLarge => Settings {
+        BoundedSearchScenario::EditLarge => Settings {
             buffer_size: 8 * 1024 * 1024,
             edit: true,
             search: true,
         },
-        ScenarioId::BoundedSearchEditOnly => Settings {
+        BoundedSearchScenario::EditOnly => Settings {
             buffer_size: 8 * 1024 * 1024,
             edit: true,
             search: false,
         },
-        ScenarioId::BoundedSearchNoEdit => Settings {
+        BoundedSearchScenario::NoEdit => Settings {
             buffer_size: 8 * 1024 * 1024,
             edit: false,
             search: true,
         },
-        _ => unreachable!(),
     }
 }
 
@@ -194,11 +195,12 @@ fn expected_checksum(size: usize) -> String {
 
 pub(crate) fn validate_bounded_search_result(
     request: &RunRequest,
+    scenario: BoundedSearchScenario,
     result: &BoundedSearchResult,
 ) -> Vec<CorrectnessMismatch> {
     let mut mismatches = Vec::new();
     let r = &result.wire;
-    let expected = settings(request.scenario);
+    let expected = settings(scenario);
     let checksum = expected_checksum(expected.buffer_size);
     mismatch(
         &mut mismatches,
