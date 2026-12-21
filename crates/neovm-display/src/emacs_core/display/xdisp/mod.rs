@@ -12465,14 +12465,25 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
     // function with `dsafe_call1`, which binds `inhibit-redisplay`, mutes
     // ordinary signals so later hooks still run, and propagates non-local exits
     // (including `throw` and `top-level` after a nested redisplay) immediately.
-    let mut call_result: EvalResult = Ok(Value::NIL);
-    for function in functions {
-        observer.callback();
-        if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
-            call_result = Err(flow);
-            break;
-        }
-    }
+    //
+    // Pause any enclosing `CollectionReadScope` while running arbitrary
+    // `fontification-functions` Lisp (issue #1167): transient cons cells,
+    // vectors, and strings created/walked by font-lock or major-mode fontifiers
+    // are not layout-query cache dependencies (marked spans trigger a fresh
+    // layout retry, and declining spans miss via
+    // `snapshot_fontification_status_for_span`), while write journaling stays
+    // active so mutations to previously observed collections still invalidate
+    // enclosing captures and retained certificates.
+    let call_result: EvalResult =
+        neovm_value::tagged::collection_reads::with_paused_capture_observations(|| {
+            for function in functions {
+                observer.callback();
+                if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
+                    return Err(flow);
+                }
+            }
+            Ok(Value::NIL)
+        });
 
     if let Some(narrowing) = narrowed {
         ctx.exit_long_line_narrowing(narrowing);

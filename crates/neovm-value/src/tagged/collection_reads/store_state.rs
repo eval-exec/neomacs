@@ -210,11 +210,18 @@ impl ObservationWorld {
             .set(self.0.text_prop_watched_tick.get().wrapping_add(1));
     }
 
-    fn has_captures(&self) -> bool {
+    fn has_active_captures(&self) -> bool {
         self.0
             .cold
             .get()
             .is_some_and(|cold| !cold.borrow().captures.is_empty())
+    }
+
+    fn has_any_captures(&self) -> bool {
+        self.0.cold.get().is_some_and(|cold| {
+            let state = cold.borrow();
+            !state.captures.is_empty() || !state.paused_captures.is_empty()
+        })
     }
 
     /// Cold check for whether any `CollectionReads` observation certificate
@@ -224,6 +231,7 @@ impl ObservationWorld {
         self.0.cold.get().is_some_and(|cold| {
             cold.try_borrow().map_or(true, |state| {
                 !state.captures.is_empty()
+                    || !state.paused_captures.is_empty()
                     || matches!(
                         state.certificate_pool.availability(),
                         certificate_storage::CertificateAvailability::Leased
@@ -241,7 +249,9 @@ impl ObservationWorld {
     pub(in crate::tagged) fn has_live_pinned_certificates(&self) -> bool {
         self.0.cold.get().is_some_and(|cold| {
             cold.try_borrow().map_or(true, |state| {
-                !state.captures.is_empty() || state.certificate_pool.has_pinned_leases()
+                !state.captures.is_empty()
+                    || !state.paused_captures.is_empty()
+                    || state.certificate_pool.has_pinned_leases()
             })
         })
     }
@@ -257,7 +267,7 @@ impl ObservationWorld {
         match cold.try_borrow() {
             Ok(state) => state
                 .certificate_pool
-                .live_holders(!state.captures.is_empty()),
+                .live_holders(!state.captures.is_empty() || !state.paused_captures.is_empty()),
             Err(_) => super::LiveCertificateHolders {
                 active_capture: true,
                 ..super::LiveCertificateHolders::default()
@@ -384,8 +394,8 @@ impl ObservationWorld {
             if !Rc::ptr_eq(&slot.owner.borrow().0, &self.0) {
                 let previous = slot.owner.borrow().clone();
                 let previous_dump = previous.0.dump.get();
-                previous.observe_scopes(previous.has_captures());
-                if previous.has_captures()
+                previous.observe_scopes(previous.has_active_captures());
+                if previous.has_any_captures()
                     && !slot
                         .suspended
                         .borrow()
@@ -608,7 +618,7 @@ pub(super) fn swap_carried(slot: &mut dyn std::any::Any) {
     reject_foreign_capture_reads();
     STATE.with(|slot| {
         let departing = slot.owner.borrow().clone();
-        departing.observe_scopes(departing.has_captures());
+        departing.observe_scopes(departing.has_active_captures());
         std::mem::swap(&mut *slot.owner.borrow_mut(), arriving);
         let owner = slot.owner.borrow();
         slot.store.set(owner.root());
@@ -624,10 +634,10 @@ pub(super) fn refresh_membership() {
     STATE.with(|slot| {
         let current = slot.owner.borrow();
         let mut suspended = slot.suspended.borrow_mut();
-        suspended.retain(|owner| !Rc::ptr_eq(&owner.0, &current.0) && owner.has_captures());
+        suspended.retain(|owner| !Rc::ptr_eq(&owner.0, &current.0) && owner.has_any_captures());
         let active = if !suspended.is_empty() {
             ActiveFlag::ActiveWithSuspended
-        } else if current.has_captures() {
+        } else if current.has_active_captures() {
             ActiveFlag::Active
         } else {
             ActiveFlag::Inactive
@@ -664,9 +674,17 @@ pub(super) fn reject_foreign_capture_reads() {
         }
         for owner in suspended.iter() {
             if let Some(cold) = owner.0.cold.get() {
-                for capture in &mut cold.borrow_mut().captures {
+                let mut state = cold.borrow_mut();
+                for capture in &mut state.captures {
                     if matches!(capture.overflow, super::CaptureOverflowReason::None) {
                         capture.overflow = super::CaptureOverflowReason::ForeignRead;
+                    }
+                }
+                for frame in &mut state.paused_captures {
+                    for capture in frame {
+                        if matches!(capture.overflow, super::CaptureOverflowReason::None) {
+                            capture.overflow = super::CaptureOverflowReason::ForeignRead;
+                        }
                     }
                 }
             }

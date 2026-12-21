@@ -875,3 +875,119 @@ fn position_query_reuses_fontified_prefix_when_later_rows_unfontified_1171() {
         "Position query on unfontified row 2 must refuse prefix reuse and walk"
     );
 }
+
+#[test]
+fn position_query_fontification_does_not_pollute_observed_envelope_1167() {
+    use neovm_value::tagged::collection_reads::{
+        CompiledJournalMode, force_compiled_journal_for_test, observed_already_published_for_test,
+    };
+
+    struct ObservedModeGuard;
+    impl Drop for ObservedModeGuard {
+        fn drop(&mut self) {
+            force_compiled_journal_for_test(None);
+        }
+    }
+    force_compiled_journal_for_test(Some(CompiledJournalMode::Observed));
+    let _mode = ObservedModeGuard;
+
+    let text = "line 0\nline 1\nline 2\n";
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(text, 800, 600);
+    realize_test_gui_frame(&mut eval, frame);
+    eval.eval_str(
+        r#"(progn
+             (setq mode-line-format nil header-line-format nil tab-line-format nil
+                   cursor-type nil
+                   neomacs-1167-fontify-cons nil
+                   neomacs-1167-fontify-calls 0
+                   fontification-functions
+                   (list (lambda (pos)
+                           (setq neomacs-1167-fontify-calls (1+ neomacs-1167-fontify-calls))
+                           (let ((cell (cons pos (vector pos (1+ pos)))))
+                             (setq neomacs-1167-fontify-cons cell)
+                             (+ (car cell) (aref (cdr cell) 0)))
+                           (put-text-property pos (min (point-max) (+ pos 7)) 'fontified t))))
+             (put-text-property 1 (point-max) 'fontified nil)
+             (goto-char 1))"#,
+    )
+    .unwrap();
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let snapshot = query(&mut eval, &mut engine, frame, window, 1);
+    assert!(
+        snapshot
+            .point_for_buffer_pos(LispCharPos1::new(1))
+            .is_some()
+    );
+
+    let calls = eval
+        .eval_str("neomacs-1167-fontify-calls")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert!(calls > 0, "fontification-functions must have executed");
+
+    let fontify_cons = eval.eval_str("neomacs-1167-fontify-cons").unwrap();
+    assert!(
+        !observed_already_published_for_test(fontify_cons.bits()),
+        "transient cons cell created and read inside fontification-functions must not be published into ObservedEnvelope"
+    );
+    let fontify_vec = eval.eval_str("(cdr neomacs-1167-fontify-cons)").unwrap();
+    assert!(
+        !observed_already_published_for_test(fontify_vec.bits()),
+        "transient vector created and read inside fontification-functions must not be published into ObservedEnvelope"
+    );
+
+    // A declining `fontification-functions` hook whose decision depends on an
+    // unrecorded Lisp cons cell must STILL re-run on subsequent queries (gated
+    // by `snapshot_fontification_status_for_span`), and once the cons cell is
+    // flipped to enable fontification it must apply the new text properties.
+    eval.eval_str(
+        r#"(progn
+             (setq neomacs-1167-flag (cons nil nil)
+                   neomacs-1167-declining-calls 0
+                   fontification-functions
+                   (list (lambda (pos)
+                           (setq neomacs-1167-declining-calls (1+ neomacs-1167-declining-calls))
+                           (if (car neomacs-1167-flag)
+                               (progn
+                                 (put-text-property pos (min (point-max) (+ pos 7)) 'fontified t)
+                                 (put-text-property pos (min (point-max) (+ pos 7)) 'face 'bold))))))
+             (put-text-property 1 (point-max) 'fontified nil))"#,
+    )
+    .unwrap();
+    let _first_declined = query(&mut eval, &mut engine, frame, window, 1);
+    let calls1 = eval
+        .eval_str("neomacs-1167-declining-calls")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert!(calls1 > 0);
+    let flag_cons = eval.eval_str("neomacs-1167-flag").unwrap();
+    assert!(
+        !observed_already_published_for_test(flag_cons.bits()),
+        "cons cell read only inside fontification-functions must not pollute ObservedEnvelope"
+    );
+
+    // Mutate only the unrecorded cons cell; next query must still miss cache
+    // because the span remains unfontified, run the hook, and fontify it.
+    eval.eval_str("(setcar neomacs-1167-flag t)").unwrap();
+    let _after_flip = query(&mut eval, &mut engine, frame, window, 1);
+    let calls2 = eval
+        .eval_str("neomacs-1167-declining-calls")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert!(
+        calls2 > calls1,
+        "declining fontification-functions must re-run on subsequent query despite paused observation"
+    );
+    assert_eq!(
+        eval.eval_str("(get-text-property 1 'fontified)").unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        eval.eval_str("(get-text-property 1 'face)").unwrap(),
+        Value::symbol("bold")
+    );
+}
