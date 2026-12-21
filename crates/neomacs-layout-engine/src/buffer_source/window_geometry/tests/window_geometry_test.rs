@@ -229,7 +229,7 @@ fn geometry_request_measures_minibuffer_up_to_max_mini_window_rows() {
     assert_eq!(geometry.mode_line_display_row, 3);
     // The visibility bottom is lifted so the walk can emit all three rows even
     // though the window is physically one row tall.
-    assert_eq!(geometry.visibility_bottom_y, geometry.text_y + 3.0 * 16.0);
+    assert_eq!(geometry.walk_bottom_y, geometry.text_y + 3.0 * 16.0);
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn geometry_request_does_not_apply_max_mini_window_rows_to_ordinary_windows() {
     // Ordinary windows ignore the minibuffer ceiling and keep the physical
     // row count and physical visibility bottom.
     assert_eq!(geometry.max_rows, 1);
-    assert_eq!(geometry.visibility_bottom_y, geometry.text_y + 16.0);
+    assert_eq!(geometry.walk_bottom_y, geometry.text_y + 16.0);
 }
 
 #[test]
@@ -269,14 +269,15 @@ fn ordinary_window_vscroll_shifts_row_origin_and_keeps_full_height() {
     assert_eq!(geometry.text_y, 8.0);
     assert_eq!(geometry.text_height, 112.0);
     // The applied content-up shift and the shifted walk origin.
-    assert_eq!(geometry.vscroll, 8.0);
+    assert_eq!(geometry.vscroll_px(), 8.0);
     assert_eq!(geometry.row_origin_y(), 0.0);
     // base rows (7) + one exposed bottom row = 8.
     assert_eq!(geometry.max_rows, 8);
     assert_eq!(geometry.display_text_rows, 8);
     // Walk bottom lifted to the shifted last-row edge so the extra bottom row is
-    // emitted; the visible/clip band still ends at text_y + text_height = 144.
-    assert_eq!(geometry.visibility_bottom_y, 128.0);
+    // emitted; the physical text area still ends at text_y + text_height = 120.
+    assert_eq!(geometry.physical_text_bottom_y(), 120.0);
+    assert_eq!(geometry.walk_bottom_y, 128.0);
     assert_eq!(
         geometry.row_origin_y() + geometry.max_rows as f32 * 16.0,
         128.0
@@ -300,7 +301,7 @@ fn minibuffer_vscroll_preserves_shrink_and_unshifted_origin() {
     assert_eq!(geometry.text_y, 8.0);
     assert_eq!(geometry.text_height, 104.0);
     // No content-up shift applied to the origin.
-    assert_eq!(geometry.vscroll, 0.0);
+    assert_eq!(geometry.vscroll_px(), 0.0);
     assert_eq!(geometry.row_origin_y(), 8.0);
     // floor(104 / 16) = 6 physical rows.
     assert_eq!(geometry.max_rows, 6);
@@ -321,10 +322,10 @@ fn tty_window_vscroll_keeps_historical_shrink_not_shift() {
 
     // Shrunk like before (112 - 8 = 104); NO origin shift; physical row count.
     assert_eq!(geometry.text_height, 104.0);
-    assert_eq!(geometry.vscroll, 0.0);
+    assert_eq!(geometry.vscroll_px(), 0.0);
     assert_eq!(geometry.row_origin_y(), geometry.text_y);
     assert_eq!(geometry.max_rows, 6);
-    assert_eq!(geometry.visibility_bottom_y, geometry.text_y + 104.0);
+    assert_eq!(geometry.walk_bottom_y, geometry.text_y + 104.0);
 }
 
 #[test]
@@ -337,12 +338,12 @@ fn ordinary_window_zero_vscroll_is_unchanged() {
         crate::display_row::walk_state::LineNumberFieldLayout::new(0, 8.0),
     );
 
-    assert_eq!(geometry.vscroll, 0.0);
+    assert_eq!(geometry.vscroll_px(), 0.0);
     assert_eq!(geometry.text_height, 112.0);
     assert_eq!(geometry.row_origin_y(), geometry.text_y);
     assert_eq!(geometry.max_rows, 7);
     assert_eq!(
-        geometry.visibility_bottom_y,
+        geometry.walk_bottom_y,
         geometry.text_y + geometry.text_height
     );
 }

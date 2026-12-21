@@ -46,20 +46,32 @@ pub(crate) struct BufferWindowGeometryRequest {
     measurement_pixels: Option<std::num::NonZeroUsize>,
 }
 
+/// Frame-absolute origin of the body row walk.
+///
+/// Separating walk origin from immutable physical viewport `text_y` ensures
+/// `text_y` and [`BufferWindowGeometry::physical_text_bottom_y`] (used by EOB
+/// empty-line fillers, cursor visibility checks, `edit_sync`, and retry bounds)
+/// are never mutated by partial scroll/edit replays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum WindowWalkOrigin {
+    /// Full window walk starting at `text_y - vscroll_px` (GNU `w->vscroll`
+    /// content-up shift; zero for minibuffer/TTY windows).
+    Full { vscroll_px: f32 },
+    /// Partial scroll/edit replay starting at an explicit frame-absolute Y
+    /// (`params.bounds.y + scroll.exposed_text_y`), which already incorporates
+    /// any active `vscroll`.
+    PartialReplay { start_y: f32 },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BufferWindowGeometry {
     pub(crate) text_x: f32,
     pub(crate) text_y: f32,
     pub(crate) text_width: f32,
     pub(crate) text_height: f32,
-    /// Applied content-up shift (pixels) for the body row-walk origin. GNU
-    /// `w->vscroll` scrolls the window's contents up by this many pixels: the
-    /// first body row is drawn at `text_y - vscroll` (top-clipped) and one extra
-    /// partially-visible row is exposed at the bottom, while the text area keeps
-    /// its full height and the render is clipped to `text_y .. text_y +
-    /// text_height`. Zero for minibuffer windows, where vscroll instead *shrinks*
-    /// the visible area (vertico-posframe) via `text_height`.
-    pub(crate) vscroll: f32,
+    /// Origin of the body row walk (full walk with optional vscroll shift, or
+    /// an explicit partial-replay origin that leaves physical `text_y` intact).
+    pub(crate) walk_origin: WindowWalkOrigin,
     pub(crate) char_width: f32,
     pub(crate) char_height: f32,
     pub(crate) max_rows: usize,
@@ -86,13 +98,16 @@ pub(crate) struct BufferWindowGeometry {
     pub(crate) matrix_columns: GlyphMatrixColumnCapacity,
     pub(crate) line_number_pixel_width: f32,
     pub(crate) content_x: f32,
-    /// Y at which a row stops being "visible" during the walk.  For ordinary
-    /// windows this is `text_y + text_height` (the physical text area).  For a
-    /// minibuffer it is lifted to span `max_rows` rows so the unclamped GNU
-    /// `resize_mini_window` measurement can emit content rows beyond the
-    /// window's current (often one-row) physical height; `max_rows` still hard
-    /// caps the row count at the `max-mini-window-height` ceiling.
-    pub(crate) visibility_bottom_y: f32,
+    /// Frame-absolute Y at which the body row walk stops emitting rows.
+    ///
+    /// Distinct from [`Self::physical_text_bottom_y`] (`text_y + text_height`):
+    /// for an ordinary window with active `vscroll`, this is lifted to the
+    /// shifted bottom edge `(text_y - vscroll) + max_rows * char_height` so the
+    /// walk can emit the extra partially-visible bottom row; for a minibuffer it
+    /// is lifted to span `max_rows` for GNU `resize_mini_window` measurement.
+    /// Physical visibility / cursor clipping / `edit_sync` must always use
+    /// [`Self::physical_text_bottom_y`].
+    pub(crate) walk_bottom_y: f32,
 }
 
 #[cfg(test)]
@@ -103,7 +118,7 @@ impl BufferWindowGeometry {
             text_y: 0.0,
             text_width: 800.0,
             text_height,
-            vscroll: 0.0,
+            walk_origin: WindowWalkOrigin::Full { vscroll_px: 0.0 },
             char_width: 8.0,
             char_height: 16.0,
             max_rows,
@@ -117,7 +132,7 @@ impl BufferWindowGeometry {
             matrix_columns: GlyphMatrixColumnCapacity(80),
             line_number_pixel_width: 0.0,
             content_x: 0.0,
-            visibility_bottom_y: text_height,
+            walk_bottom_y: text_height,
         }
     }
 }
@@ -141,13 +156,38 @@ pub(crate) struct BufferWindowGeometryPlan {
 }
 
 impl BufferWindowGeometry {
-    /// Absolute frame Y at which the body row-walk begins.  For an ordinary
-    /// window with an active vscroll this is `text_y - vscroll` (GNU: the
-    /// window's contents are scrolled up, so the first row starts above the text
-    /// area and is top-clipped); it equals `text_y` otherwise.  The visible/clip
-    /// area is always `text_y .. text_y + text_height`, independent of this.
+    /// Absolute frame Y at which the body row-walk begins.  For a full walk on
+    /// an ordinary window with an active vscroll this is `text_y - vscroll_px`
+    /// (top-clipped first row); for a partial scroll/edit replay this is the
+    /// exposed region's explicit origin while `text_y` stays fixed at the
+    /// physical text-area top.
     pub(crate) fn row_origin_y(&self) -> f32 {
-        self.text_y - self.vscroll
+        match self.walk_origin {
+            WindowWalkOrigin::Full { vscroll_px } => self.text_y - vscroll_px,
+            WindowWalkOrigin::PartialReplay { start_y } => start_y,
+        }
+    }
+
+    /// Physical frame-absolute bottom of the text area (`text_y + text_height`),
+    /// independent of any vscroll-lifted `walk_bottom_y` or partial replay.
+    pub(crate) fn physical_text_bottom_y(&self) -> f32 {
+        self.text_y + self.text_height
+    }
+
+    /// Switch the walk origin to a partial scroll/edit replay without mutating
+    /// the immutable physical viewport `text_y`.
+    pub(crate) fn set_partial_replay_origin(&mut self, start_y: f32) {
+        self.walk_origin = WindowWalkOrigin::PartialReplay { start_y };
+    }
+
+    /// Unapplied full-walk vscroll shift (`0.0` once switched to
+    /// [`WindowWalkOrigin::PartialReplay`], where vscroll is already baked into
+    /// `start_y`).
+    pub(crate) fn vscroll_px(&self) -> f32 {
+        match self.walk_origin {
+            WindowWalkOrigin::Full { vscroll_px } => vscroll_px,
+            WindowWalkOrigin::PartialReplay { .. } => 0.0,
+        }
     }
 
     /// Matrix index of the mode line when a shorter face grew the body.
@@ -169,7 +209,7 @@ impl BufferWindowGeometry {
         if !(face_line_px >= 1.0 && face_line_px + 1.0 <= self.char_height) {
             return;
         }
-        let span = self.vscroll + self.text_height;
+        let span = self.vscroll_px() + self.text_height;
         if span <= 0.0 {
             return;
         }
@@ -388,7 +428,7 @@ impl BufferWindowGeometryRequest {
         // to the real text area (`text_y .. text_y + text_height`).  Otherwise the
         // physical text-area bottom is the limit.
         let physical_bottom_y = self.text_y + self.text_height;
-        let visibility_bottom_y = if let Some(height) = self.measurement_pixels {
+        let walk_bottom_y = if let Some(height) = self.measurement_pixels {
             self.text_y + height.get() as f32
         } else if self.source_extent == crate::types::WindowSourceExtent::AccessibleEnd {
             f32::INFINITY
@@ -409,7 +449,9 @@ impl BufferWindowGeometryRequest {
             text_y: self.text_y,
             text_width: self.text_width,
             text_height: self.text_height,
-            vscroll: row_shift,
+            walk_origin: WindowWalkOrigin::Full {
+                vscroll_px: row_shift,
+            },
             char_width: self.char_width,
             char_height: self.char_height,
             max_rows,
@@ -423,7 +465,7 @@ impl BufferWindowGeometryRequest {
             matrix_columns,
             line_number_pixel_width,
             content_x,
-            visibility_bottom_y,
+            walk_bottom_y,
         }
     }
 

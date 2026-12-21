@@ -284,8 +284,9 @@ impl<'a> EndOfBufferRowsFillRequest<'a> {
         let window_y = output.builder().current_window_pixel_bounds().y;
 
         // The next free visual row and its top y, just below the last buffer
-        // row. `row_geometry.y()` is an absolute frame y (it starts at
-        // `geometry.text_y`, which is `text_bounds.y + header + tab-line`).
+        // row. `row_geometry.y()` is an absolute frame y starting at
+        // `geometry.row_origin_y()`, while `bottom_y` is the immutable physical
+        // text-area bottom `self.text_y + self.text_height`.
         let mut row = row_geometry.row();
         let mut y = row_geometry.y();
         let bottom_y = self.text_y + self.text_height;
