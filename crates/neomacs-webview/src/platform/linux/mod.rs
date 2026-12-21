@@ -42,7 +42,7 @@ use self::sys::{platform as plat, webkit as wk};
 
 use crate::backend::{
     BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, Platform,
-    PlatformCreateRequest, PlatformUpdate,
+    PlatformCreateRequest, PlatformPresentation, PlatformUpdate,
 };
 use crate::{
     BrowsingRelationship, HostWindowId, StoragePartition, WebProfileId, WebViewEvent, WebViewFrame,
@@ -241,6 +241,19 @@ impl Platform for LinuxPlatform {
 
     fn update(&mut self, view: &mut Self::View, update: PlatformUpdate<'_>) -> Result<(), String> {
         self.reactor.update(view.id, view.generation, update)
+    }
+
+    fn present(
+        &mut self,
+        generation: WebViewGeneration,
+        view: &mut Self::View,
+        presentation: PlatformPresentation<'_>,
+    ) -> Result<(), String> {
+        if let PlatformPresentation::Visible { placement, .. } = presentation {
+            self.reactor
+                .set_scale(view.id, generation, placement.device_scale())?;
+        }
+        Ok(())
     }
 
     fn input(
