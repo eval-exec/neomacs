@@ -289,7 +289,7 @@ if [[ -n "$remote_host" ]]; then
     rm -f "$artifact_path"
 
     remote_env_prefix="SCROLL120_TIP_SHA=$(printf '%q' "$tip_sha")"
-    remote_env_prefix+=" SCROLL120_ORACLE_BIN=$(printf '%q' "${SCROLL120_ORACLE_BIN:-}")"
+    remote_env_prefix+=" GNU_EMACS_ORACLE_BIN=$(printf '%q' "${GNU_EMACS_ORACLE_BIN:-}")"
     remote_env_prefix+=" SCROLL120_ORACLE_MANIFEST=$(printf '%q' "${SCROLL120_ORACLE_MANIFEST:-}")"
     remote_env_prefix+=" NEOMACS_GUI_SCROLL_STREAM_INPUTS=$(printf '%q' "$stream_inputs")"
     if [[ -n "${SCROLL120_CPU_PIN:-}" ]]; then
@@ -456,11 +456,11 @@ if [[ -x "$NEOMACS_BIN" ]]; then
 fi
 
 # Optional GNU oracle attestation if GNU is measured in the same run.
-if [[ -n "${SCROLL120_ORACLE_BIN:-}" && -n "${SCROLL120_ORACLE_MANIFEST:-}" ]]; then
+if [[ -n "${GNU_EMACS_ORACLE_BIN:-}" && -n "${SCROLL120_ORACLE_MANIFEST:-}" ]]; then
     mc="$(awk -F'"' '/^mirror_commit = / { print $2 }' "$repo_root/parity-reference.toml")"
     ev="$(awk -F'"' '/^emacs_version = / { print $2 }' "$repo_root/parity-reference.toml")"
     prov_oracle_profile="$("$repo_root/scripts/ci/check-gnu-oracle.sh" \
-        "$SCROLL120_ORACLE_BIN" "$ev" "$SCROLL120_ORACLE_MANIFEST" "$mc" | tr '\n' '; ')"
+        "$GNU_EMACS_ORACLE_BIN" "$ev" "$SCROLL120_ORACLE_MANIFEST" "$mc" | tr '\n' '; ')"
 fi
 
 for command in sway glmark2 xvfb-run timeout taskset; do

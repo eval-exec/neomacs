@@ -85,7 +85,7 @@ fn window_skip_needs_no_redisplay_matches_gnu_gui_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neomacs_test_env::neomacs_binary_path(&root);
 

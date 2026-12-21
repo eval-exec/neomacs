@@ -62,7 +62,7 @@ fn sandbox() -> Option<PathBuf> {
 
 /// Resolve the directory containing GNU Emacs's `emacs-module.h`:
 /// 1. `GNU_EMACS_SOURCE` (either `<dir>/src` or `<dir>`),
-/// 2. `NEOVM_FORCE_ORACLE_PATH` sibling `<prefix>/include`,
+/// 2. `GNU_EMACS_ORACLE_BIN` sibling `<prefix>/include`,
 /// 3. `<workspace_root>` (or an ancestor)'s `tmp/gnu-emacs-oracle/include`,
 /// 4. CI's attested oracle prefix `/opt/gnu-emacs-oracle/include`.
 fn emacs_module_header_dir() -> Option<PathBuf> {
@@ -77,7 +77,8 @@ fn emacs_module_header_dir() -> Option<PathBuf> {
         }
         return None;
     }
-    if let Some(oracle_bin) = std::env::var_os("NEOVM_FORCE_ORACLE_PATH").filter(|v| !v.is_empty())
+    if let Some(oracle_bin) =
+        std::env::var_os(neomacs_test_env::GNU_EMACS_ORACLE_BIN_ENV).filter(|v| !v.is_empty())
     {
         let bin_path = PathBuf::from(oracle_bin);
         if let Some(prefix) = bin_path.parent().and_then(|p| p.parent()) {
@@ -187,7 +188,7 @@ fn lifetime_case(case: &str, result_code: i32, init_status: i32, pending_exit: &
     let header_directory = emacs_module_header_dir().unwrap_or_else(|| {
         panic!(
             "module lifetime probe ({case}) requires emacs-module.h: \
-             checked GNU_EMACS_SOURCE, NEOVM_FORCE_ORACLE_PATH sibling include/, \
+             checked GNU_EMACS_SOURCE, GNU_EMACS_ORACLE_BIN sibling include/, \
              tmp/gnu-emacs-oracle/include under {} (and ancestors), and \
              /opt/gnu-emacs-oracle/include (build the oracle prefix via \
              scripts/ci/build-gnu-oracle.sh)",
@@ -337,7 +338,7 @@ fn sandbox_resolves_tracked_launcher_by_default() {
 #[test]
 fn emacs_module_header_resolves_from_oracle_or_env() {
     let dir = emacs_module_header_dir().expect(
-        "emacs-module.h must resolve from GNU_EMACS_SOURCE, NEOVM_FORCE_ORACLE_PATH, \
+        "emacs-module.h must resolve from GNU_EMACS_SOURCE, GNU_EMACS_ORACLE_BIN, \
          tmp/gnu-emacs-oracle/include, or /opt/gnu-emacs-oracle/include",
     );
     assert!(

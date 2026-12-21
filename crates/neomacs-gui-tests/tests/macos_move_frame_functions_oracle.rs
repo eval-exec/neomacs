@@ -161,7 +161,7 @@ fn macos_programmatic_moves_and_maximize_do_not_fire_move_frame_functions_like_g
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neo = neo_binary(&root);
 

@@ -45,7 +45,7 @@ if [[ -z "${EXWM_HARNESS_XELB_DIR:-}" || -z "${EXWM_HARNESS_EXWM_DIR:-}" ]]; the
     preflight="$(cargo run -q --manifest-path "$repo_root/Cargo.toml" \
         -p neomacs-infra --bin infra -- packages preflight xelb@0.23 exwm@0.35 2>/dev/null)" || {
         echo "error: could not provision pinned xelb/exwm from the MELPA source lock" >&2
-        echo "       (install GNU Emacs or set NEOMACS_PACKAGES_GNU for the install driver)" >&2
+        echo "       (install GNU Emacs or set GNU_EMACS_ORACLE_BIN for the install driver)" >&2
         echo "       or set EXWM_HARNESS_XELB_DIR and EXWM_HARNESS_EXWM_DIR explicitly" >&2
         exit 1
     }

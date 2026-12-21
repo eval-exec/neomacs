@@ -36,11 +36,15 @@ const FORBIDDEN_LITERALS: &[(&str, &str)] = &[
         "optional startup env var bypasses mode-aware GNU oracle resolution",
     ),
     (
-        "NEOMACS_PACKAGES_GNU",
-        "package install env var bypasses the attested GNU install driver",
+        concat!("NEOMACS_PACKAGES_", "GNU"),
+        "legacy package install env var bypasses the attested GNU install driver",
     ),
     (
-        "NEOVM_FORCE_ORACLE_PATH",
+        concat!("NEOVM_FORCE_", "ORACLE_PATH"),
+        "legacy oracle env var bypasses the shared GNU oracle resolver",
+    ),
+    (
+        "GNU_EMACS_ORACLE_BIN",
         "tests must use the shared GNU oracle resolver rather than read its executable input directly",
     ),
 ];
@@ -789,7 +793,7 @@ fn oracle_guard_rejects_every_bypass_shape_and_fails_closed() {
         ),
         (
             "canonical variable without attestation",
-            r#"let binary = std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap(); Command::new(binary);"#,
+            r#"let binary = std::env::var_os("GNU_EMACS_ORACLE_BIN").unwrap(); Command::new(binary);"#,
         ),
         (
             "out-of-root #[path]",

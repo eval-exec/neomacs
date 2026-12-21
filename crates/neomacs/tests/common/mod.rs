@@ -6,7 +6,7 @@
 //!
 //! The helpers here intentionally mirror the small slice of
 //! `crates/neovm-oracle-tests/src/common.rs` that we need: oracle binary
-//! discovery, an `NEOVM_FORCE_ORACLE_PATH` gate, and an RLIMIT_AS
+//! discovery, a `GNU_EMACS_ORACLE_BIN` gate, and an RLIMIT_AS
 //! cap on the spawned process. We do not pull from `neovm-oracle-tests`
 //! as a crate dependency because that crate is layered for Lisp form
 //! parity (in-process NeoVM evaluator) — argv parity is a different
@@ -76,10 +76,10 @@ impl From<Output> for ProbeResult {
 /// The attested GNU `emacs` every parity test in this crate runs against.
 ///
 /// Resolution and identity attestation are centralized in
-/// `neomacs_test_oracle::gnu`: `NEOVM_FORCE_ORACLE_PATH` when set, otherwise
-/// the pinned-reference check on the `emacs` found on `PATH`.  A missing or
-/// mismatched oracle PANICS in the helper below; a parity test must never
-/// skip or compare against an unpinned editor.
+/// `neomacs_test_oracle::gnu`: `GNU_EMACS_ORACLE_BIN` when set, otherwise
+/// `<workspace_root>/tmp/gnu-emacs-oracle/bin/emacs[.exe]` (PATH is never
+/// searched).  A missing or mismatched oracle PANICS in the helper below; a
+/// parity test must never skip or compare against an unpinned editor.
 pub fn oracle_emacs_path() -> PathBuf {
     neomacs_test_oracle::gnu::gnu_oracle().executable_path()
 }

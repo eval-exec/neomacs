@@ -16,7 +16,7 @@
 //! screenshots the frame and reads the dark cell inside the red band, so the
 //! compared observable is the painted cursor position, not an engine API.
 //!
-//! Prerequisites: GNU GUI Emacs 31.1 (`NEOVM_FORCE_ORACLE_PATH`), Xvfb and
+//! Prerequisites: GNU GUI Emacs 31.1 (`GNU_EMACS_ORACLE_BIN`), Xvfb and
 //! ImageMagick `import`, as for the other native GUI suites.
 
 use std::path::{Path, PathBuf};

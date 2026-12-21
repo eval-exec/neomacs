@@ -1175,7 +1175,7 @@ fn clipboard_crlf_kill_ring_and_external_round_trip_matches_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neo_binary(&root);
     let probe_file = write_mixed_eol_file(&artifacts);
@@ -1270,7 +1270,7 @@ fn clipboard_foreign_eol_detection_matches_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neo_binary(&root);
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)

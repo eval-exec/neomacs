@@ -188,7 +188,7 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
 
@@ -429,7 +429,7 @@ fn macos_undecorated_toggle_and_maximize_match_gnu_without_resize_storm() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
 

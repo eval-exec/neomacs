@@ -462,20 +462,17 @@ struct Config {
 }
 
 /// Resolve the pinned GNU Emacs binary for soak GNU parity rows:
-/// 1. `TB_GNU_BIN` (explicit soak override),
-/// 2. `NEOVM_FORCE_ORACLE_PATH` (standard oracle override),
-/// 3. `<repo>` (or an ancestor)'s `tmp/gnu-emacs-oracle/bin/emacs`,
-/// 4. CI's attested oracle prefix `/opt/gnu-emacs-oracle/bin/emacs`.
+/// 1. `GNU_EMACS_ORACLE_BIN` (canonical oracle override),
+/// 2. `<repo>` (or an ancestor)'s `tmp/gnu-emacs-oracle/bin/emacs`,
+/// 3. CI's attested oracle prefix `/opt/gnu-emacs-oracle/bin/emacs`.
 fn resolve_gnu_oracle_bin(repo: &Path) -> Option<PathBuf> {
-    if let Some(path) = env::var_os("TB_GNU_BIN").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(path));
-    }
-    if let Some(path) = env::var_os("NEOVM_FORCE_ORACLE_PATH").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(path));
+    let resolved = neomacs_test_env::resolve_gnu_oracle_binary(repo);
+    if resolved.source() == neomacs_test_env::GnuOracleBinarySource::EnvOverride {
+        return Some(resolved.into_path_buf());
     }
     if let Some(found) = repo
         .ancestors()
-        .map(|ancestor| ancestor.join("tmp/gnu-emacs-oracle/bin/emacs"))
+        .map(neomacs_test_env::default_gnu_oracle_binary_path)
         .find(|path| path.is_file())
     {
         return Some(found);
@@ -781,7 +778,7 @@ fn run_row(config: &Config, scenario: &Scenario, arm: Arm, gnu: bool) -> Run {
         let gnu_bin = config.gnu_bin.as_deref().unwrap_or_else(|| {
             panic!(
                 "soak GNU comparison requires an attested GNU Emacs binary: \
-                 set TB_GNU_BIN or NEOVM_FORCE_ORACLE_PATH, or build \
+                 set GNU_EMACS_ORACLE_BIN, or build \
                  tmp/gnu-emacs-oracle/bin/emacs via scripts/ci/build-gnu-oracle.sh"
             )
         });

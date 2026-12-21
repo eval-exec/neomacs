@@ -247,7 +247,7 @@ fn x11_name_flag_matches_gnu_oracle_wm_class() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let gnu_bin = oracle.executable_path();
     let neo_bin = neo_binary(&root);

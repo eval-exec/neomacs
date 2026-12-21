@@ -142,7 +142,7 @@ fn macos_startup_frame_native_width_and_scroll_bar_match_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
 
@@ -176,7 +176,7 @@ fn macos_native_display_contract_matches_gnu_system_font_fboundp_and_resizes() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
 

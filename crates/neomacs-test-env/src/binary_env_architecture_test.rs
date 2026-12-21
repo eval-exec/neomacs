@@ -1,25 +1,47 @@
-//! Architecture tripwire enforcing one canonical Neomacs binary environment
-//! variable (`NEOMACS_BIN`) across crates, CI workflows, scripts, and nextest
+//! Architecture tripwire enforcing two canonical binary environment variables
+//! (`NEOMACS_BIN` for Neomacs and `GNU_EMACS_ORACLE_BIN` for the pinned GNU
+//! Emacs 31.1 oracle) across crates, CI workflows, scripts, and nextest
 //! configuration.
 //!
-//! Harnesses previously read five different names for the same executable path,
+//! Harnesses previously read many different names for the same executable paths,
 //! which caused paired suites in the same test run to spawn different binaries
-//! (e.g. `target/release-fast/neomacs` beside `target/release/neomacs`).  Every
-//! harness now resolves through `neomacs_test_env::neomacs_binary_path`
-//! (`NEOMACS_BIN`, defaulting to `<workspace_root>/target/release/neomacs[.exe]`).
+//! or miss the pinned oracle.  Every harness now resolves through
+//! `neomacs_test_env::neomacs_binary_path` (`NEOMACS_BIN`, defaulting to
+//! `<workspace_root>/target/release/neomacs[.exe]`) and
+//! `neomacs_test_oracle::gnu` / `neomacs_test_env::resolve_gnu_oracle_binary`
+//! (`GNU_EMACS_ORACLE_BIN`, defaulting to
+//! `<workspace_root>/tmp/gnu-emacs-oracle/bin/emacs[.exe]`).
 
 use std::path::{Path, PathBuf};
 
 /// Legacy binary-override variable names that were deleted when all harnesses
-/// unified on `NEOMACS_BIN`.
+/// unified on `NEOMACS_BIN` and `GNU_EMACS_ORACLE_BIN`.
 ///
 /// Split with `concat!` so this guard file does not carry the raw identifiers.
-const FORBIDDEN_LEGACY_VARS: &[&str] = &[
-    concat!("NEOMACS_TUI_", "NEOMACS_BIN"),
-    concat!("NEOVM_", "BINARY_PATH"),
-    concat!("NEOMACS_GUI_", "TEST_BINARY"),
-    concat!("NEOMACS_", "BINARY_PATH"),
-    concat!("SOAK_", "BIN"),
+const FORBIDDEN_LEGACY_VARS: &[(&str, &str)] = &[
+    (concat!("NEOMACS_TUI_", "NEOMACS_BIN"), "NEOMACS_BIN"),
+    (concat!("NEOVM_", "BINARY_PATH"), "NEOMACS_BIN"),
+    (concat!("NEOMACS_GUI_", "TEST_BINARY"), "NEOMACS_BIN"),
+    (concat!("NEOMACS_", "BINARY_PATH"), "NEOMACS_BIN"),
+    (concat!("SOAK_", "BIN"), "NEOMACS_BIN"),
+    (
+        concat!("NEOVM_FORCE_", "ORACLE_PATH"),
+        "GNU_EMACS_ORACLE_BIN",
+    ),
+    (
+        concat!("NEOMACS_MELPA_", "ORACLE_EMACS"),
+        "GNU_EMACS_ORACLE_BIN",
+    ),
+    (concat!("NEOVM_ORACLE_", "EMACS"), "GNU_EMACS_ORACLE_BIN"),
+    (concat!("ORACLE_", "EMACS"), "GNU_EMACS_ORACLE_BIN"),
+    (concat!("GNU_EMACS_", "BINARY"), "GNU_EMACS_ORACLE_BIN"),
+    (concat!("TB_GNU_", "BIN"), "GNU_EMACS_ORACLE_BIN"),
+    (concat!("SCROLL120_", "ORACLE_BIN"), "GNU_EMACS_ORACLE_BIN"),
+    (concat!("NEOMACS_PACKAGES_", "GNU"), "GNU_EMACS_ORACLE_BIN"),
+    (
+        concat!("NEOMACS_GNU_EMACS_", "BINARY"),
+        "GNU_EMACS_ORACLE_BIN",
+    ),
 ];
 
 const SCANNED_DIRS: &[&str] = &["crates", ".github", "scripts", ".config"];
@@ -77,17 +99,23 @@ fn no_legacy_neomacs_binary_env_vars_remain() {
             .expect("scanned file is inside the repository")
             .to_string_lossy()
             .replace('\\', "/");
-        if relative == "crates/neomacs-test-env/src/binary_env_architecture_test.rs" {
+        if matches!(
+            relative.as_str(),
+            "crates/neomacs-test-env/src/binary_env_architecture_test.rs"
+                // Negative-fixture test that intentionally embeds legacy names
+                // in raw-string samples to assert the GUI/TUI guard rejects them.
+                | "crates/neomacs-tui-tests/src/oracle_guard_test.rs"
+        ) {
             continue;
         }
         let Ok(source) = std::fs::read_to_string(file) else {
             continue;
         };
         for (index, line) in source.lines().enumerate() {
-            for &legacy in FORBIDDEN_LEGACY_VARS {
+            for &(legacy, canonical) in FORBIDDEN_LEGACY_VARS {
                 if line.contains(legacy) {
                     violations.push(format!(
-                        "{}:{}: forbidden legacy binary env var `{legacy}` (use `NEOMACS_BIN` / `neomacs_test_env::neomacs_binary_path`)",
+                        "{}:{}: forbidden legacy binary env var `{legacy}` (use `{canonical}`)",
                         relative,
                         index + 1
                     ));
@@ -98,8 +126,9 @@ fn no_legacy_neomacs_binary_env_vars_remain() {
 
     assert!(
         violations.is_empty(),
-        "legacy Neomacs binary env vars were reintroduced; use `{}` instead:\n{}",
+        "legacy binary env vars were reintroduced; use `{}` / `{}` instead:\n{}",
         crate::NEOMACS_BIN_ENV,
+        crate::GNU_EMACS_ORACLE_BIN_ENV,
         violations.join("\n")
     );
 }

@@ -203,7 +203,7 @@ const FIXTURE_EXCEPTIONS: &[FixtureException] = &[
     FixtureException {
         path_suffix: "neomacs-tui-tests/src/oracle_guard_test.rs",
         argument: "binary",
-        line_contains: r##"r#"let binary = std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap(); Command::new(binary);"#"##,
+        line_contains: r##"r#"let binary = std::env::var_os("GNU_EMACS_ORACLE_BIN").unwrap(); Command::new(binary);"#"##,
         reason: "the oracle guard's unchecked canonical-variable fixture arm; no process is spawned",
     },
 ];
@@ -337,8 +337,8 @@ fn fixture_exception_requires_its_own_fixture_text() {
         ),
         (
             "binary",
-            r##"r#"let binary = std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap(); Command::new(binary);"#"##,
-            r#"let binary = std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap(); Command::new(binary);"#,
+            r##"r#"let binary = std::env::var_os("GNU_EMACS_ORACLE_BIN").unwrap(); Command::new(binary);"#"##,
+            r#"let binary = std::env::var_os("GNU_EMACS_ORACLE_BIN").unwrap(); Command::new(binary);"#,
         ),
     ];
     let other_file = "crates/neomacs-tui-tests/tests/real_spawn.rs";

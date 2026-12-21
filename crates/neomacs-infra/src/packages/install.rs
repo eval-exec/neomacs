@@ -55,39 +55,43 @@ pub trait PackageInstallDriver: Sync {
 }
 
 /// A [`PackageInstallDriver`] over any GNU Emacs binary reachable from a
-/// path — `NEOMACS_PACKAGES_GNU`, else `emacs` on `PATH`.  Suites that do
-/// not carry the parity harness (GUI, TUI, oracle, the CLI) provision
-/// through this driver; the package-parity harness keeps its attested
-/// runtime's implementation.
+/// path — `GNU_EMACS_ORACLE_BIN` (or `<workspace>/tmp/gnu-emacs-oracle/bin/emacs`),
+/// else `emacs` on `PATH`.  Suites that do not carry the parity harness (the
+/// CLI) provision through this driver; the package-parity harness keeps its
+/// attested runtime's implementation.
 pub struct PathGnuDriver {
     program: PathBuf,
     timeout: Duration,
 }
 
 impl PathGnuDriver {
-    /// Resolve the install editor: `NEOMACS_PACKAGES_GNU` first, then
-    /// `emacs` on `PATH`.  `Err` carries the probe diagnostics.
+    /// Resolve the install editor: `GNU_EMACS_ORACLE_BIN` (or the workspace
+    /// `tmp/gnu-emacs-oracle` default) first, then `emacs` on `PATH`.  `Err`
+    /// carries the probe diagnostics.
     pub fn resolve() -> Result<Self, String> {
-        let from_env = std::env::var_os("NEOMACS_PACKAGES_GNU")
-            .map(PathBuf::from)
-            .filter(|path| path.is_file());
-        let program = match from_env {
-            Some(path) => path,
-            None => {
-                let which = std::process::Command::new("which")
-                    .arg("emacs")
-                    .output()
-                    .map_err(|error| format!("failed to probe PATH for emacs: {error}"))?;
-                let candidate =
-                    PathBuf::from(String::from_utf8_lossy(&which.stdout).trim().to_string());
-                if !which.status.success() || !candidate.is_file() {
-                    return Err(
-                        "no GNU Emacs for package installs: set NEOMACS_PACKAGES_GNU or put `emacs` on PATH"
-                            .to_string(),
-                    );
-                }
-                candidate
+        let resolved = neomacs_test_env::resolve_gnu_oracle_binary(crate::workspace_root());
+        let program = if resolved.path().is_file() {
+            resolved.into_path_buf()
+        } else if resolved.source() == neomacs_test_env::GnuOracleBinarySource::EnvOverride {
+            return Err(format!(
+                "{}={} does not name an existing executable file",
+                neomacs_test_env::GNU_EMACS_ORACLE_BIN_ENV,
+                resolved.path().display()
+            ));
+        } else {
+            let which = std::process::Command::new("which")
+                .arg("emacs")
+                .output()
+                .map_err(|error| format!("failed to probe PATH for emacs: {error}"))?;
+            let path_candidate =
+                PathBuf::from(String::from_utf8_lossy(&which.stdout).trim().to_string());
+            if !which.status.success() || !path_candidate.is_file() {
+                return Err(
+                    "no GNU Emacs for package installs: set GNU_EMACS_ORACLE_BIN or put `emacs` on PATH"
+                        .to_string(),
+                );
             }
+            path_candidate
         };
         Ok(Self {
             program,

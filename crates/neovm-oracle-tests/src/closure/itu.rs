@@ -24,7 +24,7 @@
 //! Run against the attested GNU Emacs 31.1 oracle:
 //! ```bash
 //! NEOVM_ORACLE_MODE=verify \
-//! NEOVM_FORCE_ORACLE_PATH=/home/exec/Projects/github.com/eval-exec/neomacs-main/tmp/gnu-emacs-oracle/bin/emacs \
+//! GNU_EMACS_ORACLE_BIN="$prefix/bin/emacs" \
 //!   cargo nextest run -p neovm-oracle-tests -E 'test(/closure::itu/)'
 //! ```
 

@@ -34,7 +34,7 @@ fn pair() -> (TuiSession, TuiSession, TuiTempDirectory) {
     let script = files.path().join("transitions.el");
     std::fs::write(&script, INIT).expect("write shared transition fixture");
     // Resolve GNU through the attested oracle chokepoint the rest of the TUI
-    // and MELPA parity tests use (NEOVM_FORCE_ORACLE_PATH, the melpa override,
+    // and MELPA parity tests use (GNU_EMACS_ORACLE_BIN, the melpa override,
     // the adjacent emacs-mirror checkout, then PATH). Resolving through a per-test env var or a
     // user-level bin symlink here spawned ENOENT in CI, where neither exists.
     let gnu_program = neomacs_melpa_test_support::EmacsRuntime::gnu_emacs().executable;

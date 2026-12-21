@@ -11,7 +11,7 @@
 //! comments distinguish those observations; controls are not claimed as RED.
 //!
 //! Run against a fresh candidate and the checked oracle:
-//! `NEOVM_ORACLE_MODE=verify NEOVM_FORCE_ORACLE_PATH="$oracle"`
+//! `NEOVM_ORACLE_MODE=verify GNU_EMACS_ORACLE_BIN="$oracle"`
 //! `NEOMACS_BIN="$candidate/runtime/neomacs"`
 //! `NEOMACS_RUNTIME_ROOT="$candidate/runtime-root"`
 //! `cargo nextest run --locked --cargo-profile release-fast -p neovm-oracle-tests`

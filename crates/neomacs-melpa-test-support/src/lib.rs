@@ -471,7 +471,7 @@ impl EmacsRuntime {
     /// against `parity-reference.toml`.
     ///
     /// `neomacs_test_oracle::gnu` owns the only two inputs ---
-    /// `NEOVM_FORCE_ORACLE_PATH`, else the pinned reference check on the
+    /// `GNU_EMACS_ORACLE_BIN`, else the pinned reference check on the
     /// `emacs` found on `PATH` --- and PANICS when no attested oracle is
     /// available.  Every caller is a parity test whose only possible response
     /// to an absent or mismatched oracle is to stop: a skip here would be a

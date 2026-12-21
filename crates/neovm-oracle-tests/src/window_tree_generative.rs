@@ -361,7 +361,7 @@ proptest! {
     /// regressions — to actually *hunt*, raise the depth:
     ///
     /// ```text
-    /// NEOVM_FORCE_ORACLE_PATH=/path/to/emacs NEOVM_ORACLE_MODE=live \
+    /// GNU_EMACS_ORACLE_BIN=/path/to/emacs NEOVM_ORACLE_MODE=live \
     /// NEOVM_WINDOW_PROP_CASES=800 \
     /// cargo nextest run --release -p neovm-oracle-tests \
     ///   -E 'test(oracle_prop_window_tree_survives_random_operation_sequences)' --no-capture

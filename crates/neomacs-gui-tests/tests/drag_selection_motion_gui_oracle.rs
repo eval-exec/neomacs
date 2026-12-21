@@ -300,7 +300,7 @@ fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neomacs_test_env::neomacs_binary_path(&root);
     let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
@@ -358,7 +358,7 @@ fn drag_redisplays_only_for_delivered_steps_like_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neomacs_test_env::neomacs_binary_path(&root);
     let run_scratch_3 = neomacs_test_env::TestScratchDir::new(&format!(

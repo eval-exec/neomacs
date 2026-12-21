@@ -5,7 +5,7 @@
 //! Each test asserts that GNU `emacs` and our `neomacs` produce
 //! comparable observable startup state when invoked with the same argv.
 //! Every test resolves GNU through the workspace's one oracle resolver
-//! (`neomacs_test_oracle::gnu`): `NEOVM_FORCE_ORACLE_PATH` when set, otherwise
+//! (`neomacs_test_oracle::gnu`): `GNU_EMACS_ORACLE_BIN` when set, otherwise
 //! the pinned reference checked on the `emacs` found on `PATH`.  A test that
 //! cannot resolve an attested oracle fails; it never skips.
 //!

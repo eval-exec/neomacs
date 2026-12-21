@@ -13,7 +13,7 @@ const PROBE_EL_PATH: &str = concat!(
 );
 
 // GNU Emacs 31.1, interactive 40x120 xterm-256color, C.UTF-8. Collected with:
-//   $NEOVM_FORCE_ORACLE_PATH -nw -Q -no-comp-spawn
+//   $GNU_EMACS_ORACLE_BIN -nw -Q -no-comp-spawn
 //   --eval="(setq native-comp-jit-compilation nil native-comp-async-report-warnings-errors 'silent)"
 //   -l crates/neomacs-tui-tests/tests/mode_line_point_probe.el
 // In particular, the earlier %l seeds GNU's base before narrowing: narrow's
@@ -83,7 +83,7 @@ fn run_point_probe(engine: ProbeEngine, program: PathBuf) -> String {
 fn point_percent_specs_follow_eval_moves_and_restrictions_like_gnu() {
     // The workspace's one resolver attests GNU, and the canonical-build
     // probe refuses a same-version rebuild with a non-canonical Lisp tree.
-    // There is deliberately no `ORACLE_EMACS`/PATH fallback here.
+    // There is deliberately no legacy env or PATH fallback here.
     let gnu_program = neomacs_tui_tests::gnu_oracle_program();
     let gnu = run_point_probe(ProbeEngine::Gnu, gnu_program);
     assert_eq!(gnu, GNU_VALUES, "live GNU point authority changed");

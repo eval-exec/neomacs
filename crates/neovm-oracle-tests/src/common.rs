@@ -3,7 +3,7 @@
 //! These helpers are intentionally test-only. The default snapshot mode only
 //! requires a fresh-built Neomacs runtime at `target/release/neomacs` (or
 //! `NEOMACS_BIN`). Live oracle modes also require GNU Emacs on PATH (or
-//! via `NEOVM_FORCE_ORACLE_PATH`).
+//! via `GNU_EMACS_ORACLE_BIN`).
 
 use colored::Colorize;
 use neomacs_parity_reference::ReferenceUse;
@@ -144,7 +144,7 @@ impl OracleMode {
 #[inline(never)]
 pub(crate) fn report_unavailable_oracle_proptest(module_path: &'static str, line: u32) {
     tracing::info!(
-        "skipping {}:{}: set NEOVM_FORCE_ORACLE_PATH=/path/to/emacs",
+        "skipping {}:{}: set GNU_EMACS_ORACLE_BIN=/path/to/emacs",
         module_path,
         line
     );
@@ -173,7 +173,7 @@ pub(crate) use return_if_neovm_enable_oracle_proptest_not_set;
 /// The attested GNU this process may run.
 ///
 /// Resolution and identity attestation are the workspace's one resolver,
-/// `neomacs_test_oracle::gnu`: `NEOVM_FORCE_ORACLE_PATH` when set, otherwise
+/// `neomacs_test_oracle::gnu`: `GNU_EMACS_ORACLE_BIN` when set, otherwise
 /// the pinned reference checked on the `emacs` found on `PATH`.  A missing or
 /// mismatched oracle PANICS with the env var and the one-recipe build script;
 /// a live oracle run must never skip.  Snapshot mode never reaches this

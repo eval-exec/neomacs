@@ -1671,7 +1671,7 @@ fn parse_zone_rule_accepts_raw_unibyte_string_without_panicking() {
 // -----------------------------------------------------------------------
 // Exact (TICKS . HZ) rational time core — byte-exact vs GNU Emacs 31.0.50.
 // Each assertion was reproduced against
-// the attested GNU oracle (`$NEOVM_FORCE_ORACLE_PATH --batch`).
+// the attested GNU oracle (`$GNU_EMACS_ORACLE_BIN --batch`).
 // -----------------------------------------------------------------------
 
 #[test]

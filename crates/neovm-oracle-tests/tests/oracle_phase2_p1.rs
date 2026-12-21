@@ -10,7 +10,7 @@
 //!   the error then clearing it (`src/thread.c:754-758, 818, 1118-1143`).
 //!
 //! Run against attested GNU Emacs 31.1 with:
-//! `NEOVM_ORACLE_MODE=verify NEOVM_FORCE_ORACLE_PATH=<prefix>/bin/emacs \
+//! `NEOVM_ORACLE_MODE=verify GNU_EMACS_ORACLE_BIN=<prefix>/bin/emacs \
 //!   cargo nextest run -p neovm-oracle-tests --test oracle -E 'test(oracle_phase2_p1)'`
 
 use crate::common;

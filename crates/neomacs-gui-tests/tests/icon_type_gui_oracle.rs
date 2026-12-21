@@ -480,7 +480,7 @@ fn x11_icon_type_net_wm_icon_matches_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned linux-gtk3 GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned linux-gtk3 GNU Emacs 31.1 oracle"
     );
 
     let home = TestScratchDir::new("gui-icon-type-home").expect("create owned home scratch");

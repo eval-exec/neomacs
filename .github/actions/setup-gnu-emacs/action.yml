@@ -161,4 +161,4 @@ runs:
           /opt/gnu-emacs-oracle/share/gnu-emacs-oracle/build-manifest \
           "$EMACS_COMMIT"
         # Test transports resolve only the checked explicit executable.
-        echo "NEOVM_FORCE_ORACLE_PATH=/opt/gnu-emacs-oracle/bin/emacs" >> "$GITHUB_ENV"
+        echo "GNU_EMACS_ORACLE_BIN=/opt/gnu-emacs-oracle/bin/emacs" >> "$GITHUB_ENV"
