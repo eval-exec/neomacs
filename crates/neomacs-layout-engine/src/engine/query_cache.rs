@@ -192,6 +192,89 @@ impl QueryCache {
         )
     }
 
+    /// Look up the exact row count and pixel height of a fresh cached
+    /// `Rows`/`RowGeometry`/`Pixels` prefix spanning `[start, end)` (e.g.
+    /// measured moments earlier by `window-text-pixel-size` during
+    /// `pixel-scroll-precision-scroll-up-page`).
+    pub(super) fn cached_prefix_metrics_to(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+        start: neovm_core::buffer::LispCharPos1,
+        end: neovm_core::buffer::LispCharPos1,
+    ) -> Option<(usize, i64)> {
+        if start >= end {
+            return None;
+        }
+        let frame_owner = evaluator.frame_manager().get(frame)?;
+        let buffer_id = frame_owner.find_window(window)?.buffer_id()?;
+        let buffer = evaluator.buffer_manager().get(buffer_id)?;
+        let current = evaluator.window_display_snapshot_freshness_at_live_point(
+            frame, window, buffer_id,
+        )?;
+        self.entries.iter().rev().find_map(|entry| {
+            if entry.frame != frame || entry.window != window {
+                return None;
+            }
+            let (query, collections) = match &entry.payload {
+                Payload::Legacy { query, collections } => (query, collections),
+                Payload::Certified(_) => return None,
+            };
+            let snapshot = query.geometry()?;
+            let recorded = snapshot.layout_freshness.as_ref()?;
+            let mut aligned = current.clone();
+            aligned.window.point = recorded.window.point;
+            let pinned = recorded.match_for_reuse(
+                &aligned,
+                SnapshotReuseScope::QueryRowContent,
+                FontificationHookMatch::DeferredToPendingFontificationCheck,
+            )?;
+            let SnapshotFontificationStatus::Satisfied(_) =
+                snapshot_fontification_status_for_span(
+                    evaluator,
+                    buffer,
+                    snapshot,
+                    pinned,
+                    FontificationSpan::EntireSnapshot,
+                )
+            else {
+                return None;
+            };
+            if !collections.unchanged_and_observe() {
+                return None;
+            }
+            let body_rows: Vec<&neovm_core::window::DisplayRowSnapshot> = snapshot
+                .rows
+                .iter()
+                .filter(|row| row.start_buffer_pos.is_some())
+                .collect();
+            let first = body_rows.iter().position(|row| row.start_buffer_pos == Some(start))?;
+            let mut count = 0usize;
+            let mut total_height = 0i64;
+            for (idx, row) in body_rows[first..].iter().enumerate() {
+                if !row.end_source.is_buffer() || row.truncated_end_buffer_pos.is_some() {
+                    return None;
+                }
+                count += 1;
+                total_height = total_height.saturating_add(row.height);
+                // If a subsequent row starts at `end`, every row in `[start, end)`
+                // completed cleanly before any target-prefix stop on `end`.
+                if let Some(next) = body_rows.get(first + idx + 1) {
+                    if next.start_buffer_pos == Some(end) {
+                        return Some((count, total_height));
+                    }
+                    if next.start_buffer_pos.is_some_and(|p| p > end) {
+                        return None;
+                    }
+                } else if !entry.target_prefix_policy && query.end() == end {
+                    return Some((count, total_height));
+                }
+            }
+            None
+        })
+    }
+
     fn get_with_partition(
         &self,
         evaluator: &Context,
@@ -374,6 +457,29 @@ impl QueryCache {
             else {
                 return None;
             };
+            if let (
+                WindowLayoutQueryScope::Rows {
+                    start: cached_start,
+                    ..
+                }
+                | WindowLayoutQueryScope::RowGeometry {
+                    start: cached_start,
+                    ..
+                },
+                WindowLayoutQueryScope::RowGeometry { start, count },
+            ) = (entry.scope, scope)
+                && cached_start < start
+            {
+                return slicing::row_geometry_slice(
+                    query,
+                    &current,
+                    source_point,
+                    start,
+                    count,
+                    &entry.restart_rows,
+                    fontification_cleared,
+                );
+            }
             if let (
                 WindowLayoutQueryScope::Pixels {
                     start: cached_start,

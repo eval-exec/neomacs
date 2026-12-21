@@ -89,7 +89,8 @@ pub(super) enum PublishedMotionSnapshotScope<'a> {
 impl PublishedGuiQuery {
     fn from_scope(scope: WindowLayoutQueryScope) -> Option<Self> {
         match scope {
-            WindowLayoutQueryScope::Rows { start, count } => Some(Self::Rows {
+            WindowLayoutQueryScope::Rows { start, count }
+            | WindowLayoutQueryScope::RowGeometry { start, count } => Some(Self::Rows {
                 scope,
                 start,
                 count,
@@ -766,4 +767,291 @@ impl LayoutEngine {
             Some((*base.published).clone()),
         ))
     }
+
+    /// Reuse the window's retained `display_snapshot` for a `Position` query
+    /// after `set-window-vscroll` or `set-window-start` cleared
+    /// `live_frame.redisplay_snapshot(window)`, shifting retained row/point
+    /// vertical coordinates for:
+    /// - pure `vscroll` changes (same `window-start`),
+    /// - forward scrolls whose new `window-start` is a retained body row, and
+    /// - backward scrolls whose `[new_start, old_start)` prefix is already
+    ///   cached in `self.query_cache` (e.g. from `window-text-pixel-size`).
+    pub(super) fn query_shifted_retained_position_snapshot(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+        target: neovm_core::buffer::LispCharPos1,
+        params: &super::WindowParams,
+        layout: super::WindowLayoutBox,
+    ) -> Option<WindowLayoutQuery> {
+        if params.display_line_numbers != crate::types::DisplayLineNumbersMode::Off
+            || params.hscroll != 0
+        {
+            return None;
+        }
+        let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
+        let live_frame = evaluator.frame_manager().get(frame)?;
+        let buffer = evaluator.buffer_manager().get(buf_id)?;
+        let window_id = DisplayWindowId::new(window.0 as i64);
+        let retained = self.retained_window_matrix(frame, window_id)?;
+        if retained.validity != MatrixValidity::Valid
+            || retained.key.chars_modified_tick != buffer.chars_modified_tick()
+            || retained.key.props_modified_tick != buffer.props_modified_tick()
+            || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
+            || retained.key.display_line_numbers.enabled()
+        {
+            return None;
+        }
+        let published = match live_frame.redisplay_snapshot(window) {
+            Some(live) => {
+                if !std::ptr::eq(retained.display_snapshot.as_ref(), live) {
+                    return None;
+                }
+                live
+            }
+            None => retained.display_snapshot.as_ref(),
+        };
+        if published.window_id != window
+            || !published.regions_materialized
+            || published.content_kind != SnapshotContentKind::FullPresentation
+            || published.line_number_cols != 0
+            || published.display_when_status != neovm_core::window::SnapshotDisplayWhenStatus::NoSites
+            || super::WindowChromeMetrics::from_snapshot(published) != layout.chrome()
+            || published.regions != layout.regions()
+        {
+            return None;
+        }
+        let history = self.frame_visual_histories.get(frame)?;
+        if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites {
+            return None;
+        }
+        // Unconditionally honor `CursorSourceDependencies` whenever present:
+        // never bypass an invalidated `OrdinaryCursorSourceProof` (e.g., an
+        // in-place mutated cons/vector display spec or face plist).
+        let sources_proved = match history.cursor_sources_for(window_id) {
+            Some(sources) => {
+                sources.ordinary_cursor_source_proof()?;
+                true
+            }
+            None => false,
+        };
+        let recorded = published.layout_freshness.as_ref()?;
+        let current =
+            evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buf_id)?;
+        if current.window.hscroll != 0
+            || (retained.key.show_trailing_whitespace
+                && recorded.window.point != current.window.point)
+        {
+            return None;
+        }
+        let mut point_aligned = current.clone();
+        point_aligned.window.point = recorded.window.point;
+        let pinned = recorded.match_for_reuse(
+            &point_aligned,
+            SnapshotReuseScope::QueryRowContent,
+            FontificationHookMatch::DeferredToPendingFontificationCheck,
+        )?;
+        if point_breaks_static_composition(
+            buffer,
+            recorded.window.point.to_char_pos(),
+            current.window.point.to_char_pos(),
+        ) || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+            neovm_core::emacs_core::intern::WellKnown::Composition.id(),
+        )) {
+            return None;
+        }
+        let current_line_hscroll = evaluator
+            .variable_value_in_buffer_inline(
+                Some(buffer),
+                neovm_core::emacs_core::intern::WellKnown::AutoHscrollMode.id(),
+            )
+            .is_some_and(|value| value.is_symbol_named("current-line", evaluator.symbol_mode()));
+        if current_line_hscroll {
+            return None;
+        }
+        let SnapshotFontificationStatus::Satisfied(_) =
+            snapshot_fontification_status(evaluator, buffer, published, pinned)
+        else {
+            return None;
+        };
+        let window_start = crate::coords::layout_i64_char_pos_to_lisp_char_pos(params.window_start);
+        let body_rows: Vec<&neovm_core::window::DisplayRowSnapshot> = published
+            .rows
+            .iter()
+            .filter(|row| row.start_buffer_pos.is_some())
+            .collect();
+        if body_rows.is_empty() {
+            return None;
+        }
+        let old_window_start = body_rows[0].start_buffer_pos?;
+        let vscroll_delta = i64::from(params.vscroll) - i64::from(recorded.window.vscroll);
+        // Unshifted viewports are handled exclusively by
+        // `query_published_motion_snapshot`; never second-guess its rejection.
+        if window_start == old_window_start && vscroll_delta == 0 {
+            return None;
+        }
+        let (s, row_offset, dy) = if let Some(s) = body_rows
+            .iter()
+            .position(|row| row.start_buffer_pos == Some(window_start))
+        {
+            let new_first_y = body_rows[0].y.saturating_add(vscroll_delta);
+            let dy = new_first_y.saturating_sub(body_rows[s].y);
+            (s, 0i64, dy)
+        } else if window_start < old_window_start && target >= old_window_start {
+            let (prefix_rows, prefix_height) = self.query_cache.cached_prefix_metrics_to(
+                evaluator,
+                frame,
+                window,
+                window_start,
+                old_window_start,
+            )?;
+            (
+                0usize,
+                prefix_rows as i64,
+                prefix_height.saturating_add(vscroll_delta),
+            )
+        } else {
+            return None;
+        };
+        let span_end = body_rows
+            .iter()
+            .rev()
+            .find_map(|row| row.end_buffer_pos)
+            .unwrap_or(window_start);
+        let plist_start = window_start.max(old_window_start);
+        if !layout_query_plists_are_current(evaluator, buffer, published, plist_start, span_end) {
+            return None;
+        }
+        if !current.overlays_face_only && !sources_proved && !overlays_have_no_string_cursor(buffer) {
+            return None;
+        }
+        let body_bottom =
+            (layout.regions().text_body.bottom() - layout.regions().outer.y).round() as i64;
+        let first_row_idx = body_rows[0].row;
+
+        if target >= window_start {
+            let pt = published.point_for_buffer_pos(target)?;
+            if pt.row < body_rows[s].row
+                || !published.row_has_points(pt.row)
+                || pt.role == neovm_core::window::DisplayPointRole::OverlaidMarker
+            {
+                return None;
+            }
+        }
+
+        let mut remap: rustc_hash::FxHashMap<i64, i64> =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(
+                body_rows.len() - s,
+                Default::default(),
+            );
+        let mut shifted_rows = Vec::with_capacity(body_rows.len() - s);
+        for (offset, row) in body_rows[s..].iter().enumerate() {
+            let shifted_y = row.y.saturating_add(dy);
+            if shifted_y >= body_bottom {
+                break;
+            }
+            let new_row = first_row_idx + row_offset + offset as i64;
+            remap.insert(row.row, new_row);
+            let mut r = (*row).clone();
+            r.row = new_row;
+            r.y = shifted_y;
+            shifted_rows.push(r);
+        }
+        if shifted_rows.is_empty() {
+            return None;
+        }
+        let shifted_points = published
+            .points
+            .iter()
+            .filter_map(|pt| {
+                let &new_row = remap.get(&pt.row)?;
+                let mut p = pt.clone();
+                p.row = new_row;
+                p.y = p.y.saturating_add(dy);
+                Some(p)
+            })
+            .collect();
+        let shifted_point_rows = published.point_rows.as_ref().map(|rows| {
+            neovm_core::window::DisplayPointRows {
+                rows: rows
+                    .rows
+                    .iter()
+                    .filter_map(|row| {
+                        let &new_row = remap.get(&row.row())?;
+                        Some(row.replaced_placement(new_row, row.y().saturating_add(dy), 0))
+                    })
+                    .collect(),
+            }
+        });
+        let shifted_display_strings = published.display_strings.filter_map_glyphs(|mut glyph| {
+            glyph.row = *remap.get(&glyph.row)?;
+            Some(glyph)
+        });
+        let query_end = shifted_rows
+            .iter()
+            .rev()
+            .find_map(|row| row.end_buffer_pos)
+            .unwrap_or(window_start);
+        let mut snapshot = (*published).clone();
+        snapshot.rows = shifted_rows;
+        snapshot.points = shifted_points;
+        snapshot.point_rows = shifted_point_rows;
+        snapshot.display_strings = shifted_display_strings;
+        snapshot.layout_freshness = None;
+        Some(WindowLayoutQuery::new(query_end, Some(snapshot)))
+    }
+}
+
+/// Bounded fallback check when consecutive `ScrollReplay` frames have cleared
+/// `CursorSourceDependencies`: proves that no live overlay carries an explicit
+/// `cursor` or `display` text property on its `before-string`/`after-string`,
+/// or a non-nil `display` / `invisible` overlay property.
+fn overlays_have_no_string_cursor(buffer: &neovm_core::buffer::Buffer) -> bool {
+    let overlays = buffer.overlays();
+    if overlays.len() > 32 {
+        return false;
+    }
+    let cursor_sym = Value::from_sym_id(neovm_core::emacs_core::intern::WellKnown::Cursor.id());
+    let display_sym = Value::from_sym_id(neovm_core::emacs_core::intern::WellKnown::Display.id());
+    for overlay in overlays.overlays_in_gnu_lists_order() {
+        let Some(mut plist) = overlays.overlay_plist(overlay) else {
+            return false;
+        };
+        let mut pairs = 0;
+        while !plist.is_nil() {
+            if pairs == 16 || !plist.is_cons() {
+                return false;
+            }
+            let key = plist.cons_car();
+            let rest = plist.cons_cdr();
+            if !rest.is_cons() {
+                return false;
+            }
+            let val = rest.cons_car();
+            match key.as_bare_symbol_name().as_deref() {
+                Some("face" | "priority" | "window") => {}
+                Some("before-string" | "after-string") => {
+                    if !val.is_nil() {
+                        if !val.is_string() {
+                            return false;
+                        }
+                        if let Some(table) =
+                            neovm_core::emacs_core::value::get_string_text_properties_table_for_value(val)
+                        {
+                            if table.has_property_anywhere(cursor_sym)
+                                || table.has_property_anywhere(display_sym)
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                _ => return false,
+            }
+            plist = rest.cons_cdr();
+            pairs += 1;
+        }
+    }
+    true
 }
