@@ -61,6 +61,7 @@ fn apply_ghostel_props(eval: &mut neovm_core::emacs_core::Context) {
 #[ignore = "manual headless performance benchmark for 1500-line ghostel workload"]
 fn ghostel_perf_bench_1500_lines() {
     let (text, line_starts) = build_ghostel_1500_lines();
+    let mut line_starts = line_starts;
     let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
     eval.frame_manager_mut()
         .get_mut(frame_id)
@@ -125,6 +126,11 @@ fn ghostel_perf_bench_1500_lines() {
             .set_window_vscroll(win_id, 7.0, true, true)
             .expect("preserve vscroll 7");
         engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    // Account for the 20 characters inserted at `line_starts[1430]` so later
+    // scroll steps use accurate line-start positions.
+    for pos in &mut line_starts[1431..] {
+        *pos += 20;
     }
     let edit_v7_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
     let edit_v7_stats = engine.last_layout_stats().clone();
@@ -331,14 +337,19 @@ fn preserved_nonzero_vscroll_reuses_rows_with_exact_parity() {
         "scroll replay with unchanged vscroll=7 must match full layout exactly"
     );
 
-    // 3. Scroll UP 2 lines while keeping vscroll = 7px preserved.
-    let back_start = line_starts[1400];
+    // 3. Scroll UP 4 lines onto unseen lines (line 1398) while keeping vscroll = 7px preserved.
+    let back_start = line_starts[1398];
     eval.eval_str(&format!(
         "(set-window-start (selected-window) {back_start})"
     ))
     .expect("scroll up");
     set_vscroll(&mut eval, 7.0);
     engine.layout_frame_rust(&mut eval, frame_id);
+    let back_stats = engine.last_layout_stats().clone();
+    assert!(
+        back_stats.reused_shifted_rows > 30,
+        "expected backward scroll replay to shift-reuse rows with unchanged vscroll=7, got stats: {back_stats:?}"
+    );
     let incremental_back = selected_window_layout_trace(&eval, &engine, frame_id);
     assert_eq!(
         f32::from_bits(incremental_back.matrix_rows[0].pixel_y_bits),
@@ -352,5 +363,284 @@ fn preserved_nonzero_vscroll_reuses_rows_with_exact_parity() {
     assert_eq!(
         incremental_back, reference_back,
         "backward scroll replay with unchanged vscroll=7 must match full layout exactly"
+    );
+}
+
+#[test]
+fn preserved_vscroll_replay_matches_full_layout_on_clipped_cursor_and_eob_fillers() {
+    // Build a 120-line buffer; each sub-scenario runs incremental replay and
+    // fresh reference in SEPARATE Contexts so `reset_unchanged_region()` from
+    // the fresh pass never clears the dirty span before incremental replay runs.
+    let mut text = String::new();
+    let mut line_starts = Vec::new();
+    let mut pos = 1usize;
+    for i in 0..120 {
+        line_starts.push(pos);
+        let line = format!("line-{i:03} abcdefghijklmnopqrstuvwxyz\n");
+        pos += line.chars().count();
+        text.push_str(&line);
+    }
+
+    // 1. Bottom-clipped cursor row under `vscroll = 7` must trigger the same
+    //    visibility scroll in incremental replay as in full layout.
+    let (bottom_charpos, saved_start_pos, inc_bottom_start, inc_bottom) = {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {}) (goto-char {}))",
+            line_starts[20], line_starts[25]
+        ))
+        .expect("setup mid viewport");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let initial = selected_window_layout_trace(&eval, &engine, frame_id);
+        assert_eq!(f32::from_bits(initial.matrix_rows[0].pixel_y_bits), -7.0);
+
+        let clipped_bottom_row = initial
+            .matrix_rows
+            .iter()
+            .rev()
+            .find(|row| row.role == GlyphRowRole::Text && row.start_charpos >= line_starts[20] - 1)
+            .expect("bottom text row");
+        let bottom_row_bottom = f32::from_bits(clipped_bottom_row.pixel_y_bits)
+            + f32::from_bits(clipped_bottom_row.height_px_bits);
+        let mode_line_y = initial
+            .matrix_rows
+            .iter()
+            .find(|row| row.role == GlyphRowRole::ModeLine)
+            .map(|row| f32::from_bits(row.pixel_y_bits))
+            .expect("mode line");
+        assert!(
+            bottom_row_bottom > mode_line_y + 0.5,
+            "bottom text row must actually be partially clipped ({bottom_row_bottom} > {mode_line_y})"
+        );
+        let bottom_charpos = clipped_bottom_row.start_charpos + 1;
+        let saved_start_pos = eval
+            .eval_str("(window-start (selected-window))")
+            .expect("window-start")
+            .as_fixnum()
+            .expect("fixnum");
+
+        eval.eval_str(&format!(
+            "(progn (goto-char {bottom_charpos}) (insert \"B\"))"
+        ))
+        .expect("edit on clipped bottom row");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("preserve vscroll 7");
+        assert!(
+            eval.buffer_manager()
+                .get(buf_id)
+                .unwrap()
+                .changed_char_range()
+                .is_some(),
+            "dirty span must still be live when incremental replay runs"
+        );
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let inc_start = eval
+            .eval_str("(window-start (selected-window))")
+            .expect("inc window-start")
+            .as_fixnum()
+            .expect("fixnum");
+        let inc_trace = selected_window_layout_trace(&eval, &engine, frame_id);
+        (bottom_charpos, saved_start_pos, inc_start, inc_trace)
+    };
+    let (ref_bottom_start, ref_bottom) = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {saved_start_pos} t) (goto-char {bottom_charpos}) (insert \"B\"))"
+        ))
+        .expect("setup fresh bottom-clip state");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        let ref_start = eval
+            .eval_str("(window-start (selected-window))")
+            .expect("ref window-start")
+            .as_fixnum()
+            .expect("fixnum");
+        let ref_trace = selected_window_layout_trace(&eval, &fresh, frame_id);
+        (ref_start, ref_trace)
+    };
+    assert_ne!(
+        ref_bottom_start, saved_start_pos,
+        "clipped bottom cursor row must actually trigger visibility scrolling"
+    );
+    assert_eq!(
+        inc_bottom_start, ref_bottom_start,
+        "edit on partially clipped bottom row with vscroll=7 must match full layout window-start"
+    );
+    assert_eq!(
+        inc_bottom, ref_bottom,
+        "edit on partially clipped bottom row with vscroll=7 must match full layout trace"
+    );
+
+    // 2. Top-clipped row 0 under `vscroll = 7`: moving point onto row 0 and
+    //    editing must match full layout rather than accepting a top-clipped cursor.
+    let (inc_top_vscroll, inc_top) = {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {}) (goto-char {}))",
+            line_starts[20], line_starts[25]
+        ))
+        .expect("setup top-clip viewport");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        eval.eval_str(&format!(
+            "(progn (goto-char {}) (insert \"T\"))",
+            line_starts[20]
+        ))
+        .expect("edit on top-clipped row 0");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("preserve vscroll 7");
+        assert!(
+            eval.buffer_manager()
+                .get(buf_id)
+                .unwrap()
+                .changed_char_range()
+                .is_some(),
+            "dirty span must still be live when top-clip incremental replay runs"
+        );
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let vscroll_after = match eval
+            .frame_manager()
+            .get(frame_id)
+            .and_then(|f| f.find_window(win_id))
+        {
+            Some(neovm_core::window::Window::Leaf { vscroll, .. }) => *vscroll,
+            _ => 0,
+        };
+        let trace = selected_window_layout_trace(&eval, &engine, frame_id);
+        (vscroll_after, trace)
+    };
+    let (ref_top_vscroll, ref_top) = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {} t) (goto-char {}) (insert \"T\"))",
+            line_starts[20], line_starts[20]
+        ))
+        .expect("setup fresh top-clip state");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        let vscroll_after = match eval
+            .frame_manager()
+            .get(frame_id)
+            .and_then(|f| f.find_window(win_id))
+        {
+            Some(neovm_core::window::Window::Leaf { vscroll, .. }) => *vscroll,
+            _ => 0,
+        };
+        let trace = selected_window_layout_trace(&eval, &fresh, frame_id);
+        (vscroll_after, trace)
+    };
+    assert_eq!(
+        inc_top_vscroll, ref_top_vscroll,
+        "top-clipped row 0 edit must leave identical vscroll to full layout"
+    );
+    assert_eq!(
+        inc_top, ref_top,
+        "edit on top-clipped row 0 with vscroll=7 must match full layout trace"
+    );
+
+    // 3. `indicate-empty-lines = t` near EOB with vscroll = 7: edit last line
+    //    via edit replay and verify empty-line fillers stop at physical bottom.
+    let short_text = "alpha\nbeta\ngamma\ndelta\nepsilon\n";
+    let inc_eob = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(short_text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str("(progn (setq indicate-empty-lines t) (goto-char (point-max)))")
+            .expect("enable indicate-empty-lines");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str("(progn (goto-char (point-max)) (insert \"!\"))")
+            .expect("edit last line near EOB");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("preserve vscroll 7");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let stats = engine.last_layout_stats().clone();
+        assert_eq!(
+            stats.edit_windows, 1,
+            "EOB edit must exercise edit replay, got stats: {stats:?}"
+        );
+        selected_window_layout_trace(&eval, &engine, frame_id)
+    };
+    let ref_eob = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(short_text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(
+            "(progn (setq indicate-empty-lines t) (goto-char (point-max)) (insert \"!\"))",
+        )
+        .expect("setup fresh EOB state");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        selected_window_layout_trace(&eval, &fresh, frame_id)
+    };
+    let mode_line_y = inc_eob
+        .matrix_rows
+        .iter()
+        .find(|row| row.role == GlyphRowRole::ModeLine)
+        .map(|row| f32::from_bits(row.pixel_y_bits))
+        .expect("EOB mode line");
+    let filler_rows: Vec<_> = inc_eob
+        .matrix_rows
+        .iter()
+        .filter(|row| row.role == GlyphRowRole::Text && row.ends_at_zv && !row.displays_text)
+        .collect();
+    assert!(
+        filler_rows.len() >= 2,
+        "expected empty-line filler rows below EOB, got {}",
+        filler_rows.len()
+    );
+    for filler in &filler_rows {
+        let bottom = f32::from_bits(filler.pixel_y_bits) + f32::from_bits(filler.height_px_bits);
+        assert!(
+            bottom <= mode_line_y + 0.5,
+            "empty-line filler row must stop at physical viewport bottom ({bottom} <= {mode_line_y})"
+        );
+    }
+    assert_eq!(
+        inc_eob, ref_eob,
+        "indicate-empty-lines fillers on EOB replay with vscroll=7 must match full layout"
     );
 }

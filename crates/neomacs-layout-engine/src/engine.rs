@@ -5404,7 +5404,7 @@ impl LayoutEngine {
                                 .and_then(|previous| {
                                     previous.prepared_projection_prefix(
                                         key,
-                                        geometry.text_y - geometry.vscroll - params.bounds.y,
+                                        geometry.row_origin_y() - params.bounds.y,
                                     )
                                 })
                         })

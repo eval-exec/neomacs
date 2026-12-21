@@ -440,14 +440,20 @@ impl OutputWindowBuildState {
     }
 
     /// Whether an enabled text row of the current window grid covers
-    /// `charpos` and lies wholly above the window-relative `bottom_y`.
-    pub(crate) fn current_window_shows_charpos(&self, charpos: usize, bottom_y: f32) -> bool {
+    /// `charpos` and lies wholly within the window-relative `[top_y, bottom_y]`.
+    pub(crate) fn current_window_shows_charpos(
+        &self,
+        charpos: usize,
+        top_y: f32,
+        bottom_y: f32,
+    ) -> bool {
         self.current_row_grid.as_ref().is_some_and(|grid| {
             grid.matrix.rows.iter().any(|row| {
                 row.enabled
                     && row.role == GlyphRowRole::Text
                     && row.start_charpos <= charpos
                     && charpos <= row.end_charpos
+                    && row.pixel_y >= top_y - 0.5
                     && row.pixel_y + row.height_px <= bottom_y + 0.5
             })
         })
