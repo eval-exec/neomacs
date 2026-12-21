@@ -118,6 +118,8 @@ pub struct WindowDelta {
     pub overlays_changed: bool,
     /// The visible region moved.
     pub window_start_moved: bool,
+    /// Vertical pixel scroll (`vscroll`) changed.
+    pub vscroll_changed: bool,
     /// Anything else in the key: geometry, faces, display variables, the
     /// wrap and tab settings, selection. The catch-all is what makes a newly
     /// added field safe by default.
@@ -138,6 +140,12 @@ impl WindowDelta {
         aligned.overlay_digest = curr.overlay_digest;
         aligned.face_overlay_coverage = curr.face_overlay_coverage;
         aligned.window_start = curr.window_start;
+        if prev.vscroll != curr.vscroll {
+            aligned.vscroll = curr.vscroll;
+            // Visible capacity includes the fractional pixel offset (`vscroll`);
+            // all physical dimensions and row heights remain compared below.
+            aligned.viewport_rows = curr.viewport_rows;
+        }
         // Category and overlay-arrow symbols share this counter. A point-only
         // wake keeps the current glyphs: GNU `Fput` sets no redisplay flag
         // (fns.c:2729-2737) and `try_cursor_movement` reuses the matrix
@@ -153,6 +161,7 @@ impl WindowDelta {
             properties_changed: prev.props_modified_tick != curr.props_modified_tick,
             overlays_changed: prev.overlay_digest != curr.overlay_digest,
             window_start_moved: prev.window_start != curr.window_start,
+            vscroll_changed: prev.vscroll != curr.vscroll,
             other_changed: aligned != *curr,
         }
     }
@@ -169,6 +178,7 @@ impl WindowDelta {
             && !self.properties_changed
             && !self.overlays_changed
             && !self.window_start_moved
+            && !self.vscroll_changed
             && !self.other_changed
     }
 }
@@ -671,8 +681,9 @@ impl RetainedWindowKey {
             return false;
         }
         let delta = WindowDelta::between(prev, curr);
-        // The visible region moved and nothing else did.
-        delta.window_start_moved
+        // The visible region moved (by line start and/or vertical pixel offset)
+        // and nothing else did.
+        (delta.window_start_moved || delta.vscroll_changed)
             && !delta.text_changed
             && !delta.properties_changed
             && !delta.overlays_changed
@@ -711,6 +722,7 @@ impl RetainedWindowKey {
         (delta.text_changed || delta.properties_changed)
             && !delta.overlays_changed
             && !delta.window_start_moved
+            && !delta.vscroll_changed
             && !delta.other_changed
     }
 
@@ -2315,7 +2327,7 @@ impl RetainedWindowMatrix {
     ) -> Option<ScrollReplay> {
         let delta = WindowDelta::between(&self.key, curr);
         if !delta.overlays_changed
-            || !delta.window_start_moved
+            || !(delta.window_start_moved || delta.vscroll_changed)
             || delta.text_changed
             || delta.properties_changed
             || delta.other_changed
@@ -2353,9 +2365,12 @@ impl RetainedWindowMatrix {
         } else {
             // A damage bound is supplied only by the checked face-overlay
             // entry point above; ordinary and prepared scrolling keep their
-            // existing eligibility rules.
+            // existing eligibility rules. Changing `vscroll` in ordinary
+            // scroll replay requires materialized window regions so bottom
+            // clipping is exact (prepared projections pass an explicit
+            // `projected_y` and certify complete-viewport joins separately).
             (face_damage.is_some() || RetainedWindowKey::scroll_eligible(&self.key, curr))
-                && self.key.vscroll == curr.vscroll
+                && (self.key.vscroll == curr.vscroll || self.display_snapshot.regions_materialized)
         };
         if !eligible {
             return None;
@@ -2403,6 +2418,10 @@ impl RetainedWindowMatrix {
         // taken as the new top (GNU only starts a window at a text row).
         // P3.5 G3: the start moved BACK. Walk the newly exposed rows from the
         // new start and synchronize with the old first row below them.
+        // GNU `w->vscroll` is stored non-positive (`-N` shifts row 0 up by N px),
+        // so `first_row.pixel_y = text_body_top + prev.vscroll` and the new row 0
+        // origin shifts by `(curr.vscroll - prev.vscroll)`.
+        let vscroll_delta = (i64::from(curr.vscroll) - i64::from(self.key.vscroll)) as f32;
         if curr.window_start < body[0].1.start_charpos as i64 && edit_sync::scroll_back_enabled() {
             let clean_start = if let Some((_, end)) = face_damage {
                 // A suffix row and its preceding source character must both
@@ -2430,7 +2449,7 @@ impl RetainedWindowMatrix {
                 walk_start: PartialBodyWalkStart::new(curr.window_start),
                 exposed_row_base: first_index,
                 exposed_row_count: body.len(),
-                exposed_text_y: first_row.pixel_y,
+                exposed_text_y: first_row.pixel_y + vscroll_delta,
                 new_window_start: curr.window_start,
                 new_point: curr.point,
                 bound_walk: false,
@@ -2446,10 +2465,12 @@ impl RetainedWindowMatrix {
         let s = body.iter().position(|(_, row)| {
             row.displays_text && row.start_charpos as i64 == curr.window_start
         })?;
-        if s == 0 && projected_y.is_none() {
+        if s == 0 && self.key.vscroll == curr.vscroll && projected_y.is_none() {
             return None;
         }
-        let reuse_end = if let Some((start, _)) = face_damage {
+        let new_first_y = body[0].1.pixel_y + vscroll_delta;
+        let dvpos = projected_y.unwrap_or(new_first_y) - body[s].1.pixel_y;
+        let mut reuse_end = if let Some((start, _)) = face_damage {
             // The next row's source start bounds even a row ending in a
             // display replacement. Include the predecessor for box-run end
             // ownership, which depends on the following character's face.
@@ -2466,11 +2487,29 @@ impl RetainedWindowMatrix {
         } else {
             body.len()
         };
+        if self.key.vscroll != curr.vscroll && projected_y.is_none() {
+            // Always let the partial walk's tail loop regenerate empty-line
+            // fillers (`!displays_text`) up to `visible_bottom` (zero text
+            // shaping cost and exact `indicate-empty-lines` bottom clamping).
+            while reuse_end > s && !body[reuse_end - 1].1.displays_text {
+                reuse_end -= 1;
+            }
+            if dvpos > 0.0 {
+                // Shifting rows down can push trailing text rows past the
+                // physical text-body bottom; drop any off-screen rows.
+                let visible_bottom = self.display_snapshot.regions.text_body.bottom()
+                    - self.display_snapshot.regions.outer.y;
+                while reuse_end > s
+                    && body[reuse_end - 1].1.pixel_y + dvpos >= visible_bottom - 0.001
+                {
+                    reuse_end -= 1;
+                }
+            }
+        }
         if reuse_end <= s {
             return None;
         }
         let last = reuse_end - 1;
-        let dvpos = projected_y.unwrap_or(body[0].1.pixel_y) - body[s].1.pixel_y;
         let dvpos_i64 = dvpos.round() as i64;
         // old matrix row index → new matrix row index for each reused row.
         let mut remap: rustc_hash::FxHashMap<i64, i64> =
@@ -2647,6 +2686,7 @@ impl RetainedWindowMatrix {
             || delta.text_changed
             || delta.properties_changed
             || delta.window_start_moved
+            || delta.vscroll_changed
             || delta.other_changed
         {
             return None;

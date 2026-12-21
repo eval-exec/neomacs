@@ -1610,7 +1610,7 @@ impl BufferSourceOutputSetup {
                     buf_access.charpos_to_bytepos(pos.get() as i64) as usize,
                 )
             };
-            let scroll_positions = (!below_reused).then(|| {
+            let scroll_positions = (!below_reused && !output_emitter.rows().is_empty()).then(|| {
                 TextWindowRedisplayPositions::from_output_rows(
                     &output_emitter,
                     scroll.new_window_start,

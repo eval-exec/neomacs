@@ -1828,3 +1828,230 @@ fn published_motion_reuse_fails_closed_on_nested_expr_prefix_face_and_line_spaci
         assert_eq!(vp_row0.end_x, after.end_x, "case {}", case.name);
     }
 }
+
+#[test]
+fn pixel_scroll_vscroll_changes_use_scroll_replay_with_exact_parity() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    // Four pixel-scroll transitions:
+    // 1. pure vscroll down (same window-start, vscroll 0 -> 14)
+    // 2. forward line + vscroll change (window-start +2 lines, vscroll 14 -> 5)
+    // 3. backward line + vscroll change (window-start -2 lines, vscroll 5 -> 16)
+    // 4. pure vscroll up (same window-start, vscroll 16 -> 3)
+    let cases = [
+        ("pure_vscroll_down", 1400usize, 0.0f64, 1400usize, 14.0f64, 1410usize),
+        ("forward_with_vscroll", 1400usize, 14.0f64, 1402usize, 5.0f64, 1412usize),
+        ("backward_with_vscroll", 1402usize, 5.0f64, 1400usize, 16.0f64, 1410usize),
+        ("pure_vscroll_up", 1400usize, 16.0f64, 1400usize, 3.0f64, 1410usize),
+    ];
+
+    for (label, start0, vs0, start1, vs1, pt_line) in cases {
+        let s0 = line_starts[start0];
+        let s1 = line_starts[start1];
+        let pt = line_starts[pt_line];
+
+        let (inc_trace, stats) = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("neo")));
+            apply_ghostel_props(&mut eval);
+            eval.eval_str(&format!(
+                "(progn
+                   (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+                   (let ((ov (make-overlay (point-max) (point-max))))
+                     (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+                   (set-window-start (selected-window) {s0})
+                   (goto-char {pt}))"
+            ))
+            .expect("setup initial scroll state");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs0, true, true)
+                .expect("set initial vscroll");
+            let mut engine = crate::font::metrics::test_catalog::layout_engine();
+            engine.layout_frame_rust(&mut eval, frame_id);
+
+            eval.eval_str(&format!(
+                "(progn (set-window-start (selected-window) {s1}) (goto-char {pt}))"
+            ))
+            .expect("apply pixel scroll");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set target vscroll");
+            engine.layout_frame_rust(&mut eval, frame_id);
+            let stats = engine.last_layout_stats().clone();
+            (selected_window_layout_trace(&eval, &engine, frame_id), stats)
+        };
+
+        let ref_trace = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("neo")));
+            apply_ghostel_props(&mut eval);
+            eval.eval_str(&format!(
+                "(progn
+                   (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+                   (let ((ov (make-overlay (point-max) (point-max))))
+                     (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+                   (set-window-start (selected-window) {s1})
+                   (goto-char {pt}))"
+            ))
+            .expect("setup ref state");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set ref vscroll");
+            let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+            fresh.layout_frame_rust(&mut eval, frame_id);
+            selected_window_layout_trace(&eval, &fresh, frame_id)
+        };
+
+        assert_eq!(
+            stats.scroll_windows, 1,
+            "{label}: pixel-scroll vscroll transition must classify as LayoutClass::Scroll, got {stats:?}"
+        );
+        assert!(
+            stats.relaid_body_rows <= 3 && stats.reused_shifted_rows >= 30,
+            "{label}: expected <=3 relaid rows and >=30 reused_shifted_rows, got {stats:?}"
+        );
+        assert_eq!(
+            inc_trace, ref_trace,
+            "{label}: pixel-scroll ScrollReplay must match full layout bit-for-bit"
+        );
+    }
+
+    // Edge case: near EOB with `indicate-empty-lines` enabled, shifting
+    // `vscroll` up and down must never leave overhanging filler rows and must
+    // match full layout bit-for-bit.
+    let eob_start = line_starts[1482];
+    let eob_pt = line_starts[1488];
+    for (label, vs0, vs1) in [("eob_vscroll_down", 0.0f64, 12.0f64), ("eob_vscroll_up", 12.0f64, 3.0f64)] {
+        let (inc_trace, stats) = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("neo")));
+            eval.eval_str(&format!(
+                "(progn
+                   (setq indicate-empty-lines t)
+                   (set-window-start (selected-window) {eob_start})
+                   (goto-char {eob_pt}))"
+            ))
+            .expect("setup eob vscroll");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs0, true, true)
+                .expect("set vs0");
+            let mut engine = crate::font::metrics::test_catalog::layout_engine();
+            engine.layout_frame_rust(&mut eval, frame_id);
+
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set vs1");
+            engine.layout_frame_rust(&mut eval, frame_id);
+            (
+                selected_window_layout_trace(&eval, &engine, frame_id),
+                engine.last_layout_stats().clone(),
+            )
+        };
+        let ref_trace = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("neo")));
+            eval.eval_str(&format!(
+                "(progn
+                   (setq indicate-empty-lines t)
+                   (set-window-start (selected-window) {eob_start})
+                   (goto-char {eob_pt}))"
+            ))
+            .expect("setup ref eob vscroll");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set ref vs1");
+            let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+            fresh.layout_frame_rust(&mut eval, frame_id);
+            selected_window_layout_trace(&eval, &fresh, frame_id)
+        };
+        assert_eq!(
+            stats.scroll_windows, 1,
+            "{label}: expected ScrollReplay near EOB with indicate-empty-lines, got {stats:?}"
+        );
+        assert_eq!(
+            inc_trace, ref_trace,
+            "{label}: indicate-empty-lines vscroll replay must match full layout bit-for-bit"
+        );
+    }
+}
+
+#[test]
+#[ignore = "manual headless benchmark for pixel-scroll-precision in ghostel copy mode"]
+fn pixel_scroll_copy_mode_bench() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    let mut cur_line = 1420usize;
+    let mut cur_vscroll = 0i32;
+    let row_h = 23i32;
+    let init_start = line_starts[cur_line];
+    let init_pt = line_starts[cur_line + 10];
+    eval.eval_str(&format!(
+        "(progn
+           (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+           (let ((ov (make-overlay (point-max) (point-max))))
+             (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+           (set-window-start (selected-window) {init_start})
+           (goto-char {init_pt}))"
+    ))
+    .expect("setup copy mode");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // 40 pixel-scroll steps: 20 up (14 px each) + 20 down (14 px each).
+    let steps = 40usize;
+    let mut scroll_wins = 0usize;
+    let mut full_wins = 0usize;
+    let mut total_relaid = 0usize;
+    let mut total_reused = 0usize;
+    let t0 = Instant::now();
+    for step in 0..steps {
+        let delta_px = if step < 20 { -14 } else { 14 };
+        cur_vscroll += delta_px;
+        while cur_vscroll < 0 {
+            cur_line = cur_line.saturating_sub(1);
+            cur_vscroll += row_h;
+        }
+        while cur_vscroll >= row_h {
+            cur_line += 1;
+            cur_vscroll -= row_h;
+        }
+        let s = line_starts[cur_line];
+        let pt = line_starts[cur_line + 10];
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {s}) (goto-char {pt}))"
+        ))
+        .expect("scroll step");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, f64::from(cur_vscroll), true, true)
+            .expect("set vscroll");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let st = engine.last_layout_stats();
+        scroll_wins += st.scroll_windows;
+        full_wins += st.full_windows;
+        total_relaid += st.relaid_body_rows;
+        total_reused += st.reused_rows + st.reused_shifted_rows;
+    }
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    eprintln!(
+        "pixel_scroll_copy_mode_bench ({steps} frames): total={elapsed_ms:.2} ms ({:.3} ms/frame), scroll_windows={scroll_wins}, full_windows={full_wins}, relaid_rows={total_relaid}, reused_rows={total_reused}",
+        elapsed_ms / steps as f64
+    );
+}

@@ -584,6 +584,25 @@ redisplay that does not show the CJK line is an error."
     ;; exercise steady-state copy-mode point motion (`pos-visible-in-window-p`
     ;; / `posn-at-point`) rather than cold first-layout cost.
     (redisplay t))
+   ((equal scenario "pixel-scroll-vscroll")
+    (rename-buffer "pixel-scroll-vscroll" t)
+    (let ((inhibit-modification-hooks t))
+      (dotimes (i 1500)
+        (let ((start (point)))
+          (insert (format "[%04d] status=ok module=pixel-scroll-vscroll payload=0x%08x\n"
+                          i (* i 2654435761)))
+          (put-text-property start (+ start 6) 'face 'font-lock-keyword-face)
+          (put-text-property (+ start 7) (+ start 16) 'face 'font-lock-string-face))))
+    (fundamental-mode)
+    (setq-local mode-line-format
+                '(:eval (format "[Copy L%d]" (line-number-at-pos))))
+    (let ((ov (make-overlay (point-max) (point-max))))
+      (overlay-put ov 'after-string (propertize " " 'face '(:inverse-video t))))
+    (pop-to-buffer (current-buffer))
+    (goto-char (point-min))
+    (forward-line 1420)
+    (set-window-start (selected-window) (point) t)
+    (forward-line 10))
    ((equal scenario "cjk-font-lock-pulse")
     ;; `with-temp-buffer' names this buffer " *temp*". font-core turns
     ;; font-lock off for a space-prefixed name. A visible name keeps it on
@@ -869,6 +888,32 @@ redisplay that does not show the CJK line is an error."
                          (unless (posn-at-point)
                            (error "copy-mode-position-queries: posn-at-point returned nil"))
                          (forward-line 1)))))))
+          ("pixel-scroll-vscroll"
+           (setq motion-us
+                 (+ motion-us
+                    (neomacs-perf-workload--time
+                     (lambda ()
+                       (let* ((win (selected-window))
+                              (row-h (max 1 (default-line-height)))
+                              (cur-vs 0))
+                         (dotimes (step 40)
+                           (let ((delta (if (< step 20) -14 14)))
+                             (setq cur-vs (+ cur-vs delta))
+                             (save-excursion
+                               (goto-char (window-start win))
+                               (while (< cur-vs 0)
+                                 (forward-line -1)
+                                 (setq cur-vs (+ cur-vs row-h)))
+                               (while (>= cur-vs row-h)
+                                 (forward-line 1)
+                                 (setq cur-vs (- cur-vs row-h)))
+                               (set-window-start win (point) t))
+                             (set-window-vscroll win cur-vs t t)
+                             (goto-char (window-start win))
+                             (forward-line 10)
+                             (redisplay t)
+                             (setq neomacs-perf-workload--redisplay-count
+                                   (1+ neomacs-perf-workload--redisplay-count))))))))))
           ("cjk-font-lock-pulse"
            (setq distinct-cjk (neomacs-perf-workload--cjk-distinct-count))
            (setq fontify-us

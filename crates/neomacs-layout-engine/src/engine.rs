@@ -5367,6 +5367,8 @@ impl LayoutEngine {
                         .get(&DisplayWindowId::new(params.window_id))
                         .is_some_and(|previous| {
                             RetainedWindowKey::scroll_eligible(&previous.key, key)
+                                && (previous.key.vscroll == key.vscroll
+                                    || (params.window_system && !params.is_minibuffer()))
                         })
                 {
                     let reused = scroll.as_ref().map_or(0, |replay| replay.reused_rows.len());
@@ -9667,6 +9669,10 @@ impl LayoutEngine {
         }
         let window_id = DisplayWindowId::new(params.window_id);
         let prev = self.retained_window_matrices.get(&window_id)?;
+        if curr_key.vscroll != prev.key.vscroll && (!params.window_system || params.is_minibuffer())
+        {
+            return None;
+        }
         if curr_key.window_start < prev.key.window_start
             && (!crate::incremental_layout::edit_sync::scroll_back_enabled()
                 || !Self::small_backward_scroll(prev, curr_key, window_id, evaluator))

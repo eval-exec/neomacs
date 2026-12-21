@@ -695,6 +695,7 @@ impl PreparedViewports {
                     !delta.text_changed
                         && !delta.properties_changed
                         && !delta.overlays_changed
+                        && !delta.vscroll_changed
                         && !delta.other_changed
                         && delta.window_start_moved
                 }

@@ -294,6 +294,13 @@ pub enum ScenarioId {
     /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
     /// baseline so it does not move the board's geometric mean.
     CopyModePositionQueries,
+    /// GUI pixel-scroll (`set-window-vscroll` + `set-window-start` + `redisplay`)
+    /// over a 1,500-line face-propertized buffer with a dynamic `:eval`
+    /// mode-line and EOB `after-string` overlay.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline so it does not move the board's geometric mean.
+    PixelScrollVscroll,
     /// Asynchronous subprocess output through a Lisp filter with deterministic
     /// partial-run carryover across every chunk boundary.
     ///
@@ -402,6 +409,7 @@ impl ScenarioId {
             | Self::RegexSearch
             | Self::CjkFontLockPulse
             | Self::CopyModePositionQueries => ScenarioFamily::EditorWorkload,
+            | Self::PixelScrollVscroll => ScenarioFamily::EditorWorkload,
             Self::ElispBenchmarks => ScenarioFamily::ElispBenchmarks,
             Self::ImagePreview => ScenarioFamily::ImagePreview,
             Self::GreenThreadYieldPingPong | Self::GreenThreadMutexHandoffPingPong => {
@@ -1382,6 +1390,17 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     "GUI pos-visible-in-window-p and posn-at-point queries across visible lines with :eval mode-line, preserved vscroll, and EOB after-string overlay",
                     GUI_DEFAULT,
                     20,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::PixelScrollVscroll => {
+            &const {
+                spec(
+                    ScenarioId::PixelScrollVscroll,
+                    "GUI pixel-scroll redisplay across changing vscroll and window-start with :eval mode-line and EOB after-string overlay",
+                    GUI_DEFAULT,
+                    5,
                     MetricName::PerOperationWallTime,
                 )
             }
