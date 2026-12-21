@@ -158,9 +158,10 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // bookkeeping would have to interleave (an anchor exactly at a covered
     // range's start has no defined order against it), and neither the plan's
     // parts nor the fit walk encode that precedence.
-    if !overlay_strings.is_empty() && !display_scan.replacements.is_empty() {
-        return Err(RouteRefusal::Overlay);
-    }
+    let decorations = super::scan::RoutedLineDecorations::from_scans(
+        &display_scan.replacements,
+        &overlay_strings,
+    )?;
 
     // One pass scans the chars (refusing anything the pipeline would
     // compose) AND applies the strict logical-cell fit: a line exactly
@@ -171,8 +172,7 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
         text,
         row.byte_idx,
         fit,
-        &display_scan.replacements,
-        &overlay_strings,
+        decorations,
         policy.source_end,
     )?;
 
@@ -222,12 +222,10 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // Unroutable display props refuse when they touch the routed coverage
     // (inclusive of the end position, mirroring the historical hazard walk
     // which probed the newline / handoff char too).
-    if let Some(&(_, reason)) = display_scan
-        .hazards
-        .iter()
-        .find(|&&(offset, _)| offset <= scan.char_len)
+    if let Some(hazard) = display_scan.first_hazard
+        && hazard.offset <= scan.char_len
     {
-        return Err(reason);
+        return Err(hazard.reason);
     }
     // Keep only the replacements the routed coverage actually consumed; a
     // candidate at or beyond an overflow handoff is unrouted remainder.
