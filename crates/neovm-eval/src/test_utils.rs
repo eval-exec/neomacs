@@ -1683,9 +1683,9 @@ mod unit_runtime {
             match (name, expected.function(), actual.function(), entry.function) {
                 (
                     "commandp",
-                    Some(SubrFn::ManySlice(expected_fn)),
-                    Some(SubrFn::ManySlice(actual_fn)),
-                    Some(SubrFn::ManySlice(installed_fn)),
+                    Some(SubrFn::A2(expected_fn)),
+                    Some(SubrFn::A2(actual_fn)),
+                    Some(SubrFn::A2(installed_fn)),
                 ) => {
                     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
                     assert!(std::ptr::fn_addr_eq(installed_fn, expected_fn));
@@ -1762,14 +1762,14 @@ mod unit_runtime {
             assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
             match (expected.function(), actual.function(), entry.function) {
                 (
-                    Some(SubrFn::ManySlice(expected_fn)),
-                    Some(SubrFn::ManySlice(actual_fn)),
-                    Some(SubrFn::ManySlice(installed_fn)),
+                    Some(SubrFn::A3(expected_fn)),
+                    Some(SubrFn::A3(actual_fn)),
+                    Some(SubrFn::A3(installed_fn)),
                 ) => {
                     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
                     assert!(std::ptr::fn_addr_eq(installed_fn, expected_fn));
                 }
-                _ => panic!("{name}: production, unit and installed ContextSlice ABIs must match"),
+                _ => panic!("{name}: production, unit and installed fixed3 ABIs must match"),
             }
         }
     }
@@ -2474,10 +2474,10 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(descriptor.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(descriptor_fn))) =
+        let (Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(descriptor_fn))) =
             (expected.function(), descriptor.function())
         else {
-            panic!("copy-marker retains the ContextSlice ABI");
+            panic!("copy-marker uses the fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(descriptor_fn, expected_fn));
 
@@ -2485,8 +2485,8 @@ mod unit_runtime {
         let id = intern("copy-marker");
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("registered unit copy-marker");
-        let Some(SubrFn::ManySlice(actual_fn)) = actual.function else {
-            panic!("registered copy-marker ContextSlice ABI");
+        let Some(SubrFn::A2(actual_fn)) = actual.function else {
+            panic!("registered copy-marker fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!((actual.min_args, actual.max_args), (0, Some(2)));
@@ -2501,8 +2501,8 @@ mod unit_runtime {
                 .is_none_or(|value| value.is_nil())
         );
         let context = &mut context;
-        let detached = actual_fn(context, &[]).expect("registered no-argument marker copy");
-        let second = actual_fn(context, &[Value::NIL]).expect("registered nil marker copy");
+        let detached = actual_fn(context, Value::NIL, Value::NIL).expect("registered no-argument marker copy");
+        let second = actual_fn(context, Value::NIL, Value::NIL).expect("registered nil marker copy");
         assert!(detached.is_marker() && second.is_marker());
         assert_ne!(
             detached.bits(),
@@ -2510,7 +2510,7 @@ mod unit_runtime {
             "each copy allocates a fresh marker"
         );
         assert_eq!(marker_logical_fields(&detached), Some((None, None, false)));
-        let advancing = actual_fn(context, &[Value::NIL, Value::T])
+        let advancing = actual_fn(context, Value::NIL, Value::T)
             .expect("registered detached marker with insertion type");
         assert_eq!(marker_logical_fields(&advancing), Some((None, None, true)));
 
@@ -2539,8 +2539,8 @@ mod unit_runtime {
             LispCharPos1::new(2),
             true,
         );
-        let copied = actual_fn(context, &[source]).expect("registered marker source copy");
-        let typed = actual_fn(context, &[source, Value::T]).expect("registered typed marker copy");
+        let copied = actual_fn(context, source, Value::NIL).expect("registered marker source copy");
+        let typed = actual_fn(context, source, Value::T).expect("registered typed marker copy");
         assert_ne!(copied.bits(), source.bits());
         assert_ne!(typed.bits(), source.bits());
         assert_ne!(typed.bits(), copied.bits());
@@ -2572,7 +2572,7 @@ mod unit_runtime {
 
         assert_eq!(context.edit.buffers.current_buffer_id(), Some(current));
         let full_end = context.edit.buffers.get(current).unwrap().z_lisp_char_pos();
-        let numeric = actual_fn(context, &[Value::fixnum(Value::MOST_POSITIVE_FIXNUM)])
+        let numeric = actual_fn(context, Value::fixnum(Value::MOST_POSITIVE_FIXNUM), Value::NIL)
             .expect("registered numeric copy in the current buffer");
         assert_eq!(
             marker_logical_fields(&numeric),
@@ -2946,12 +2946,12 @@ mod unit_runtime {
         let actual =
             crate::emacs_core::eval::lookup_global_subr_entry(id).expect("installed substring");
         let (
-            Some(SubrFn::ManySlice(expected_fn)),
-            Some(SubrFn::ManySlice(selected_fn)),
-            Some(SubrFn::ManySlice(actual_fn)),
+            Some(SubrFn::A3(expected_fn)),
+            Some(SubrFn::A3(selected_fn)),
+            Some(SubrFn::A3(actual_fn)),
         ) = (expected.function(), selected.function(), actual.function)
         else {
-            panic!("substring retains ContextSlice");
+            panic!("substring uses the fixed3 ABI");
         };
         assert!(std::ptr::fn_addr_eq(selected_fn, expected_fn));
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
@@ -2980,7 +2980,7 @@ mod unit_runtime {
         assert!(expected.leaf_spec().is_none());
         assert!(selected.leaf_spec().is_none());
         assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
-        let result = actual_fn(&mut context, &[Value::string("abc"), Value::fixnum(1)]).unwrap();
+        let result = actual_fn(&mut context, Value::string("abc"), Value::fixnum(1), Value::NIL).unwrap();
         assert_eq!(result.as_lisp_string().unwrap().as_bytes(), b"bc");
     }
 
@@ -3586,12 +3586,12 @@ mod unit_runtime {
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("installed indirect descriptor");
         let (
-            Some(SubrFn::ManySlice(expected_fn)),
-            Some(SubrFn::ManySlice(selected_fn)),
-            Some(SubrFn::ManySlice(actual_fn)),
+            Some(SubrFn::A4(expected_fn)),
+            Some(SubrFn::A4(selected_fn)),
+            Some(SubrFn::A4(actual_fn)),
         ) = (expected.function(), selected.function(), actual.function)
         else {
-            panic!("make-indirect-buffer uses ContextSlice");
+            panic!("make-indirect-buffer uses the fixed4 ABI");
         };
         assert!(std::ptr::fn_addr_eq(selected_fn, expected_fn));
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
@@ -3640,12 +3640,10 @@ mod unit_runtime {
             .create_buffer("*libeval-indirect-meta-base*");
         let result = actual_fn(
             &mut context,
-            &[
-                Value::make_buffer(base_id),
-                Value::string("*libeval-indirect-meta-child*"),
-                Value::NIL,
-                Value::T,
-            ],
+            Value::make_buffer(base_id),
+            Value::string("*libeval-indirect-meta-child*"),
+            Value::NIL,
+            Value::T,
         )
         .unwrap();
         assert!(result.is_buffer());
