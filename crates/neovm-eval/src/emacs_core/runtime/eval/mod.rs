@@ -4403,11 +4403,11 @@ pub struct Context {
     pub frame_and_buffer_state: Option<Value>,
     /// Frame objects named by bare ids the keyboard still holds: queued
     /// input, the last event frame, the mouse position, and a presented
-    /// pointer observation. Refreshed before an explicit collection arms
-    /// deleted frames. Appended after the pinned layout so the fields the
-    /// JIT and the bytecode loop load do not move. GNU keeps the same frames
-    /// alive because `recent_keys` stores the frame object
-    /// (`frame.c:2898-2901`).
+    /// pointer observation. Refreshed before an explicit or automatic major
+    /// collection arms deleted frames (and before concurrent mark termination).
+    /// Appended after the pinned layout so the fields the JIT and the bytecode
+    /// loop load do not move. GNU keeps the same frames alive because
+    /// `recent_keys` stores the frame object (`frame.c:2898-2901`).
     retained_frame_pins: Vec<Value>,
     /// Serial admission of published condition snapshots. `Dormant` until
     /// [`Self::admit_condition_snapshots`]. One niche-optimized pointer,
@@ -4415,13 +4415,13 @@ pub struct Context {
     /// Startup does not admit. The hot signal pair and `run_loop` do not
     /// load this field.
     condition_snapshots: ConditionSnapshotAdmission,
-    /// #776: retired-process records taken from the manager for the in-flight
-    /// AUTOMATIC collection. A concurrent cycle spans several safe-point
-    /// driver calls, so the batch must outlive one call; the explicit
-    /// `garbage-collect` path uses its own stack guard instead. `Some` means
-    /// those records are still out of the manager and armed as ephemerons.
-    /// Appended after the pinned layout; only the Context size grows.
-    automatic_retired_processes: Option<Vec<neovm_value::heap_types::ProcessId>>,
+    /// Armed dead-object ephemeron batch (retired processes, killed buffers,
+    /// and deleted frames/windows) owned by the in-flight AUTOMATIC major
+    /// collection. A concurrent cycle spans several safe-point driver calls,
+    /// so the batch outlives one call; explicit `garbage-collect` uses its
+    /// stack guard instead. Boxed (8 bytes, niche-optimized) and placed after
+    /// the pinned layout so every earlier offset stays put.
+    automatic_ephemerons: Option<Box<command_loop::AutomaticEphemeronBatch>>,
     /// One frame whose bounded redisplay exhausted without a publishable
     /// candidate. The transaction consumes the owned request after the
     /// callback. This does not advance `accepted_serial` and does not publish

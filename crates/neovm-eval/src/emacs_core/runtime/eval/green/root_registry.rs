@@ -94,12 +94,7 @@ impl super::Context {
         // SAFETY: main holds the Baton after all joins, with no callback or
         // collection extent active. The full registered census remains rooted
         // until mark and sweep finish and every lease has explicitly retired.
-        let collector = unsafe {
-            (*heap).drain_to_quiescent(|heap| {
-                self.seed_registered_mutator_roots_world_stopped(heap);
-            })
-        }
-        .map_err(|error| {
+        let collector = unsafe { self.drain_heap_to_quiescent(heap) }.map_err(|error| {
             super::host_service::DrainBlocked::new(
                 self.obarray.closing_lease(),
                 super::host_service::HostRootError::Collector(error),

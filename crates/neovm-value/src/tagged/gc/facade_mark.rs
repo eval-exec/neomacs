@@ -388,6 +388,26 @@ impl QuiescentCollector<'_> {
         self.heap.heap_identity()
     }
 
+    #[doc(hidden)]
+    pub fn gc_collections(&self) -> usize {
+        self.heap.gc_collections()
+    }
+
+    #[doc(hidden)]
+    pub fn registered_window_value(&self, id: u64) -> Option<TaggedValue> {
+        self.heap.registered_window_value(id)
+    }
+
+    #[doc(hidden)]
+    pub fn take_reclaimed_ephemeron_ids(&mut self) -> super::ReclaimedEphemeronIds {
+        self.heap.take_reclaimed_ephemeron_ids()
+    }
+
+    #[doc(hidden)]
+    pub fn abandon_explicit_ephemerons(&mut self) {
+        self.heap.abandon_explicit_ephemerons()
+    }
+
     pub fn exclude_concurrent_mark(self) -> Result<FacadeMarkExclusion, FacadeMarkExclusionError> {
         let state = self.heap.facade_mark_state_or_install();
         state.retained.retain()?;

@@ -4168,12 +4168,8 @@ impl Context {
         // SAFETY: the Baton holder has restored its owner; no Lisp, callback
         // or handoff runs until retirement. Reseeding uses the full registered
         // census, including every still-published owner and symbol cell.
-        let collector = unsafe {
-            (*heap).drain_to_quiescent(|heap| {
-                self.seed_registered_mutator_roots_world_stopped(heap);
-            })
-        }
-        .map_err(|error| signal("error", vec![Value::string(error.to_string())]))?;
+        let collector = unsafe { self.drain_heap_to_quiescent(heap) }
+            .map_err(|error| signal("error", vec![Value::string(error.to_string())]))?;
         drop(collector);
         Ok(())
     }

@@ -7211,6 +7211,10 @@ pub struct BufferStorage {
     /// and the next `get_minibuffer` adopts the dumped ` *Minibuf-N*` by
     /// name.
     minibuffer_pool: MinibufferPool,
+    /// Killed buffers currently armed as GC ephemerons. Records stay in
+    /// `dead_buffers` so Lisp accessors resolve during a concurrent mark;
+    /// only armed ids are skipped by the ordinary root walk.
+    armed_killed_buffers: rustc_hash::FxHashSet<BufferId>,
 }
 
 /// Cold ownership is separate from the common hot storage pointer.
@@ -7491,6 +7495,7 @@ impl BufferStorage {
             saved_point_before_command: self.saved_point_before_command.clone(),
             slot_seeds: self.slot_seeds,
             minibuffer_pool: self.minibuffer_pool.clone(),
+            armed_killed_buffers: rustc_hash::FxHashSet::default(),
         }
     }
 }
@@ -7826,6 +7831,7 @@ impl BufferManager {
             saved_point_before_command: SavedPointBeforeCommand::new_editor_global(),
             slot_seeds,
             minibuffer_pool: MinibufferPool::default(),
+            armed_killed_buffers: rustc_hash::FxHashSet::default(),
         };
         let scratch = storage.create_buffer(None, "*scratch*", BufferCreationHooks::Enabled);
         if let Some(buf) = storage.buffers.get_mut(&scratch) {
@@ -8664,56 +8670,74 @@ impl BufferManager {
         Some(killed_ids)
     }
 
-    /// Take killed buffers out of the root walk for an explicit full
-    /// collection. Returns the Lisp values each one holds, keyed by id, for
-    /// the heap to mark only once the buffer object is reached, and the
-    /// records to hand back to [`Self::restore_reached_killed_buffers`].
+    /// Arm killed buffers as GC ephemerons for the next major collection.
+    ///
+    /// Records stay in `dead_buffers` so Lisp accessors (`buffer-last-name`,
+    /// `buffer-live-p`, `prin1-to-string`, etc.) keep resolving during an
+    /// in-flight concurrent mark; only armed ids are skipped by
+    /// [`BufferStorage::trace_roots_with`] and `GcTrace for BufferManager` so
+    /// reachability is decided solely through the heap's ephemeron fixpoint.
     ///
     /// A killed buffer an active buffer-list cursor can still step onto
-    /// stays a root: the cursor holds its id, not its object, where GNU's
-    /// walk holds the removed cons and so the buffer.
+    /// stays an ordinary root: the cursor holds its id, not its object, where
+    /// GNU's walk holds the removed cons and so the buffer.
     #[doc(hidden)]
-    pub fn take_killed_buffers_for_gc(
-        &mut self,
-    ) -> (Vec<(BufferId, Vec<Value>)>, Vec<(BufferId, Buffer)>) {
+    pub fn arm_killed_buffers_for_gc(&mut self) -> (Vec<(BufferId, Vec<Value>)>, Vec<BufferId>) {
         let storage = self.storage_mut();
+        debug_assert!(
+            storage.armed_killed_buffers.is_empty(),
+            "previous killed-buffer ephemeron arm must be settled before re-arming"
+        );
         let links = storage
             .buffer_order_observer
             .as_ref()
             .and_then(Weak::upgrade);
-        let (cursor_held, killed): (Vec<(BufferId, Buffer)>, Vec<(BufferId, Buffer)>) =
-            mem::take(&mut storage.dead_buffers)
-                .into_iter()
-                .partition(|(id, _)| {
-                    links
-                        .as_ref()
-                        .is_some_and(|links| links.borrow().retains(*id))
-                });
-        storage.dead_buffers.extend(cursor_held);
-        let ephemerons = killed
-            .iter()
-            .map(|(id, buffer)| {
-                let mut values = Vec::new();
-                buffer.trace_killed_roots_with(&mut |value| values.push(value));
-                (*id, values)
-            })
-            .collect();
-        (ephemerons, killed)
+        let links_ref = links.as_ref().map(|links| links.borrow());
+        let mut ephemerons = Vec::new();
+        let mut armed_ids = Vec::new();
+        for (&id, buffer) in &storage.dead_buffers {
+            if links_ref.as_ref().is_some_and(|links| links.retains(id)) {
+                continue;
+            }
+            let mut values = Vec::new();
+            buffer.trace_killed_roots_with(&mut |value| values.push(value));
+            ephemerons.push((id, values));
+            armed_ids.push(id);
+        }
+        storage
+            .armed_killed_buffers
+            .extend(armed_ids.iter().copied());
+        (ephemerons, armed_ids)
     }
 
-    /// Put back the killed buffers the collection reached and drop the ones
-    /// whose buffer object it freed.
+    /// Re-snapshot the GC-visible fields of one armed killed buffer before a
+    /// concurrent mark terminates.
     #[doc(hidden)]
-    pub fn restore_reached_killed_buffers(
-        &mut self,
-        killed: Vec<(BufferId, Buffer)>,
-        reclaimed: &[BufferId],
-    ) {
-        let dead_buffers = &mut self.storage_mut().dead_buffers;
-        dead_buffers.extend(killed);
+    pub fn killed_buffer_fields(&self, id: BufferId) -> Option<Vec<Value>> {
+        self.dead_buffers.get(&id).map(|buffer| {
+            let mut values = Vec::new();
+            buffer.trace_killed_roots_with(&mut |value| values.push(value));
+            values
+        })
+    }
+
+    /// Drop the killed buffers whose heap objects this collection reclaimed,
+    /// and disarm every remaining armed id.
+    #[doc(hidden)]
+    pub fn commit_reclaimed_killed_buffers(&mut self, reclaimed: &[BufferId]) {
+        let storage = self.storage_mut();
         for id in reclaimed {
-            dead_buffers.remove(id);
+            storage.dead_buffers.remove(id);
         }
+        storage.armed_killed_buffers.clear();
+    }
+
+    /// Disarm without reclaiming: an abandoned or unwinding collection leaves
+    /// every killed buffer in `dead_buffers` and restores ordinary root
+    /// tracing on the next cycle.
+    #[doc(hidden)]
+    pub fn abandon_armed_killed_buffers(&mut self) {
+        self.storage_mut().armed_killed_buffers.clear();
     }
 
     /// Return the last known name for a dead buffer id, if available.
@@ -10408,6 +10432,7 @@ impl BufferManager {
             saved_point_before_command,
             slot_seeds,
             minibuffer_pool: MinibufferPool::default(),
+            armed_killed_buffers: rustc_hash::FxHashSet::default(),
         });
         manager.set_current_id(current);
         if let Some(dumped_order) = dumped_buffer_order {
@@ -10504,8 +10529,10 @@ impl GcTrace for BufferManager {
                 }
             }
         }
-        for buffer in self.dead_buffers.values() {
-            buffer.trace_killed_roots_with(visit);
+        for (id, buffer) in &self.dead_buffers {
+            if !self.armed_killed_buffers.contains(id) {
+                buffer.trace_killed_roots_with(visit);
+            }
         }
         // Phase 10D: `buffer_defaults` holds the global default
         // values for every per-buffer slot. Mirrors GNU's
