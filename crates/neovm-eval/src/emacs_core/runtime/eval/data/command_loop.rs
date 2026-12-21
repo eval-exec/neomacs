@@ -1308,12 +1308,17 @@ impl KeyboardRuntime {
 
     /// Frame objects named by ids this keyboard still holds.
     ///
-    /// Called before an explicit collection arms deleted frames. The lookup
-    /// happens here, not in `trace_roots`, so root enumeration does not
-    /// re-enter the heap. An id whose object is already gone is not pinned.
-    /// The caller stores the vector at the end of `Context` so the pin does
-    /// not shift the fields after `command_loop`.
-    pub(crate) fn retained_frame_pins(&self) -> Vec<Value> {
+    /// Called before a major collection (explicit or automatic) arms deleted
+    /// frames, and again before concurrent mark termination. The lookup runs
+    /// against the caller's explicit heap rather than TLS `TAGGED_HEAP` and
+    /// happens outside `trace_roots` so root enumeration never re-enters the
+    /// heap. An id whose object is already gone is not pinned. The caller
+    /// stores the vector at the end of `Context` so the pin does not shift
+    /// the fields after `command_loop`.
+    pub(crate) fn retained_frame_pins_with(
+        &self,
+        frame_value: impl Fn(u64) -> Option<Value>,
+    ) -> Vec<Value> {
         let mut ids = Vec::new();
         for event in self.event_queue.iter() {
             event.retained_frame_ids(&mut ids);
@@ -1327,9 +1332,7 @@ impl KeyboardRuntime {
         }
         ids.sort_unstable();
         ids.dedup();
-        ids.into_iter()
-            .filter_map(Value::registered_frame)
-            .collect()
+        ids.into_iter().filter_map(frame_value).collect()
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]

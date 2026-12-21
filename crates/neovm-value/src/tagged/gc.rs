@@ -2486,6 +2486,8 @@ mod gc_statistics;
 #[cfg(feature = "gc-memory-telemetry")]
 mod memory_inventory;
 mod memory_registry;
+#[doc(hidden)]
+pub use memory_registry::ReclaimedEphemeronIds;
 mod pacing_census;
 mod string_pacing;
 pub(crate) use pacing_census::{SerialHashTableStorageCharge, note_serial_backing_growth};
