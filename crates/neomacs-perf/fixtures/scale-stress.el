@@ -81,7 +81,9 @@
       (error "required performance environment variable %s is absent" name)))
 
 (defun neomacs-perf-scale--cpu-us ()
-  (car (current-cpu-time)))
+  "Process CPU time in microseconds, scaled by the HZ `current-cpu-time' reports."
+  (let ((cpu (current-cpu-time)))
+    (/ (* 1000000 (car cpu)) (cdr cpu))))
 
 (defun neomacs-perf-scale--check (condition format-string &rest arguments)
   (unless condition
@@ -448,6 +450,8 @@ with no headings; one warm `org-element-at-point' at the first marker."
 
 ;;;; ORG-NEWS headings
 
+(defvar org-outline-regexp-bol)
+
 (defun neomacs-perf-scale--org-news-buffer (undo)
   (require 'org)
   (let ((buffer (generate-new-buffer " *scale-org-news*")))
@@ -492,7 +496,8 @@ the body of its first subheading."
             (neomacs-perf-scale--check (not (org-at-heading-p))
                                        "Org %s Agenda marker is on a heading" version)
             (push (list version heading (copy-marker (point))) entries)))))
-    (list :buffer buffer :anchor comment-anchor :entries (nreverse entries))))
+    (list :buffer buffer :anchor comment-anchor :entries (nreverse entries)
+          :undo-list (buffer-local-value 'buffer-undo-list buffer))))
 
 (defun neomacs-perf-scale--org-news-comment (k)
   (format "# Reviewed agenda change %d of three\n" (1+ k)))
@@ -517,7 +522,10 @@ the body of its first subheading."
       (neomacs-perf-scale--check
        (equal (buffer-substring-no-properties start end) text)
        "ORG-NEWS comments are %S" (buffer-substring-no-properties start end))
-      (delete-region start end))))
+      (delete-region start end)
+      ;; Drop the measured insertions' and this cleanup's undo records, so
+      ;; every iteration edits against the same undo history.
+      (setq buffer-undo-list (plist-get state :undo-list)))))
 
 (defun neomacs-perf-scale--org-news-edits-verify (state answers)
   (neomacs-perf-scale--check (equal answers '(0 0 0))
@@ -530,15 +538,48 @@ the body of its first subheading."
                                    "Org %s parent is not its Agenda heading"
                                    (car entry))))))
 
+(defun neomacs-perf-scale--org-news-heading-level ()
+  "Star count of the `org-outline-regexp-bol' match just made."
+  (- (match-end 0) (match-beginning 0) 1))
+
+(defun neomacs-perf-scale--org-news-expected-navigation (start)
+  "Return (UP END) for START, derived from heading star counts alone.
+UP is the parent of the heading containing START, or that heading when it
+has no parent (`org-up-heading-safe').  END is the next heading at the same
+or a higher level, or `point-max' (`org-end-of-subtree' with TO-HEADING)."
+  (save-excursion
+    (goto-char start)
+    (end-of-line)
+    (neomacs-perf-scale--check (re-search-backward org-outline-regexp-bol nil t)
+                               "ORG-NEWS start %d precedes the first heading" start)
+    (let* ((heading (point))
+           (level (neomacs-perf-scale--org-news-heading-level))
+           (up heading)
+           (end (point-max)))
+      (while (and (= up heading) (re-search-backward org-outline-regexp-bol nil t))
+        (when (< (neomacs-perf-scale--org-news-heading-level) level)
+          (setq up (point))))
+      (goto-char heading)
+      (end-of-line)
+      (while (and (= end (point-max)) (re-search-forward org-outline-regexp-bol nil t))
+        (when (<= (neomacs-perf-scale--org-news-heading-level) level)
+          (setq end (match-beginning 0))))
+      (list up end))))
+
 (defun neomacs-perf-scale--org-news-navigation-prepare ()
-  "200 line beginnings spread through ORG-NEWS, undo disabled."
-  (let ((buffer (neomacs-perf-scale--org-news-buffer nil)) starts)
+  "200 line beginnings spread through ORG-NEWS, undo disabled, each with
+its expected destinations."
+  (let ((buffer (neomacs-perf-scale--org-news-buffer nil)) starts expected)
     (with-current-buffer buffer
       (let ((step (/ (point-max) 210)))
         (dotimes (i 200)
           (goto-char (+ 1000 (* i step)))
-          (push (line-beginning-position) starts))))
-    (list :buffer buffer :starts (nreverse starts))))
+          (let ((start (line-beginning-position)))
+            (push start starts)
+            (push (neomacs-perf-scale--org-news-expected-navigation start)
+                  expected)))))
+    (list :buffer buffer :starts (nreverse starts)
+          :expected (apply #'nconc (nreverse expected)))))
 
 (defun neomacs-perf-scale--org-news-navigation-run (state)
   (with-current-buffer (plist-get state :buffer)
@@ -552,17 +593,22 @@ the body of its first subheading."
         (push (point) answers))
       (nreverse answers))))
 
+;; Expected values come from star counts alone, so a navigation that left
+;; point unchanged, or stopped at the wrong heading, fails here.
 (defun neomacs-perf-scale--org-news-navigation-verify (state answers)
-  (with-current-buffer (plist-get state :buffer)
-    (let ((starts (plist-get state :starts)) (rest answers))
-      (dolist (start starts)
-        (let ((up (pop rest)) (end (pop rest)))
-          (neomacs-perf-scale--check
-           (or (= up start) (save-excursion (goto-char up) (org-at-heading-p)))
-           "up-heading from %d landed off a heading at %d" start up)
-          (neomacs-perf-scale--check (>= end start)
-                                     "end-of-subtree from %d moved back to %d"
-                                     start end))))))
+  (let ((rest answers) (expected (plist-get state :expected)))
+    (neomacs-perf-scale--check (= (length answers) (length expected))
+                               "%d navigation answers, expected %d"
+                               (length answers) (length expected))
+    (dolist (start (plist-get state :starts))
+      (let ((up (pop rest)) (end (pop rest))
+            (expected-up (pop expected)) (expected-end (pop expected)))
+        (neomacs-perf-scale--check (= up expected-up)
+                                   "up-heading from %d reached %d, expected %d"
+                                   start up expected-up)
+        (neomacs-perf-scale--check (= end expected-end)
+                                   "end-of-subtree from %d reached %d, expected %d"
+                                   start end expected-end)))))
 
 ;;;; JSON Lines
 
@@ -625,9 +671,13 @@ events; bookmark the last 16 errors of each record."
   (require 'dired)
   (let ((directory (file-name-as-directory
                     (make-temp-file "neomacs-perf-dired-" t))))
-    (dotimes (i neomacs-perf-scale--dired-files)
-      (write-region "x\n" nil (expand-file-name (format "f%05d" i) directory)
-                    nil 'silent))
+    (condition-case error-data
+        (dotimes (i neomacs-perf-scale--dired-files)
+          (write-region "x\n" nil (expand-file-name (format "f%05d" i) directory)
+                        nil 'silent))
+      ;; The driver only cleans up state that prepare returned.
+      (error (delete-directory directory t)
+             (signal (car error-data) (cdr error-data))))
     (list :directory directory :listings nil)))
 
 (defun neomacs-perf-scale--dired-run (state)
@@ -741,6 +791,17 @@ events; bookmark the last 16 errors of each record."
 
 ;;;; Driver
 
+(defun neomacs-perf-scale--canonical (answer)
+  "Copy ANSWER with text properties stripped from every string.
+Editors attach different metadata to equal answers (Eglot 30 records
+`breadcrumb-*' properties on Imenu names, Eglot 31 also `imenu-*'), so the
+cross-editor digest hashes this copy; verifiers still see the raw answer."
+  (cond ((stringp answer) (substring-no-properties answer))
+        ((consp answer) (cons (neomacs-perf-scale--canonical (car answer))
+                              (neomacs-perf-scale--canonical (cdr answer))))
+        ((vectorp answer) (vconcat (mapcar #'neomacs-perf-scale--canonical answer)))
+        (t answer)))
+
 (defun neomacs-perf-scale--run ()
   (let* ((scenario (neomacs-perf-scale--required-environment "NEOMACS_PERF_WORKLOAD"))
          (result-path (neomacs-perf-scale--required-environment "NEOMACS_PERF_RESULT"))
@@ -792,7 +853,9 @@ events; bookmark the last 16 errors of each record."
              (cl-every (lambda (answers) (equal answers (car runs))) runs)
              "iterations returned different answers")
             (setq answer-count (neomacs-perf-scale--answer-count (car runs))
-                  answer-sha256 (secure-hash 'sha256 (prin1-to-string (car runs)))))
+                  answer-sha256 (secure-hash 'sha256
+                                             (prin1-to-string
+                                              (neomacs-perf-scale--canonical (car runs))))))
           (setq status "ok" exit-code 0))
       (error
        (setq error-message (error-message-string error-data))

@@ -74,9 +74,9 @@ pub(crate) fn prepare(
         editor,
         host: collect_host_provenance(request.machine_policy()),
         workload_source: FIXTURE,
-        workload_source_sha256: sha256_file(&fixture_source)?,
+        workload_source_sha256: sha256_file(&fixture)?,
         org_news_source: ORG_NEWS,
-        org_news_sha256: sha256_file(&org_news_source)?,
+        org_news_sha256: sha256_file(&org_news)?,
         origin: "Romacs doc/benchmarks.md, \"Editing at scale\" (December 2026)",
         environment_policy: "closed-v1",
         passthrough_environment: request
@@ -224,7 +224,12 @@ pub(crate) fn validate_scale_stress_result(
         scenario.answer_count(),
         result.answer_count,
     );
-    if result.answer_sha256.len() != 64 {
+    if result.answer_sha256.len() != 64
+        || !result
+            .answer_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
         mismatches.push(CorrectnessMismatch {
             invariant: "answer-sha256".to_string(),
             expected: "64 hex digits".to_string(),

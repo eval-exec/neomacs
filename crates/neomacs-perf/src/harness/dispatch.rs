@@ -215,6 +215,12 @@ impl PreparedScenario {
                     }
                 }));
             }
+            PreparedWorkload::ScaleStress { org_news } => {
+                artifacts.push(ArtifactFile {
+                    kind: ArtifactKind::SourceFixture,
+                    path: relative_artifact_path(org_news),
+                });
+            }
             PreparedWorkload::MxTab(_)
             | PreparedWorkload::Scrolling
             | PreparedWorkload::BytecodeCallLoop
@@ -224,7 +230,6 @@ impl PreparedScenario {
             | PreparedWorkload::SearchShape
             | PreparedWorkload::BoundedSearch(_)
             | PreparedWorkload::ElispBenchmarks { .. }
-            | PreparedWorkload::ScaleStress { .. }
             | PreparedWorkload::NativeVideo { .. } => {}
         }
         artifacts
