@@ -6387,3 +6387,112 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
     );
     assert_eq!(ra2.rules()[0].ratio, 2.0);
 }
+
+#[test]
+fn font_at_reuses_cached_eq_font_object_across_calls() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ensure_selected_gui_frame(&mut eval);
+    eval.set_display_host(Box::new(FontAtDisplayHost {
+        matched: Some(resolved_font_match(
+            "JetBrains Mono",
+            None,
+            Some("JetBrainsMono-Regular"),
+            Some(17),
+            FontPxProbeResult {
+                pixel_size: 14,
+                height: 17,
+                ascent: 13,
+                descent: 4,
+                max_width: 9,
+                space_width: 8,
+                average_width: 8,
+            },
+            None,
+        )),
+        match_char: Some(u32::from(' ')),
+        ..Default::default()
+    }));
+
+    eval.edit
+        .buffers
+        .current_buffer_mut()
+        .expect("current buffer for font-at eq cache test")
+        .insert("   ");
+
+    let probe = Value::string(" ");
+    let str_first = font_at(&mut eval, &[Value::fixnum(0), Value::NIL, probe]).unwrap();
+    let str_second = font_at(&mut eval, &[Value::fixnum(0), Value::NIL, probe]).unwrap();
+    assert!(
+        fontp(&[str_first, Value::symbol("font-object")])
+            .unwrap()
+            .is_truthy()
+    );
+    assert_eq!(
+        str_first, str_second,
+        "repeated string font-at must return an eq cached font-object"
+    );
+
+    let buf_first = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+    let buf_second = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+    assert_eq!(
+        buf_first, buf_second,
+        "repeated buffer font-at must return an eq cached font-object"
+    );
+    assert_eq!(
+        buf_first, str_first,
+        "buffer and string font-at resolving the same opened font on the same frame must be eq"
+    );
+
+    // Distinct face `:height` values that resolve to the same opened strike
+    // must keep their own `:height` property instead of exposing the earlier
+    // face's height.
+    {
+        let buffer = eval
+            .edit
+            .buffers
+            .current_buffer_mut()
+            .expect("current buffer for distinct height test");
+        let face_h120 = Value::list(vec![Value::symbol(":height"), Value::fixnum(120)]);
+        let face_h124 = Value::list(vec![Value::symbol(":height"), Value::fixnum(124)]);
+        buffer.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::from_usize(1, 2),
+            Value::symbol("face"),
+            face_h120,
+        );
+        buffer.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::from_usize(2, 3),
+            Value::symbol("face"),
+            face_h124,
+        );
+    }
+    let font_h120 = font_at(&mut eval, &[Value::fixnum(2)]).unwrap();
+    let font_h124 = font_at(&mut eval, &[Value::fixnum(3)]).unwrap();
+    let font_h120_again = font_at(&mut eval, &[Value::fixnum(2)]).unwrap();
+    assert_eq!(
+        font_h120, font_h120_again,
+        "same face height must still reuse its cached eq font-object"
+    );
+    assert_eq!(
+        font_get(&[font_h120, Value::keyword("height")]).unwrap(),
+        Value::fixnum(120)
+    );
+    assert_eq!(
+        font_get(&[font_h124, Value::keyword("height")]).unwrap(),
+        Value::fixnum(124)
+    );
+
+    // `(clear-font-cache)` invalidates the frame's cached opened font objects.
+    assert!(clear_font_cache(&mut eval, &[]).unwrap().is_nil());
+
+    let after_clear = font_at(&mut eval, &[Value::fixnum(0), Value::NIL, probe]).unwrap();
+    let after_clear_second = font_at(&mut eval, &[Value::fixnum(0), Value::NIL, probe]).unwrap();
+    assert_ne!(
+        after_clear, str_first,
+        "clear-font-cache must invalidate the cached font-object"
+    );
+    assert_eq!(
+        after_clear, after_clear_second,
+        "subsequent font-at calls should reuse the newly cached font-object"
+    );
+}
