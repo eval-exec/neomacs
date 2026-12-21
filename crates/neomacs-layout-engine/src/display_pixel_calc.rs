@@ -133,9 +133,7 @@ impl PixelCalcImageSizes {
             return false;
         }
         const INLINE_CAP: usize = 16;
-        let mut seen_inline = [Value::NIL; INLINE_CAP];
-        let mut seen_len = 0usize;
-        let mut seen_overflow: Option<std::collections::HashSet<Value>> = None;
+        let mut seen = neovm_value::value::ConsVisitedSet::<INLINE_CAP>::new();
 
         let mut pending_inline = [Value::NIL; INLINE_CAP];
         pending_inline[0] = *spec;
@@ -150,25 +148,10 @@ impl PixelCalcImageSizes {
         } else {
             None
         } {
-            if !value.is_cons() {
+            let Some(id) = neovm_value::value::ConsIdentity::from_value(value) else {
                 continue;
-            }
-            let newly_seen = if let Some(set) = seen_overflow.as_mut() {
-                set.insert(value)
-            } else if seen_inline[..seen_len].contains(&value) {
-                false
-            } else if seen_len < INLINE_CAP {
-                seen_inline[seen_len] = value;
-                seen_len += 1;
-                true
-            } else {
-                let mut set = std::collections::HashSet::with_capacity(INLINE_CAP * 2);
-                set.extend(seen_inline[..seen_len].iter().copied());
-                let inserted = set.insert(value);
-                seen_overflow = Some(set);
-                inserted
             };
-            if !newly_seen {
+            if !seen.insert(id) {
                 continue;
             }
             let car = value.cons_car();

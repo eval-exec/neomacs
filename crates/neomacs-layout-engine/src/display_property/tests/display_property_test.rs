@@ -1009,3 +1009,148 @@ fn buffer_and_string_objects_keep_the_first_replacing_spec() {
         Some("FIRST")
     );
 }
+
+#[test]
+fn display_plist_modifiers_handle_repeated_entries_dotted_and_cyclic_lists() {
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let structural = crate::display_when::DisplayWhenConditions::structural();
+
+    // Repeated non-cyclic entries resolve first occurrence cleanly without O(N^2) structural eq.
+    let repeated = Value::list(vec![
+        Value::keyword(":foo"),
+        Value::fixnum(1),
+        Value::keyword(":foo"),
+        Value::fixnum(1),
+        Value::keyword(":raise"),
+        Value::make_float(0.3),
+        Value::keyword(":height"),
+        Value::make_float(1.5),
+    ]);
+    let mods = classify_display_property(
+        repeated,
+        &structural,
+        DisplayPropertyObject::Buffer,
+        crate::display_property::DisplayPropertyTarget::Graphical,
+    )
+    .modifiers();
+    assert_eq!(mods.raise, Some(0.3));
+    assert_eq!(mods.height, Some(1.5));
+
+    // Non-numeric value after `:raise` does not fall through to a later `:raise`,
+    // while an immediately following `:height` still resolves.
+    let adjacent = Value::list(vec![
+        Value::keyword(":raise"),
+        Value::keyword(":height"),
+        Value::make_float(1.25),
+        Value::keyword(":raise"),
+        Value::make_float(0.5),
+    ]);
+    let mods = classify_display_property(
+        adjacent,
+        &structural,
+        DisplayPropertyObject::Buffer,
+        crate::display_property::DisplayPropertyTarget::Graphical,
+    )
+    .modifiers();
+    assert_eq!(mods.raise, None);
+    assert_eq!(mods.height, Some(1.25));
+
+    // Dotted plist tail rejects the whole plist.
+    let dotted = Value::cons(
+        Value::keyword(":raise"),
+        Value::cons(Value::make_float(0.5), Value::symbol("bad-tail")),
+    );
+    let mods = classify_display_property(
+        dotted,
+        &structural,
+        DisplayPropertyObject::Buffer,
+        crate::display_property::DisplayPropertyTarget::Graphical,
+    )
+    .modifiers();
+    assert_eq!(mods, DisplayTextPropertyModifiers::default());
+
+    // Cyclic plist tail terminates cleanly and rejects the whole plist.
+    let tail = Value::cons(Value::keyword(":height"), Value::NIL);
+    let cyclic = Value::cons(
+        Value::keyword(":raise"),
+        Value::cons(Value::make_float(0.5), tail),
+    );
+    tail.set_cdr(cyclic);
+    let mods = classify_display_property(
+        cyclic,
+        &structural,
+        DisplayPropertyObject::Buffer,
+        crate::display_property::DisplayPropertyTarget::Graphical,
+    )
+    .modifiers();
+    assert_eq!(mods, DisplayTextPropertyModifiers::default());
+
+    // Same-key adjacent `(:raise :raise 1.5)` and lone trailing key `(:raise)`.
+    let same_key = Value::list(vec![
+        Value::keyword(":raise"),
+        Value::keyword(":raise"),
+        Value::make_float(1.5),
+    ]);
+    assert_eq!(
+        classify_display_property(
+            same_key,
+            &structural,
+            DisplayPropertyObject::Buffer,
+            crate::display_property::DisplayPropertyTarget::Graphical,
+        )
+        .modifiers(),
+        DisplayTextPropertyModifiers::default()
+    );
+    let trailing_key = Value::list(vec![Value::keyword(":raise")]);
+    assert_eq!(
+        classify_display_property(
+            trailing_key,
+            &structural,
+            DisplayPropertyObject::Buffer,
+            crate::display_property::DisplayPropertyTarget::Graphical,
+        )
+        .modifiers(),
+        DisplayTextPropertyModifiers::default()
+    );
+
+    // Unrecognized heads (`DisplaySpecKind::Other`) and `disable-eval`-demoted
+    // media specs must not leak `:raise` / `:height` into text modifiers.
+    let unknown = Value::list(vec![
+        Value::symbol("unknown-head"),
+        Value::keyword(":raise"),
+        Value::make_float(0.5),
+        Value::keyword(":height"),
+        Value::make_float(2.0),
+    ]);
+    assert_eq!(
+        classify_display_property(
+            unknown,
+            &structural,
+            DisplayPropertyObject::Buffer,
+            crate::display_property::DisplayPropertyTarget::Graphical,
+        )
+        .modifiers(),
+        DisplayTextPropertyModifiers::default()
+    );
+    let demoted_media = Value::list(vec![
+        Value::symbol("disable-eval"),
+        Value::vector(vec![Value::list(vec![
+            Value::symbol("video"),
+            Value::keyword(":file"),
+            Value::string("x.mp4"),
+            Value::keyword(":height"),
+            Value::fixnum(480),
+        ])]),
+    ]);
+    let demoted_classified = classify_display_property(
+        demoted_media,
+        &structural,
+        DisplayPropertyObject::Buffer,
+        crate::display_property::DisplayPropertyTarget::Graphical,
+    );
+    assert!(demoted_classified.replacement().is_none());
+    assert_eq!(
+        demoted_classified.modifiers(),
+        DisplayTextPropertyModifiers::default()
+    );
+}
