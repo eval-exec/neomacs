@@ -5075,3 +5075,70 @@ fn fractional_fallback_ascent_does_not_inflate_chrome_row_height() {
     assert_eq!(fm.line_height_px().ceil(), 17.0);
     assert_eq!(fm.ascent_px() as i32 + fm.descent_px(), 17);
 }
+
+fn render_chrome_lisp_row(value: Value, origin: DisplayOrigin) -> RenderedDisplayRow {
+    let mut font_metrics = None;
+    let mut renderer = DisplayRowRenderer::new(
+        FrameFonts::of_optional(&mut font_metrics),
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
+    let table = FaceTable::new();
+    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
+    let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
+    let request = DisplayRowLispStringSourceRequest::new(
+        DisplayRowGeometry::new(0.0, 240.0, 16.0, 8.0, 12.0, DisplayTabPolicy::every(4)),
+        origin,
+        resolver.default_face(),
+        value,
+        crate::display_source_resolver::DisplaySourceFaceScope::FrameLocal,
+    )
+    .into_render_request(&mut face_ids);
+    let (plan, session_request) = request.into_render_parts();
+    let mut context = DisplayRowRenderContext::new(
+        &resolver,
+        None,
+        &mut face_ids,
+        StringSourceRootScope::CallbackFree,
+    );
+    renderer
+        .render_lisp_string_plan_with_context(plan, session_request, &mut context)
+        .expect("chrome Lisp row")
+}
+
+/// The mode-line formatter pads `min-width` runs as text, because GNU ends a
+/// run at `display_string` boundaries only the formatter sees.  A mode,
+/// header or tab line must therefore not pad them a second time, while the
+/// frame tab bar's string is walked like any other display string.
+#[test]
+fn window_chrome_rows_leave_min_width_to_the_formatter_and_the_tab_bar_pads() {
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let value = Value::string_with_text_properties(
+        "ABxy|",
+        vec![StringTextPropertyRun {
+            start: 0,
+            end: 2,
+            plist: Value::list(vec![
+                Value::symbol("display"),
+                Value::list(vec![
+                    Value::symbol("min-width"),
+                    Value::list(vec![Value::make_float(4.0)]),
+                ]),
+            ]),
+        }],
+    );
+    for origin in [
+        DisplayOrigin::ModeLine { selected: true },
+        DisplayOrigin::HeaderLine { selected: false },
+        DisplayOrigin::TabLine,
+    ] {
+        let rendered = render_chrome_lisp_row(value, origin);
+        assert_eq!(
+            row_text_expanding_stretches(rendered.row()),
+            "ABxy|",
+            "{origin:?} padded a min-width run the formatter already padded"
+        );
+    }
+    let tab_bar = render_chrome_lisp_row(value, DisplayOrigin::TabBar);
+    assert_eq!(row_text_expanding_stretches(tab_bar.row()), "AB  xy|");
+}

@@ -209,6 +209,7 @@ pub(crate) struct DisplayRowLispStringSourceSessionRequest {
     base_face_id: FaceId,
     face_scope: DisplaySourceFaceScope,
     tty_glyphless_char_display: crate::neovm_bridge::TtyGlyphlessCharDisplay,
+    min_width_scope: crate::display_min_width::MinWidthSourceScope,
 }
 
 pub(crate) struct DisplayRowLispStringSourceRenderRequest<'a> {
@@ -301,6 +302,7 @@ impl<'a> DisplayRowLispStringSourceRequest<'a> {
         )
         .with_tty_glyphless_char_display(self.tty_glyphless_char_display)
         .with_image_scale_environment(self.image_scale_environment)
+        .with_min_width_scope(self.origin.lisp_string_min_width_scope())
     }
 
     #[cfg(test)]
@@ -376,6 +378,14 @@ impl<'a> DisplayRowLispStringSourceRenderRequest<'a> {
         self
     }
 
+    fn with_min_width_scope(
+        mut self,
+        scope: crate::display_min_width::MinWidthSourceScope,
+    ) -> Self {
+        self.session_request.min_width_scope = scope;
+        self
+    }
+
     pub(crate) fn base_face_id(&self) -> FaceId {
         self.row_request.base_face_id()
     }
@@ -413,6 +423,7 @@ impl DisplayRowLispStringSourceSessionRequest {
             base_face_id,
             face_scope,
             tty_glyphless_char_display: crate::neovm_bridge::TtyGlyphlessCharDisplay::default(),
+            min_width_scope: crate::display_min_width::MinWidthSourceScope::LispString,
         }
     }
 }
@@ -435,7 +446,8 @@ impl DisplayRowLispStringSourceSession {
             root_scope,
         )?
         .with_tty_glyphless_char_display(request.tty_glyphless_char_display)
-        .with_composition_source(request.composition_source);
+        .with_composition_source(request.composition_source)
+        .with_min_width_scope(request.min_width_scope);
         Some(Self {
             source,
             state: DisplayRowSourceState::with_face_scope(request.face_scope),
