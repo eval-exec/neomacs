@@ -848,7 +848,7 @@ impl PreparedViewports {
     ) -> Option<ScrollCoverage> {
         tracing::trace!(target: "neomacs_layout_engine::coverage_cost",
             window = window.get(), start = current.key.window_start,
-            hscroll = current.key.hscroll, vscroll = current.key.vscroll,
+            hscroll = current.key.hscroll, vscroll = ?current.key.vscroll,
             epoch, "building scroll coverage");
         let original = state
             .window_matrices

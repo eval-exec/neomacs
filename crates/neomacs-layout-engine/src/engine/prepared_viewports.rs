@@ -655,7 +655,7 @@ impl PreparedViewports {
                         && row.start_charpos as i64 >= key.window_start
                 })
                 .count();
-            if potential <= minimum_reused {
+            if potential <= minimum_reused || entry.retained.key.vscroll != key.vscroll {
                 return None;
             }
             let mut replay = entry.retained.scroll_replay(key)?;
@@ -695,6 +695,7 @@ impl PreparedViewports {
                     !delta.text_changed
                         && !delta.properties_changed
                         && !delta.overlays_changed
+                        && delta.vscroll_change.is_unchanged()
                         && !delta.other_changed
                         && delta.window_start_moved
                 }
@@ -715,8 +716,18 @@ impl PreparedViewports {
             let Some(current) = next.get(&window) else {
                 continue;
             };
+            let delta = WindowDelta::between(&retained.key, &current.key);
             if retained.validity != MatrixValidity::Valid
-                || !RetainedWindowKey::scroll_eligible(&retained.key, &current.key)
+                || !RetainedWindowKey::trailing_whitespace_unchanged_by_point_motion(
+                    &retained.key,
+                    &current.key,
+                )
+                || !delta.window_start_moved
+                || delta.text_changed
+                || delta.properties_changed
+                || delta.overlays_changed
+                || !delta.vscroll_change.is_unchanged()
+                || delta.other_changed
             {
                 continue;
             }

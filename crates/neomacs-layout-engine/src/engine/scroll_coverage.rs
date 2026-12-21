@@ -608,7 +608,18 @@ impl LayoutEngine {
                     if retained.key.window_start != observed.key.window_start {
                         retained.key.window_start < observed.key.window_start
                     } else if retained.key.vscroll != observed.key.vscroll {
-                        retained.key.vscroll > observed.key.vscroll
+                        observed
+                            .key
+                            .vscroll
+                            .delta_to(retained.key.vscroll)
+                            .content_shift_px()
+                            .map_or_else(
+                                || {
+                                    retained.key.vscroll.raw_vscroll()
+                                        > observed.key.vscroll.raw_vscroll()
+                                },
+                                |shift| shift.get() > 0,
+                            )
                     } else {
                         observed.moving_backward
                     }
@@ -1152,7 +1163,7 @@ impl LayoutEngine {
             window = window.0, start = start.get(), row_count,
             "starting offscreen capture");
         retained.key.window_start = start.get() as i64;
-        retained.key.vscroll = 0;
+        retained.key.vscroll = retained.key.vscroll.with_zero_offset();
         self.scroll_coverage.worker.cancel();
         self.scroll_coverage.admission = None;
         self.scroll_coverage.capture = Some(Capture {
