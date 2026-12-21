@@ -79,7 +79,7 @@ fn idle_cold(owner: &ObservationWorld) -> Result<IdleCold<'_>, SourceObservation
     let loan = cell
         .try_borrow_mut()
         .map_err(|_| SourceObservationError::ColdBorrowed)?;
-    if !loan.captures.is_empty() {
+    if !loan.captures.is_empty() || !loan.paused_captures.is_empty() {
         return Err(SourceObservationError::ActiveCaptures);
     }
     match loan.certificate_pool.availability() {

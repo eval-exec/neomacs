@@ -55,12 +55,19 @@ fn sweep_contract(garbage_stride: usize, max_rebuilds: usize) {
     let owners: Vec<TaggedValue> = (0..OWNERS)
         .map(|index| heap.alloc_vector(vec![TaggedValue::make_int(index as i64)]))
         .collect();
-    let (_, reads) = capture(|| {
-        for owner in &owners {
-            owner.as_vector_data().expect("vector").at(0);
-        }
-    });
-    drop(reads);
+    // Populate the ledger with 64K genuinely observed owners using chunks within
+    // `MAX_READS` (overflowed captures intentionally stop publishing new owners).
+    for chunk in owners.chunks(MAX_READS) {
+        let (_, reads) = capture(|| {
+            for owner in chunk {
+                owner.as_vector_data().expect("vector").at(0);
+            }
+        });
+        assert!(
+            reads.is_some(),
+            "each non-overflowing chunk must certify and publish its owners"
+        );
+    }
     let live: Vec<TaggedValue> = owners
         .iter()
         .enumerate()
