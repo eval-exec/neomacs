@@ -400,9 +400,13 @@ impl LayoutEngine {
             }
             // GNU `window_text_pixel_size` disables bidi (`it.bidi_p = false`),
             // and non-wrapping/non-truncated lines have identical layout across
-            // any `x_limit >= row.end_x`.
+            // any `x_limit >= row.end_x`. Require every text glyph to be pure
+            // LTR (`bidi_level == 0`) so embedded RTL runs cannot differ.
             if !glyphs.displays_text
                 || glyphs.reversed_p
+                || glyphs.glyphs[neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()]
+                    .iter()
+                    .any(|glyph| glyph.bidi_level != 0)
                 || glyphs.continued
                 || glyphs.truncated_left
                 || row.truncated_end_buffer_pos.is_some()
@@ -460,20 +464,32 @@ impl LayoutEngine {
         let dr = -first_row.row;
 
         // When `end < zv` is preceded by `'\n'` and `y_limit` was not reached,
-        // canonical `TextExtent` emits an empty insertion row at `end` using
-        // the window's default line height (matching `direct_text_extent.rs`).
-        let trailing_empty_row = (covered_end
+        // canonical `TextExtent` emits an empty insertion row at `end`. Only
+        // synthesize it with `default_line_pixel_height` when `end` is proven
+        // not to carry a non-default-height face (and overlays are empty).
+        let needs_trailing_empty_row = covered_end
             && !stopped_by_y_limit
             && end_preceded_by_newline
             && last_row.start_buffer_pos != Some(end)
-            && y_limit_px.is_none_or(|limit| cum_height < limit))
-        .then(|| {
+            && y_limit_px.is_none_or(|limit| cum_height < limit);
+        let trailing_empty_row = if needs_trailing_empty_row {
+            let default_h = retained.key.default_line_pixel_height.max(1);
+            let boundary_face_is_default_height = buffer.overlays().is_empty()
+                && (buffer
+                    .text_props_get_property_at_char_pos(end.to_char_pos(), Value::symbol("face"))
+                    .is_none_or(Value::is_nil)
+                    || available.get(count).is_some_and(|next_row| {
+                        next_row.start_buffer_pos == Some(end) && next_row.height == default_h
+                    }));
+            if !boundary_face_is_default_height {
+                return None;
+            }
             let next_row_idx = last_row.row + dr + 1;
             let next_y = last_row.y + dy + last_row.height;
-            neovm_core::window::DisplayRowSnapshot {
+            Some(neovm_core::window::DisplayRowSnapshot {
                 row: next_row_idx,
                 y: next_y,
-                height: retained.key.default_line_pixel_height.max(1),
+                height: default_h,
                 extra_line_spacing: 0,
                 start_x: 0,
                 start_col: 0,
@@ -485,8 +501,10 @@ impl LayoutEngine {
                 leading_skip: neovm_core::window::DisplayRowLeadingSkip::None,
                 truncated_end_buffer_pos: None,
                 fringe: Default::default(),
-            }
-        });
+            })
+        } else {
+            None
+        };
         let mut rows = selected.to_vec();
         for row in &mut rows {
             row.row += dr;
