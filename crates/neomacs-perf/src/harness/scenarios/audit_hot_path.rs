@@ -210,10 +210,10 @@ pub(crate) fn validate(
         true,
         r.bytecode_compiled,
     );
-    if r.eq_reuse_count > r.iterations {
+    if r.eq_reuse_count >= r.iterations {
         mismatches.push(CorrectnessMismatch {
             invariant: "eq-reuse-count".to_string(),
-            expected: format!("<= {}", r.iterations),
+            expected: format!("< {}", r.iterations),
             actual: r.eq_reuse_count.to_string(),
         });
     }

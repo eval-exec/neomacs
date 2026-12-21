@@ -67,6 +67,7 @@ fn audit_hot_path_rejects_incomplete_or_changed_work_before_publishing_timings()
         ("completed_operations", json!(9)),
         ("file_buffer_count", json!(1)),
         ("ascii_line_bytes", json!(1)),
+        ("eq_reuse_count", json!(10)),
         ("eq_reuse_count", json!(11)),
         ("bytecode_compiled", json!(false)),
         ("elapsed_us", json!(0)),

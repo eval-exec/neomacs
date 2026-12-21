@@ -115,15 +115,21 @@
           (let ((gc0 gcs-done)
                 (gct0 (neomacs-perf-audit--gc-us))
                 (cpu-start (car (current-cpu-time)))
-                (wall-start (float-time)))
+                (wall-start (float-time))
+                cpu-end wall-end gc1 gct1)
             (unwind-protect
-                (setq hits (neomacs-perf-audit--get-file-buffer-loop
-                            iterations last expected))
+                (progn
+                  (setq hits (neomacs-perf-audit--get-file-buffer-loop
+                              iterations last expected))
+                  (setq cpu-end (car (current-cpu-time))
+                        wall-end (float-time)
+                        gc1 gcs-done
+                        gct1 (neomacs-perf-audit--gc-us)))
               (neomacs-perf-audit--sampling-command "disable"))
             (list hits
-                  (- (car (current-cpu-time)) cpu-start)
-                  (round (* 1000000 (- (float-time) wall-start)))
-                  gc0 gcs-done gct0 (neomacs-perf-audit--gc-us)
+                  (- cpu-end cpu-start)
+                  (round (* 1000000 (- wall-end wall-start)))
+                  gc0 gc1 gct0 gct1
                   0)))
       (dolist (buffer bufs)
         (when (buffer-live-p buffer) (kill-buffer buffer)))
@@ -145,14 +151,20 @@
           (gct0 (neomacs-perf-audit--gc-us))
           (cpu-start (car (current-cpu-time)))
           (wall-start (float-time))
-          (nils 0))
+          (nils 0)
+          cpu-end wall-end gc1 gct1)
       (unwind-protect
-          (setq nils (neomacs-perf-audit--ascii-loop iterations))
+          (progn
+            (setq nils (neomacs-perf-audit--ascii-loop iterations))
+            (setq cpu-end (car (current-cpu-time))
+                  wall-end (float-time)
+                  gc1 gcs-done
+                  gct1 (neomacs-perf-audit--gc-us)))
         (neomacs-perf-audit--sampling-command "disable"))
       (list nils
-            (- (car (current-cpu-time)) cpu-start)
-            (round (* 1000000 (- (float-time) wall-start)))
-            gc0 gcs-done gct0 (neomacs-perf-audit--gc-us)
+            (- cpu-end cpu-start)
+            (round (* 1000000 (- wall-end wall-start)))
+            gc0 gc1 gct0 gct1
             0))))
 
 (defun neomacs-perf-audit--run-combining (iterations)
@@ -167,14 +179,20 @@
           (gct0 (neomacs-perf-audit--gc-us))
           (cpu-start (car (current-cpu-time)))
           (wall-start (float-time))
-          (result nil))
+          (result nil)
+          cpu-end wall-end gc1 gct1)
       (unwind-protect
-          (setq result (neomacs-perf-audit--combining-loop iterations text))
+          (progn
+            (setq result (neomacs-perf-audit--combining-loop iterations text))
+            (setq cpu-end (car (current-cpu-time))
+                  wall-end (float-time)
+                  gc1 gcs-done
+                  gct1 (neomacs-perf-audit--gc-us)))
         (neomacs-perf-audit--sampling-command "disable"))
       (list (car result)
-            (- (car (current-cpu-time)) cpu-start)
-            (round (* 1000000 (- (float-time) wall-start)))
-            gc0 gcs-done gct0 (neomacs-perf-audit--gc-us)
+            (- cpu-end cpu-start)
+            (round (* 1000000 (- wall-end wall-start)))
+            gc0 gc1 gct0 gct1
             (cadr result)))))
 
 (defun neomacs-perf-audit--run ()
