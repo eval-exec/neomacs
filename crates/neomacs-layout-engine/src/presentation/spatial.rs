@@ -460,6 +460,35 @@ pub(crate) fn window_chrome_string_positions(
 /// staging buffer and the slot table are therefore both redundant here.
 /// (GNU consumes retained matrix rows the same way: no per-frame row copy and
 /// no per-frame source table.)
+/// Compute the hit-testing bounds for a string-sourced chrome glyph (GNU
+/// `mode_line_string`, `src/dispnew.c:6468-6470`).
+///
+/// Uses the full row-band `box_rect()` (so images with `:margin`, `:ascent`,
+/// or `raise` have no dead zones and never poke vertically outside the chrome
+/// row band) intersected with `clip_rect()` (so oversized images clipped to a
+/// narrow header/mode/tab line stay strictly inside the semantic region).
+fn chrome_string_glyph_bounds(
+    frame_glyph: &neomacs_display_protocol::frame_glyphs::FrameGlyph,
+) -> Option<FrameRect> {
+    let mut bounds = frame_glyph.box_rect()?;
+    if let Some(clip) = frame_glyph.clip_rect() {
+        let left = bounds.x.max(clip.x);
+        let top = bounds.y.max(clip.y);
+        let right = (bounds.x + bounds.width).min(clip.x + clip.width);
+        let bottom = (bounds.y + bounds.height).min(clip.y + clip.height);
+        bounds = neomacs_display_protocol::Rect::new(
+            left,
+            top,
+            (right - left).max(0.0),
+            (bottom - top).max(0.0),
+        );
+    }
+    if bounds.width <= 0.0 || bounds.height <= 0.0 {
+        return None;
+    }
+    FrameRect::new(bounds.x, bounds.y, bounds.width, bounds.height).ok()
+}
+
 fn row_chrome_string_positions(state: &FrameDisplayState) -> Vec<PresentedStringPosition> {
     let mut positions = Vec::with_capacity(chrome_string_glyph_count(state));
     state.for_each_window_matrix_row_materialized_glyph(
@@ -477,10 +506,7 @@ fn row_chrome_string_positions(state: &FrameDisplayState) -> Vec<PresentedString
             let Some(region) = window_chrome_region(row.role) else {
                 return;
             };
-            let Some(bounds) = frame_glyph.geometry() else {
-                return;
-            };
-            let Ok(bounds) = FrameRect::new(bounds.x, bounds.y, bounds.width, bounds.height) else {
+            let Some(bounds) = chrome_string_glyph_bounds(&frame_glyph) else {
                 return;
             };
             positions.push(PresentedStringPosition::new(
@@ -571,10 +597,7 @@ fn frame_chrome_string_positions(
         let Some(&(region, string, char_index)) = sources.get(&slot) else {
             return;
         };
-        let Some(bounds) = glyph.geometry() else {
-            return;
-        };
-        let Ok(bounds) = FrameRect::new(bounds.x, bounds.y, bounds.width, bounds.height) else {
+        let Some(bounds) = chrome_string_glyph_bounds(&glyph) else {
             return;
         };
         positions.push(PresentedStringPosition::new(

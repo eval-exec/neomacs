@@ -8660,17 +8660,78 @@ impl crate::emacs_core::eval::Context {
             });
         let (window_id, buffer_position) = if let Some(observation) = observation {
             let hit = observation.hit?;
-            if hit.region().kind() != neomacs_display_protocol::PresentedRegionKind::TextBody {
-                return None;
+            match hit.region().kind() {
+                neomacs_display_protocol::PresentedRegionKind::TextBody => {
+                    let window = hit.region().window()?;
+                    let window_id =
+                        neovm_edit::emacs_core::display_metrics::WindowId(window.get() as u64);
+                    match frame.active_window_presentation(window_id)? {
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
+                    }
+                    let position = hit.text_position()?;
+                    (window_id, position.buffer_position())
+                }
+                neomacs_display_protocol::PresentedRegionKind::HeaderLine
+                | neomacs_display_protocol::PresentedRegionKind::ModeLine
+                | neomacs_display_protocol::PresentedRegionKind::TabLine => {
+                    // GNU `note_line_or_margin_highlight` (`src/xdisp.c:36549-36575`)
+                    // reads `help-echo` from `mode_line_string`'s returned `(STRING . POS)`
+                    // for header-line, mode-line, and tab-line glyphs (including images
+                    // and stretches carrying `'help-echo`), clamping the lookup index to
+                    // `min(charpos, SCHARS(string) - 1)` while preserving `charpos` in
+                    // the emitted `help-echo` event.
+                    let window = hit.region().window()?;
+                    let window_id =
+                        neovm_edit::emacs_core::display_metrics::WindowId(window.get() as u64);
+                    match frame.active_window_presentation(window_id)? {
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
+                    }
+                    let window_ref = frame.find_window(window_id)?;
+                    if window_ref
+                        .display()
+                        .and_then(|display| display.redisplay_output())
+                        .is_some_and(|output| output.generation.get() != observation.presentation)
+                    {
+                        return None;
+                    }
+                    let posn_string =
+                        Self::presented_string_position_value(self, frame, window_id, hit)?;
+                    if !posn_string.is_cons() {
+                        return None;
+                    }
+                    let object = posn_string.cons_car();
+                    let pos = posn_string.cons_cdr();
+                    let Some(lisp_str) = object.as_lisp_string() else {
+                        return None;
+                    };
+                    let schars = lisp_str.schars();
+                    if schars == 0 {
+                        return None;
+                    }
+                    let charpos = pos.as_fixnum()?;
+                    let lookup_pos = Value::fixnum(charpos.clamp(0, (schars - 1) as i64));
+                    let help_echo =
+                        neovm_edit::emacs_core::textprop::builtin_get_text_property_in_state(
+                            self.variables(),
+                            &self.edit.buffers,
+                            &[lookup_pos, Value::symbol("help-echo"), object],
+                        )
+                        .ok()?;
+                    if help_echo.is_nil() {
+                        return None;
+                    }
+                    return Some(Self::make_help_echo_event(
+                        Value::make_frame(frame_id.0),
+                        help_echo,
+                        Value::make_window(window_id.0),
+                        object,
+                        pos,
+                    ));
+                }
+                _ => return None,
             }
-            let window = hit.region().window()?;
-            let window_id = neovm_edit::emacs_core::display_metrics::WindowId(window.get() as u64);
-            match frame.active_window_presentation(window_id)? {
-                crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
-                crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
-            }
-            let position = hit.text_position()?;
-            (window_id, position.buffer_position())
         } else if frame.effective_window_system().is_some() && frame.active_presentation().is_some()
         {
             // GUI pointer observations are delivered from the renderer's exact
