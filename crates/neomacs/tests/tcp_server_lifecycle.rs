@@ -38,17 +38,11 @@ impl Drop for OwnedChild {
 }
 
 fn fresh_editor() -> (PathBuf, PathBuf) {
-    let editor = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            neomacs_infra::workspace_root()
-                .join("target/release-fast")
-                .join(format!("neomacs{}", std::env::consts::EXE_SUFFIX))
-        });
+    let editor = neomacs_test_env::neomacs_binary_path(neomacs_infra::workspace_root());
     assert!(
         editor.is_file(),
-        "missing editor {}; run cargo xtask fresh-build --profile release-fast \
-         or set NEOMACS_GUI_TEST_BINARY to the freshly built editor",
+        "missing editor {}; run cargo xtask fresh-build --release \
+         or set NEOMACS_BIN to the freshly built editor",
         editor.display()
     );
     let stamp = neomacs_test_env::fresh_build_stamp::verify(

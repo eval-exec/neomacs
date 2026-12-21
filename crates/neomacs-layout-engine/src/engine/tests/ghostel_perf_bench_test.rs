@@ -232,6 +232,25 @@ fn ghostel_perf_bench_1500_lines() {
     }
     let text_extent_geom_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
 
+    // 7. Off-screen append strictly below viewport (scrolled up reading history, 20 iters)
+    eval.eval_str(&format!(
+        "(progn (set-window-vscroll (selected-window) 0 t)
+                (set-window-start (selected-window) {})
+                (goto-char {}))",
+        line_starts[1000], line_starts[1010]
+    ))
+    .expect("scroll up to history");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for i in 0..20 {
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char (point-max)) (insert \"stream output #{i}\\n\"))"
+        ))
+        .expect("append offscreen output");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    let offscreen_edit_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let offscreen_edit_stats = engine.last_layout_stats().clone();
     eprintln!("\n=== Ghostel 1500-line Headless Layout Benchmark ===");
     eprintln!("1. Full cold layout (50 rows):       {full_ms:7.3} ms/frame");
     eprintln!(
@@ -264,6 +283,16 @@ fn ghostel_perf_bench_1500_lines() {
     );
     eprintln!("6. TextExtent query (50 rows):       {text_extent_ms:7.3} ms/query");
     eprintln!("6b. TextExtentGeometry (visible):    {text_extent_geom_ms:7.3} ms/query");
+    eprintln!(
+        "7. Off-screen edit below viewport:   {offscreen_edit_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        offscreen_edit_stats.relaid_body_rows,
+        offscreen_edit_stats.reused_rows,
+        offscreen_edit_stats.reused_shifted_rows,
+        offscreen_edit_stats
+            .window_classes
+            .values()
+            .collect::<Vec<_>>(),
+    );
     eprintln!("===================================================\n");
 }
 
@@ -674,7 +703,6 @@ fn preserved_vscroll_replay_matches_full_layout_on_clipped_cursor_and_eob_filler
         "indicate-empty-lines fillers on EOB replay with vscroll=7 must match full layout"
     );
 }
-
 #[test]
 fn published_gui_text_extent_matches_canonical_with_cjk_display_and_vscroll() {
     let (text, line_starts) = build_ghostel_1500_lines();
@@ -823,4 +851,199 @@ fn published_gui_text_extent_matches_canonical_with_cjk_display_and_vscroll() {
             );
         }
     }
+}
+
+#[test]
+fn append_at_eob_on_nonempty_last_line_uses_edit_replay_with_exact_parity() {
+    let (mut text, line_starts) = build_ghostel_1500_lines();
+    // Ensure the final line is non-empty without a trailing newline (e.g. a live shell prompt).
+    text.push_str("$ ");
+    let start_pos = line_starts[1470];
+
+    let (inc_trace, stats) = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char (point-max)))"
+        ))
+        .expect("position at EOB");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str("(progn (goto-char (point-max)) (insert \"ls\"))")
+            .expect("append at EOB");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let stats = engine.last_layout_stats().clone();
+        (
+            selected_window_layout_trace(&eval, &engine, frame_id),
+            stats,
+        )
+    };
+    let ref_trace = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char (point-max))
+                    (insert \"ls\"))"
+        ))
+        .expect("fresh EOB state");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        selected_window_layout_trace(&eval, &fresh, frame_id)
+    };
+    assert_eq!(
+        stats.edit_windows, 1,
+        "appending on a non-empty ends_at_zv last row must use edit replay, got stats: {stats:?}"
+    );
+    assert!(
+        stats.relaid_body_rows <= 2 && stats.reused_rows >= 25,
+        "expected only the last EOB line to be relaid and all rows above reused, got stats: {stats:?}"
+    );
+    assert_eq!(
+        inc_trace, ref_trace,
+        "EOB append edit replay must match fresh full layout exactly"
+    );
+}
+
+#[test]
+fn offscreen_edit_strictly_below_viewport_reuses_all_rows_with_exact_parity() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start_pos = line_starts[1000];
+    let point_pos = line_starts[1010];
+
+    let (inc_trace, stats) = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos}))"
+        ))
+        .expect("position in scrollback");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str(
+            "(save-excursion
+               (goto-char (point-max))
+               (insert \"new terminal line 1\\nnew terminal line 2\\n\"))",
+        )
+        .expect("append strictly below viewport");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let stats = engine.last_layout_stats().clone();
+        (
+            selected_window_layout_trace(&eval, &engine, frame_id),
+            stats,
+        )
+    };
+    let ref_trace = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos})
+                    (save-excursion
+                      (goto-char (point-max))
+                      (insert \"new terminal line 1\\nnew terminal line 2\\n\")))"
+        ))
+        .expect("fresh off-screen edit state");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        selected_window_layout_trace(&eval, &fresh, frame_id)
+    };
+    assert_eq!(
+        stats.relaid_body_rows, 0,
+        "edit strictly below viewport must relayout 0 body rows, got stats: {stats:?}"
+    );
+    assert!(
+        stats.reused_rows >= 30,
+        "edit strictly below viewport must reuse all visible rows, got stats: {stats:?}"
+    );
+    assert_eq!(
+        inc_trace, ref_trace,
+        "off-screen edit strictly below viewport must match fresh full layout exactly (including window_end_pos and mode-line)"
+    );
+}
+
+#[test]
+fn offscreen_below_edit_declines_when_damage_baseline_was_reset_by_other_frame() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start_pos = line_starts[1000];
+    let point_pos = line_starts[1010];
+    let visible_edit_pos = line_starts[1005];
+
+    let (inc_trace, stats) = {
+        let (mut eval, frame_id, buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos}))"
+        ))
+        .expect("position in scrollback");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        // 1. Edit visible text inside frame A's viewport.
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char {visible_edit_pos}) (insert \"VISIBLE_EDIT \"))"
+        ))
+        .expect("visible edit");
+        // 2. Simulate another frame rendering the same buffer and resetting
+        //    its buffer-global unchanged-region accumulator.
+        eval.buffer_manager()
+            .get(buf_id)
+            .expect("buffer")
+            .reset_unchanged_region();
+        // 3. Subsequent edit strictly below frame A's viewport.
+        eval.eval_str("(save-excursion (goto-char (point-max)) (insert \"below viewport\\n\"))")
+            .expect("below edit");
+
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let stats = engine.last_layout_stats().clone();
+        (
+            selected_window_layout_trace(&eval, &engine, frame_id),
+            stats,
+        )
+    };
+    let ref_trace = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos})
+                    (save-excursion (goto-char {visible_edit_pos}) (insert \"VISIBLE_EDIT \"))
+                    (save-excursion (goto-char (point-max)) (insert \"below viewport\\n\")))"
+        ))
+        .expect("fresh state");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        selected_window_layout_trace(&eval, &fresh, frame_id)
+    };
+    assert!(
+        stats.relaid_body_rows > 0,
+        "stale damage baseline after another frame's reset must decline off-screen reuse, got stats: {stats:?}"
+    );
+    assert_eq!(
+        inc_trace, ref_trace,
+        "declining stale damage baseline must render the intervening visible edit with exact parity"
+    );
 }

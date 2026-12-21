@@ -5,7 +5,7 @@ use neomacs_gui_tests::{
     CommandSpec, DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions,
     ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 #[test]
 fn image_size_svg_and_scaled_pixels_match_gnu() {
@@ -72,9 +72,7 @@ fn compare(case: &str) {
         .start_session(&artifacts)
         .expect("image APIs require an X11 display");
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/image-api-parity.el");
     let mut values = Vec::new();
     for (editor, binary) in [("gnu", gnu), ("neo", neo)] {

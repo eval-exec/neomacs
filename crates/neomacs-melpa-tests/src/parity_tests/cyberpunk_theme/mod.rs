@@ -100,7 +100,13 @@ const CYBERPUNK_THEME_TEST_PRELUDE: &str = r##"
                     (package-desc-version
                      (cadr (assq 'cyberpunk-theme package-alist))))
           :theme-load-path
-          (and (member directory custom-theme-load-path) t))))
+          (and (cl-some (lambda (entry)
+                          (and (stringp entry)
+                               (equal (file-name-as-directory
+                                       (file-truename entry))
+                                      directory)))
+                        custom-theme-load-path)
+               t))))
 
 (defun cyberpunk-test-registered (faces)
   "Return (FACE DISPLAY ATTRIBUTES) for each of FACES the theme has registered."

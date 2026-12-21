@@ -50,7 +50,8 @@ jobs:
       # comparison only asserts that the two engines agree right now.
       NEOVM_ORACLE_MODE: live
       NEOVM_WINDOW_PROP_CASES: ${{ github.event.inputs.cases || '1200' }}
-      NEOVM_FORCE_ORACLE_PATH: emacs
+      GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       TMPDIR: ${{ github.workspace }}/tmp
 
     steps:

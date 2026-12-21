@@ -65,11 +65,6 @@ const EXPECTED: &[(&str, &str, usize)] = &[
         "for_each_root",
         1,
     ),
-    (
-        "neovm-eval/src/emacs_core/runtime/eval/keyboard/input_method.rs",
-        "for_each_root",
-        1,
-    ),
     ("neovm-value/src/heap_types.rs", "for_each_root", 2),
     (
         "neovm-value/src/heap_types/threading.rs",

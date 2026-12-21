@@ -439,30 +439,16 @@ static CHILD_SIGNAL_HANDLER_INSTALLED: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
 static LIB_CHILD_HANDLER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Callback ABIs `handler_from_address` may decode.
-///
-/// The associated constant is evaluated when the helper is monomorphized, so
-/// a callback whose size is not a pointer fails the build instead of taking a
-/// panic branch inside signal context.
+// SAFETY: both are `extern "C"` function-pointer types, the callback types a
+// `sigaction` disposition carries.
 #[cfg(unix)]
-trait SignalHandlerAbi: Copy {
-    const POINTER_SIZED: () = assert!(std::mem::size_of::<Self>() == std::mem::size_of::<usize>());
-}
+unsafe impl crate::emacs_core::foreign_fn::ForeignFnAbi for extern "C" fn(libc::c_int) {}
 
 #[cfg(unix)]
-impl SignalHandlerAbi for extern "C" fn(libc::c_int) {}
+unsafe impl crate::emacs_core::foreign_fn::ForeignFnAbi for FaultHandler {}
 
-#[cfg(unix)]
-impl SignalHandlerAbi for FaultHandler {}
-
-/// The one address-to-callback conversion in this module, shared by the
+/// The handler a `sigaction` disposition names by address, shared by the
 /// SIGCHLD chain and the fatal-fault chain.
-///
-/// A `sigaction` names its handler as an integer by ABI; there is no safe
-/// route from that integer to a function pointer. Keeping the conversion in
-/// one place means the transmute ratchet sees one audited site rather than
-/// one per chain (the guard counts `transmute_copy` against the same
-/// ceiling).
 ///
 /// # Safety
 /// `address` was read from a `sigaction` this process installed or inherited,
@@ -470,12 +456,11 @@ impl SignalHandlerAbi for FaultHandler {}
 /// handler for a disposition without `SA_SIGINFO`, a three-argument
 /// `FaultHandler` for one with it.
 #[cfg(unix)]
-unsafe fn handler_from_address<T: SignalHandlerAbi>(address: usize) -> T {
-    let () = T::POINTER_SIZED;
-    // SAFETY: the caller fixes `T` as the installed callback type; the
-    // associated constant above has proved `T` is pointer-sized where this is
-    // monomorphized, so the read names exactly those bits.
-    unsafe { std::mem::transmute_copy::<usize, T>(&address) }
+unsafe fn handler_from_address<T: crate::emacs_core::foreign_fn::ForeignFnAbi>(
+    address: usize,
+) -> T {
+    // SAFETY: forwarded from this function's contract.
+    unsafe { crate::emacs_core::foreign_fn::from_address::<T>(address) }
 }
 
 /// Signal-context `SIGCHLD` handler.

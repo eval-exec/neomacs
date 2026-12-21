@@ -1038,9 +1038,6 @@ impl TaggedHeap {
                 for val in font.fields.iter_atomic() {
                     self.mark_or_push_child(val, "font-property");
                 }
-                // Unsupported worker kinds defer their mutable payloads;
-                // this owner-side drain excludes Lisp writers.
-                self.mark_or_push_child(font.capability, "font-capability");
             }
             VecLikeType::HashTable => {
                 let obj = ptr as *const HashTableObj;

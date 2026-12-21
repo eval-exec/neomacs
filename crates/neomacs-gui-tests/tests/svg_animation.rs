@@ -28,9 +28,7 @@ fn run_svg_scenario(scenario: &str, fixture: &str, introduction: bool) {
         Ok(other) => panic!("unsupported NEOMACS_GUI_TEST_BACKEND={other:?}"),
     };
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     assert!(binary.exists(), "fresh GUI binary required: {binary:?}");
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-svg-animation")
         .expect("create owned GUI scratch");

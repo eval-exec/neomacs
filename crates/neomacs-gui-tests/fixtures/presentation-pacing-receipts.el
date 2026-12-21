@@ -47,6 +47,8 @@
   (goto-char (point-min))
   (set-window-start (selected-window) (point-min))
   (when (fboundp 'blink-cursor-mode) (blink-cursor-mode -1))
+  (setq neomacs-cursor-motion-enabled nil
+        neomacs-effect-cursor-color-cycle '(:enabled nil))
   (when (fboundp 'neomacs-effects--set)
     (neomacs-effects--set 'cursor-motion :enabled nil)
     (neomacs-effects--set 'cursor-color-cycle :enabled nil))
@@ -85,6 +87,9 @@
              (setq pacing-test-last-seen-sub pacing-test-last-sub
                    pacing-test-stable-ticks 0
                    pacing-test-stage 'wait-phase2-config)
+             (setq neomacs-cursor-motion-enabled t
+                   neomacs-cursor-motion-duration 0.35
+                   neomacs-effect-cursor-color-cycle '(:enabled nil))
              (when (fboundp 'neomacs-effects--set)
                (neomacs-effects--set 'cursor-motion :enabled t)
                (neomacs-effects--set 'cursor-motion :duration 0.35)

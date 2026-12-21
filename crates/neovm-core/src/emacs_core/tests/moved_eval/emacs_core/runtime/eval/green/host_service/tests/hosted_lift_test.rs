@@ -118,6 +118,9 @@ fn hosted_before_start_seats_main() {
     crate::emacs_core::jit::force_jit_off_for_test(true);
     let mut context = crate::test_utils::new_context();
     context.set_green_threading_mode_at_construction_for_test();
+    // `font-family-list' asks the font drivers of a window-system frame; GNU
+    // terminal frames have none (font.c `Ffont_family_list').
+    neovm_display::test_support::authority::xfaces_ensure_selected_gui_frame_for_test(&mut context);
     context.set_display_host(Box::new(FamiliesHost));
     assert!(!context.green_runtime_started());
     assert_eq!(

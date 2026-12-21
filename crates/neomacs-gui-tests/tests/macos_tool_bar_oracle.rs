@@ -35,9 +35,7 @@ use std::{
 };
 
 fn neo_binary(root: &Path) -> PathBuf {
-    std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
+    neomacs_test_env::neomacs_binary_path(root)
 }
 
 fn run_emacs_probe(
@@ -367,7 +365,7 @@ fn macos_tool_bar_geometry_and_edges_match_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
 
@@ -489,7 +487,7 @@ fn macos_tool_bar_child_frame_overlay_invariants() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
 
@@ -603,7 +601,7 @@ fn macos_tool_bar_position_error_matches_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
 
@@ -1227,7 +1225,7 @@ fn macos_tool_bar_toggle_toolbar_event_matches_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
     let ctl_dir = base.join("ctl");

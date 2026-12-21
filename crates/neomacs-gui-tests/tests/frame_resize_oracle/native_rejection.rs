@@ -6,12 +6,7 @@ use neomacs_gui_tests::{
 };
 use neomacs_infra::display::{WestonBenchConfig, WestonBenchSession, WestonDesktop};
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-    time::Duration,
-};
+use std::{fs, path::Path, process::Command, time::Duration};
 
 #[test]
 fn x11_rejected_resize_restores_native_grid_before_font_change_like_gnu() {
@@ -67,9 +62,7 @@ fn paired_rejection(backend: GuiBackend) {
         &session,
         &fontconfig,
     );
-    let neomacs = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neomacs = neomacs_test_env::neomacs_binary_path(&root);
     let run_scratch_2 =
         neomacs_test_env::TestScratchDir::new(&format!("gui-native_rejection-{}", "neo"))
             .expect("create owned GUI run scratch");

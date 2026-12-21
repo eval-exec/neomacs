@@ -13,7 +13,6 @@ use neomacs_gui_tests::{
     GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use std::fs;
-use std::path::PathBuf;
 use std::time::Duration;
 
 const RED: [u8; 3] = [0xff, 0x00, 0x00];
@@ -80,7 +79,7 @@ fn failed_image_display_geometry_and_hollow_box_match_gnu() {
     let fixture =
         root.join("crates/neomacs-gui-tests/fixtures/failed-image-display-oracle/init.el");
 
-    // 1. Attested GNU Emacs 31.1 oracle run (NEOVM_FORCE_ORACLE_PATH required).
+    // 1. Attested GNU Emacs 31.1 oracle run (GNU_EMACS_ORACLE_BIN required).
     let gnu_program = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))
@@ -143,9 +142,7 @@ fn failed_image_display_geometry_and_hollow_box_match_gnu() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,
@@ -253,7 +250,7 @@ fn inline_media_row_paint_order_matches_gnu() {
     let fixture =
         root.join("crates/neomacs-gui-tests/fixtures/inline-media-paint-order-oracle/init.el");
 
-    // 1. Attested GNU Emacs 31.1 oracle run (NEOVM_FORCE_ORACLE_PATH required).
+    // 1. Attested GNU Emacs 31.1 oracle run (GNU_EMACS_ORACLE_BIN required).
     let gnu_program = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))
@@ -308,9 +305,7 @@ fn inline_media_row_paint_order_matches_gnu() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

@@ -15,8 +15,8 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 pub use neovm_display_identity::font::{
-    BackendFontSelector, FontBackendKind, FontSynthesis, FontVariationCoord, FontVariationSet,
-    ResolvedFontIdentity,
+    BackendFontSelector, FontBackendKind, FontOtfCapability, FontSynthesis, FontVariationCoord,
+    FontVariationSet, OtfSideCapability, ResolvedFontIdentity,
 };
 
 /// Version of the native system-font catalog used to realize one frame.

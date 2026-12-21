@@ -42,7 +42,7 @@ use self::sys::{platform as plat, webkit as wk};
 
 use crate::backend::{
     BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, Platform,
-    PlatformCreateRequest, PlatformUpdate,
+    PlatformCreateRequest, PlatformPresentation, PlatformUpdate,
 };
 use crate::{
     BrowsingRelationship, HostWindowId, StoragePartition, WebProfileId, WebViewEvent, WebViewFrame,
@@ -150,6 +150,7 @@ impl LinuxPlatform {
 pub(crate) struct LinuxView {
     id: WebViewId,
     generation: WebViewGeneration,
+    last_scale: Option<neomacs_display_protocol::DeviceScale>,
 }
 
 impl Platform for LinuxPlatform {
@@ -206,7 +207,11 @@ impl Platform for LinuxPlatform {
                     lifecycle.push(BackendEvent::CreateFinished {
                         id,
                         generation,
-                        result: result.map(|()| LinuxView { id, generation }),
+                        result: result.map(|()| LinuxView {
+                            id,
+                            generation,
+                            last_scale: None,
+                        }),
                     });
                 }
                 ReactorEvent::View(event) => {
@@ -241,6 +246,29 @@ impl Platform for LinuxPlatform {
 
     fn update(&mut self, view: &mut Self::View, update: PlatformUpdate<'_>) -> Result<(), String> {
         self.reactor.update(view.id, view.generation, update)
+    }
+
+    fn present(
+        &mut self,
+        generation: WebViewGeneration,
+        view: &mut Self::View,
+        presentation: PlatformPresentation<'_>,
+    ) -> Result<(), String> {
+        debug_assert_eq!(generation, view.generation);
+        match presentation {
+            PlatformPresentation::Visible { placement, .. } => {
+                let scale = placement.device_scale();
+                if view.last_scale != Some(scale) {
+                    self.reactor.set_scale(view.id, generation, scale)?;
+                    view.last_scale = Some(scale);
+                }
+            }
+            PlatformPresentation::Hidden => {
+                // WPE preserves the toplevel scale across hide/show, so retain
+                // `last_scale` to avoid redundant wakeups when re-shown.
+            }
+        }
+        Ok(())
     }
 
     fn input(

@@ -789,8 +789,10 @@ fn oracle_prop_minimax_advanced_connect_game() {
                   (vector 0 2 0 0  0 2 0 0  0 2 0 0))  ;; 2 (vertical col 1)
          ;; Available moves on empty board
          (funcall 'neovm--mma-c3-moves empty)
-         ;; Best move from empty board
-         (funcall 'neovm--mma-c3-best-col empty 1)
+         ;; Best move after one X/O exchange (a full depth-8 search from the
+         ;; empty board costs ~40s CPU in interpreted GNU alone)
+         (funcall 'neovm--mma-c3-best-col
+                  (vector 0 0 0 0  0 0 0 0  1 2 0 0) 1)
          ;; X should complete a win: X X _ _ / _ _ _ _ / _ _ _ _ (play col 2)
          (car (funcall 'neovm--mma-c3-best-col
                        (vector 0 0 0 0  0 0 0 0  1 1 0 0) 1))))
@@ -802,7 +804,7 @@ fn oracle_prop_minimax_advanced_connect_game() {
     (fmakunbound 'neovm--mma-c3-moves)
     (fmakunbound 'neovm--mma-c3-minimax)
     (fmakunbound 'neovm--mma-c3-best-col)))"#;
-    let expect = expect_test::expect![[r#""OK (0 1 2 (0 1 2 3) (1 42) 2)""#]];
+    let expect = expect_test::expect![[r#""OK (0 1 2 (0 1 2 3) (0 44) 2)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(form, expect);
-    assert_ok_eq("(0 1 2 (0 1 2 3) (1 42) 2)", &oracle, &neovm);
+    assert_ok_eq("(0 1 2 (0 1 2 3) (0 44) 2)", &oracle, &neovm);
 }

@@ -815,6 +815,11 @@ pub struct RetainedWindowMatrix {
     /// when this matrix was committed. Catches direct text-property mutations
     /// that do not advance `props_modified_tick`.
     pub(crate) text_props_mutation_tick: Option<u64>,
+    /// `buffer.unchanged_modified_tick()` snapped right after this frame
+    /// acknowledged and reset the buffer's damage accumulator. If another frame
+    /// renders the same buffer and resets the accumulator in between, this tick
+    /// advances and damage-based replays decline safely.
+    pub(crate) unchanged_modified_tick: Option<i64>,
     /// Whether the chrome this matrix carries displayed `%c` / `%C`. GNU's
     /// `w->column_number_displayed`; a column is the one point-dependent
     /// construct the same-row precondition does not pin, so chrome that shows
@@ -882,6 +887,22 @@ pub enum CursorOnlyDecline {
     /// Point moved into the top `scroll-margin` while scrolled off the buffer
     /// start, which a full layout must answer by scrolling.
     PointMoveMayScrollUp,
+    /// Edit damage is not provably strictly below the retained viewport (for
+    /// example, EOB is visible in the window or `dirty_start` reaches the
+    /// bottom retained row / its pointer ranges).
+    EditTouchesViewport,
+}
+
+/// Basis under which [`RetainedWindowMatrix::body_only_replay_with_basis`]
+/// reuses all retained body rows without running a body walk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BodyReplayBasis {
+    /// No buffer text or property changes occurred (`cursor_only_eligible`).
+    UnchangedBuffer,
+    /// An edit occurred strictly past the last visible body row while EOB is
+    /// not visible in the window (GNU `try_window_id` return `2`,
+    /// `src/xdisp.c:22776-22814`).
+    EditStrictlyBelowViewport { dirty_start: i64 },
 }
 
 /// Everything the cursor-only fast path (Phase 1) needs to replay a window
@@ -1825,18 +1846,60 @@ impl RetainedWindowMatrix {
         force_start: bool,
         live_buffer: Option<&Buffer>,
     ) -> Result<CursorOnlyReplay, CursorOnlyDecline> {
+        self.body_only_replay_with_basis(
+            curr,
+            force_start,
+            live_buffer,
+            BodyReplayBasis::UnchangedBuffer,
+        )
+    }
+
+    /// Reuse all retained body rows when an edit occurred strictly below the
+    /// visible viewport and ZV is not visible in the window (GNU
+    /// `try_window_id` return `2`, `src/xdisp.c:22776-22814`).
+    pub(crate) fn offscreen_below_edit_replay(
+        &self,
+        curr: &RetainedWindowKey,
+        dirty_start: i64,
+        live_buffer: Option<&Buffer>,
+    ) -> Result<CursorOnlyReplay, CursorOnlyDecline> {
+        self.body_only_replay_with_basis(
+            curr,
+            false,
+            live_buffer,
+            BodyReplayBasis::EditStrictlyBelowViewport { dirty_start },
+        )
+    }
+
+    fn body_only_replay_with_basis(
+        &self,
+        curr: &RetainedWindowKey,
+        force_start: bool,
+        live_buffer: Option<&Buffer>,
+        basis: BodyReplayBasis,
+    ) -> Result<CursorOnlyReplay, CursorOnlyDecline> {
         if self.validity != MatrixValidity::Valid {
             return Err(CursorOnlyDecline::MatrixNotValid);
         }
-        if !RetainedWindowKey::cursor_only_eligible(&self.key, curr) {
+        let key_eligible = match basis {
+            BodyReplayBasis::UnchangedBuffer => {
+                RetainedWindowKey::cursor_only_eligible(&self.key, curr)
+            }
+            BodyReplayBasis::EditStrictlyBelowViewport { .. } => {
+                RetainedWindowKey::edit_eligible(&self.key, curr)
+            }
+        };
+        if !key_eligible {
             return Err(CursorOnlyDecline::KeyMoved);
         }
         let point_moved = self.key.point != curr.point;
         let point_dependency = curr.display_line_numbers.point_motion_body_dependency();
-        if point_moved && point_dependency == PointMotionBodyDependency::EntireWindow {
-            // GNU xdisp.c refuses cursor-only redisplay for relative and visual
-            // line numbers: every gutter value is derived from point, so the
-            // retained body as a whole is stale.
+        if (point_moved || matches!(basis, BodyReplayBasis::EditStrictlyBelowViewport { .. }))
+            && point_dependency == PointMotionBodyDependency::EntireWindow
+        {
+            // GNU xdisp.c refuses cursor-only / try_window_id redisplay for
+            // relative and visual line numbers: every gutter value is derived
+            // from point, so the retained body as a whole is stale.
             return Err(CursorOnlyDecline::LineNumbersCoverWholeWindow);
         }
         let new_point = curr.point;
@@ -1860,6 +1923,72 @@ impl RetainedWindowMatrix {
         }
         if body_rows.is_empty() {
             return Err(CursorOnlyDecline::NoBodyRows);
+        }
+        if let BodyReplayBasis::EditStrictlyBelowViewport { dirty_start } = basis {
+            if dirty_start <= 0 {
+                return Err(CursorOnlyDecline::EditTouchesViewport);
+            }
+            // GNU `try_window_id` (`src/xdisp.c:22776-22784`): cannot take the
+            // below-viewport shortcut when ZV is visible in the window.
+            if body_rows
+                .iter()
+                .any(|(_, row)| !row.displays_text || row.ends_at_zv)
+            {
+                return Err(CursorOnlyDecline::EditTouchesViewport);
+            }
+            let (last_idx, last_row) = body_rows.last().expect("non-empty body_rows");
+            let last_truncated = self.display_snapshot.rows.iter().any(|snap| {
+                snap.row == *last_idx as i64 && snap.truncated_end_buffer_pos.is_some()
+            });
+            if last_row.continued
+                || last_truncated
+                || last_row.ends_in_ellipsis
+                || last_row.ends_in_newline_from_string
+            {
+                return Err(CursorOnlyDecline::EditTouchesViewport);
+            }
+            let last_end = last_row.end_charpos as i64;
+            // Verify `last_end` is a real newline in the buffer so no invisible
+            // suffix or display replacement was consumed past `last_end`.
+            let ends_at_real_newline = live_buffer.is_some_and(|buffer| {
+                let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
+                    neovm_core::buffer::CharPos0::new(last_row.end_charpos),
+                );
+                buffer.char_at_emacs_byte_pos(byte) == Some('\n')
+            });
+            if !ends_at_real_newline {
+                return Err(CursorOnlyDecline::EditTouchesViewport);
+            }
+            let zv_strictly_below = last_row.next_buffer_row_start().is_some_and(|next| {
+                let next_i64 = next as i64;
+                next_i64 < self.key.buffer_size && next_i64 < curr.buffer_size
+            });
+            if !zv_strictly_below || dirty_start <= last_end {
+                return Err(CursorOnlyDecline::EditTouchesViewport);
+            }
+            // Box-run end ownership on a row's final glyph depends on the
+            // first following source face (GNU `end_of_box_run_p`).
+            if dirty_start.saturating_sub(1) <= last_end && edit_sync::row_has_boxed_glyph(last_row)
+            {
+                return Err(CursorOnlyDecline::EditTouchesViewport);
+            }
+            let pointers_stable = body_rows.iter().all(|(_, row)| {
+                row.pointer_appearances().iter().all(|appearance| {
+                    let identity = appearance.source;
+                    let range_ok = identity.kind != GlyphPointerSourceKind::Buffer
+                        || (identity.range_end as i64) < dirty_start;
+                    let anchor_ok = match identity.occurrence {
+                        GlyphPointerOccurrenceIdentity::BufferDisplayReplacement {
+                            anchor, ..
+                        } => (anchor as i64) < dirty_start,
+                        _ => true,
+                    };
+                    range_ok && anchor_ok
+                })
+            });
+            if !pointers_stable {
+                return Err(CursorOnlyDecline::EditTouchesViewport);
+            }
         }
         let retained_cursor = (self.key.point == curr.point)
             .then(|| {
@@ -2020,6 +2149,15 @@ impl RetainedWindowMatrix {
             && !in_scroll_margin
             && cursor_top >= body.y
             && cursor_bottom <= body.y + body.height;
+        // GNU `try_window_id` (`src/xdisp.c:22797-22799`): even when point did
+        // not move, decline the below-viewport shortcut if point sits on a
+        // partially visible bottom row.
+        if matches!(basis, BodyReplayBasis::EditStrictlyBelowViewport { .. })
+            && Some(new_cursor_row_index) == last_body_index
+            && cursor_bottom > body.y + body.height + 0.5
+        {
+            return Err(CursorOnlyDecline::PointMoveMayScrollDown);
+        }
         if point_moved && !forced_visible {
             let cursor_row_taller_than_body = cursor_row.height_px > body.height;
             let cursor_row_exact_body_height =
@@ -2571,9 +2709,13 @@ impl RetainedWindowMatrix {
         // string otherwise left the string's row "clean", reused it verbatim
         // and walked the next row from the wrong matrix index.
         let row_extent_end = |index: usize| -> i64 {
-            let end = body[index].1.end_charpos as i64;
+            let row = body[index].1;
+            let end = row.end_charpos as i64;
+            if row.ends_at_zv && row.displays_text {
+                return end.max(self.key.buffer_size);
+            }
             match body.get(index + 1) {
-                Some((_, next)) if next.start_charpos > body[index].1.start_charpos => {
+                Some((_, next)) if next.start_charpos > row.start_charpos => {
                     end.max(next.start_charpos as i64 - 1)
                 }
                 _ => end,

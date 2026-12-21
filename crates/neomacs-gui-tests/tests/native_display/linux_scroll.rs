@@ -8,12 +8,7 @@ use neomacs_gui_tests::{
     GuiTestPlan, ProcessGuiCommandRunner, WaylandOutput,
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    thread,
-    time::Duration,
-};
+use std::{fs, path::Path, thread, time::Duration};
 
 pub(super) fn run_rich_pixel_contracts() -> Vec<GuiRunResult> {
     [
@@ -54,9 +49,7 @@ fn run_rich_pixel_contract(
         .start_session(&control)
         .expect("owned Linux display");
     let paths = GuiArtifactSet::new(&control, backend, name);
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

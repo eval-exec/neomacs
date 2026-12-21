@@ -6,7 +6,7 @@ use neomacs_gui_tests::{
     GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use serde_json::{Value, json};
-use std::{fs, path::Path, path::PathBuf, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 fn observe(
     artifacts: &neomacs_test_env::TestScratchDir,
@@ -79,9 +79,7 @@ fn compare(scenario: &str) -> (Value, Value) {
         oracle.is_attested(),
         "requires the pinned checked GNU oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let reference_scratch =
         neomacs_test_env::TestScratchDir::new(&format!("gui-image-face-context-{scenario}-gnu"))
             .unwrap();

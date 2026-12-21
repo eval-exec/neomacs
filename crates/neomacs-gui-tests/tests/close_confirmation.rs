@@ -76,9 +76,7 @@ impl CloseFixture {
                 .spawn()
                 .expect("install wtype"),
         );
-        let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+        let binary = neomacs_test_env::neomacs_binary_path(&root);
         let mut editor = Editor(
             Command::new(binary)
                 .args(["-Q", "-l"])
@@ -98,7 +96,7 @@ impl CloseFixture {
                 .stderr(fs::File::create(artifacts.join("wayland.log")).unwrap())
                 .stdin(Stdio::null())
                 .spawn()
-                .expect("run cargo xtask fresh-build --profile release-fast first"),
+                .expect("run cargo xtask fresh-build --release first"),
         );
         let expected_title = if mode == "protected-secondary" {
             "CLOSE-TEST-SECONDARY"

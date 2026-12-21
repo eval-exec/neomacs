@@ -32,6 +32,11 @@ struct FrameLeaseId(u64);
 enum WpeCommand {
     ImportFormats(neomacs_display_protocol::DmaBufImportFormats),
     Create(PlatformCreateRequest),
+    SetScale {
+        id: WebViewId,
+        generation: WebViewGeneration,
+        scale: neomacs_display_protocol::DeviceScale,
+    },
     Resize {
         id: WebViewId,
         generation: WebViewGeneration,
@@ -311,6 +316,19 @@ impl WpeReactorHandle {
             },
         };
         self.sender.send(command)
+    }
+
+    pub(super) fn set_scale(
+        &self,
+        id: WebViewId,
+        generation: WebViewGeneration,
+        scale: neomacs_display_protocol::DeviceScale,
+    ) -> Result<(), String> {
+        self.sender.send(WpeCommand::SetScale {
+            id,
+            generation,
+            scale,
+        })
     }
 
     pub(super) fn input(
@@ -727,6 +745,14 @@ impl WpeRuntime {
                     result,
                 });
                 self.wake.notify();
+            }
+            WpeCommand::SetScale {
+                id,
+                generation,
+                scale,
+            } => {
+                let result = self.with_current_view(id, generation, |view| view.set_scale(scale));
+                self.publish_command_failure(id, generation, result);
             }
             WpeCommand::Resize {
                 id,

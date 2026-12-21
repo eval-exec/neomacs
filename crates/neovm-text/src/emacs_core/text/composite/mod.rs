@@ -1401,6 +1401,50 @@ fn automatic_composition_enabled<H: TextHost>(ctx: &H, multibyte: bool) -> bool 
             .is_nil()
 }
 
+/// Outcome of probing the gstring cache for one automatic-composition rule
+/// match before deciding whether Lisp (`auto-composition-function`) must run.
+enum GstringCacheProbe {
+    /// A cached shaped gstring was found (no Lisp execution required).
+    Hit(Value),
+    /// Cache miss: invoking `auto-composition-function` with this font/frame
+    /// object is required to shape (or reject) the match.
+    NeedsLisp(Value),
+    /// No font or gstring could be obtained (treat as rule non-match without
+    /// running Lisp).
+    Unavailable,
+}
+
+/// Probe `composition-get-gstring` without running Lisp, matching GNU
+/// `autocmp_chars`'s cache-hit fast path (`src/composite.c:929-973`).
+fn probe_cached_composition_gstring<H: TextHost>(
+    ctx: &mut H,
+    pass: Option<&mut H::CompositionFontPass>,
+    start: i64,
+    end: i64,
+    string: Value,
+) -> GstringCacheProbe {
+    let Some(font) = ctx.composition_font_or_frame_at(pass, start, string) else {
+        return GstringCacheProbe::Unavailable;
+    };
+    let Ok(gstring) = composition_get_gstring(
+        ctx,
+        &[Value::fixnum(start), Value::fixnum(end), font, string],
+    ) else {
+        return GstringCacheProbe::Unavailable;
+    };
+    // GNU `autocmp_chars` calls `auto-composition-function` only when the
+    // gstring has no ID (src/composite.c:973); a cached shaped gstring is
+    // reused as-is.
+    if gstring
+        .as_vector_data()
+        .and_then(|slots| slots.get(1))
+        .is_some_and(|id| !id.is_nil())
+    {
+        return GstringCacheProbe::Hit(gstring);
+    }
+    GstringCacheProbe::NeedsLisp(font)
+}
+
 /// Build and shape the gstring of one composition as GNU's `autocmp_chars`
 /// does (src/composite.c:929-984): resolve `font_object` natively (the
 /// displaying window's frame on non-window/TTY frames, or the resolved font
@@ -1413,34 +1457,20 @@ fn automatic_composition_enabled<H: TextHost>(ctx: &H, multibyte: bool) -> bool 
 /// simplification against `autocmp_chars` is deliberate: on graphical frames
 /// the font comes from the composition start rather than GNU's whole-range
 /// `font_range` walk (equivalent whenever one face covers the composition).
-/// Build and shape the gstring of one composition, also reporting whether
-/// Lisp (`auto-composition-function`) had to execute (gstring cache miss).
-fn shape_composition_gstring_tracked<H: TextHost>(
+fn shape_composition_gstring<H: TextHost>(
     ctx: &mut H,
+    mut pass: Option<&mut H::CompositionFontPass>,
     start: i64,
     end: i64,
     func: Value,
     string: Value,
-) -> (Option<Value>, bool) {
-    let Some(font) = ctx.composition_font_or_frame_at(start, string) else {
-        return (None, false);
-    };
-    let Ok(gstring) = composition_get_gstring(
-        ctx,
-        &[Value::fixnum(start), Value::fixnum(end), font, string],
-    ) else {
-        return (None, false);
-    };
-    // GNU `autocmp_chars` calls `auto-composition-function` only when the
-    // gstring has no ID (src/composite.c:973); a cached shaped gstring is
-    // reused as-is.
-    if gstring
-        .as_vector_data()
-        .and_then(|slots| slots.get(1))
-        .is_some_and(|id| !id.is_nil())
+) -> Option<Value> {
+    let font = match probe_cached_composition_gstring(ctx, pass.as_deref_mut(), start, end, string)
     {
-        return (Some(gstring), false);
-    }
+        GstringCacheProbe::Hit(gstring) => return Some(gstring),
+        GstringCacheProbe::Unavailable => return None,
+        GstringCacheProbe::NeedsLisp(font) => font,
+    };
     // GNU `autocmp_chars` runs the default `auto-composition-function`
     // (`auto-compose-chars`) with the matched rule's FUNC and the metric-
     // filled gstring; that default builds/looks up the gstring and calls
@@ -1460,12 +1490,15 @@ fn shape_composition_gstring_tracked<H: TextHost>(
         "autocmp shape"
     );
     if auto_composition.is_nil() {
-        return (None, false);
+        return None;
     }
-    // Invalidate any scoped composition font-resolution pass before entering
-    // Lisp so side effects on faces, remappings, overlays, or variables are
-    // observed immediately (including by re-entrant composition probes).
-    ctx.invalidate_composition_font_pass();
+    // Invalidate the caller's composition font-resolution pass before
+    // entering Lisp so side effects on faces, remappings, overlays, or
+    // variables are observed by its next lookup. Re-entrant composition
+    // probes inside the rule run without a pass.
+    if let Some(pass) = pass {
+        H::invalidate_composition_font_pass(pass);
+    }
     // GNU `autocmp_chars` uses `safe_calln`, not `eval`: the arguments are
     // VALUES (the rule's FUNC symbol, the font/frame object, STRING) and must
     // not be evaluated as variables.  Its `record_unwind_save_match_data`
@@ -1504,18 +1537,7 @@ fn shape_composition_gstring_tracked<H: TextHost>(
             ]),
         ]),
     ]);
-    let shaped = ctx.eval_sub(call).ok().filter(|v| !v.is_nil());
-    (shaped, true)
-}
-
-fn shape_composition_gstring<H: TextHost>(
-    ctx: &mut H,
-    start: i64,
-    end: i64,
-    func: Value,
-    string: Value,
-) -> Option<Value> {
-    shape_composition_gstring_tracked(ctx, start, end, func, string).0
+    ctx.eval_sub(call).ok().filter(|v| !v.is_nil())
 }
 
 /// The string-arm automatic composition search: GNU
@@ -1541,7 +1563,7 @@ fn find_automatic_composition_in_string<H: TextHost>(
     };
     let limit = (limit >= 0).then_some(limit);
     let mut shape = |start: usize, end: usize, func: Value| {
-        shape_composition_gstring(ctx, start as i64, end as i64, func, string)
+        shape_composition_gstring(ctx, None, start as i64, end as i64, func, string)
     };
     rules
         .find_automatic_composition(text, pos, limit, 0, &mut shape)
@@ -1558,6 +1580,7 @@ fn find_automatic_composition_in_string<H: TextHost>(
 /// 1-based and end-exclusive, like the property-based search beside it.
 fn find_automatic_composition_in_buffer<H: TextHost>(
     ctx: &mut H,
+    mut pass: Option<&mut H::CompositionFontPass>,
     pos: i64,
     to: i64,
 ) -> Option<(i64, i64, Value)> {
@@ -1635,6 +1658,7 @@ fn find_automatic_composition_in_buffer<H: TextHost>(
     let mut shape = |start: usize, end: usize, func: Value| {
         shape_composition_gstring(
             ctx,
+            pass.as_deref_mut(),
             head + start as i64,
             head + end as i64,
             func,
@@ -1682,12 +1706,14 @@ impl AsciiCompositionRules {
 /// starts at `start_0 + 1`.
 fn resolve_single_automatic_target<H: TextHost>(
     ctx: &mut H,
+    pass: &mut H::CompositionFontPass,
     start_0: usize,
     on_resolved: &mut impl FnMut(&mut H, usize, Value),
 ) {
     let pos_1 = start_0 as i64 + 1;
-    let Ok(result) = find_composition_internal(
+    let Ok(result) = find_composition_internal_in_pass(
         ctx,
+        Some(pass),
         &[Value::fixnum(pos_1), Value::NIL, Value::NIL, Value::NIL],
     ) else {
         return;
@@ -1719,6 +1745,7 @@ fn resolve_single_automatic_target<H: TextHost>(
 #[doc(hidden)]
 pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
     ctx: &mut H,
+    pass: &mut H::CompositionFontPass,
     target_starts_0: &[usize],
     mut on_resolved: impl FnMut(&mut H, usize, Value),
 ) {
@@ -1858,6 +1885,7 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
 
         let outcome = sweep_line_automatic_compositions(
             ctx,
+            pass,
             rules,
             &ascii_rules,
             &text,
@@ -1872,7 +1900,7 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
             }
             LineSweepOutcome::FallbackFrom(next_idx) => {
                 for &rel in &rel_targets[next_idx..] {
-                    resolve_single_automatic_target(ctx, head_0 + rel, &mut on_resolved);
+                    resolve_single_automatic_target(ctx, pass, head_0 + rel, &mut on_resolved);
                 }
                 // Fallback may have invoked Lisp via `find_composition_internal`;
                 // always refresh cached rules before the next line.
@@ -1884,6 +1912,7 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
 
 fn sweep_line_automatic_compositions<H: TextHost>(
     ctx: &mut H,
+    pass: &mut H::CompositionFontPass,
     rules: AutomaticCompositionRules,
     ascii_rules: &AsciiCompositionRules,
     text: &str,
@@ -1996,25 +2025,23 @@ fn sweep_line_automatic_compositions<H: TextHost>(
                 if start >= end || cur >= end {
                     continue;
                 }
-                let (maybe_gstring, ran_lisp) = shape_composition_gstring_tracked(
+                // Only consume cached gstrings inside the line sweep; on any
+                // cache miss that needs Lisp (`auto-composition-function`),
+                // hand off to `resolve_single_automatic_target` BEFORE invoking
+                // Lisp so `auto-compose-chars` runs at most once per target and
+                // arbitrary Lisp side effects are handled by GNU's exact path.
+                let gstring = match probe_cached_composition_gstring(
                     ctx,
+                    Some(&mut *pass),
                     head_1 + start as i64,
                     head_1 + end as i64,
-                    fields.at(2),
                     Value::NIL,
-                );
-                if ran_lisp {
-                    if let Some(gstring) = maybe_gstring
-                        && start == current_target
-                        && current_target < end
-                    {
-                        on_resolved(ctx, head_0 + start, gstring);
-                        target_idx += 1;
+                ) {
+                    GstringCacheProbe::Hit(gstring) => gstring,
+                    GstringCacheProbe::NeedsLisp(_) => {
+                        return LineSweepOutcome::FallbackFrom(target_idx);
                     }
-                    return LineSweepOutcome::FallbackFrom(target_idx);
-                }
-                let Some(gstring) = maybe_gstring else {
-                    continue;
+                    GstringCacheProbe::Unavailable => continue,
                 };
                 if start <= current_target && current_target < end {
                     if start == current_target {
@@ -2051,6 +2078,16 @@ fn sweep_line_automatic_compositions<H: TextHost>(
 /// WIDTH)` for stored compositions or `(FROM TO GSTRING)` for automatic ones.
 #[doc(hidden)]
 pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+    find_composition_internal_in_pass(ctx, None, args)
+}
+
+/// [`find_composition_internal`] inside the caller's composition font PASS,
+/// when it runs one.
+fn find_composition_internal_in_pass<H: TextHost>(
+    ctx: &mut H,
+    mut pass: Option<&mut H::CompositionFontPass>,
+    args: &[Value],
+) -> EvalResult {
     expect_args("find-composition-internal", &args, 4)?;
     expect_integer_or_marker_p(&args[0])?;
     if !args[1].is_nil() {
@@ -2155,7 +2192,7 @@ pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> Ev
             // automatic composition sits strictly closer to POS (GNU
             // Ffind_composition_internal's second branch).
             Some((start, end, property)) if !(start <= pos && pos < end) => {
-                match find_automatic_composition_in_buffer(ctx, pos, to) {
+                match find_automatic_composition_in_buffer(ctx, pass.as_deref_mut(), pos, to) {
                     Some((s, e, gstring)) if (if e <= pos { e > end } else { s < start }) => {
                         Some(LocatedComposition::Automatic {
                             start: s,
@@ -2178,13 +2215,13 @@ pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> Ev
                 })
             }
             .or_else(|| {
-                find_automatic_composition_in_buffer(ctx, pos, to).map(|(s, e, gstring)| {
-                    LocatedComposition::Automatic {
+                find_automatic_composition_in_buffer(ctx, pass.as_deref_mut(), pos, to).map(
+                    |(s, e, gstring)| LocatedComposition::Automatic {
                         start: s,
                         end: e,
                         gstring,
-                    }
-                })
+                    },
+                )
             }),
         }
     };

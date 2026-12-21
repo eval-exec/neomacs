@@ -5,14 +5,9 @@
 //! Run against Neomacs:
 //! `NEOMACS_GUI_TEST_BACKEND=x11 cargo nextest run -p neomacs-gui-tests --test native_frame_focus -E 'test(child_frame)'`
 //! Run against GNU Emacs 31.1 oracle:
-//! `NEOMACS_GUI_TEST_BACKEND=x11 NEOMACS_GUI_TEST_BINARY=$PWD/tmp/gnu-emacs-oracle/bin/emacs cargo nextest run -p neomacs-gui-tests --test native_frame_focus -E 'test(child_frame)'`
+//! `NEOMACS_GUI_TEST_BACKEND=x11 NEOMACS_BIN=$PWD/tmp/gnu-emacs-oracle/bin/emacs cargo nextest run -p neomacs-gui-tests --test native_frame_focus -E 'test(child_frame)'`
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    thread,
-    time::Duration,
-};
+use std::{fs, path::Path, thread, time::Duration};
 
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
@@ -41,9 +36,7 @@ fn child_frame_select_frame_set_input_focus_routes_q_and_ctrl_g() {
         .start_session(&artifacts)
         .expect("isolated headless X11 display");
     wait_for_x11(session.env()).expect("X11 client connection");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         &root,
@@ -125,8 +118,6 @@ fn exercise_child_frame_focus(
                 && state["selected_is_child"] == Value::Bool(true)
         },
     )?;
-    // Give the render thread a moment to process `FocusWindow` before sending XTEST key.
-    thread::sleep(Duration::from_millis(100));
     xdotool(env, &["key", "--clearmodifiers", "q"])?;
     let after_q = wait_until(
         artifacts,
@@ -165,7 +156,6 @@ fn exercise_child_frame_focus(
                 && state["selected_is_child"] == Value::Bool(true)
         },
     )?;
-    thread::sleep(Duration::from_millis(100));
     xdotool(env, &["key", "--clearmodifiers", "ctrl+g"])?;
     let after_cg = wait_until(
         artifacts,
@@ -186,7 +176,6 @@ fn exercise_child_frame_focus(
     );
 
     // 3. After child deletion, focus must revert cleanly to the parent frame.
-    thread::sleep(Duration::from_millis(100));
     type_text(env, "b")?;
     wait_until(
         artifacts,

@@ -1,7 +1,7 @@
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[test]
 fn printer_quit_is_caught_before_returning_to_interactive_evaluation() {
@@ -13,9 +13,7 @@ fn printer_quit_is_caught_before_returning_to_interactive_evaluation() {
         _ => panic!("set NEOMACS_GUI_TEST_BACKEND"),
     };
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-printer-quit")
         .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)

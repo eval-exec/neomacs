@@ -43,6 +43,12 @@ use syn::{Attribute, Expr, Item, ItemMod, Lit, Meta};
 // 7 -> 8; pre-existing macOS IMP swap in a newly rooted crate, not a new
 // conversion (`neomacs-display-runtime/src/render_thread/macos_quit_redirect.rs`
 // `imp_from_terminate`).
+//
+// 2026-12-21: two macOS `dlsym` lookups (`cloexec_pipe.rs` `pipe2`,
+// `callproc/spawn.rs` `posix_spawn_file_actions_addchdir`) had added a
+// conversion each. The address-to-callback helper moved from `os_signal` to
+// neovm-system/src/emacs_core/system/foreign_fn.rs `from_address`, which
+// both the signal chains and `dlsym_default` use, so the total is back to 8.
 const TRANSMUTE_CEILING: usize = 8;
 
 /// Whether a cfg predicate can be true with `test` disabled. Other cfg values

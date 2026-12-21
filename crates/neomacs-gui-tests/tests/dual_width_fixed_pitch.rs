@@ -7,7 +7,7 @@ use neomacs_gui_tests::{
     CommandSpec, DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions,
     GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 #[test]
 fn fixed_pitch_cjk_layout_and_measurement_match_gnu() {
@@ -71,9 +71,7 @@ fn fixed_pitch_cjk_layout_and_measurement_match_gnu() {
         expected["positions"],
         serde_json::json!([0, 7, 14, 28, 42, 56, 70, 77, 84])
     );
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

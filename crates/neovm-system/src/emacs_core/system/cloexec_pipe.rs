@@ -65,15 +65,17 @@ mod darwin_pipe2 {
         *BACKEND.get_or_init(probe_backend)
     }
 
+    // SAFETY: `Pipe2Fn` is an `extern "C"` function-pointer type.
+    unsafe impl crate::emacs_core::foreign_fn::ForeignFnAbi for Pipe2Fn {}
+
     fn probe_backend() -> Backend {
-        // SAFETY: `dlsym` on `RTLD_DEFAULT` with a NUL-terminated symbol name
-        // is safe and returns null when the symbol is absent (macOS < 27).
-        let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"pipe2".as_ptr()) };
-        if symbol.is_null() {
+        // SAFETY: macOS 27+ `<sys/unistd.h>` declares `int pipe2(int [2], int)`;
+        // older releases define no `pipe2` (the lookup is `None`).
+        let Some(pipe2) =
+            (unsafe { crate::emacs_core::foreign_fn::dlsym_default::<Pipe2Fn>(c"pipe2") })
+        else {
             return Backend::SynchronizedPipe;
-        }
-        // SAFETY: macOS 27+ `<sys/unistd.h>` declares `int pipe2(int [2], int)`.
-        let pipe2: Pipe2Fn = unsafe { std::mem::transmute(symbol) };
+        };
         let mut probe: [libc::c_int; 2] = [-1, -1];
         // SAFETY: `probe` is a valid two-element out array.
         let rc = unsafe { pipe2(probe.as_mut_ptr(), libc::O_CLOEXEC) };

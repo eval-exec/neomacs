@@ -142,13 +142,14 @@
     (condition-case problem
         (progn
           (let* ((editor (getenv "NEOMACS_GUI_LNUM_EDITOR"))
-                 (expected-window-system
-                  (cond ((equal editor "gnu") 'x)
-                        ((equal editor "neo") 'neo)
+                 (window-system-ok
+                  (cond ((equal editor "gnu") (eq window-system 'x))
+                        ((equal editor "neo") (memq window-system '(x neo)))
                         (t (error "Unknown GUI capacity editor role: %S" editor)))))
             (unless (and gui-lnum-capacity--setup-seen (display-graphic-p)
-                         (eq window-system expected-window-system))
-              (error "Expected actual native window-setup for editor %S" editor)))
+                         window-system-ok)
+              (error "Expected actual native window-setup for editor %S (window-system=%S)"
+                     editor window-system)))
           (delete-other-windows)
           (setq gui-lnum-capacity--pending
                 (if (equal (getenv "NEOMACS_GUI_LNUM_GEOMETRY") "80x40")

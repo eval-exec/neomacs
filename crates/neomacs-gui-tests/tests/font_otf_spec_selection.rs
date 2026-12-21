@@ -13,7 +13,7 @@ use neomacs_gui_tests::{
     GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use serde_json::Value;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 #[derive(Clone, Copy)]
 enum Engine {
@@ -35,9 +35,7 @@ fn run(engine: Engine) {
     let root = neomacs_infra::workspace_root();
     let (_name, binary) = match engine {
         Engine::Neomacs => {
-            let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+            let binary = neomacs_test_env::neomacs_binary_path(&root);
             let stamp = neomacs_test_env::fresh_build_stamp::verify(&binary, &root.join("lisp"))
                 .expect("native GUI binary requires its matching fresh-build stamp");
             assert!(matches!(

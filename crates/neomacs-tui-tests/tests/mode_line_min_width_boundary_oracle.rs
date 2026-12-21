@@ -104,7 +104,7 @@ fn run_probe(name: &str, program: PathBuf, kind: &str, gnu: bool) -> String {
 fn compare_case(kind: &str) {
     // The workspace's one resolver attests GNU, and the canonical-build
     // probe refuses a same-version rebuild with a non-canonical Lisp tree.
-    // There is deliberately no `ORACLE_EMACS`/PATH fallback here.
+    // There is deliberately no legacy env or PATH fallback here.
     let gnu_program = neomacs_tui_tests::gnu_oracle_program();
     let gnu = run_probe("GNU", gnu_program, kind, true);
     let program = neomacs_tui_tests::neomacs_binary();

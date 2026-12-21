@@ -23,6 +23,8 @@ use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::value::Value;
 
 impl TextHost for Context {
+    type CompositionFontPass = super::display_query_hooks::CompositionFontPass;
+
     #[inline(always)]
     fn variables(&self) -> <Self as EditHost>::Vars<'_> {
         VariableView::new(&self.obarray, &self.owner)
@@ -70,8 +72,8 @@ impl TextHost for Context {
         self.gstring_shape_cache.get(&key).copied()
     }
 
-    fn invalidate_composition_font_pass(&mut self) {
-        super::display_query_hooks::invalidate_composition_font_pass();
+    fn invalidate_composition_font_pass(pass: &mut Self::CompositionFontPass) {
+        pass.invalidate();
     }
 
     fn composition_gstring_cache_clear(&mut self) -> EvalResult {
@@ -96,8 +98,18 @@ impl TextHost for Context {
         });
     }
 
-    fn composition_font_or_frame_at(&mut self, pos: i64, string: Value) -> Option<Value> {
-        super::display_query_hooks::composition_font_or_frame_at(self, pos, string)
+    fn composition_font_or_frame_at(
+        &mut self,
+        pass: Option<&mut Self::CompositionFontPass>,
+        pos: i64,
+        string: Value,
+    ) -> Option<Value> {
+        // A pass memoizes buffer positions only; a string position always
+        // takes the unmemoized path.
+        match pass {
+            Some(pass) if string.is_nil() => pass.font_or_frame_at(self, pos),
+            _ => super::display_query_hooks::composition_font_or_frame_at(self, pos, string),
+        }
     }
 
     fn eval_sub(&mut self, form: Value) -> EvalResult {

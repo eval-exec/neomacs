@@ -2733,17 +2733,15 @@ fn collect_exact_retains_rooted_graph_and_frees_garbage() {
 }
 
 #[test]
-fn native_font_object_traces_properties_and_capability() {
-    use neovm_display_identity::font::{FontBackendKind, ResolvedFontIdentity};
+fn native_font_object_traces_properties() {
+    use neovm_display_identity::font::{FontBackendKind, FontOtfCapability, ResolvedFontIdentity};
 
     crate::test_utils::init_test_tracing();
     let mut heap = TaggedHeap::new();
     set_tagged_heap(&mut heap);
 
     let property = heap.alloc_string(crate::heap_types::LispString::from_utf8("font-name"));
-    let capability = heap.alloc_string(crate::heap_types::LispString::from_utf8("font-capability"));
     let property_ptr = property.as_string_ptr().unwrap() as *const u8;
-    let capability_ptr = capability.as_string_ptr().unwrap() as *const u8;
     let font = heap.alloc_font(FontObjectData::new(
         vec![property].into(),
         FontObjectMetrics {
@@ -2756,7 +2754,7 @@ fn native_font_object_traces_properties_and_capability() {
             average_width: 8,
         },
         std::num::NonZeroU32::MIN,
-        capability,
+        Some(std::sync::Arc::new(FontOtfCapability::default())),
         ResolvedFontIdentity::from_memory(
             FontBackendKind::Fontconfig,
             "test:native-font".to_string(),
@@ -2767,11 +2765,9 @@ fn native_font_object_traces_properties_and_capability() {
 
     heap.collect_rooted(std::iter::once(font));
     assert!(heap.owns_non_cons_object(property_ptr));
-    assert!(heap.owns_non_cons_object(capability_ptr));
 
     heap.collect_rooted(std::iter::empty());
     assert!(!heap.owns_non_cons_object(property_ptr));
-    assert!(!heap.owns_non_cons_object(capability_ptr));
 }
 
 /// Regression test for the O(n²) SATB blow-up: building a large container

@@ -139,6 +139,10 @@ const ALLOWED_SAFE_VIEW_RETURN_TYPES: &[&str] = &[
     "OutermostRestrictionResetState",
     "TextExtent",
     "Flow",
+    // `Copy` value tokens for a pooled minibuffer slot (depth + BufferId);
+    // no borrow, Deref or interior mutability reaches a `&mut Buffer`.
+    "PooledMinibuffer",
+    "MinibufferAcquisition",
 ];
 
 /// Test-only / harness / tooling workspace crates excluded from production

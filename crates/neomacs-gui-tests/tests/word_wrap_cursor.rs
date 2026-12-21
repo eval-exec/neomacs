@@ -1,7 +1,7 @@
 //! #704: native character movement and full redisplay must agree at word wrap.
 //!
 //! Linux X11/XTEST coverage in a private Xvfb; this does not establish Wayland
-//! input parity. Set NEOVM_FORCE_ORACLE_PATH to the pinned GNU 31.1 executable
+//! input parity. Set GNU_EMACS_ORACLE_BIN to the pinned GNU 31.1 executable
 //! and select `test(word_wrap_cursor::)` in the existing `gui` nextest target.
 #![cfg(target_os = "linux")]
 #![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
@@ -12,13 +12,7 @@ use neomacs_gui_tests::{
 };
 
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-    thread,
-    time::Duration,
-};
+use std::{fs, path::Path, process::Command, thread, time::Duration};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -47,9 +41,7 @@ fn native_org_word_wrap_cursor_survives_property_invalidation() {
 
 fn native(mode: Mode) {
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     run(&binary, "native", mode);
 }
 

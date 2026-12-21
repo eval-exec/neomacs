@@ -250,6 +250,15 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
             .reset_to(CharPos0::new(resume_charpos.max(0) as usize));
     }
 
+    /// Advance the underlying buffer cursor past a plain trailing `'\n'`
+    /// consumed directly by the plain-row router, keeping `source_cursor`
+    /// seated at `newline_char_pos + 1` just as the element-producer newline
+    /// path leaves it before `line_break_request(...).render_and_apply(...)`.
+    pub(crate) fn advance_past_direct_newline(&mut self, newline_char_pos: CharPos0) {
+        self.source_cursor
+            .reset_to(CharPos0::new(newline_char_pos.get().saturating_add(1)));
+    }
+
     /// Decline run batching until `end_charpos`: the renderer is about to render
     /// this run character by character, so producing the remainder as one run
     /// only to re-measure and re-split it per character is wasted work. See

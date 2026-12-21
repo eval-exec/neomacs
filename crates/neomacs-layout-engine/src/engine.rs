@@ -3915,9 +3915,13 @@ impl LayoutEngine {
                 // engine cannot evaluate it, so capture the caller's live binding
                 // here, at the evaluator-side boundary every frame layout passes
                 // through, and bind this pass's opens to it.
-                font_metrics.set_face_font_rescale_rules(
-                    neovm_core::emacs_core::fontset::capture_face_font_rescale_rules_arc(evaluator),
-                );
+                // Offer the pass's previous capture so a steady alist keeps its `Arc`.
+                let rescale_rules =
+                    neovm_core::emacs_core::fontset::capture_face_font_rescale_rules_arc(
+                        evaluator,
+                        Some(font_metrics.face_font_rescale_rules()),
+                    );
+                font_metrics.set_face_font_rescale_rules(rescale_rules);
                 let iso639_changed =
                     neovm_core::emacs_core::fontset::refresh_current_iso639_language(evaluator);
                 let symbol_policy_changed = font_metrics
@@ -5296,6 +5300,13 @@ impl LayoutEngine {
                     }
                 }
 
+                if cursor_only.is_none() {
+                    if let Some(offscreen_edit) =
+                        self.build_offscreen_below_edit_replay(frame_id, params, key, evaluator)
+                    {
+                        cursor_only = Some(offscreen_edit);
+                    }
+                }
                 let mut is_edit = false;
                 let mut scroll = if cursor_only.is_none() {
                     if let Some(scroll) = self.build_scroll_replay(params, key, evaluator) {
@@ -8046,6 +8057,7 @@ impl LayoutEngine {
                                 .buffer_manager()
                                 .get(neovm_core::buffer::BufferId(displayed_buffer_id))
                                 .map(neovm_core::buffer::Buffer::text_props_mutation_tick),
+                            unchanged_modified_tick: None,
                             // A window that SKIPPED its chrome this frame has
                             // no generation record, and its retained chrome is
                             // the same chrome as last frame — so carry the
@@ -8308,6 +8320,16 @@ impl LayoutEngine {
             {
                 buffer.reset_unchanged_region();
             }
+        }
+        // Stamp each retained window with the post-reset damage baseline so
+        // damage-based replays (`build_offscreen_below_edit_replay`,
+        // `build_edit_replay`) can verify that no other frame reset the
+        // buffer's unchanged region in between.
+        for retained in self.retained_window_matrices.values_mut() {
+            retained.unchanged_modified_tick = evaluator
+                .buffer_manager()
+                .get(neovm_core::buffer::BufferId(retained.key.buffer_id))
+                .map(neovm_core::buffer::Buffer::unchanged_modified_tick);
         }
         neomacs_display_protocol::input_latency::sealed(frame_id.0, sealed.presentation(), || {
             evaluator.input_latency_viewport(frame_id.0)
@@ -9482,6 +9504,83 @@ impl LayoutEngine {
         Some(replay)
     }
 
+    /// GNU `try_window_id` return `2` (`src/xdisp.c:22776-22814`): when an edit
+    /// occurred strictly below the visible viewport and ZV is not visible in
+    /// the window, reuse all retained body rows verbatim while still evaluating
+    /// chrome (mode-line `%p` / `*`) freshly via `chrome_memo`.
+    fn build_offscreen_below_edit_replay(
+        &self,
+        frame_id: neovm_core::window::FrameId,
+        params: &WindowParams,
+        curr_key: &RetainedWindowKey,
+        evaluator: &neovm_core::emacs_core::Context,
+    ) -> Option<CursorOnlyReplay> {
+        if !self.allow_below_reuse
+            || crate::incremental_layout::edit_sync::edit_sync_mode()
+                != crate::incremental_layout::edit_sync::EditSyncMode::Sync
+            || self.retained_frame != Some(frame_id)
+        {
+            return None;
+        }
+        let window_id = DisplayWindowId::new(params.window_id);
+        let prev = self.retained_window_matrices.get(&window_id)?;
+        if prev.key.overlay_digest != curr_key.overlay_digest {
+            return None;
+        }
+        let history = self.frame_visual_histories.get(frame_id)?;
+        // A `display (when ...)` form can inspect `(point-max)` or buffer state
+        // changed by the off-screen edit; fail closed unless `NoSites` is proven.
+        if history.display_when_for(window_id)?.record
+            != crate::display_when::DisplayWhenRecord::NoSites
+        {
+            return None;
+        }
+        let sources_ok = self
+            .retained_frame
+            .and_then(|frame| self.frame_visual_histories.get(frame))
+            .and_then(|history| history.cursor_sources_for(window_id))
+            .is_some_and(|sources| sources.can_replay() && sources.unchanged());
+        if !sources_ok {
+            return None;
+        }
+        let buffer = evaluator
+            .buffer_manager()
+            .get(neovm_core::buffer::BufferId(params.buffer_id))?;
+        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick()) {
+            return None;
+        }
+        let Some((pre_start, _pre_end)) = *self
+            .pre_fontify_dirty_spans
+            .get(&params.buffer_id)
+            .unwrap_or(&None)
+        else {
+            return None;
+        };
+        let dirty_start = match buffer.changed_char_range() {
+            Some((live_start, _)) => pre_start.min(live_start as i64),
+            None => pre_start,
+        };
+        if prev.key.point != curr_key.point
+            && crate::neovm_bridge::point_breaks_static_composition(
+                buffer,
+                neovm_core::buffer::CharPos0::new(prev.key.point.max(0) as usize),
+                neovm_core::buffer::CharPos0::new(curr_key.point.max(0) as usize),
+            )
+        {
+            return None;
+        }
+        let mut replay = prev
+            .offscreen_below_edit_replay(curr_key, dirty_start, Some(buffer))
+            .ok()?;
+        // Never blindly reuse retained chrome after a buffer edit (`%p`, `*`,
+        // or buffer size in the mode-line may change); keep `chrome: None` and
+        // attach `chrome_memo` so mode-line Lisp is evaluated freshly.
+        if crate::incremental_layout::chrome_memo::chrome_memo_mode().enabled() {
+            replay.chrome_memo = prev.chrome_memo();
+        }
+        Some(replay)
+    }
+
     fn scroll_replay_faces_admitted(
         replay: &ScrollReplay,
         retry_retained_faces: Option<&(Option<FrameFaceGeneration>, Vec<FaceId>)>,
@@ -9811,6 +9910,9 @@ impl LayoutEngine {
         // damage. The fontification pass has already run by now and widened
         // the live accumulator to the whole jit-lock chunk; using the live
         // range would relay every chunk row for identical faces.
+        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick()) {
+            return None;
+        }
         let Some((dirty_start, dirty_end)) = *self
             .pre_fontify_dirty_spans
             .get(&params.buffer_id)

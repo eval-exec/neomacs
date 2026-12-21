@@ -3259,17 +3259,7 @@ pub struct OpenedFontEntity {
     pub spacing: Option<i32>,
 }
 
-/// One GSUB/GPOS side of an OpenType capability report: per script
-/// (table order), langsyses (`None` = default langsys, first) with their
-/// feature tags. Tags keep trailing spaces ("MKD ").
-pub type OtfSideCapability = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
-
-/// GSUB/GPOS capability of a font file (GNU `hbfont_otf_capability`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FontOtfCapability {
-    pub gsub: OtfSideCapability,
-    pub gpos: OtfSideCapability,
-}
+pub use neomacs_display_protocol::font::{FontOtfCapability, OtfSideCapability};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum VideoResolveSource {

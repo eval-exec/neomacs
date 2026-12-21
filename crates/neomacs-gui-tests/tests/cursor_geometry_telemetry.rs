@@ -11,7 +11,7 @@
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, io, path::PathBuf, time::Duration};
+use std::{fs, io, time::Duration};
 
 /// Honor explicit compositor selection, defaulting to the host's native backend.
 fn backend(configured: Option<&str>) -> GuiBackend {
@@ -83,9 +83,7 @@ fn cursor_geometry_log_places_the_drawn_cursor_on_the_row_under_point() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
-    let program = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let program = neomacs_test_env::neomacs_binary_path(&root);
     let run_dir = artifacts
         .join(
             ::neomacs_test_env::RelativeTestPath::new(backend.slug())

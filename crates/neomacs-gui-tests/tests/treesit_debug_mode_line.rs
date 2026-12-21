@@ -3,7 +3,7 @@ use neomacs_gui_tests::{
     GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use neomacs_melpa_test_support::GNU31_TREE_SITTER_GRAMMARS;
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[test]
 fn go_grammar_and_multibyte_mode_line_render_with_debug_logging() {
@@ -34,11 +34,7 @@ fn go_grammar_and_multibyte_mode_line_render_with_debug_logging() {
             root.join("crates/neomacs-gui-tests/fixtures/treesit-debug-mode-line.el"),
         ),
     )
-    .with_program(
-        std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target/release-fast/neomacs")),
-    )
+    .with_program(neomacs_test_env::neomacs_binary_path(&root))
     .with_env("RUST_LOG", "debug")
     .with_env("NEOMACS_DEBUG_SURFACE_READBACK", "10000")
     .with_env(

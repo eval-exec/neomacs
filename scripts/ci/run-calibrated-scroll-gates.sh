@@ -289,7 +289,7 @@ if [[ -n "$remote_host" ]]; then
     rm -f "$artifact_path"
 
     remote_env_prefix="SCROLL120_TIP_SHA=$(printf '%q' "$tip_sha")"
-    remote_env_prefix+=" SCROLL120_ORACLE_BIN=$(printf '%q' "${SCROLL120_ORACLE_BIN:-}")"
+    remote_env_prefix+=" GNU_EMACS_ORACLE_BIN=$(printf '%q' "${GNU_EMACS_ORACLE_BIN:-}")"
     remote_env_prefix+=" SCROLL120_ORACLE_MANIFEST=$(printf '%q' "${SCROLL120_ORACLE_MANIFEST:-}")"
     remote_env_prefix+=" NEOMACS_GUI_SCROLL_STREAM_INPUTS=$(printf '%q' "$stream_inputs")"
     if [[ -n "${SCROLL120_CPU_PIN:-}" ]]; then
@@ -423,11 +423,11 @@ fi
 prov_cpu_pin="$pin"
 
 expected_tier="SoftwareVulkanFast"
-: "${NEOMACS_GUI_TEST_BINARY:=$repo_root/target/release/neomacs}"
-export NEOMACS_GUI_TEST_BINARY
+: "${NEOMACS_BIN:=$repo_root/target/release/neomacs}"
+export NEOMACS_BIN
 export NEOMACS_GUI_TEST_BACKEND="${NEOMACS_GUI_TEST_BACKEND:-x11}"
 export NEOMACS_GUI_SCROLL_STREAM_INPUTS="$stream_inputs"
-prov_binary="$NEOMACS_GUI_TEST_BINARY"
+prov_binary="$NEOMACS_BIN"
 
 # On a remote host, ALWAYS run `cargo xtask fresh-build --profile release` so the
 # measured binary, `.pdump`, and `.elc` Lisp tree always correspond to
@@ -436,12 +436,12 @@ prov_binary="$NEOMACS_GUI_TEST_BINARY"
 if [[ -n "$on_remote_host" ]]; then
     cd "$repo_root"
     if [[ "${SCROLL120_USE_PREBUILT_BINARY:-0}" == "1" ]]; then
-        stamp_file="${NEOMACS_GUI_TEST_BINARY}.fresh-build-stamp"
-        if [[ ! -x "$NEOMACS_GUI_TEST_BINARY" || ! -r "$stamp_file" ]]; then
-            echo "calibrated scroll gate: SCROLL120_USE_PREBUILT_BINARY=1 requires executable $NEOMACS_GUI_TEST_BINARY and readable $stamp_file" >&2
+        stamp_file="${NEOMACS_BIN}.fresh-build-stamp"
+        if [[ ! -x "$NEOMACS_BIN" || ! -r "$stamp_file" ]]; then
+            echo "calibrated scroll gate: SCROLL120_USE_PREBUILT_BINARY=1 requires executable $NEOMACS_BIN and readable $stamp_file" >&2
             exit 2
         fi
-        actual_sha="$(sha256sum "$NEOMACS_GUI_TEST_BINARY" | awk '{print $1}')"
+        actual_sha="$(sha256sum "$NEOMACS_BIN" | awk '{print $1}')"
         if ! grep -Fq "$actual_sha" "$stamp_file"; then
             echo "calibrated scroll gate: prebuilt binary SHA-256 $actual_sha does not match $stamp_file" >&2
             exit 2
@@ -451,16 +451,16 @@ if [[ -n "$on_remote_host" ]]; then
     fi
 fi
 
-if [[ -x "$NEOMACS_GUI_TEST_BINARY" ]]; then
-    prov_binary_sha256="$(sha256sum "$NEOMACS_GUI_TEST_BINARY" | awk '{print $1}')"
+if [[ -x "$NEOMACS_BIN" ]]; then
+    prov_binary_sha256="$(sha256sum "$NEOMACS_BIN" | awk '{print $1}')"
 fi
 
 # Optional GNU oracle attestation if GNU is measured in the same run.
-if [[ -n "${SCROLL120_ORACLE_BIN:-}" && -n "${SCROLL120_ORACLE_MANIFEST:-}" ]]; then
+if [[ -n "${GNU_EMACS_ORACLE_BIN:-}" && -n "${SCROLL120_ORACLE_MANIFEST:-}" ]]; then
     mc="$(awk -F'"' '/^mirror_commit = / { print $2 }' "$repo_root/parity-reference.toml")"
     ev="$(awk -F'"' '/^emacs_version = / { print $2 }' "$repo_root/parity-reference.toml")"
     prov_oracle_profile="$("$repo_root/scripts/ci/check-gnu-oracle.sh" \
-        "$SCROLL120_ORACLE_BIN" "$ev" "$SCROLL120_ORACLE_MANIFEST" "$mc" | tr '\n' '; ')"
+        "$GNU_EMACS_ORACLE_BIN" "$ev" "$SCROLL120_ORACLE_MANIFEST" "$mc" | tr '\n' '; ')"
 fi
 
 for command in sway glmark2 xvfb-run timeout taskset; do
@@ -469,8 +469,8 @@ for command in sway glmark2 xvfb-run timeout taskset; do
         exit 2
     fi
 done
-if [[ ! -x "$NEOMACS_GUI_TEST_BINARY" ]]; then
-    echo "calibrated scroll gate: no executable at $NEOMACS_GUI_TEST_BINARY; run cargo xtask fresh-build --profile release first" >&2
+if [[ ! -x "$NEOMACS_BIN" ]]; then
+    echo "calibrated scroll gate: no executable at $NEOMACS_BIN; run cargo xtask fresh-build --profile release first" >&2
     exit 2
 fi
 

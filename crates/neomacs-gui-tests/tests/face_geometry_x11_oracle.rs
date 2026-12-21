@@ -16,11 +16,7 @@ use neomacs_gui_tests::{
 };
 use neomacs_test_env::TestScratchDir;
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{fs, path::Path, time::Duration};
 
 const LABELS: [&str; 5] = [
     "default-mono",
@@ -122,14 +118,12 @@ fn face_geometry_matches_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let root = neomacs_infra::workspace_root();
     let artifacts = TestScratchDir::new("gui-face-geometry-x11").expect("create owned GUI scratch");
     let fontconfig = crate::desktop_font_pins::desktop_font_fontconfig(&artifacts);
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     assert!(neo.is_file(), "build {neo:?} before this row");
 
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)

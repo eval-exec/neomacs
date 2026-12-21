@@ -40,9 +40,7 @@ fn default_family_fallback_realization_and_height_remap_match_attested_gnu() {
     fs::create_dir_all(&dir).unwrap();
     attest(&root, &dir, &gnu);
     fs::write(dir.join("oracle-stamp.txt"), oracle.stamp()).unwrap();
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     for (name, binary) in [("gnu", &gnu), ("neo", &neo)] {
         let version = Command::new(binary).arg("--version").output().unwrap();
         fs::write(

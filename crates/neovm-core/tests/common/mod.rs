@@ -51,7 +51,7 @@ impl CanonicalHarness {
 /// The attested GNU oracle every comparison in this test crate runs against.
 ///
 /// Resolution and identity attestation are centralized in
-/// `neomacs_test_oracle::gnu`: `NEOVM_FORCE_ORACLE_PATH` when set, otherwise
+/// `neomacs_test_oracle::gnu`: `GNU_EMACS_ORACLE_BIN` when set, otherwise
 /// the pinned reference check on the `emacs` found on `PATH`.  A missing or
 /// mismatched oracle PANICS here; a parity test must never skip or compare
 /// against an unpinned editor.

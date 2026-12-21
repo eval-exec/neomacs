@@ -1263,6 +1263,28 @@ impl TaggedValue {
         assert!(crate::tagged::mutate::set_cons_cdr(self, val));
     }
 
+    /// [`Self::set_car`] issued by `TextPropertyTable` on its own interval
+    /// plist: the store does not advance the exposed-plist mutation epoch.
+    #[inline(always)]
+    pub(crate) fn set_car_from_text_property_table(self, val: Self) {
+        assert!(crate::tagged::mutate::set_text_property_plist_slot(
+            self,
+            crate::tagged::mutate::ConsSlot::Car,
+            val
+        ));
+    }
+
+    /// [`Self::set_cdr`] issued by `TextPropertyTable` on its own interval
+    /// plist: the store does not advance the exposed-plist mutation epoch.
+    #[inline(always)]
+    pub(crate) fn set_cdr_from_text_property_table(self, val: Self) {
+        assert!(crate::tagged::mutate::set_text_property_plist_slot(
+            self,
+            crate::tagged::mutate::ConsSlot::Cdr,
+            val
+        ));
+    }
+
     // ---------------------------------------------------------------------------
     // Float accessor
     // ---------------------------------------------------------------------------

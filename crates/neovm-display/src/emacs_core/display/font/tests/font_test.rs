@@ -2708,7 +2708,7 @@ fn font_info_eval_reports_font_vector_file_slot_on_live_gui_frame() {
         Some(&LispString::from_utf8("/tmp/NotoSans.ttf")),
         None,
         OpenedFontMetrics::fallback(18),
-        Value::NIL,
+        None,
         neomacs_display_protocol::font::ResolvedFontIdentity::from_file(
             "/tmp/NotoSans.ttf",
             0,
@@ -3179,7 +3179,7 @@ fn gstring_cache_key_distinguishes_encoded_field_shapes() {
             None,
             None,
             OpenedFontMetrics::fallback(16),
-            Value::NIL,
+            None,
             neomacs_display_protocol::font::ResolvedFontIdentity::from_memory(
                 neomacs_display_protocol::font::FontBackendKind::Fontconfig,
                 "test:fingerprint".to_string(),
@@ -3268,26 +3268,74 @@ fn gstring_cache_key_from_font_and_codes_matches_header_inline_and_heap() {
 }
 
 #[test]
-fn composition_font_pass_guard_restores_on_unwind_and_invalidates_cleanly() {
-    // GH #840 Wave 5: `CompositionFontPassGuard` must restore thread-local
-    // state unconditionally on both normal drop and panic unwind, and
-    // `invalidate_composition_font_pass` must reset warm pass state without
-    // panicking whether a pass is active or not.
+fn composition_font_pass_answers_like_the_unmemoized_lookup_across_invalidation() {
+    // GH #840 Wave 5 memoizes `autocmp_chars`'s font lookup for one layout
+    // window's pass. The pass is a value its caller owns (no thread-local
+    // state), and a pure cache: every answer equals the unmemoized lookup,
+    // after `invalidate` too; separate passes share nothing; a string
+    // position never goes through the memo.
+    use neovm_text::emacs_core::text_host::TextHost as _;
     crate::test_utils::init_test_tracing();
-    invalidate_composition_font_pass();
-    let unwind = std::panic::catch_unwind(|| {
-        let _outer = enter_composition_font_pass();
-        let _inner = enter_composition_font_pass();
-        invalidate_composition_font_pass();
-        panic!("simulated unwind inside composition font pass");
-    });
-    assert!(unwind.is_err());
-    COMPOSITION_FONT_PASS.with(|slot| {
-        assert!(
-            slot.borrow().is_none(),
-            "RAII guard must clear thread-local pass state on unwind"
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    ensure_selected_gui_frame(&mut eval);
+    eval.edit
+        .buffers
+        .current_buffer_mut()
+        .expect("current buffer")
+        .insert("cafe\u{0301}\n");
+    eval.obarray_mut()
+        .set_symbol_value("auto-composition-mode", Value::T);
+    eval.set_display_host(Box::new(FontAtDisplayHost {
+        matched: Some(resolved_font_match(
+            "DejaVu Sans Mono",
+            None,
+            Some("DejaVuSansMono"),
+            Some(0x45),
+            FontPxProbeResult {
+                pixel_size: 14,
+                height: 16,
+                ascent: 12,
+                descent: 4,
+                max_width: 8,
+                space_width: 8,
+                average_width: 8,
+            },
+            None,
+        )),
+        match_char: Some(u32::from('e')),
+        ..Default::default()
+    }));
+
+    let unmemoized = composition_font_or_frame_at(&mut eval, 4, Value::NIL)
+        .expect("GUI frame must resolve a font object");
+    let mut pass = composition_font_pass();
+    for _ in 0..4 {
+        assert_eq!(
+            eval.composition_font_or_frame_at(Some(&mut pass), 4, Value::NIL),
+            Some(unmemoized),
+            "a warm pass must answer like the unmemoized lookup"
         );
-    });
+    }
+    <Context as neovm_text::emacs_core::text_host::TextHost>::invalidate_composition_font_pass(
+        &mut pass,
+    );
+    assert_eq!(
+        eval.composition_font_or_frame_at(Some(&mut pass), 4, Value::NIL),
+        Some(unmemoized),
+        "an invalidated pass must rebuild and answer like the unmemoized lookup"
+    );
+    let mut other = composition_font_pass();
+    assert_eq!(
+        eval.composition_font_or_frame_at(Some(&mut other), 4, Value::NIL),
+        Some(unmemoized),
+        "a second pass must not depend on the first"
+    );
+    let string = Value::string("cafe\u{0301}");
+    assert_eq!(
+        eval.composition_font_or_frame_at(Some(&mut pass), 3, string),
+        composition_font_or_frame_at(&mut eval, 3, string),
+        "a string position must bypass the pass"
+    );
 }
 
 /// GH #840 R3 (#21077): mutating the default face or `face-remapping-alist`
@@ -4742,7 +4790,7 @@ fn opened_font_with_capability(capability: FontOtfCapability) -> Value {
         None,
         None,
         OpenedFontMetrics::fallback(16),
-        otf_capability_to_lisp(&capability),
+        Some(std::sync::Arc::new(capability)),
         neomacs_display_protocol::font::ResolvedFontIdentity::from_memory(
             neomacs_display_protocol::font::FontBackendKind::Fontconfig,
             "test:otf".to_string(),
@@ -4852,6 +4900,54 @@ fn font_match_p_checks_gsub_and_gpos_features_on_opened_fonts() {
             ]),
             false,
         ),
+        // Missing script fails even when the feature list is negative-only.
+        (
+            Value::list(vec![
+                Value::symbol("zzzz"),
+                Value::NIL,
+                Value::list(vec![Value::NIL, Value::symbol("zzzz")]),
+            ]),
+            false,
+        ),
+        // Uninterned symbols cannot `eq`-match canonical OpenType tags: rejected
+        // in script/langsys/positive-feature slots, accepted in negative-feature slots.
+        (
+            Value::list(vec![
+                Value::from_sym_id(neovm_value::intern::make_uninterned_symbol("arab")),
+                Value::NIL,
+                Value::list(vec![Value::symbol("init")]),
+            ]),
+            false,
+        ),
+        (
+            Value::list(vec![
+                Value::symbol("arab"),
+                Value::from_sym_id(neovm_value::intern::make_uninterned_symbol("URD ")),
+                Value::list(vec![Value::symbol("rtlm")]),
+            ]),
+            false,
+        ),
+        (
+            Value::list(vec![
+                Value::symbol("arab"),
+                Value::NIL,
+                Value::list(vec![Value::from_sym_id(
+                    neovm_value::intern::make_uninterned_symbol("init"),
+                )]),
+            ]),
+            false,
+        ),
+        (
+            Value::list(vec![
+                Value::symbol("arab"),
+                Value::NIL,
+                Value::list(vec![
+                    Value::NIL,
+                    Value::from_sym_id(neovm_value::intern::make_uninterned_symbol("init")),
+                ]),
+            ]),
+            true,
+        ),
     ];
     for (otf, expected) in cases {
         let spec = font_spec(&[Value::keyword("otf"), otf]).unwrap();
@@ -4861,6 +4957,26 @@ fn font_match_p_checks_gsub_and_gpos_features_on_opened_fonts() {
             "{otf:?}"
         );
     }
+
+    // When a script has no default (nil) langsys, a nil langsys spec falls back
+    // to the first named langsys entry (GNU `src/font.c:2372-2374`).
+    let named_only_font = opened_font_with_capability(FontOtfCapability {
+        gsub: otf_side(&[("arab", &[(Some("URD "), &["rtlm"])])]),
+        gpos: Vec::new(),
+    });
+    let fallback_spec = font_spec(&[
+        Value::keyword("otf"),
+        Value::list(vec![
+            Value::symbol("arab"),
+            Value::NIL,
+            Value::list(vec![Value::symbol("rtlm")]),
+        ]),
+    ])
+    .unwrap();
+    assert_eq!(
+        call_font_match_p(vec![fallback_spec, named_only_font]).unwrap(),
+        Value::T
+    );
 }
 
 #[test]
@@ -6240,7 +6356,10 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
                         average_width: (px_i32 / 2).max(1),
                     },
                     file: Some(LispString::from_utf8("/fixture/cachemono.ttf")),
-                    capability: None,
+                    capability: Some(std::sync::Arc::new(FontOtfCapability {
+                        gsub: vec![("latn".into(), vec![(None, vec!["liga".into()])])],
+                        gpos: Vec::new(),
+                    })),
                 },
             ))
         }
@@ -6272,7 +6391,9 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
         "steady-state (face-font 'default) must hit frame cache without calling DisplayHost"
     );
 
-    // 2. Repeated `(font-info NAME)` hits the per-frame O(1) cache and returns a fresh vector.
+    // 2. Repeated `(font-info NAME)` hits the per-frame O(1) cache and
+    //    materializes fresh vector, string, and capability cons trees on every
+    //    hit so mutating any of them never corrupts cached state.
     let fi1 = font_info(&mut eval, &[Value::string("CacheMono")]).expect("font-info #1");
     let fi2 = font_info(&mut eval, &[Value::string("CacheMono")]).expect("font-info #2");
     assert_eq!(
@@ -6281,30 +6402,99 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
     );
     assert_eq!(*spec_calls.borrow(), 1);
     assert_eq!(*probe_calls.borrow(), 1);
+    let orig_name = fi1
+        .as_vector_data()
+        .unwrap()
+        .at(0)
+        .as_utf8_str()
+        .expect("slot 0 font name")
+        .to_owned();
+    let cap1 = fi1.as_vector_data().unwrap().at(13);
+    assert!(cap1.is_cons());
+    assert_eq!(cap1.cons_car(), Value::symbol("opentype"));
+    // Mutate vector slot 0, mutate slot 0 string in place, and mutate slot 13
+    // capability cons tree (`setcar`) on the returned value.
+    let slot0_str = fi1.as_vector_data().unwrap().at(0);
+    assert!(slot0_str.set_string_byte_same_char_count(0, b'X'));
+    cap1.set_car(Value::symbol("neomacs-mutated-cap"));
     fi1.set_vector_slot(0, Value::string("MUTATED"));
     let fi3 = font_info(&mut eval, &[Value::string("CacheMono")]).expect("font-info #3");
-    assert_ne!(
-        fi3.as_vector_data().unwrap().at(0),
-        Value::string("MUTATED"),
-        "cached (font-info NAME) must always materialize a fresh vector"
+    assert_eq!(
+        fi3.as_vector_data().unwrap().at(0).as_utf8_str(),
+        Some(orig_name.as_str()),
+        "cached (font-info NAME) must isolate both vector slot and string mutations"
+    );
+    let cap3 = fi3.as_vector_data().unwrap().at(13);
+    assert!(cap3.is_cons());
+    assert_eq!(
+        cap3.cons_car(),
+        Value::symbol("opentype"),
+        "cached (font-info NAME) must materialize a fresh capability cons tree"
     );
     assert_eq!(*probe_calls.borrow(), 1);
 
-    // 3. `face-font-rescale-alist` Arc cache reuses Arc on steady state and
-    //    invalidates immediately on in-place `setcdr` mutation (as well as
-    //    invalidating FrameFontQueryCache).
+    // 2b. Opened font objects also materialize fresh capability cons trees on
+    //     `font-info`, `query-font`, and `(font-get FONT :otf)`.
+    let opened = opened_font_with_capability(FontOtfCapability {
+        gsub: vec![("latn".into(), vec![(None, vec!["liga".into()])])],
+        gpos: Vec::new(),
+    });
+    let obj_info1 = font_info(&mut eval, &[opened]).expect("font-info font-object #1");
+    let obj_cap1 = obj_info1.as_vector_data().unwrap().at(13);
+    assert_eq!(obj_cap1.cons_car(), Value::symbol("opentype"));
+    obj_cap1.set_car(Value::symbol("mutated-font-obj-cap"));
+    let obj_info2 = font_info(&mut eval, &[opened]).expect("font-info font-object #2");
+    assert_eq!(
+        obj_info2.as_vector_data().unwrap().at(13).cons_car(),
+        Value::symbol("opentype"),
+        "(font-info FONT-OBJECT) must return a fresh capability cons tree"
+    );
+    let q1 = query_font(&mut eval, &[opened]).expect("query-font #1");
+    let q1_cap = q1.as_vector_data().unwrap().at(8);
+    assert_eq!(q1_cap.cons_car(), Value::symbol("opentype"));
+    q1_cap.set_car(Value::symbol("mutated-query-cap"));
+    let q2 = query_font(&mut eval, &[opened]).expect("query-font #2");
+    assert_eq!(
+        q2.as_vector_data().unwrap().at(8).cons_car(),
+        Value::symbol("opentype"),
+        "(query-font FONT-OBJECT) must return a fresh capability cons tree"
+    );
+    let otf1 = font_get(&[opened, Value::keyword("otf")]).expect("font-get :otf #1");
+    assert!(otf1.is_cons());
+    otf1.set_car(Value::symbol("mutated-otf-pair"));
+    let otf2 = font_get(&[opened, Value::keyword("otf")]).expect("font-get :otf #2");
+    assert!(otf2.cons_car().is_cons());
+    assert_eq!(
+        otf2.cons_car().cons_car().cons_car(),
+        Value::symbol("latn"),
+        "(font-get FONT-OBJECT :otf) must return a fresh capability cons tree"
+    );
+
+    // 3. A `face-font-rescale-alist` capture reuses the offered Arc on steady
+    //    state and refuses it immediately on in-place `setcdr` mutation (as
+    //    well as invalidating FrameFontQueryCache).
     eval.eval_str("(setq face-font-rescale-alist '((\"-cdac$\" . 1.3)))")
         .expect("set rescale alist");
     let r1 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
-        &eval,
+        &eval, None,
     );
     let r2 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
         &eval,
+        Some(&r1),
     );
     assert!(
         std::sync::Arc::ptr_eq(&r1, &r2),
-        "unchanged string-pattern face-font-rescale-alist must reuse the cached Arc"
+        "unchanged string-pattern face-font-rescale-alist must reuse the offered Arc"
     );
+    let unoffered =
+        neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
+            &eval, None,
+        );
+    assert!(
+        !std::sync::Arc::ptr_eq(&r1, &unoffered),
+        "a capture with nothing offered must not reuse ambient per-thread state"
+    );
+    assert_eq!(*r1, *unoffered);
     let _ = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
         .expect("face-font under rescale");
     let calls_before_mutate = *char_calls.borrow();
@@ -6312,6 +6502,7 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
         .expect("in-place setcdr");
     let r3 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
         &eval,
+        Some(&r2),
     );
     assert!(
         !std::sync::Arc::ptr_eq(&r2, &r3),
@@ -6372,18 +6563,18 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
     eval.eval_str("(set (make-local-variable 'face-font-rescale-alist) '((\"CacheMono\" . 2.0)))")
         .expect("set local rescale in buf A");
     let ra = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
-        &eval,
+        &eval, None,
     );
     assert_eq!(ra.rules().len(), 1);
     assert_eq!(ra.rules()[0].ratio, 2.0);
     eval.edit.buffers.set_current(buf_b);
     let rb = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
-        &eval,
+        &eval, None,
     );
     assert_eq!(rb.rules()[0].ratio, 1.5);
     eval.edit.buffers.set_current(buf_a);
     let ra2 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
-        &eval,
+        &eval, None,
     );
     assert_eq!(ra2.rules()[0].ratio, 2.0);
 }
