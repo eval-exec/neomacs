@@ -361,6 +361,54 @@ fn oracle_prop_current_column_control_chars() {
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 
+// ---------------------------------------------------------------------------
+// current-column's simple scan on plain buffers (GNU src/indent.c:352-357):
+// no intervals, no overlays, Z == Z_BYTE.  Lines longer than one 64-byte scan
+// block, with TAB, control characters, CR and DEL inside blocks, under
+// tab-width/ctl-arrow variants, a restriction that starts mid-line, and a
+// unibyte buffer holding raw bytes >= 0x80.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn oracle_prop_current_column_plain_buffer_long_lines() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(let ((line (concat (make-string 70 ?a) "\t" (make-string 61 ?b)
+                               (string 1) "x" (string 127) "\r" "\t\t"
+                               (make-string 130 ?c) "\tend"))
+                    (probes '(1 50 70 71 72 100 133 134 135 136 137 138 139 140 141 200 270 274 275)))
+                (list
+                 (with-temp-buffer
+                   (insert "first line\n" line "\nlast")
+                   (let ((bol 12) out)
+                     (dolist (tab '(1 3 8))
+                       (dolist (ctl '(t nil))
+                         (setq-local tab-width tab ctl-arrow ctl)
+                         (push (list tab ctl
+                                     (mapcar (lambda (off)
+                                               (goto-char (+ bol off))
+                                               (current-column))
+                                             probes))
+                               out)))
+                     (nreverse out)))
+                 (with-temp-buffer
+                   (insert "first line\n" line "\nlast")
+                   (narrow-to-region 50 260)
+                   (mapcar (lambda (pos) (goto-char pos) (current-column))
+                           '(50 60 120 150 200 259)))
+                 (with-temp-buffer
+                   (set-buffer-multibyte nil)
+                   (insert (make-string 80 ?a) (unibyte-string 200 255 128) "\t"
+                           (make-string 10 ?z))
+                   (list (= (buffer-size) (string-bytes (buffer-string)))
+                         (mapcar (lambda (pos) (goto-char pos) (current-column))
+                                 '(81 82 83 84 85 90 95))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (((1 t (1 50 70 71 72 100 134 135 137 139 140 141 142 143 144 203 273 1 2)) (1 nil (1 50 70 71 72 100 136 137 141 145 146 147 148 149 150 209 279 1 2)) (3 t (1 50 70 72 73 101 135 136 138 140 141 144 145 146 147 206 277 1 2)) (3 nil (1 50 70 72 73 101 137 138 142 146 147 150 151 152 153 212 283 1 2)) (8 t (1 50 70 72 73 101 135 136 138 140 144 152 153 154 155 214 289 1 2)) (8 nil (1 50 70 72 73 101 137 138 142 146 152 160 161 162 163 222 297 1 2))) (0 10 77 120 170 229) (t (80 84 88 92 96 101 106)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
 #[test]
 fn current_column_cache_invalidation_after_tab_width_and_restrictions() {
     return_if_neovm_enable_oracle_proptest_not_set!();

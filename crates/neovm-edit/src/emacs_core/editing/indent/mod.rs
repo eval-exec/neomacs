@@ -59,6 +59,16 @@ fn count_column_scan_character() {
 #[inline(always)]
 fn count_column_scan_character() {}
 
+#[cfg(any(test, feature = "test-support"))]
+#[inline(always)]
+fn count_column_scan_characters(count: usize) {
+    COLUMN_SCAN_CHARACTERS.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+#[inline(always)]
+fn count_column_scan_characters(_count: usize) {}
+
 fn next_visible_line_start<H: EditHost>(
     host: &mut H,
     buffer_id: crate::buffer::BufferId,
@@ -2968,6 +2978,9 @@ fn simple_backward_column(
     line_end: LineEndPolicy,
     control: ControlRendering,
 ) -> DisplayColumn {
+    if display_table.is_none() && line_end == LineEndPolicy::Newline {
+        return plain_line_column(buf, point, tab_width, control);
+    }
     let mut scan = point;
     let start = buf.accessible_emacs_byte_region().start();
     let mut column = DisplayColumn::ZERO;
@@ -3021,6 +3034,54 @@ fn simple_backward_column(
             DisplayColumn::new(((column.get() + tab) / tab * tab).saturating_add(following.get()))
         }
         None => column,
+    }
+}
+
+/// `simple_backward_column` without a display table and with only newline
+/// ending a line: every byte is its own glyph, so the backward walk equals a
+/// forward walk from the line start (a TAB's backward accumulation
+/// `(s0/t+1)*t + (s1/t+1)*t + s2` is the forward tab-stop rounding). Read the
+/// line in place, chunk by chunk, and add printable runs in bulk; only
+/// blocks holding a TAB, a control byte or a unibyte byte >= 0x80 are
+/// walked byte by byte. The caller guarantees Z == Z_BYTE, so a multibyte
+/// buffer holds only ASCII here.
+fn plain_line_column(
+    buf: &Buffer,
+    point: EmacsBytePos,
+    tab_width: TabWidth,
+    control: ControlRendering,
+) -> DisplayColumn {
+    const BLOCK: usize = 64;
+    let point = buf.accessible_emacs_byte_region().clamp(point);
+    let bol = bol_emacs_byte(buf, point);
+    let tab = tab_width.get();
+    let control_width = control.width();
+    let mut column = 0usize;
+    let scanned: Result<(), std::convert::Infallible> =
+        buf.for_each_emacs_byte_range_chunk(EmacsByteRange::new(bol, point), |chunk| {
+            count_column_scan_characters(chunk.len());
+            for block in chunk.chunks(BLOCK) {
+                // A non-short-circuiting fold so the test vectorizes.
+                let special = block
+                    .iter()
+                    .fold(false, |acc, &byte| acc | !(0x20..0x7f).contains(&byte));
+                if !special {
+                    column += block.len();
+                    continue;
+                }
+                for &byte in block {
+                    column = match byte {
+                        0x20..=0x7e => column + 1,
+                        b'\t' => (column / tab + 1) * tab,
+                        0x00..=0x7f => column + control_width,
+                        _ => column + 4,
+                    };
+                }
+            }
+            Ok(())
+        });
+    match scanned {
+        Ok(()) => DisplayColumn::new(column),
     }
 }
 
@@ -3257,11 +3318,13 @@ fn scan_for_column<H: EditHost>(
             .filter(|v| !v.is_nil())
     };
 
-    // GNU's simple backward scan resolves glyph vectors before deciding that
-    // CR ends a line. A literal-CR prefix reset would ignore table overrides
-    // and choose the wrong side of a line break inside a vector.
+    // GNU `current_column` (src/indent.c:352-357) takes its simple backward
+    // scan whenever the buffer has no intervals, no overlays and no multibyte
+    // characters (Z == Z_BYTE). That scan also resolves glyph vectors before
+    // deciding that CR ends a line: a literal-CR prefix reset would ignore
+    // table overrides and choose the wrong side of a line break inside a
+    // vector. Without a display table it reduces to a byte scan of the line.
     if let ColumnTarget::Position(point) = target
-        && (line_end_policy == LineEndPolicy::NewlineOrCarriageReturn || display_table.is_some())
         && let Some(buf) = host.edit_and_vars().0.buffers.get(buffer_id)
         && buf.text_props_is_empty()
         && buf.overlays.is_empty()

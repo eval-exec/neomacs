@@ -4983,6 +4983,18 @@ impl Buffer {
             .with_contiguous_emacs_byte_range(self.clamped_emacs_byte_range(range), f)
     }
 
+    /// Visit logical emacs-byte range RANGE (clamped to the text) as
+    /// contiguous in-place chunks, in order, without copying or moving the
+    /// gap.
+    pub(crate) fn for_each_emacs_byte_range_chunk<E>(
+        &self,
+        range: EmacsByteRange,
+        f: impl FnMut(&[u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.text
+            .for_each_emacs_byte_range_chunk(self.clamped_emacs_byte_range(range), f)
+    }
+
     /// First `\n` in logical emacs-byte range `[from, limit)`, scanned in
     /// place.  See [`BufferText::next_newline_emacs_byte`].
     pub(crate) fn next_newline_emacs_byte(

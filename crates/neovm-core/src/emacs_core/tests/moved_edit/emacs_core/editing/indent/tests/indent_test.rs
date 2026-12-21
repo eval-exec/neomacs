@@ -1675,3 +1675,52 @@ fn current_column_reflects_other_thread_narrow_and_widen() {
         "thread A's current-column must reflect thread B's narrow/widen of the shared buffer"
     );
 }
+
+/// GNU `current_column` (src/indent.c:352-357) reaches its simple backward
+/// scan only when the buffer has no intervals, no overlays and no multibyte
+/// characters; otherwise `current_column_1` scans forward. On ASCII text the
+/// two must agree. An empty overlay changes no width, so it routes the same
+/// line through the general scan. The line mixes TAB, control characters,
+/// CR and DEL, the gap sits inside it, and every position is compared for
+/// several `tab-width` and `ctl-arrow` settings.
+#[test]
+fn current_column_simple_scan_matches_general_scan_on_ascii() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::runtime_startup_context();
+    let mismatches = ev
+        .eval_str(
+            r#"(with-temp-buffer
+                 (let ((pieces ["a" "b" " " "\t" "\C-a" "\C-?" "\r" "{"])
+                       (seed 17) line mismatches)
+                   (dotimes (_ 600)
+                     (setq seed (% (+ (* seed 1103515245) 12345) 2147483648))
+                     (push (aref pieces (% (/ seed 65536) (length pieces))) line))
+                   (insert "prefix line\n" (apply #'concat line) "\nsuffix")
+                   ;; Park the gap in the middle of the long line.
+                   (goto-char 300) (insert "x") (delete-char -1)
+                   (dolist (tab '(1 4 8))
+                     (dolist (ctl '(t nil))
+                       (setq-local tab-width tab ctl-arrow ctl)
+                       (let ((simple nil) (general nil) (bol 13)
+                             (eol (save-excursion (goto-char 13) (line-end-position))))
+                         (goto-char bol)
+                         (while (<= (point) eol)
+                           (push (current-column) simple) (forward-char 1))
+                         (let ((ov (make-overlay 1 2)))
+                           ;; Overlays do not bump MODIFF; force a fresh scan.
+                           (goto-char (point-max)) (insert "z") (delete-char -1)
+                           (goto-char bol)
+                           (while (<= (point) eol)
+                             (push (current-column) general) (forward-char 1))
+                           (delete-overlay ov))
+                         (unless (equal simple general)
+                           (push (list tab ctl (length simple)) mismatches)))))
+                   (format "%S" mismatches)))"#,
+        )
+        .expect("compare simple and general column scans");
+    assert_eq!(
+        mismatches.as_utf8_str(),
+        Some("nil"),
+        "simple and general scans disagree as (tab-width ctl-arrow positions)"
+    );
+}
