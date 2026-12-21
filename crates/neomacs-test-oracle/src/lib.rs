@@ -265,28 +265,83 @@ jit-lock/redisplay step ran first.  A snapshot cannot pin it, so a
 transport that opts in removes only nil-valued `fontified' properties.
 `(fontified t)' is real font-lock evidence and is kept.  The default nil
 keeps every transport byte-identical unless it binds this variable.")
+           (defvar neomacs--test-oracle-root-replacements-cache nil)
+           (defun neomacs--test-oracle-root-replacements ()
+             (let* ((home (getenv "HOME"))
+                    (tmpdir (getenv "TMPDIR"))
+                    (xdg-config (getenv "XDG_CONFIG_HOME"))
+                    (xdg-cache (getenv "XDG_CACHE_HOME"))
+                    (xdg-data (getenv "XDG_DATA_HOME"))
+                    (xdg-state (getenv "XDG_STATE_HOME"))
+                    (sandbox (getenv "NEOMACS_TEST_SANDBOX_ROOT"))
+                    (workspace (getenv "NEOMACS_TEST_WORKSPACE_ROOT"))
+                    (key (list home tmpdir xdg-config xdg-cache xdg-data
+                               xdg-state sandbox workspace)))
+               (if (and neomacs--test-oracle-root-replacements-cache
+                        (equal (car neomacs--test-oracle-root-replacements-cache) key))
+                   (cdr neomacs--test-oracle-root-replacements-cache)
+                 (let ((pairs nil))
+                   (dolist (entry
+                            (list
+                             (cons home "[ORACLE-HOME]")
+                             (cons tmpdir "[ORACLE-TMPDIR]")
+                             (cons xdg-config "[ORACLE-XDG-CONFIG]")
+                             (cons xdg-cache "[ORACLE-XDG-CACHE]")
+                             (cons xdg-data "[ORACLE-XDG-DATA]")
+                             (cons xdg-state "[ORACLE-XDG-STATE]")
+                             (cons sandbox "[ORACLE-SANDBOX]")))
+                     (let ((raw (car entry))
+                           (label (cdr entry)))
+                       (when (stringp raw)
+                         (let ((logical (directory-file-name raw)))
+                           (when (> (length logical) 1)
+                             (push (cons logical label) pairs)
+                             (let ((physical
+                                    (ignore-errors
+                                      (directory-file-name (file-truename raw)))))
+                               (when (and (stringp physical)
+                                          (> (length physical) 1)
+                                          (not (string= physical logical)))
+                                 (push (cons physical label) pairs))))))))
+                   ;; When `<workspace>/target' is a symlink to another volume,
+                   ;; files under `target/melpa/...' (such as installed package
+                   ;; caches) resolve via `file-truename' outside the logical
+                   ;; workspace root; map that physical target root back to
+                   ;; `[ORACLE-WORKSPACE]/target' before workspace substitution.
+                   (when (stringp workspace)
+                     (let ((logical (directory-file-name workspace)))
+                       (when (> (length logical) 1)
+                         (let* ((target-logical
+                                 (directory-file-name
+                                  (expand-file-name "target" logical)))
+                                (target-physical
+                                 (ignore-errors
+                                   (directory-file-name
+                                    (file-truename target-logical)))))
+                           (when (and (stringp target-physical)
+                                      (> (length target-physical) 1)
+                                      (not (string= target-physical target-logical)))
+                             (push (cons target-physical "[ORACLE-WORKSPACE]/target")
+                                   pairs)))
+                         (push (cons logical "[ORACLE-WORKSPACE]") pairs)
+                         (let ((physical
+                                (ignore-errors
+                                  (directory-file-name (file-truename workspace)))))
+                           (when (and (stringp physical)
+                                      (> (length physical) 1)
+                                      (not (string= physical logical)))
+                             (push (cons physical "[ORACLE-WORKSPACE]") pairs))))))
+                   (let ((ordered (nreverse pairs)))
+                     (setq neomacs--test-oracle-root-replacements-cache
+                           (cons key ordered))
+                     ordered)))))
            (defun neomacs--test-oracle-normalize-string (value)
-             (dolist
-                 (root
-                  (list
-                   (cons (getenv "HOME") "[ORACLE-HOME]")
-                   (cons (getenv "TMPDIR") "[ORACLE-TMPDIR]")
-                   (cons (getenv "XDG_CONFIG_HOME") "[ORACLE-XDG-CONFIG]")
-                   (cons (getenv "XDG_CACHE_HOME") "[ORACLE-XDG-CACHE]")
-                   (cons (getenv "XDG_DATA_HOME") "[ORACLE-XDG-DATA]")
-                   (cons (getenv "XDG_STATE_HOME") "[ORACLE-XDG-STATE]")
-                   (cons (getenv "NEOMACS_TEST_SANDBOX_ROOT")
-                         "[ORACLE-SANDBOX]")
-                   (cons (getenv "NEOMACS_TEST_WORKSPACE_ROOT")
-                         "[ORACLE-WORKSPACE]")))
-               (when (and (stringp (car root))
-                          (> (length (car root)) 1))
-                 (setq value
-                       (replace-regexp-in-string
-                        (regexp-quote
-                         (directory-file-name (car root)))
-                        (cdr root)
-                        value t t))))
+             (dolist (root (neomacs--test-oracle-root-replacements))
+               (setq value
+                     (replace-regexp-in-string
+                      (regexp-quote (car root))
+                      (cdr root)
+                      value t t)))
              ;; A temporary file's name is random by construction, so a value
              ;; that prints one can never match on a second run -- not against
              ;; a record, and not between the two editors, which do not share

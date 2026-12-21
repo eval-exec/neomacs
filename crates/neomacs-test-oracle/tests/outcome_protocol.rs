@@ -282,3 +282,12 @@ fn normalizer_bindings_do_not_change_a_probe_frame_budget() {
     .expect("wrap bound batch");
     assert_eq!(probe_context(&plain_batch), probe_context(&bound_batch));
 }
+
+#[test]
+fn normalizer_elisp_redacts_logical_and_physical_symlinked_roots() {
+    let normalizer = neomacs_test_oracle::oracle_normalizer_elisp();
+    assert!(normalizer.contains("(file-truename raw)"));
+    assert!(normalizer.contains("(file-truename target-logical)"));
+    assert!(normalizer.contains(r#""[ORACLE-WORKSPACE]/target""#));
+    assert!(normalizer.contains("neomacs--test-oracle-root-replacements-cache"));
+}

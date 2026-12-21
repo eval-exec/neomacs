@@ -185,7 +185,7 @@ pub fn package_environment_with_runtime(
             scratch_root: root.to_path_buf(),
             workspace_root: crate::workspace_root(),
             runtime_dir: runtime.to_path_buf(),
-            melpa_cache_root: crate::melpa_cache_root(),
+            melpa_cache_root: crate::checkout_sandbox_base(),
         },
     )
     .map_err(|error| format!("package sandbox environment: {error}"))
