@@ -5494,9 +5494,13 @@ pub trait SyntaxLookup {
 pub enum LookupClassKey {
     /// GNU's standard classification and the default categories: constant.
     Standard,
-    /// A syntax table and a category table (0: the default categories), by
-    /// object identity.
-    Tables { syntax: usize, category: usize },
+    /// A syntax table, category table (0: default), and case table (0: standard),
+    /// by object identity.
+    Tables {
+        syntax: usize,
+        category: usize,
+        case_table: usize,
+    },
 }
 
 /// Default syntax lookup — uses GNU's standard syntax-table definitions.
@@ -5626,12 +5630,13 @@ impl SyntaxLookup for BufferSyntaxLookup {
     }
 
     fn class_cache_key(&self) -> Option<LookupClassKey> {
-        if self.symbol_mode() == SymbolMode::Positioned || self.case_table.is_custom() {
+        if self.symbol_mode() == SymbolMode::Positioned {
             return None;
         }
         Some(LookupClassKey::Tables {
             syntax: self.syntax_table.chartable().bits(),
             category: self.category_table.map_or(0, |table| table.bits()),
+            case_table: self.case_table.cache_identity(),
         })
     }
 
@@ -5887,6 +5892,12 @@ impl PosixClassCaseMode {
 /// `bits`: `[:space:]` and `[:word:]` always, `[:punct:]` for non-ASCII.
 fn posix_class_bits_read_syntax(bits: u32) -> bool {
     bits & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD | CHARSET_CLASS_BIT_PUNCT) != 0
+}
+
+/// Whether [`posix_class_matches`] consults the active case table (`is_upper` /
+/// `is_lower`): `[:upper:]` and `[:lower:]`.
+fn posix_class_bits_read_case_table(bits: u32) -> bool {
+    bits & (CHARSET_CLASS_BIT_UPPER | CHARSET_CLASS_BIT_LOWER) != 0
 }
 
 fn posix_class_matches(

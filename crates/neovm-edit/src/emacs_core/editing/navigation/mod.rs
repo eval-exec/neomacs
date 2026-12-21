@@ -1226,16 +1226,30 @@ fn non_ascii_blank(code: u32) -> bool {
         && char::from_u32(code).is_some_and(|ch| ch.is_whitespace() && ch != '\n' && ch != '\r')
 }
 
-/// (skip-chars-forward STRING &optional LIM)
-///
-/// `skip-chars-forward` as registered: fixed arity 2, called straight off the bytecode
-/// stack like GNU `funcall_subr`'s `a2` case (absent optionals arrive as nil).
-/// Parse a `skip-chars-*' STRING into its character set.  GNU
-/// `skip_chars': a unibyte STRING's bytes 0x80..0xFF mean eight-bit
-/// characters when the buffer is multibyte.  The set is parsed on the raw
-/// bytes first and mapped afterwards -- a range running from ASCII into the
-/// high bytes (`a-\377') keeps its ASCII part and gains the eight-bit range,
-/// rather than spanning every character in between.
+/// Relationship between a `skip-chars-*` pattern string's multibyteness and
+/// the current buffer's multibyteness, mirroring GNU `skip_chars`
+/// (`src/syntax.c:1897-1916`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SkipCharsRepresentation {
+    Same,
+    UnibytePatternInMultibyteBuffer,
+    MultibytePatternInUnibyteBuffer,
+}
+
+impl SkipCharsRepresentation {
+    fn from_flags(pattern_multibyte: bool, buffer_multibyte: bool) -> Self {
+        match (pattern_multibyte, buffer_multibyte) {
+            (true, true) | (false, false) => Self::Same,
+            (false, true) => Self::UnibytePatternInMultibyteBuffer,
+            (true, false) => Self::MultibytePatternInUnibyteBuffer,
+        }
+    }
+}
+
+/// Parse a `skip-chars-*` STRING into its character set. GNU `skip_chars`:
+/// a unibyte STRING's bytes `0x80..=0xFF` mean eight-bit characters when the
+/// buffer is multibyte, and a multibyte STRING's eight-bit characters map back
+/// to unibyte bytes when the buffer is unibyte (`CHAR_TO_BYTE_SAFE`).
 fn skip_chars_set(buffers: &BufferManager, string: Value) -> Result<SkipCharsSet, Flow> {
     let Some(lisp_string) = string.as_lisp_string() else {
         return Err(signal(
@@ -1248,20 +1262,47 @@ fn skip_chars_set(buffers: &BufferManager, string: Value) -> Result<SkipCharsSet
     let buffer_multibyte = buffers
         .current_buffer()
         .is_some_and(|buf| buf.get_multibyte());
-    if !lisp_string.is_multibyte() && buffer_multibyte {
-        let byte8 = |code: u32| neovm_value::emacs_char::byte8_to_char(code.min(0xFF) as u8);
-        let mut ranges = Vec::with_capacity(set.ranges.len());
-        for &(lo, hi) in &set.ranges {
-            if hi < 0x80 {
-                ranges.push((lo, hi));
-                continue;
+    match SkipCharsRepresentation::from_flags(lisp_string.is_multibyte(), buffer_multibyte) {
+        SkipCharsRepresentation::Same => {}
+        SkipCharsRepresentation::UnibytePatternInMultibyteBuffer => {
+            let byte8 = |code: u32| neovm_value::emacs_char::byte8_to_char(code.min(0xFF) as u8);
+            let mut ranges = Vec::with_capacity(set.ranges.len());
+            for &(lo, hi) in &set.ranges {
+                if hi < 0x80 {
+                    ranges.push((lo, hi));
+                    continue;
+                }
+                if lo < 0x80 {
+                    ranges.push((lo, 0x7F));
+                }
+                ranges.push((byte8(lo.max(0x80)), byte8(hi)));
             }
-            if lo < 0x80 {
-                ranges.push((lo, 0x7F));
-            }
-            ranges.push((byte8(lo.max(0x80)), byte8(hi)));
+            set.ranges = ranges;
         }
-        set.ranges = ranges;
+        SkipCharsRepresentation::MultibytePatternInUnibyteBuffer => {
+            // GNU `skip_chars` (`src/syntax.c:1897-1916`, `CHAR_TO_BYTE_SAFE`):
+            // ASCII stays as-is, eight-bit characters (`0x3FFF80..=0x3FFFFF`)
+            // map to their unibyte bytes (`0x80..=0xFF`), and non-ASCII
+            // Unicode characters (`0x80..=0x3FFF7F`) cannot match any byte in
+            // a unibyte buffer.
+            const BYTE8_MIN: u32 = neovm_value::emacs_char::MAX_5_BYTE_CHAR + 1;
+            const BYTE8_MAX: u32 = neovm_value::emacs_char::MAX_CHAR;
+            let mut ranges = Vec::with_capacity(set.ranges.len());
+            for &(lo, hi) in &set.ranges {
+                if lo <= 0x7F {
+                    ranges.push((lo, hi.min(0x7F)));
+                }
+                let b8_lo = lo.max(BYTE8_MIN);
+                let b8_hi = hi.min(BYTE8_MAX);
+                if b8_lo <= b8_hi {
+                    ranges.push((
+                        neovm_value::emacs_char::char_to_byte8(b8_lo) as u32,
+                        neovm_value::emacs_char::char_to_byte8(b8_hi) as u32,
+                    ));
+                }
+            }
+            set.ranges = ranges;
+        }
     }
     Ok(set)
 }

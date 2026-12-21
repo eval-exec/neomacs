@@ -2836,7 +2836,6 @@ impl Context {
         // help.el's `defvar-keymap help-map ...` to skip installing their real
         // bindings.
         let special_event_map = make_sparse_list_keymap();
-        let mode_line_window_dedicated_keymap = make_sparse_list_keymap();
         let text_mode_map = make_sparse_list_keymap();
         let tool_bar_map = make_sparse_list_keymap();
         let key_translation_map = make_sparse_list_keymap();
@@ -2937,7 +2936,6 @@ impl Context {
         // boundary so no key symbol reaches Lisp uninterned (PEER 5786).
         for keymap in [
             special_event_map,
-            mode_line_window_dedicated_keymap,
             text_mode_map,
             tool_bar_map,
             key_translation_map,
@@ -2948,10 +2946,6 @@ impl Context {
             obarray.intern_member_symbols_in(keymap);
         }
         obarray.define_special_variable("special-event-map", special_event_map);
-        obarray.seed_value(
-            "mode-line-window-dedicated-keymap",
-            mode_line_window_dedicated_keymap,
-        );
         obarray.seed_value("text-mode-map", text_mode_map);
         // `indent-rigidly-map` and `image-slice-map` are deliberately NOT
         // seeded, completing the rule stated above this block: GNU defines both

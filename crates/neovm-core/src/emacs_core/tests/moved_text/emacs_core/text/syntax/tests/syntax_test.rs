@@ -1493,7 +1493,7 @@ fn forward_comment_validates_arity_and_type() {
     match builtin_forward_comment(&mut eval, &[Value::symbol("x")]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
-            assert_eq!(sig.data.first(), Some(&Value::symbol("integerp")));
+            assert_eq!(sig.data.first(), Some(&Value::symbol("fixnump")));
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
