@@ -27,8 +27,8 @@ use crate::output::builder::DisplayOutputBuilder;
 use crate::row_layout::{ResolvedMappedTextInput, ResolvedTextInput};
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::{
-    Glyph, GlyphArea, GlyphProvenance, GlyphRow, GlyphStringSource, GlyphType,
-    NO_BUFFER_POSITION_CHARPOS, TerminalComposition, TextRowExtent, TextRowExtentState,
+    Glyph, GlyphArea, GlyphProvenance, GlyphRow, GlyphStringSource, GlyphType, TerminalComposition,
+    TextRowExtent, TextRowExtentState,
 };
 use neomacs_display_protocol::types::FaceId;
 
@@ -4020,22 +4020,20 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 );
             }
             DisplayItemKind::Stretch(stretch) => {
-                if let Some(zero_height_metrics) =
-                    self.push_stretch(stretch, face_id, source_span_stretch_provenance(&item.span))
-                {
+                if let Some(zero_height_metrics) = self.push_stretch(stretch, face_id, &item.span) {
                     return zero_height_metrics;
                 }
             }
             DisplayItemKind::MediaReplacement(media) => self.push_media(
                 media.apply_positive_box_expansion(box_vertical_edges),
                 face_id,
-                source_span_start_char(&item.span),
+                &item.span,
             ),
             DisplayItemKind::ControlChar { ch } => {
-                self.push_control_char(ch, face_id, source_span_start_char(&item.span));
+                self.push_control_char(ch, face_id, &item.span);
             }
             DisplayItemKind::Glyphless(glyphless) => {
-                self.push_glyphless(glyphless, face_id, source_span_start_char(&item.span));
+                self.push_glyphless(glyphless, face_id, &item.span);
             }
             DisplayItemKind::RowBreak(_) => {}
         }
@@ -4190,12 +4188,18 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         }
     }
 
-    fn push_text_char(&mut self, ch: char, face_id: FaceId, charpos: usize) {
+    fn resolve_item_provenance(&mut self, span: &SourceSpan) -> GlyphProvenance {
+        DisplayTextSourceMapping::NaturalText
+            .resolve(span, self.row)
+            .start
+    }
+
+    fn push_text_char(&mut self, ch: char, face_id: FaceId, provenance: GlyphProvenance) {
         let char_state = self.text_char_state(ch);
         self.push_text_char_state_at_position(
             char_state,
             face_id,
-            GlyphProvenance::buffer(charpos),
+            provenance,
             self.current_text_position(),
         );
     }
@@ -4578,7 +4582,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         &mut self,
         stretch: DisplayStretch,
         face_id: FaceId,
-        provenance: GlyphProvenance,
+        span: &SourceSpan,
     ) -> Option<DisplayRowWriteMetrics> {
         let Some((width_cols, pixel_width)) = self.stretch_width(&stretch.width, face_id) else {
             return None;
@@ -4622,6 +4626,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 )
             })
             .unwrap_or(0.0);
+        let provenance = self.resolve_item_provenance(span);
 
         glyph_row_writer::push_stretch_to_area(
             self.row,
@@ -4637,7 +4642,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         None
     }
 
-    fn push_media(&mut self, media: DisplayMediaReplacement, face_id: FaceId, charpos: usize) {
+    fn push_media(&mut self, media: DisplayMediaReplacement, face_id: FaceId, span: &SourceSpan) {
         if matches!(media.kind, DisplayMediaReplacementKind::EmptyImageSlice) {
             return;
         }
@@ -4706,7 +4711,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             media.ascent,
         );
         glyph.glyph_type = glyph_type;
-        glyph.provenance = GlyphProvenance::buffer(charpos);
+        glyph.provenance = self.resolve_item_provenance(span);
         let area_index = self.area_index();
         self.row.glyphs[area_index].push(glyph);
         if self.area == GlyphArea::Text {
@@ -4730,18 +4735,20 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         }
     }
 
-    fn push_control_char(&mut self, ch: char, face_id: FaceId, charpos: usize) {
+    fn push_control_char(&mut self, ch: char, face_id: FaceId, span: &SourceSpan) {
         let Some(caret_char) = control_char_caret_char(ch) else {
             return;
         };
-        self.push_text_char('^', face_id, charpos);
-        self.push_text_char(caret_char, face_id, charpos);
+        let provenance = self.resolve_item_provenance(span);
+        self.push_text_char('^', face_id, provenance);
+        self.push_text_char(caret_char, face_id, provenance);
     }
 
-    fn push_glyphless(&mut self, glyphless: DisplayGlyphless, face_id: FaceId, charpos: usize) {
+    fn push_glyphless(&mut self, glyphless: DisplayGlyphless, face_id: FaceId, span: &SourceSpan) {
         if let GlyphlessMethod::Acronym(acronym) = glyphless.method {
             let area_index = self.area_index();
             let before_len = self.row.glyphs[area_index].len();
+            let provenance = self.resolve_item_provenance(span);
             // GNU `produce_glyphless_glyph` (`src/xdisp.c:33429`) never applies
             // `IT_APPLY_FACE_BOX` or `overline-margin` to glyphless acronyms.
             let undecorated = self
@@ -4749,7 +4756,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 .as_deref_mut()
                 .and_then(|measurer| measurer.face_vertical_metrics_px(face_id));
             for ch in acronym.tty_text().chars() {
-                self.push_text_char(ch, face_id, charpos);
+                self.push_text_char(ch, face_id, provenance);
             }
             if let Some(metrics) = undecorated {
                 for glyph in &mut self.row.glyphs[area_index][before_len..] {
@@ -4764,13 +4771,14 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         let Some((presentation, pixel_width)) = self.glyphless_presentation(&glyphless) else {
             return;
         };
+        let provenance = self.resolve_item_provenance(span);
         let glyph = Glyph {
             glyph_type: GlyphType::Glyphless {
                 ch: glyphless.ch,
                 presentation,
             },
             face_id,
-            provenance: GlyphProvenance::buffer(charpos),
+            provenance,
             bidi_level: 0,
             wide: false,
             pixel_width,
@@ -5035,34 +5043,6 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             face,
             render_face_ref_id(self.layout.base_face, FaceId::new(0)),
         )
-    }
-}
-
-fn source_span_stretch_provenance(span: &SourceSpan) -> GlyphProvenance {
-    match &span.start {
-        DisplaySourcePosition::Synthetic {
-            buffer_charpos: None,
-            ..
-        } => GlyphProvenance::mark(),
-        _ => GlyphProvenance::buffer(source_span_start_char(span)),
-    }
-}
-
-fn source_span_start_char(span: &SourceSpan) -> usize {
-    match &span.start {
-        DisplaySourcePosition::Buffer { char_pos, .. } => char_pos.get(),
-        DisplaySourcePosition::LispString { char_index, .. } => *char_index,
-        DisplaySourcePosition::Synthetic {
-            buffer_charpos: Some(char_pos),
-            ..
-        } => char_pos.get(),
-        // Redisplay-owned glyphs have no buffer object/position.  GNU stamps
-        // line-number glyphs with position -1 before copying them into
-        // TEXT_AREA; the protocol sentinel is the typed Rust equivalent.
-        DisplaySourcePosition::Synthetic {
-            buffer_charpos: None,
-            ..
-        } => NO_BUFFER_POSITION_CHARPOS,
     }
 }
 
