@@ -110,9 +110,8 @@ pub(crate) fn bytecode_closure_slot(value: &Value, idx: usize) -> Option<Value> 
     Some(match idx {
         neovm_value::tagged::header::CLOSURE_ARGLIST => bc.arglist(),
         neovm_value::tagged::header::CLOSURE_STACK_DEPTH => bc.max_stack().value(),
-        neovm_value::tagged::header::CLOSURE_DOC_STRING => bc
-            .doc_form
-            .or_else(|| bc.docstring.as_ref().map(|d| Value::heap_string(d.clone())))
+        neovm_value::tagged::header::CLOSURE_DOC_STRING => value
+            .bytecode_slot_object(ByteCodeSlotObject::DocString)
             .unwrap_or(Value::NIL),
         neovm_value::tagged::header::CLOSURE_INTERACTIVE => bc.interactive.unwrap_or(Value::NIL),
         _ => bc

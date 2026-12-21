@@ -291,6 +291,9 @@ pub struct DumpByteCodeFunction {
     /// The `aref` slot-2 constants vector object, likewise.
     #[serde(default)]
     pub constants_object: Option<DumpValue>,
+    /// The `aref` slot-4 docstring object, likewise.
+    #[serde(default)]
+    pub doc_string_object: Option<DumpValue>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

@@ -512,6 +512,11 @@ pub fn with_vector_data_mut<R>(
     }
     LispCollectionRevision::changed(value);
     let ptr = value.as_veclike_ptr().unwrap() as *mut VectorObj;
+    // If this vector is a byte-code constants vector, mark it mutated and
+    // notify any registered JIT invalidation hook before exposing `&mut`.
+    if unsafe { (*ptr).header.is_bytecode_constants() } {
+        note_bytecode_constants_vector_mutated(unsafe { &(*ptr).header });
+    }
     // SATB reachability barrier (pre-image children) — must fire before the mutation.
     note_heap_write(value, HeapWriteKind::VectorBulk);
     // Stage 2 Tier B CONCURRENT VECTOR SCAN clone-on-write: during a concurrent mark
@@ -567,6 +572,9 @@ pub fn replace_vector_data(value: TaggedValue, items: Vec<TaggedValue>) -> bool 
     }
     LispCollectionRevision::changed(value);
     let ptr = value.as_veclike_ptr().unwrap() as *mut VectorObj;
+    if unsafe { (*ptr).header.is_bytecode_constants() } {
+        note_bytecode_constants_vector_mutated(unsafe { &(*ptr).header });
+    }
     note_heap_write(value, HeapWriteKind::VectorBulk);
     if super::gc::concurrent_mark_active() {
         // SAFETY: exclusive vector bulk replacement; clones and retires any
@@ -620,6 +628,9 @@ pub(crate) fn set_vector_slot_in_store(
     let data = unsafe { &(*ptr).data };
     if index >= data.len() {
         return false;
+    }
+    if unsafe { (*header).is_bytecode_constants() } {
+        note_bytecode_constants_vector_mutated(unsafe { &*header });
     }
     // SAFETY: the subtype and bounds guards proved this live owner/backing.
     unsafe {
@@ -1334,6 +1345,54 @@ pub(crate) fn with_hash_table_mut_concurrent<R>(
 /// reachable from another traced owner (a prototype's code string).
 ///
 /// Returns `false` for a non-bytecode `value` or an already-filled slot.
+/// Global monotonic epoch bumped whenever any vector installed as a byte-code
+/// function's live constants vector (`ByteCodeSlotObject::Constants`) is
+/// mutated via `aset` or bulk vector mutation.
+static BYTECODE_CONSTANTS_MUTATION_EPOCH: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Optional process-wide hook installed by the JIT cache so mutating a
+/// byte-code constants vector immediately bumps `leaf_slot_epoch` and retires
+/// inlined/direct-call dependents.
+static BYTECODE_CONSTANTS_MUTATION_HOOK: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Register the cold JIT invalidation callback invoked whenever a byte-code
+/// constants vector is mutated.
+pub fn register_bytecode_constants_mutation_hook(hook: fn()) {
+    BYTECODE_CONSTANTS_MUTATION_HOOK.store(hook as *mut (), std::sync::atomic::Ordering::Release);
+}
+
+/// Current byte-code constants mutation epoch.
+#[inline(always)]
+pub fn bytecode_constants_mutation_epoch() -> u64 {
+    BYTECODE_CONSTANTS_MUTATION_EPOCH.load(std::sync::atomic::Ordering::Acquire)
+}
+
+#[cold]
+#[inline(never)]
+fn note_bytecode_constants_vector_mutated(header: &VecLikeHeader) {
+    header.mark_mutated_bytecode_constants();
+    BYTECODE_CONSTANTS_MUTATION_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
+    let hook = BYTECODE_CONSTANTS_MUTATION_HOOK.load(std::sync::atomic::Ordering::Acquire);
+    if !hook.is_null() {
+        // SAFETY: `hook` was stored by `register_bytecode_constants_mutation_hook` from a `fn()`.
+        let callback: fn() = unsafe { std::mem::transmute(hook) };
+        callback();
+    }
+}
+
+/// Mark a vector object as a live byte-code constants vector so future
+/// mutations trigger [`note_bytecode_constants_vector_mutated`].
+#[inline]
+pub fn mark_vector_as_bytecode_constants(object: TaggedValue) {
+    if let Some(header) = object.as_veclike_ptr()
+        && unsafe { (*header).type_tag == VecLikeType::Vector }
+    {
+        unsafe { (*header).mark_bytecode_constants() };
+    }
+}
+
 pub fn install_bytecode_slot_object(
     value: TaggedValue,
     slot: ByteCodeSlotObject,
@@ -1348,6 +1407,9 @@ pub fn install_bytecode_slot_object(
     let objects = unsafe { &(*ptr).slot_objects };
     if !objects.get(slot).is_nil() {
         return false;
+    }
+    if slot == ByteCodeSlotObject::Constants {
+        mark_vector_as_bytecode_constants(object);
     }
     note_heap_write(value, HeapWriteKind::ByteCodeData);
     objects.set(slot, object);

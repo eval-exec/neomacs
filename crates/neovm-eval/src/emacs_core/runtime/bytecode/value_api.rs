@@ -29,6 +29,7 @@ pub trait TaggedValueBytecodeExt {
         proto: &super::ByteCodeFunction,
         constants: neovm_value::tagged::header::LispValueVec,
         code: Value,
+        doc_string: Value,
     ) -> Self;
 
     fn get_bytecode_data(self) -> Option<&'static super::ByteCodeFunction>;
@@ -52,6 +53,15 @@ pub trait TaggedValueBytecodeExt {
     fn bytecode_required_only_arity_probe(self) -> Option<usize>;
 
     fn bytecode_interactive_probe(self) -> Option<BytecodeInteractiveProbe>;
+
+    /// The installed live constants vector (`ByteCodeSlotObject::Constants` or
+    /// materialized closure slot 2) if one exists and is a `Vector`.
+    fn bytecode_live_constants_vector(self) -> Option<Value>;
+
+    /// Whether this byte-code object has a mutated live constants vector (or
+    /// reader-substituted closure slots vector) that must execute on Tier-0
+    /// rather than baked JIT code.
+    fn bytecode_constants_mutated(self) -> bool;
 }
 
 impl TaggedValueBytecodeExt for TaggedValue {
@@ -75,17 +85,20 @@ impl TaggedValueBytecodeExt for TaggedValue {
     }
 
     /// Allocate a `make-closure` instance of `proto` with the constant pool
-    /// `constants` and the prototype's code-string object `code`, built in
-    /// place in its arena slot (see `TaggedHeap::alloc_bytecode_instance`).
+    /// `constants` and the prototype's code-string and docstring objects, built
+    /// in place in its arena slot (see `TaggedHeap::alloc_bytecode_instance`).
     fn make_bytecode_instance(
         proto: &super::ByteCodeFunction,
         constants: neovm_value::tagged::header::LispValueVec,
         code: Value,
+        doc_string: Value,
     ) -> Self {
         // SAFETY: pure arena allocation (`alloc_bytecode_instance`); never
         // collects, sweeps, re-enters `with_tagged_heap`, mints capability
         // tokens, or mutates existing payloads.
-        unsafe { with_tagged_heap(|h| h.alloc_bytecode_instance(proto, constants, code)) }
+        unsafe {
+            with_tagged_heap(|h| h.alloc_bytecode_instance(proto, constants, code, doc_string))
+        }
     }
 
     /// Borrow the ByteCodeFunction from a ByteCode value.
@@ -296,6 +309,26 @@ impl TaggedValueBytecodeExt for TaggedValue {
             data.doc_form,
         ))
     }
+
+    #[inline(always)]
+    fn bytecode_live_constants_vector(self) -> Option<Value> {
+        if self.veclike_type()? != VecLikeType::ByteCode {
+            return None;
+        }
+        let ptr = self.as_veclike_ptr().unwrap() as *const ByteCodeObj;
+        // SAFETY: a live byte-code object (the type test above).
+        unsafe { (*ptr).slot_objects.live_constants_vector() }
+    }
+
+    #[inline(always)]
+    fn bytecode_constants_mutated(self) -> bool {
+        if self.veclike_type() != Some(VecLikeType::ByteCode) {
+            return false;
+        }
+        let ptr = self.as_veclike_ptr().unwrap() as *const ByteCodeObj;
+        // SAFETY: a live byte-code object (the type test above).
+        unsafe { (*ptr).slot_objects.has_mutated_constants() }
+    }
 }
 
 /// Lisp-facing byte-code identity and slot surface on the value layer's
@@ -428,6 +461,15 @@ impl TaggedValueBytecodeSlotCreationExt for TaggedValue {
                 Some(env) => return env,
                 None => Value::vector(bc.constants().as_slice().to_vec()),
             },
+            ByteCodeSlotObject::DocString => {
+                if let Some(doc_form) = bc.doc_form {
+                    return doc_form;
+                }
+                match bc.docstring.as_ref() {
+                    Some(doc) => Value::heap_string(doc.clone()),
+                    None => return Value::NIL,
+                }
+            }
         };
         mutate::install_bytecode_slot_object(self, slot, object);
         object

@@ -1644,6 +1644,7 @@ macro_rules! spec_call_body {
         let slot_ref = unsafe { &*($slot as *const SpecSlot) };
         let direct_consts = slot_ref.direct_consts.load(Ordering::Relaxed);
         if direct_consts != 0
+            && neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() == 0
             && ctx_ref.attention_clear(AttentionMask::SPEC_CALL)
             && {
                 let mut projection = ctx_ref.dispatch_projection_exclusive();

@@ -829,7 +829,6 @@ impl Context {
             "treesit-auto-install-grammar",
             "treesit-enabled-modes",
             "treesit-load-name-override-list",
-            "treesit-languages-require-line-column-tracking",
             "treesit-major-mode-remap-alist",
             "treesit-thing-settings",
             // undo-outer-limit is registered (with its GNU src/undo.c init and
@@ -846,6 +845,13 @@ impl Context {
             obarray.make_symbol_localized(id, Value::NIL);
             obarray.set_blv_local_if_set(id, true);
         }
+        // GNU `src/treesit.c:5444-5453`: `treesit-languages-require-line-column-tracking`
+        // defaults to `(haskell)`.
+        obarray.seed_value(
+            "treesit-languages-require-line-column-tracking",
+            Value::list(vec![Value::symbol("haskell")]),
+        );
+        obarray.make_special("treesit-languages-require-line-column-tracking");
         // GNU `frame.c` initializes these global minor-mode variables in C:
         //   Vmenu_bar_mode = Qt
         //   Vtool_bar_mode = Qt   (when built with window-system support)

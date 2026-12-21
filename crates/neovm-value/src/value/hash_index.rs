@@ -608,6 +608,22 @@ fn raw_bytecode_equal_hash(value: Value, depth: u32) -> u64 {
             Some(bytes) => ByteCodeEqualHashCode::GnuBytes(bytes),
             None => ByteCodeEqualHashCode::Ops(&[]),
         };
+        let live_constants = unsafe { (*obj).slot_objects.live_constants_vector() };
+        if let Some(ref vec_val) = live_constants
+            && let Some(live) = vec_val.as_vector_data()
+        {
+            return raw_bytecode_hash_from_fields(
+                view.observable_slot_count,
+                code,
+                live.len(),
+                live.iter(),
+                view.env,
+                view.max_stack,
+                view.extra_slots_len,
+                (0..view.extra_slots_len).map(|i| view.extra_slot_at(i)),
+                depth,
+            );
+        }
         return raw_bytecode_hash_from_fields(
             view.observable_slot_count,
             code,
@@ -624,6 +640,22 @@ fn raw_bytecode_equal_hash(value: Value, depth: u32) -> u64 {
         Some(bytes) => ByteCodeEqualHashCode::GnuBytes(bytes.as_slice()),
         None => ByteCodeEqualHashCode::Ops(data.ops()),
     };
+    let live_constants = unsafe { (*obj).slot_objects.live_constants_vector() };
+    if let Some(ref vec_val) = live_constants
+        && let Some(live) = vec_val.as_vector_data()
+    {
+        return raw_bytecode_hash_from_fields(
+            data.observable_closure_slot_count(),
+            code,
+            live.len(),
+            live.iter(),
+            data.env(),
+            data.max_stack().0 as u64,
+            data.extra_slots.len(),
+            data.extra_slots.iter().copied(),
+            depth,
+        );
+    }
     let constants = data.constants();
     raw_bytecode_hash_from_fields(
         data.observable_closure_slot_count(),
