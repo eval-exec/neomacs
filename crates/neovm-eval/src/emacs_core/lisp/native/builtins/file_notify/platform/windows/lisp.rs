@@ -32,8 +32,8 @@ pub(crate) fn w32notify_add_watch(
                 Some(args[0]),
             )
         })?;
-    let expanded = (queries.expand_file_name)(ctx, &[args[0], Value::NIL])?;
-    let normalized = (queries.directory_file_name)(ctx, &[expanded])?;
+    let expanded = queries.expand_file_name(ctx, args[0], Value::NIL)?;
+    let normalized = queries.directory_file_name(ctx, expanded)?;
     let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
         ctx.expect_lisp_string(normalized)?,
     );
