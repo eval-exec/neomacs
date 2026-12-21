@@ -137,7 +137,8 @@ impl RenderApp {
         });
 
         let phys = window.surface_size();
-        let raw_scale_factor = window.scale_factor();
+        let raw_scale_factor =
+            super::surface_resize::observe_live_window_scale(window.as_ref()).raw_scale;
         let effective_scale = super::state::effective_window_scale_factor(raw_scale_factor);
 
         let caps = surface.get_capabilities(&adapter);

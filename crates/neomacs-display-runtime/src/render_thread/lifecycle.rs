@@ -360,6 +360,12 @@ impl RenderApp {
             self.comms
                 .send_input(InputEvent::MonitorsChanged { monitors: snapshot });
         }
+
+        if notify_monitors_changed {
+            self.reconcile_all_window_scales(
+                super::surface_resize::ScaleReconciliationTrigger::MonitorsChanged,
+            );
+        }
     }
 
     pub(super) fn handle_resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -486,7 +492,8 @@ impl RenderApp {
                     self.presentation_observer
                         .attach_display(event_loop.owned_display_handle());
 
-                    let raw_scale_factor = window.scale_factor();
+                    let raw_scale_factor =
+                        super::surface_resize::observe_live_window_scale(window.as_ref()).raw_scale;
                     let effective_scale = effective_window_scale_factor(raw_scale_factor);
                     {
                         let primary = self.frame_windows.primary_window_mut().unwrap();
@@ -687,7 +694,17 @@ impl RenderApp {
             self.monitor_refresh_gate.mark_dirty();
             self.recover_from_device_loss(event_loop);
         }
+        let windows_display_changed =
+            super::native_size_move::take_windows_display_change_pending();
+        if windows_display_changed {
+            self.monitor_refresh_gate.mark_dirty();
+        }
         self.refresh_monitor_snapshot(event_loop, now, true);
+        if windows_display_changed {
+            self.reconcile_all_window_scales(
+                super::surface_resize::ScaleReconciliationTrigger::WindowsDisplayChange,
+            );
+        }
         self.complete_pending_scale_changes();
         self.presentation_observer.dispatch_pending(
             self.renderer
@@ -1505,7 +1522,9 @@ impl RenderApp {
             let (width, height) = super::state::emacs_pixels_from_window_size(
                 content.0,
                 content.1,
-                effective_window_scale_factor(window.scale_factor()),
+                effective_window_scale_factor(
+                    super::surface_resize::observe_live_window_scale(window).raw_scale,
+                ),
             );
             self.pending_content_size.observe_content(width, height);
         }

@@ -1751,3 +1751,115 @@ fn make_frame_applies_early_init_default_frame_alist_bars() {
         "with both bars disabled the root window starts at the top"
     );
 }
+
+#[test]
+fn pure_scale_factor_resize_invalidates_redisplay_and_propagates_to_child_frames() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = runtime_startup_context();
+    crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&ev);
+    let root_fid = ev
+        .frame_manager()
+        .selected_frame()
+        .expect("startup frame")
+        .id;
+    {
+        let root = ev
+            .frame_manager_mut()
+            .get_mut(root_fid)
+            .expect("root frame");
+        root.set_window_system(Some(Value::symbol("neo")));
+        root.device_scale_factor = 2.0;
+    }
+    ev.frame_manager_mut().select_frame(root_fid);
+    ev.set_variable("window-system", Value::symbol("neo"));
+    ev.set_display_host(Box::new(
+        neovm_display::test_utils::window_cmds_host::RecordingDisplayHost::new(),
+    ));
+
+    // Create a child frame and a nested grandchild frame attached to the root frame.
+    let child_val = ev
+        .eval_str("(make-frame `((parent-frame . ,(selected-frame)) (width . 30) (height . 10)))")
+        .expect("child frame");
+    let child_fid = crate::window::FrameId(child_val.as_frame_id().expect("child frame id"));
+    let grandchild_val = ev
+        .eval_str(
+            "(make-frame `((parent-frame . ,(nth 0 (filtered-frame-list (lambda (f) (frame-parent f))))) (width . 15) (height . 5)))",
+        )
+        .expect("grandchild frame");
+    let grandchild_fid =
+        crate::window::FrameId(grandchild_val.as_frame_id().expect("grandchild frame id"));
+    {
+        let child = ev.frame_manager_mut().get_mut(child_fid).expect("child");
+        child.device_scale_factor = 2.0;
+    }
+    {
+        let grandchild = ev
+            .frame_manager_mut()
+            .get_mut(grandchild_fid)
+            .expect("grandchild");
+        grandchild.device_scale_factor = 2.0;
+    }
+
+    // Settle initial redisplay and install a `window-size-change-functions`
+    // recorder so we verify pure DPI scale changes do not spuriously fire it.
+    ev.redisplay().expect("settle initial redisplay");
+    ev.eval_str(
+        "(progn (setq scale-test-size-changes nil) (add-hook 'window-size-change-functions (lambda (f) (push f scale-test-size-changes))))",
+    )
+    .expect("install window-size-change-functions hook");
+
+    let (root_w, root_h) = {
+        let root = ev.frame_manager().get(root_fid).expect("root frame");
+        (root.width, root.height)
+    };
+    let gen_before = ev.redisplay_generation();
+
+    // Deliver a pure scale-factor change (2.0 -> 1.0) at identical logical bounds
+    // (simulating an RDP-to-local desktop switch where logical size is unchanged).
+    ev.apply_resize_input_event(root_w, root_h, 1.0, root_fid.0, true)
+        .expect("apply pure scale resize");
+
+    assert_eq!(
+        ev.frame_manager()
+            .get(root_fid)
+            .unwrap()
+            .device_scale_factor,
+        1.0,
+        "root frame device_scale_factor must update on pure scale change"
+    );
+    assert_eq!(
+        ev.frame_manager()
+            .get(child_fid)
+            .unwrap()
+            .device_scale_factor,
+        1.0,
+        "direct child frame must inherit updated device_scale_factor"
+    );
+    assert_eq!(
+        ev.frame_manager()
+            .get(grandchild_fid)
+            .unwrap()
+            .device_scale_factor,
+        1.0,
+        "nested descendant child frame must inherit updated device_scale_factor"
+    );
+    assert!(
+        ev.redisplay_generation() > gen_before,
+        "pure scale-factor transition must invalidate redisplay even when logical bounds are unchanged"
+    );
+    assert_eq!(
+        format_eval_result(&ev.eval_str("scale-test-size-changes")),
+        "OK nil",
+        "pure scale-factor transition with unchanged logical bounds must not fire window-size-change-functions"
+    );
+
+    // Repeating the same size and scale is a true no-op and must not invalidate again.
+    let gen_after = ev.redisplay_generation();
+    ev.apply_resize_input_event(root_w, root_h, 1.0, root_fid.0, false)
+        .expect("apply steady-state no-op resize");
+    assert_eq!(
+        ev.redisplay_generation(),
+        gen_after,
+        "steady-state resize with unchanged bounds and scale must not invalidate redisplay"
+    );
+}

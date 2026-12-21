@@ -2941,17 +2941,37 @@ impl GuiFrameWindowState {
         resize_request_id: Option<neovm_core::window::GuiResizeRequestId>,
     ) -> super::surface_resize::ResizeRequestOutcome {
         use super::surface_resize::ResizeRequestOutcome;
-        let has_pending_scale = self.pending_scale_factor.is_some();
+        let mut has_pending_scale = self.pending_scale_factor.is_some();
         match &mut self.lifecycle {
             FrameLifecycle::Active { native, .. } => {
                 let window_id = native.window.id();
-                let raw_scale_factor = native.window.scale_factor();
+                let raw_scale_factor =
+                    super::surface_resize::observe_live_window_scale(native.window.as_ref())
+                        .raw_scale;
                 let current_surface_size = native.window.surface_size();
                 let cached_surface_size = PhysicalSize::new(native.width, native.height);
                 let configured_surface_size =
                     PhysicalSize::new(native.surface_config.width, native.surface_config.height);
                 let insets = native.content_insets();
                 let cached_scale_factor = native.scale_factor;
+                let baseline_effective = self
+                    .pending_scale_factor
+                    .map(effective_window_scale_factor)
+                    .unwrap_or(cached_scale_factor);
+                if matches!(
+                    super::surface_resize::reconcile_observed_scale(
+                        baseline_effective,
+                        raw_scale_factor,
+                    ),
+                    super::surface_resize::ScaleReconciliation::ApplyScale { .. }
+                ) {
+                    // Arm `pending_scale_factor` so `handle_resize` applies the
+                    // same live scale used to compute the physical request size,
+                    // preventing half/double-sized `WindowResize` replies when
+                    // `set-frame-size` arrives before DPI reconciliation runs.
+                    self.pending_scale_factor = Some(raw_scale_factor);
+                    has_pending_scale = true;
+                }
                 let window = &native.window;
                 match native.resize_tracker.request_inner_size(
                     (width, height),
@@ -4063,7 +4083,8 @@ impl GuiFrameWindowManager {
                         window.as_ref(),
                         Some(event_loop.owned_display_handle()),
                     );
-                    let raw_scale_factor = window.scale_factor();
+                    let raw_scale_factor =
+                        super::surface_resize::observe_live_window_scale(window.as_ref()).raw_scale;
                     let scale_factor = effective_window_scale_factor(raw_scale_factor);
                     let phys =
                         crate::window_chrome::WindowChromeController::request_initial_content_size(
