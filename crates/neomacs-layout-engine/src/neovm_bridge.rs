@@ -9184,15 +9184,17 @@ impl FaceResolver {
     ) -> Option<ResolvedFace> {
         let mut remap_stack = Vec::new();
         let mut composition = UnresolvedFaceComposition::default();
-        for value in sources.values() {
-            composition.merge_optional(self.resolve_buffer_face_value_overlay_spec_inner(
-                remapping,
-                &value,
-                &mut remap_stack,
-                0,
-                FaceReferenceDiagnostics::Report,
-            ));
-        }
+        crate::cursor_source_dependencies::observe_heap_projections(sources.values(), || {
+            for value in sources.values() {
+                composition.merge_optional(self.resolve_buffer_face_value_overlay_spec_inner(
+                    remapping,
+                    &value,
+                    &mut remap_stack,
+                    0,
+                    FaceReferenceDiagnostics::Report,
+                ));
+            }
+        });
         composition
             .realize_sources(self, base, sources)
             .map(|mut face| {

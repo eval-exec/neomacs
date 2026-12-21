@@ -1784,21 +1784,23 @@ impl DisplayLineSpacingPolicy {
                 reference: DisplayLineSpacingReference::Default,
             },
             Some(value) if value.is_cons() => {
-                let face = value.cons_car();
-                let amount = value.cons_cdr();
-                let factor = if amount.is_float() {
-                    amount.xfloat() as f32
-                } else if amount.is_fixnum() {
-                    amount.as_fixnum().unwrap_or(1) as f32
-                } else {
-                    1.0
-                };
-                let reference = if face.is_nil() {
-                    DisplayLineSpacingReference::Current
-                } else {
-                    DisplayLineSpacingReference::Named(face)
-                };
-                Self::Scale { factor, reference }
+                crate::cursor_source_dependencies::observe_heap_projection(value, || {
+                    let face = value.cons_car();
+                    let amount = value.cons_cdr();
+                    let factor = if amount.is_float() {
+                        amount.xfloat() as f32
+                    } else if amount.is_fixnum() {
+                        amount.as_fixnum().unwrap_or(1) as f32
+                    } else {
+                        1.0
+                    };
+                    let reference = if face.is_nil() {
+                        DisplayLineSpacingReference::Current
+                    } else {
+                        DisplayLineSpacingReference::Named(face)
+                    };
+                    Self::Scale { factor, reference }
+                })
             }
             _ => Self::Inherit,
         }

@@ -146,10 +146,12 @@ impl<'a> DisplaySourceContext<'a> {
         base: RenderFaceRef,
         sources: &OrderedFaceSources,
     ) -> RenderFaceRef {
-        self.face_resolver
-            .as_mut()
-            .map(|resolver| resolver.resolve_face_sources(base, sources))
-            .unwrap_or(base)
+        crate::cursor_source_dependencies::observe_heap_projections(sources.values(), || {
+            self.face_resolver
+                .as_mut()
+                .map(|resolver| resolver.resolve_face_sources(base, sources))
+                .unwrap_or(base)
+        })
     }
 
     pub(crate) fn resolve_preferred_charset_ref(
@@ -2598,7 +2600,9 @@ impl DisplaySpaceGeometry {
         } else {
             default_height
         };
-        let Some(items) = list_to_vec(spec) else {
+        let Some(items) =
+            crate::cursor_source_dependencies::observe_heap_projection(*spec, || list_to_vec(spec))
+        else {
             return Self {
                 width: default_width,
                 height: default_height,

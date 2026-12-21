@@ -654,14 +654,15 @@ impl<'run> MeasuredQueryRun<'run> {
                         self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
                         return Some(query);
                     }
-                    if let Some(query) = try_reuse_published_redisplay_snapshot_for_position(
+                    if let Some(query) = self.engine.query_published_motion_snapshot(
                         self.evaluator,
-                        &self.engine.frame_visual_histories,
                         frame,
                         window,
-                        &inputs.window,
-                        *layout,
-                        target,
+                        super::retained_rows_query::PublishedMotionSnapshotScope::Position {
+                            target,
+                            params: &inputs.window,
+                            layout: *layout,
+                        },
                     ) {
                         self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
                         return Some(query);
@@ -780,48 +781,5 @@ fn try_reuse_scroll_carried_position_query(
     Some(neovm_core::window::WindowLayoutQuery::new(
         query_end,
         Some((*carried).clone()),
-    ))
-}
-
-/// Reuse the window's own published `redisplay_snapshot` for a
-/// `WindowLayoutQueryScope::Position` query AFTER `MeasuredPositionChrome` has
-/// freshly measured chrome and proved that `layout.chrome()` and
-/// `layout.regions()` are unchanged.
-///
-/// Unlike `try_reuse_scroll_carried_position_query`, this covers the common
-/// same-viewport point-motion case (e.g. `C-n` / `C-p` / `pos-visible-in-window-p`
-/// / `posn-at-point` with a dynamic `:eval` mode-line, preserved non-zero
-/// `vscroll`, and non-face overlays such as `after-string` without explicit
-/// `cursor` properties).
-fn try_reuse_published_redisplay_snapshot_for_position(
-    evaluator: &neovm_core::emacs_core::Context,
-    frame_visual_histories: &super::FrameVisualHistories,
-    frame: neovm_core::window::FrameId,
-    window: neovm_core::window::WindowId,
-    params: &WindowParams,
-    layout: WindowLayoutBox,
-    target: LispCharPos1,
-) -> Option<neovm_core::window::WindowLayoutQuery> {
-    if params.display_line_numbers != crate::types::DisplayLineNumbersMode::Off {
-        return None;
-    }
-    let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
-    let (snapshot, query_end) =
-        super::retained_rows_query::fresh_published_redisplay_snapshot_for_point_move(
-            evaluator,
-            frame_visual_histories,
-            frame,
-            window,
-            buf_id,
-        )?;
-    if WindowChromeMetrics::from_snapshot(&snapshot) != layout.chrome()
-        || snapshot.regions != layout.regions()
-        || snapshot.position_hidden_by_hscroll(target)
-    {
-        return None;
-    }
-    Some(neovm_core::window::WindowLayoutQuery::new(
-        query_end,
-        Some((*snapshot).clone()),
     ))
 }

@@ -1609,24 +1609,67 @@ pub(crate) fn resolve_display_media_property(
     display_prop: &Value,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    resolve_image_display_property(display_prop, params.clone())
-        .or_else(|| resolve_video_display_property(display_prop, params.clone()))
-        .or_else(|| resolve_webkit_display_property(display_prop, params.clone()))
-        .or_else(|| resolve_surface_display_property(display_prop, params))
+    if !display_prop.is_cons() {
+        return None;
+    }
+    enum ParsedMediaProperty {
+        Image(crate::display_spec::DisplayImageLayout),
+        Video(crate::display_spec::DisplayVideoLayout),
+        Webkit(crate::display_spec::DisplayWebKitLayout),
+        Surface(crate::display_spec::DisplaySurfaceSourceLayout),
+    }
+
+    let fallback_char_w =
+        DisplayRowCharWidthPolicy::new(params.fallback_metrics.char_width()).fallback();
+    let parsed = crate::cursor_source_dependencies::observe_heap_projection(*display_prop, || {
+        if DisplaySpecHead::Image.is_head_of(display_prop) {
+            parse_display_image_layout_with_colors(
+                display_prop,
+                params.default_fg,
+                params.default_bg,
+                params.frame_foreground,
+                params.frame_background,
+                params.platform_colors,
+            )
+            .map(ParsedMediaProperty::Image)
+        } else if DisplaySpecHead::Video.is_head_of(display_prop) {
+            parse_display_video_layout(
+                display_prop,
+                fallback_char_w * 40.0,
+                params.fallback_metrics.row_height() * 12.0,
+            )
+            .map(ParsedMediaProperty::Video)
+        } else if DisplaySpecHead::Webkit.is_head_of(display_prop) {
+            parse_display_webkit_layout(
+                display_prop,
+                fallback_char_w * 40.0,
+                params.fallback_metrics.row_height() * 12.0,
+            )
+            .map(ParsedMediaProperty::Webkit)
+        } else if DisplaySpecHead::Surface.is_head_of(display_prop) {
+            parse_display_surface_source_layout(
+                display_prop,
+                fallback_char_w * 40.0,
+                params.fallback_metrics.row_height() * 4.0,
+            )
+            .map(ParsedMediaProperty::Surface)
+        } else {
+            None
+        }
+    })?;
+
+    match parsed {
+        ParsedMediaProperty::Image(spec) => resolve_parsed_image_display_property(spec, params),
+        ParsedMediaProperty::Video(spec) => resolve_parsed_video_display_property(spec, params),
+        ParsedMediaProperty::Webkit(spec) => resolve_parsed_webkit_display_property(spec, params),
+        ParsedMediaProperty::Surface(spec) => resolve_parsed_surface_display_property(spec, params),
+    }
 }
 
-fn resolve_image_display_property(
-    display_prop: &Value,
+fn resolve_parsed_image_display_property(
+    spec: crate::display_spec::DisplayImageLayout,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let spec = parse_display_image_layout_with_colors(
-        display_prop,
-        params.default_fg,
-        params.default_bg,
-        params.frame_foreground,
-        params.frame_background,
-        params.platform_colors,
-    )?;
     // An editor image without a certified face font is unavailable, never standalone.
     let font = image_font_or_diagnose(
         params
@@ -1745,15 +1788,10 @@ fn resolve_image_display_property(
     }))
 }
 
-fn resolve_video_display_property(
-    display_prop: &Value,
+fn resolve_parsed_video_display_property(
+    spec: crate::display_spec::DisplayVideoLayout,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let spec = parse_display_video_layout(
-        display_prop,
-        DisplayRowCharWidthPolicy::new(params.fallback_metrics.char_width()).fallback() * 40.0,
-        params.fallback_metrics.row_height() * 12.0,
-    )?;
     let video_id = match &spec.reference {
         DisplayVideoReference::Session(id) => *id,
         DisplayVideoReference::Resolve(request) => {
@@ -1773,15 +1811,10 @@ fn resolve_video_display_property(
     }))
 }
 
-fn resolve_webkit_display_property(
-    display_prop: &Value,
+fn resolve_parsed_webkit_display_property(
+    spec: crate::display_spec::DisplayWebKitLayout,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let spec = parse_display_webkit_layout(
-        display_prop,
-        DisplayRowCharWidthPolicy::new(params.fallback_metrics.char_width()).fallback() * 40.0,
-        params.fallback_metrics.row_height() * 12.0,
-    )?;
     let resolved = params
         .display_host
         .request_webkit(spec.request.clone())
@@ -1806,15 +1839,10 @@ fn resolve_webkit_display_property(
 /// the video host, `:autoplay` defaulting to t — a never-playing channel
 /// samples black forever). The resolved `(kind, id)` becomes part of the
 /// memo key.
-fn resolve_surface_display_property(
-    display_prop: &Value,
+fn resolve_parsed_surface_display_property(
+    mut spec: crate::display_spec::DisplaySurfaceSourceLayout,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let mut spec = parse_display_surface_source_layout(
-        display_prop,
-        DisplayRowCharWidthPolicy::new(params.fallback_metrics.char_width()).fallback() * 40.0,
-        params.fallback_metrics.row_height() * 4.0,
-    )?;
     if let Some(channel_value) = spec.channel0_value {
         // A named-but-unresolvable channel keeps the surface unresolved
         // (blank) rather than silently rendering with a black channel.
@@ -1842,51 +1870,68 @@ fn resolve_surface_channel(
     {
         return Some((SurfaceChannelKind::Surface, id));
     }
-    if DisplaySpecHead::Image.is_head_of(value) {
-        let spec = parse_display_image_layout_with_colors(
-            value,
-            params.default_fg,
-            params.default_bg,
-            params.frame_foreground,
-            params.frame_background,
-            params.platform_colors,
-        )?;
-        let font = image_font_or_diagnose(
-            params
-                .font
-                .clone()
-                .ok_or(crate::font::metrics::ImageFontUnavailable::NoOpenedFont),
-        )?;
-        let request = spec.into_resolve_request(
-            params.image_scale_environment,
-            params.image_dimension_environment,
-            font,
-        );
-        let lookup = params
-            .display_host
-            .image_catalog()?
-            .lookup(request, params.image_scale_environment.size_limit());
-        return Some((
-            SurfaceChannelKind::Image,
-            lookup.placement().image_id().get(),
-        ));
+    if !value.is_cons() {
+        return None;
     }
-    if DisplaySpecHead::Video.is_head_of(value) {
-        let items = list_to_vec(value)?;
-        let video_id = match parse_video_display_reference(&items, true)? {
-            DisplayVideoReference::Session(id) => id,
-            DisplayVideoReference::Resolve(request) => {
+    enum ParsedSurfaceChannel {
+        Image(crate::display_spec::DisplayImageLayout),
+        Video(DisplayVideoReference),
+    }
+    let parsed = crate::cursor_source_dependencies::observe_heap_projection(*value, || {
+        if DisplaySpecHead::Image.is_head_of(value) {
+            parse_display_image_layout_with_colors(
+                value,
+                params.default_fg,
+                params.default_bg,
+                params.frame_foreground,
+                params.frame_background,
+                params.platform_colors,
+            )
+            .map(ParsedSurfaceChannel::Image)
+        } else if DisplaySpecHead::Video.is_head_of(value) {
+            let items = list_to_vec(value)?;
+            parse_video_display_reference(&items, true).map(ParsedSurfaceChannel::Video)
+        } else {
+            None
+        }
+    })?;
+    match parsed {
+        ParsedSurfaceChannel::Image(spec) => {
+            let font = image_font_or_diagnose(
                 params
-                    .display_host
-                    .request_video(request)
-                    .ok()
-                    .flatten()?
-                    .video_id
-            }
-        };
-        return Some((SurfaceChannelKind::Video, video_id.get()));
+                    .font
+                    .clone()
+                    .ok_or(crate::font::metrics::ImageFontUnavailable::NoOpenedFont),
+            )?;
+            let request = spec.into_resolve_request(
+                params.image_scale_environment,
+                params.image_dimension_environment,
+                font,
+            );
+            let lookup = params
+                .display_host
+                .image_catalog()?
+                .lookup(request, params.image_scale_environment.size_limit());
+            Some((
+                SurfaceChannelKind::Image,
+                lookup.placement().image_id().get(),
+            ))
+        }
+        ParsedSurfaceChannel::Video(reference) => {
+            let video_id = match reference {
+                DisplayVideoReference::Session(id) => id,
+                DisplayVideoReference::Resolve(request) => {
+                    params
+                        .display_host
+                        .request_video(request)
+                        .ok()
+                        .flatten()?
+                        .video_id
+                }
+            };
+            Some((SurfaceChannelKind::Video, video_id.get()))
+        }
     }
-    None
 }
 
 fn display_media_id(id: u32) -> i32 {

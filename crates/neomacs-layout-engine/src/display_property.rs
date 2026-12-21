@@ -291,6 +291,11 @@ pub(crate) enum DisplayPropertyObject {
 /// String objects stop at their first replacing element. Buffer lists continue
 /// processing later elements without transferring replacement ownership, like
 /// GNU's `display_replaced` guard (xdisp.c:6517).
+#[inline]
+fn observe_display_spec_value<T>(value: Value, project: impl FnOnce() -> T) -> T {
+    crate::cursor_source_dependencies::observe_heap_projection(value, project)
+}
+
 pub(crate) fn classify_display_property_at(
     value: Value,
     conditions: &DisplayWhenConditions,
@@ -298,33 +303,36 @@ pub(crate) fn classify_display_property_at(
     target: DisplayPropertyTarget,
     at: DisplayWhenLookup,
 ) -> DisplayPropertyClassification {
-    let mut result = DisplayPropertyClassification::default();
-    let specs = DisplayPropertySpecs::of(value);
-    specs.for_each(|spec| {
-        let element = classify_single_display_spec(spec, value, conditions, specs.eval, target, at);
-        if result.replacement.is_none() && element.replacement.is_some() {
-            result.replacement = element.replacement;
-            result.replacement_spec = element.replacement_spec;
+    observe_display_spec_value(value, || {
+        let mut result = DisplayPropertyClassification::default();
+        let specs = DisplayPropertySpecs::of(value);
+        specs.for_each(|spec| {
+            let element =
+                classify_single_display_spec(spec, value, conditions, specs.eval, target, at);
+            if result.replacement.is_none() && element.replacement.is_some() {
+                result.replacement = element.replacement;
+                result.replacement_spec = element.replacement_spec;
+            }
+            merge_modifiers(&mut result.modifiers, element.modifiers);
+            if let Some(min_width) = element.min_width {
+                result.min_width = Some(min_width);
+            }
+            if element.image_slice.is_some() {
+                result.image_slice = element.image_slice;
+            }
+            if result.replacement.is_some() && object == DisplayPropertyObject::LispString {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        // GNU suppresses inline modifiers once a replacement claims the text.
+        if result.replacement.is_some() {
+            result.modifiers = DisplayTextPropertyModifiers::default();
+            result.min_width = None;
         }
-        merge_modifiers(&mut result.modifiers, element.modifiers);
-        if let Some(min_width) = element.min_width {
-            result.min_width = Some(min_width);
-        }
-        if element.image_slice.is_some() {
-            result.image_slice = element.image_slice;
-        }
-        if result.replacement.is_some() && object == DisplayPropertyObject::LispString {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    });
-    // GNU suppresses inline modifiers once a replacement claims the text.
-    if result.replacement.is_some() {
-        result.modifiers = DisplayTextPropertyModifiers::default();
-        result.min_width = None;
-    }
-    result
+        result
+    })
 }
 
 /// [`classify_display_property_at`] for a spec shape with no walk behind it:
@@ -360,17 +368,20 @@ pub(crate) fn classify_display_property_modifiers_only(
     target: DisplayPropertyTarget,
     at: DisplayWhenLookup,
 ) -> DisplayPropertyModifiersOnly {
-    let mut result = DisplayPropertyModifiersOnly::default();
-    let specs = DisplayPropertySpecs::of(value);
-    specs.for_each(|spec| {
-        let element = classify_single_display_spec(spec, value, conditions, specs.eval, target, at);
-        merge_modifiers(&mut result.layout, element.modifiers);
-        if let Some(min_width) = element.min_width {
-            result.min_width = Some(min_width);
-        }
-        ControlFlow::Continue(())
-    });
-    result
+    observe_display_spec_value(value, || {
+        let mut result = DisplayPropertyModifiersOnly::default();
+        let specs = DisplayPropertySpecs::of(value);
+        specs.for_each(|spec| {
+            let element =
+                classify_single_display_spec(spec, value, conditions, specs.eval, target, at);
+            merge_modifiers(&mut result.layout, element.modifiers);
+            if let Some(min_width) = element.min_width {
+                result.min_width = Some(min_width);
+            }
+            ControlFlow::Continue(())
+        });
+        result
+    })
 }
 
 /// Classify ONE display spec, matching GNU `handle_single_display_spec`'s arms.

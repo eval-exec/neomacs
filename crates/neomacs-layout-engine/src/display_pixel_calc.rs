@@ -126,6 +126,12 @@ impl PixelCalcImageSizes {
         if !spec.is_cons() {
             return false;
         }
+        crate::cursor_source_dependencies::observe_heap_projection(*spec, || {
+            Self::contains_image_operand_inner(spec)
+        })
+    }
+
+    fn contains_image_operand_inner(spec: &Value) -> bool {
         if spec.cons_car().is_bare_symbol_named("image") {
             return true;
         }
@@ -187,11 +193,13 @@ impl PixelCalcImageSizes {
         inputs: &PixelCalcImageInputs,
         font: &ImageFaceFont,
     ) -> Self {
-        let mut sizes = Self::default();
-        if inputs.catalog.is_some() {
-            collect_space_image_operands(spec, inputs, font, &mut sizes, 0);
-        }
-        sizes
+        crate::cursor_source_dependencies::observe_heap_projection(*spec, || {
+            let mut sizes = Self::default();
+            if inputs.catalog.is_some() {
+                collect_space_image_operands(spec, inputs, font, &mut sizes, 0);
+            }
+            sizes
+        })
     }
 
     #[must_use]
@@ -500,6 +508,17 @@ pub fn calc_pixel_width_or_height(
     width_p: bool,
     align_to: Option<&mut i32>,
 ) -> Option<f64> {
+    crate::cursor_source_dependencies::observe_heap_projection(*prop, || {
+        calc_pixel_width_or_height_inner(ctx, prop, width_p, align_to)
+    })
+}
+
+fn calc_pixel_width_or_height_inner(
+    ctx: &PixelCalcContext,
+    prop: &Value,
+    width_p: bool,
+    align_to: Option<&mut i32>,
+) -> Option<f64> {
     // GNU xdisp.c:30112 — initial lnum_pixel_width snapshot. GNU snapshots
     // this only if the line number has already been produced for the
     // current screen line. We accept the caller's value directly; the
@@ -709,7 +728,7 @@ fn calc_symbol(
     // it->w->contents)`. The layout engine passes the relevant
     // buffer-local values through `PixelCalcContext::symbol_values`.
     if let Some(value) = ctx.symbol_values.get(name).copied() {
-        return calc_pixel_width_or_height(ctx, &value, width_p, align_to);
+        return calc_pixel_width_or_height_inner(ctx, &value, width_p, align_to);
     }
 
     None
@@ -798,7 +817,7 @@ fn calc_cons(
             while tail.is_cons() {
                 let arg = tail.cons_car();
                 let sub_align_ref: Option<&mut i32> = local_align.as_mut();
-                let px = calc_pixel_width_or_height(ctx, &arg, width_p, sub_align_ref)?;
+                let px = calc_pixel_width_or_height_inner(ctx, &arg, width_p, sub_align_ref)?;
                 if first {
                     pixels = if head == Some(PixelCalcConsHead::Plus) {
                         px
@@ -931,7 +950,7 @@ fn calc_cons(
         // Both cases work if we just pass cdr_raw as-is.
         let mut local_align: Option<i32> = align_to.as_deref().copied();
         let sub_align_ref: Option<&mut i32> = local_align.as_mut();
-        let fact = calc_pixel_width_or_height(ctx, &cdr_raw, width_p, sub_align_ref)?;
+        let fact = calc_pixel_width_or_height_inner(ctx, &cdr_raw, width_p, sub_align_ref)?;
         if let Some(a) = align_to
             && let Some(la) = local_align
         {

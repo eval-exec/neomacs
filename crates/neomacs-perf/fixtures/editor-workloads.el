@@ -579,7 +579,11 @@ redisplay that does not show the CJK line is an error."
     (forward-line 1400)
     (set-window-start (selected-window) (point) t)
     (forward-line 5)
-    (set-window-vscroll (selected-window) 7 t t))
+    (set-window-vscroll (selected-window) 7 t t)
+    ;; Publish a real redisplay snapshot before the timed loop so GUI runs
+    ;; exercise steady-state copy-mode point motion (`pos-visible-in-window-p`
+    ;; / `posn-at-point`) rather than cold first-layout cost.
+    (redisplay t))
    ((equal scenario "cjk-font-lock-pulse")
     ;; `with-temp-buffer' names this buffer " *temp*". font-core turns
     ;; font-lock off for a space-prefixed name. A visible name keeps it on
