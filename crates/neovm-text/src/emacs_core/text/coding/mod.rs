@@ -5656,13 +5656,26 @@ pub fn builtin_set_coding_system_priority(
     args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
+    builtin_set_coding_system_priority_with_category_updates(mgr, args, mode)
+        .map(|(value, _)| value)
+}
+
+/// Like [`builtin_set_coding_system_priority`], also returning the
+/// `(coding-category-*, coding-system-arg)` pairs whose Lisp variables GNU
+/// `Fset_coding_system_priority` updates (`src/coding.c:10911`).
+#[doc(hidden)]
+pub fn builtin_set_coding_system_priority_with_category_updates(
+    mgr: &mut CodingSystemManager,
+    args: &[Value],
+    mode: SymbolMode,
+) -> Result<(Value, Vec<(&'static str, Value)>), Flow> {
     if args.is_empty() {
-        return Ok(Value::NIL);
+        return Ok((Value::NIL, Vec::new()));
     }
 
     // Validate and resolve each argument to its category + the coding system
     // name to bind to that category (GNU `CHECK_CODING_SYSTEM_GET_SPEC`).
-    let mut requested: Vec<(&'static str, SymId)> = Vec::with_capacity(args.len());
+    let mut requested: Vec<(&'static str, SymId, Value)> = Vec::with_capacity(args.len());
     for arg in args {
         if arg.is_nil() {
             return Err(signal(
@@ -5684,7 +5697,7 @@ pub fn builtin_set_coding_system_priority(
         // The category's live coding struct retains the requested coding,
         // including a fixed EOL. Only coding-system-priority-list projects
         // its base name (GNU coding.c:10904,10957).
-        requested.push((category, intern(&name)));
+        requested.push((category, intern(&name), *arg));
     }
 
     // Determine, per priority entry, the category it currently occupies.
@@ -5697,10 +5710,12 @@ pub fn builtin_set_coding_system_priority(
     // Front part: requested categories, first occurrence wins (GNU `changed[]`).
     let mut fronted: HashSet<&'static str> = HashSet::with_capacity(requested.len());
     let mut reordered: Vec<SymId> = Vec::with_capacity(mgr.priority.len());
-    for (category, bound) in &requested {
+    let mut category_updates: Vec<(&'static str, Value)> = Vec::with_capacity(requested.len());
+    for (category, bound, arg) in &requested {
         if fronted.insert(category) {
-            // GNU rebinds the category to the named system.
+            // GNU rebinds the category to the named system (`coding.c:10911`).
             reordered.push(*bound);
+            category_updates.push((*category, *arg));
         }
     }
 
@@ -5714,7 +5729,7 @@ pub fn builtin_set_coding_system_priority(
     }
 
     mgr.priority = reordered;
-    Ok(Value::NIL)
+    Ok((Value::NIL, category_updates))
 }
 
 /// Return the base (no-EOL) coding-system name that GNU would store in the
@@ -5799,33 +5814,36 @@ fn coding_cat_index(category: &str) -> Option<usize> {
     })
 }
 
+/// All GNU `coding-category-*` Lisp variable names (`src/coding.c:11844-11887`).
+#[doc(hidden)]
+pub const CODING_CATEGORY_NAMES: [&str; CODING_CAT_MAX] = [
+    "coding-category-iso-7",
+    "coding-category-iso-7-tight",
+    "coding-category-iso-8-1",
+    "coding-category-iso-8-2",
+    "coding-category-iso-7-else",
+    "coding-category-iso-8-else",
+    "coding-category-utf-8-auto",
+    "coding-category-utf-8",
+    "coding-category-utf-8-sig",
+    "coding-category-utf-16-auto",
+    "coding-category-utf-16-be",
+    "coding-category-utf-16-le",
+    "coding-category-utf-16-be-nosig",
+    "coding-category-utf-16-le-nosig",
+    "coding-category-charset",
+    "coding-category-sjis",
+    "coding-category-big5",
+    "coding-category-ccl",
+    "coding-category-emacs-mule",
+    "coding-category-raw-text",
+    "coding-category-undecided",
+];
+
 /// Map a category enum index back to its category symbol name (inverse of
 /// `coding_cat_index`).  Used to build `coding-category-list`.
 fn coding_cat_name(cat: usize) -> Option<&'static str> {
-    Some(match cat {
-        x if x == CodingCat::Iso7 as usize => "coding-category-iso-7",
-        x if x == CodingCat::Iso7Tight as usize => "coding-category-iso-7-tight",
-        x if x == CodingCat::Iso81 as usize => "coding-category-iso-8-1",
-        x if x == CodingCat::Iso82 as usize => "coding-category-iso-8-2",
-        x if x == CodingCat::Iso7Else as usize => "coding-category-iso-7-else",
-        x if x == CodingCat::Iso8Else as usize => "coding-category-iso-8-else",
-        x if x == CodingCat::Utf8Auto as usize => "coding-category-utf-8-auto",
-        x if x == CodingCat::Utf8Nosig as usize => "coding-category-utf-8",
-        x if x == CodingCat::Utf8Sig as usize => "coding-category-utf-8-sig",
-        x if x == CodingCat::Utf16Auto as usize => "coding-category-utf-16-auto",
-        x if x == CodingCat::Utf16Be as usize => "coding-category-utf-16-be",
-        x if x == CodingCat::Utf16Le as usize => "coding-category-utf-16-le",
-        x if x == CodingCat::Utf16BeNosig as usize => "coding-category-utf-16-be-nosig",
-        x if x == CodingCat::Utf16LeNosig as usize => "coding-category-utf-16-le-nosig",
-        x if x == CodingCat::Charset as usize => "coding-category-charset",
-        x if x == CodingCat::Sjis as usize => "coding-category-sjis",
-        x if x == CodingCat::Big5 as usize => "coding-category-big5",
-        x if x == CodingCat::Ccl as usize => "coding-category-ccl",
-        x if x == CodingCat::EmacsMule as usize => "coding-category-emacs-mule",
-        x if x == CodingCat::RawText as usize => "coding-category-raw-text",
-        x if x == CodingCat::Undecided as usize => "coding-category-undecided",
-        _ => return None,
-    })
+    CODING_CATEGORY_NAMES.get(cat).copied()
 }
 
 /// Build the value of the `coding-category-list` variable: all detection

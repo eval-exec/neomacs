@@ -2087,10 +2087,14 @@ impl Context {
         obarray.make_special("where-is-preferred-modifier");
 
         // --- src/coding.c: syms_of_coding ---
-        // `coding-category-utf-8' holds the coding system for the UTF-8 detection
-        // category; its default is the `utf-8' coding system symbol.
-        obarray.seed_value("coding-category-utf-8", Value::symbol("utf-8"));
-        obarray.make_special("coding-category-utf-8");
+        // GNU binds every `coding-category-*` variable in `Vcoding_category_table`
+        // to `no-conversion` with `Fset` (`src/coding.c:12285-12286`), NOT as
+        // `DEFVAR`s (so `(special-variable-p 'coding-category-*)` is nil);
+        // `set-coding-system-priority` subsequently rebinds each fronted category
+        // (`src/coding.c:10911`).
+        for category in neovm_text::emacs_core::coding::CODING_CATEGORY_NAMES {
+            obarray.seed_value(category, Value::symbol("no-conversion"));
+        }
 
         // --- src/charset.c: syms_of_charset ---
         // `charset-list' is a DEFVAR_LISP (the list of defined charsets), NOT a

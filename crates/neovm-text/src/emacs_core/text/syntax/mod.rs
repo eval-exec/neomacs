@@ -1380,6 +1380,10 @@ pub fn forward_word_with_options(
         syntax_table: *table,
         category_table,
         word_boundary: boundaries,
+        case_table: super::casetab::CaseTableOverride::for_buffer_readonly_with_symbols(
+            buf,
+            boundaries.symbol_mode(),
+        ),
     };
 
     if count < 0 {
@@ -1729,6 +1733,10 @@ fn backward_word_with_options(
         syntax_table: *table,
         category_table,
         word_boundary: boundaries,
+        case_table: super::casetab::CaseTableOverride::for_buffer_readonly_with_symbols(
+            buf,
+            boundaries.symbol_mode(),
+        ),
     };
 
     if count < 0 {

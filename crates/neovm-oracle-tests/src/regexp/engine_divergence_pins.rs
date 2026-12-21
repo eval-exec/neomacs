@@ -11,7 +11,7 @@
 //! | D1 | unibyte buffer, `\w` on raw byte 0xA9 | fixed |
 //! | D2 | unibyte `"\351\200y"`, backward POSIX `\b\(\w\)` | fixed |
 //! | D3 | failed `string-match` after a buffer search, `(match-data t)` | fixed |
-//! | D4 | `[[:upper:]]` on U+01C5 (a titlecase digraph) | open |
+//! | D4 | `[[:upper:]]` on U+01C5 (a titlecase digraph) | fixed |
 //! | D5 | `\(?:a?\)*?b` never terminates (no `CHECK_INFINITE_LOOP` for `on_failure_jump_nastyloop`) | fixed (U0.5) |
 //! | D6 | `\(a\|\)+?x` signals a spurious "Stack overflow in regexp matcher" | fixed (U0.5) |
 //! | D7 | the Pike fallback masks GNU's "Stack overflow in regexp matcher" | fixed (U0.5) |
@@ -127,7 +127,7 @@ fn oracle_pin_regexp_d4_upper_class_on_titlecase_digraph() {
       (list (string-match "[[:upper:]]" "ǅ")
             (string-match "[[:lower:]]" "ǅ")))"#;
     let expect = expect_test::expect![[r#""OK (0 nil)""#]];
-    crate::common::assert_oracle_divergence_expect(form, expect);
+    crate::common::assert_oracle_parity_expect(form, expect);
 }
 
 #[test]

@@ -66,6 +66,7 @@ fn gc_tls_ownership_regex_reentry_keeps_evicted_compiled_translation_alive() {
         Value::string("[[:word:]]a"),
         true,
         false,
+        None,
         Some(2),
     )
     .unwrap();

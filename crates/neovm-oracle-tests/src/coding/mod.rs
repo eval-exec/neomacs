@@ -3,6 +3,7 @@
 mod advanced;
 mod alias_conversion_hooks;
 mod basic;
+mod category_vars_parity;
 mod ctext_extensions;
 mod decode_multibyte;
 mod default_char;
@@ -38,6 +39,7 @@ mod system_put_advanced;
 mod textprop_strict_edge_semantics;
 mod translation_tables;
 mod unibyte_destination;
+mod utf8_invalid_sequences;
 mod utf8_test_availability_semantics;
 
 #[cfg(test)]

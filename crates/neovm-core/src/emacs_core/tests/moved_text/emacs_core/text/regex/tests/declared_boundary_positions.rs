@@ -87,6 +87,7 @@ fn supplied_boundary_converts_current_once_before_previous_logical_lookup() {
         ),
         category_table: None,
         word_boundary: WordBoundaryLookup::default(),
+        case_table: neovm_text::emacs_core::casetab::CaseTableOverride::none(),
     };
     let result = neovm_text::emacs_core::regex::with_string_syntax_lookup(
         Some(base),
@@ -126,6 +127,7 @@ fn supplied_symbol_beginning_skips_invalid_previous_after_nonword_current() {
         ),
         category_table: None,
         word_boundary: WordBoundaryLookup::default(),
+        case_table: neovm_text::emacs_core::casetab::CaseTableOverride::none(),
     };
     let classes = neovm_text::emacs_core::regex::with_string_syntax_lookup(
         Some(base),

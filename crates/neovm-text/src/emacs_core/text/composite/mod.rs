@@ -876,6 +876,7 @@ impl AutomaticCompositionRules {
             category_table: self.category,
             word_boundary: super::regex_emacs::WordBoundaryLookup::default()
                 .with_symbol_mode(self.symbol_mode),
+            case_table: super::casetab::CaseTableOverride::none(),
         };
         select_automatic_composition_spans(self.table, &syntax, text, char_offset)
     }
@@ -1030,6 +1031,7 @@ impl AutomaticCompositionRules {
             category_table: self.category,
             word_boundary: super::regex_emacs::WordBoundaryLookup::default()
                 .with_symbol_mode(self.symbol_mode),
+            case_table: super::casetab::CaseTableOverride::none(),
         };
 
         let limit = match limit {
@@ -1733,6 +1735,7 @@ fn find_automatic_composition_in_buffer_rooted<H: TextHost>(
         category_table: rules.category,
         word_boundary: super::regex_emacs::WordBoundaryLookup::default()
             .with_symbol_mode(rules.symbol_mode),
+        case_table: super::casetab::CaseTableOverride::none(),
     };
 
     let (mut begv_byte, mut zv_byte, head, mut cur) = {
@@ -2285,6 +2288,7 @@ fn sweep_line_automatic_compositions<H: TextHost>(
         category_table: rules.category,
         word_boundary: super::regex_emacs::WordBoundaryLookup::default()
             .with_symbol_mode(rules.symbol_mode),
+        case_table: super::casetab::CaseTableOverride::none(),
     };
     let head_1 = head_0 as i64 + 1;
     let tail = char_count;

@@ -535,6 +535,45 @@ pub fn replace_match_lisp_string_with_syntax(
     )
 }
 
+/// Like [`replace_match_lisp_string_with_syntax`], using `current_buffer`'s
+/// case and syntax tables for GNU `Freplace_match` case analysis
+/// (`src/search.c:2430-2508`).
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn replace_match_lisp_string_with_buffer_context(
+    source: &neovm_value::heap_types::LispString,
+    newtext: &neovm_value::heap_types::LispString,
+    fixedcase: bool,
+    literal: bool,
+    subexp: usize,
+    match_data: &Option<super::regex::MatchData>,
+    current_buffer: Option<&neovm_edit::buffer::Buffer>,
+    mode: neovm_value::tagged::SymbolMode,
+) -> Result<neovm_value::heap_types::LispString, String> {
+    let buffer_ctx = current_buffer.map(|buf| {
+        (
+            crate::emacs_core::syntax::SyntaxTable::for_buffer(buf),
+            crate::emacs_core::casetab::CaseTableOverride::for_buffer_readonly_with_symbols(
+                buf, mode,
+            ),
+            mode,
+        )
+    });
+    replace_match_lisp_string_with_syntax_and_properties(
+        source,
+        newtext,
+        fixedcase,
+        literal,
+        subexp,
+        match_data,
+        true,
+        true,
+        buffer_ctx
+            .as_ref()
+            .map(|(syn, casetab, mode)| (syn, casetab, *mode)),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn replace_match_lisp_string_with_syntax_and_properties(
     source: &neovm_value::heap_types::LispString,

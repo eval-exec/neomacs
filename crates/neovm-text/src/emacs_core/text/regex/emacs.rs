@@ -2287,6 +2287,27 @@ pub(crate) fn regex_compile_lisp_with_translation(
     posix: bool,
     translation: Option<CaseTranslation>,
 ) -> Result<CompiledPattern, RegexCompileError> {
+    regex_compile_lisp_with_options(pattern, posix, translation, None)
+}
+
+/// Active pattern input for `regex_compile_lisp_with_options`: mirrors GNU's
+/// `in_subpattern` splice when `search-spaces-regexp` substitutes a subpattern
+/// for runs of ASCII spaces (`src/regex-emacs.c:1815-1866`).
+enum CompileInput<'a> {
+    Main,
+    Subpattern {
+        saved_bytes: &'a [u8],
+        saved_p: usize,
+    },
+}
+
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) fn regex_compile_lisp_with_options(
+    pattern: &neovm_value::heap_types::LispString,
+    posix: bool,
+    translation: Option<CaseTranslation>,
+    whitespace_regexp: Option<&[u8]>,
+) -> Result<CompiledPattern, RegexCompileError> {
     let mut buf = CompiledPattern::new();
     buf.posix = posix;
     buf.multibyte = pattern.is_multibyte();
@@ -2294,9 +2315,10 @@ pub(crate) fn regex_compile_lisp_with_translation(
     buf.translate = translation;
     let _case_fold = buf.translate.is_some();
 
-    let pattern_bytes = pattern.as_bytes();
-    let plen = pattern_bytes.len();
-    let mut p = 0; // Current position in pattern
+    let mut pattern_bytes = pattern.as_bytes();
+    let mut plen = pattern_bytes.len();
+    let mut p = 0; // Current position in active pattern slice
+    let mut compile_input = CompileInput::Main;
 
     // Compile stack for tracking open groups
     let mut compile_stack: Vec<CompileStackEntry> = Vec::new();
@@ -2345,12 +2367,61 @@ pub(crate) fn regex_compile_lisp_with_translation(
         }};
     }
 
-    // Main compilation loop
-    while p < plen {
+    // Main compilation loop (GNU `src/regex-emacs.c:1815-1866` subpattern pop).
+    loop {
+        if p >= plen {
+            match compile_input {
+                CompileInput::Subpattern {
+                    saved_bytes,
+                    saved_p,
+                } => {
+                    compile_input = CompileInput::Main;
+                    pattern_bytes = saved_bytes;
+                    plen = saved_bytes.len();
+                    p = saved_p;
+                    continue;
+                }
+                CompileInput::Main => break,
+            }
+        }
         let c = pattern_bytes[p];
         p += 1;
 
         match c {
+            // ----------------------------------------------------------
+            // ' ' — optional `search-spaces-regexp` substitution
+            // (GNU `src/regex-emacs.c:1835-1866`)
+            // ----------------------------------------------------------
+            b' ' if matches!(compile_input, CompileInput::Main) && whitespace_regexp.is_some() => {
+                let ws = whitespace_regexp.expect("checked above");
+                let mut p1 = p;
+                while p1 < plen && pattern_bytes[p1] == b' ' {
+                    p1 += 1;
+                }
+                let followed_by_repeat = p1 < plen
+                    && (matches!(pattern_bytes[p1], b'*' | b'+' | b'?')
+                        || (pattern_bytes[p1] == b'\\'
+                            && p1 + 1 < plen
+                            && pattern_bytes[p1 + 1] == b'{'));
+                if followed_by_repeat {
+                    goto_normal_char(
+                        c as u32,
+                        &mut buf,
+                        &mut pending_exact,
+                        &mut laststart,
+                        &mut laststart_is_group,
+                    );
+                    continue;
+                }
+                compile_input = CompileInput::Subpattern {
+                    saved_bytes: pattern_bytes,
+                    saved_p: p1,
+                };
+                pattern_bytes = ws;
+                plen = ws.len();
+                p = 0;
+            }
+
             // ----------------------------------------------------------
             // ^ — beginning of line
             // ----------------------------------------------------------
@@ -4434,8 +4505,13 @@ fn apply_posix_class(
         "space" => Vec::new(),
         // GNU ISBLANK is strictly ASCII space and tab.
         "blank" => vec![b' ', b'\t'],
-        "upper" => (b'A'..=b'Z').collect(),
-        "lower" => (b'a'..=b'z').collect(),
+        // GNU `ISUPPER` / `ISLOWER` (`src/regex-emacs.c:136-138`) consult the
+        // active buffer's case table (`uppercasep` / `lowercasep`), which may
+        // reclassify ASCII bytes (e.g. making `'A'` caseless or `'@'` upper).
+        // Leave the static ASCII bitmap empty (like `"space"` above) so ASCII
+        // membership is checked at match time via `posix_class_matches` against
+        // the live `SyntaxLookup::is_upper` / `is_lower`.
+        "upper" | "lower" => Vec::new(),
         "punct" => b"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~".to_vec(),
         // GNU ISPRINT for ASCII (c < 0x80): c >= ' ' and not 0x7F, i.e.
         // 0x20..=0x7E.  The high-byte printable range (0xA0..=0xFF) is NOT a
@@ -5290,6 +5366,20 @@ pub trait SyntaxLookup {
         SymbolMode::Bare
     }
 
+    /// GNU `uppercasep(c)` (`src/buffer.h:1666-1670`) for POSIX `[[:upper:]]` /
+    /// `[[:lower:]]` (`src/regex-emacs.c:136-138`): true iff downcasing through
+    /// the active case table changes `c`.
+    fn is_upper(&self, ch: char) -> bool {
+        crate::emacs_core::casetab::standard_case_table_is_upper(ch, self.symbol_mode())
+    }
+
+    /// GNU `lowercasep(c)` (`src/buffer.h:1673-1677`) for POSIX `[[:lower:]]` /
+    /// `[[:upper:]]`: true iff `!uppercasep(c)` and upcasing through the active
+    /// case table changes `c`.
+    fn is_lower(&self, ch: char) -> bool {
+        crate::emacs_core::casetab::standard_case_table_is_lower(ch, self.symbol_mode())
+    }
+
     /// Invocation-local selection, never queried by an assertion opcode.
     fn boundary_syntax_mode(&self) -> BoundarySyntaxMode {
         BoundarySyntaxMode::Physical
@@ -5423,6 +5513,7 @@ pub struct BufferSyntaxLookup {
     pub syntax_table: crate::emacs_core::syntax::SyntaxTable,
     pub category_table: Option<neovm_value::value::Value>,
     pub word_boundary: WordBoundaryLookup,
+    pub case_table: crate::emacs_core::casetab::CaseTableOverride,
 }
 
 impl SyntaxLookup for DefaultSyntaxLookup {
@@ -5453,6 +5544,14 @@ impl SyntaxLookup for DefaultSyntaxLookup {
 impl SyntaxLookup for BufferSyntaxLookup {
     fn symbol_mode(&self) -> SymbolMode {
         self.word_boundary.symbol_mode()
+    }
+
+    fn is_upper(&self, c: char) -> bool {
+        self.case_table.is_upper(c)
+    }
+
+    fn is_lower(&self, c: char) -> bool {
+        self.case_table.is_lower(c)
     }
 
     fn emacs_char_syntax(&self, c: emacs_char::EmacsChar) -> SyntaxClass {
@@ -5527,7 +5626,7 @@ impl SyntaxLookup for BufferSyntaxLookup {
     }
 
     fn class_cache_key(&self) -> Option<LookupClassKey> {
-        if self.symbol_mode() == SymbolMode::Positioned {
+        if self.symbol_mode() == SymbolMode::Positioned || self.case_table.is_custom() {
             return None;
         }
         Some(LookupClassKey::Tables {
@@ -5769,17 +5868,17 @@ impl PosixClassCaseMode {
         }
     }
 
-    fn matches_lower(self, ch: char) -> bool {
+    fn matches_lower(self, ch: char, syntax: &dyn SyntaxLookup) -> bool {
         match self {
-            Self::Sensitive => ch.is_lowercase(),
-            Self::Folded => ch.is_lowercase() || ch.is_uppercase(),
+            Self::Sensitive => syntax.is_lower(ch),
+            Self::Folded => syntax.is_lower(ch) || syntax.is_upper(ch),
         }
     }
 
-    fn matches_upper(self, ch: char) -> bool {
+    fn matches_upper(self, ch: char, syntax: &dyn SyntaxLookup) -> bool {
         match self {
-            Self::Sensitive => ch.is_uppercase(),
-            Self::Folded => ch.is_uppercase() || ch.is_lowercase(),
+            Self::Sensitive => syntax.is_upper(ch),
+            Self::Folded => syntax.is_upper(ch) || syntax.is_lower(ch),
         }
     }
 }
@@ -5835,7 +5934,7 @@ fn posix_class_matches(
                 || unicode_graphic_char(ch),
                 |b| b > b' ' && !(0x7f..=0xa0).contains(&b),
             ))
-        || (bits & CHARSET_CLASS_BIT_LOWER != 0 && case_mode.matches_lower(ch))
+        || (bits & CHARSET_CLASS_BIT_LOWER != 0 && case_mode.matches_lower(ch, syntax))
         || (bits & CHARSET_CLASS_BIT_PRINT != 0
             && byte.map_or_else(
                 || unicode_printable_char(ch),
@@ -5849,7 +5948,7 @@ fn posix_class_matches(
                 char_syntax() != SyntaxClass::Word
             })
         || (bits & CHARSET_CLASS_BIT_SPACE != 0 && char_syntax() == SyntaxClass::Whitespace)
-        || (bits & CHARSET_CLASS_BIT_UPPER != 0 && case_mode.matches_upper(ch))
+        || (bits & CHARSET_CLASS_BIT_UPPER != 0 && case_mode.matches_upper(ch, syntax))
         || (bits & CHARSET_CLASS_BIT_XDIGIT != 0
             && is_real_ascii
             && (code as u8).is_ascii_hexdigit())
@@ -10106,17 +10205,27 @@ fn compile_fastmap_walk(
                     // "If we can match a character class, we can match
                     // any multibyte characters" (analyze_first).
                     if let Some(&bits) = pattern.charset_class_bits.get(&charset_op_pos) {
-                        for c in 0u8..0x80 {
-                            if posix_class_matches(
-                                c as u32,
-                                bits,
-                                None,
-                                syntax,
-                                PosixClassCaseMode::Sensitive,
-                            ) {
-                                pattern.fastmap[c as usize] = true;
-                                if let Some(table) = &pattern.translate {
-                                    pattern.fastmap[table.translate_byte(c) as usize] = true;
+                        if bits & (CHARSET_CLASS_BIT_UPPER | CHARSET_CLASS_BIT_LOWER) != 0 {
+                            // A custom buffer case table can classify any ASCII
+                            // byte as upper or lower, and the compiled pattern
+                            // cache is not keyed on non-folded case tables; keep
+                            // all ASCII candidates open for the match-time check.
+                            for c in 0..0x80usize {
+                                pattern.fastmap[c] = true;
+                            }
+                        } else {
+                            for c in 0u8..0x80 {
+                                if posix_class_matches(
+                                    c as u32,
+                                    bits,
+                                    None,
+                                    syntax,
+                                    PosixClassCaseMode::Sensitive,
+                                ) {
+                                    pattern.fastmap[c as usize] = true;
+                                    if let Some(table) = &pattern.translate {
+                                        pattern.fastmap[table.translate_byte(c) as usize] = true;
+                                    }
                                 }
                             }
                         }
