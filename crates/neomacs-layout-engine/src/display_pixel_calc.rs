@@ -132,10 +132,43 @@ impl PixelCalcImageSizes {
         if !spec.cons_car().is_cons() && !spec.cons_cdr().is_cons() {
             return false;
         }
-        let mut seen = std::collections::HashSet::new();
-        let mut pending = vec![*spec];
-        while let Some(value) = pending.pop() {
-            if !value.is_cons() || !seen.insert(value) {
+        const INLINE_CAP: usize = 16;
+        let mut seen_inline = [Value::NIL; INLINE_CAP];
+        let mut seen_len = 0usize;
+        let mut seen_overflow: Option<std::collections::HashSet<Value>> = None;
+
+        let mut pending_inline = [Value::NIL; INLINE_CAP];
+        pending_inline[0] = *spec;
+        let mut pending_len = 1usize;
+        let mut pending_overflow: Vec<Value> = Vec::new();
+
+        while let Some(value) = if !pending_overflow.is_empty() {
+            pending_overflow.pop()
+        } else if pending_len > 0 {
+            pending_len -= 1;
+            Some(pending_inline[pending_len])
+        } else {
+            None
+        } {
+            if !value.is_cons() {
+                continue;
+            }
+            let newly_seen = if let Some(set) = seen_overflow.as_mut() {
+                set.insert(value)
+            } else if seen_inline[..seen_len].contains(&value) {
+                false
+            } else if seen_len < INLINE_CAP {
+                seen_inline[seen_len] = value;
+                seen_len += 1;
+                true
+            } else {
+                let mut set = std::collections::HashSet::with_capacity(INLINE_CAP * 2);
+                set.extend(seen_inline[..seen_len].iter().copied());
+                let inserted = set.insert(value);
+                seen_overflow = Some(set);
+                inserted
+            };
+            if !newly_seen {
                 continue;
             }
             let car = value.cons_car();
@@ -143,11 +176,21 @@ impl PixelCalcImageSizes {
                 return true;
             }
             if car.is_cons() {
-                pending.push(car);
+                if pending_len < INLINE_CAP {
+                    pending_inline[pending_len] = car;
+                    pending_len += 1;
+                } else {
+                    pending_overflow.push(car);
+                }
             }
             let cdr = value.cons_cdr();
             if cdr.is_cons() {
-                pending.push(cdr);
+                if pending_len < INLINE_CAP {
+                    pending_inline[pending_len] = cdr;
+                    pending_len += 1;
+                } else {
+                    pending_overflow.push(cdr);
+                }
             }
         }
         false
