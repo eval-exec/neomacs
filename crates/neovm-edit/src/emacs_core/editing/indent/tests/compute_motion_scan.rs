@@ -22,16 +22,11 @@ fn origin(pos: EmacsBytePos) -> MotionScan {
     }
 }
 
-fn limits(width: i64) -> MotionLimits {
-    MotionLimits {
-        to_hpos: i64::MAX,
-        to_vpos: i64::MAX,
-        width,
-        tab_width: 8,
-    }
+fn limits(width: i64) -> PlainMotionLimits {
+    PlainMotionLimits::simple(width)
 }
 
-fn scan_all(buf: &Buffer, limits: MotionLimits) -> MotionScan {
+fn scan_all(buf: &Buffer, limits: PlainMotionLimits) -> MotionScan {
     let span = buf.accessible_emacs_byte_range();
     scan_compute_motion(buf, span, origin(span.start()), limits)
 }
@@ -59,7 +54,9 @@ fn compute_motion_copies_no_buffer_text_for_a_short_span() {
         limits(80),
     );
     let copied = crate::buffer::buffer_text::text_bytes_copied() - copied;
-    assert_eq!(scan, at(from.get() + 10, 10, 0, 9, false));
+    // Stopping at TO before ZV steps onto TO and rewinds, leaving prev_hpos = 10
+    // (GNU `src/indent.c:1532-1539, 1584`).
+    assert_eq!(scan, at(from.get() + 10, 10, 0, 10, false));
     assert_eq!(
         copied, 0,
         "a 10-character span copied {copied} bytes out of a 1 MB buffer"
@@ -78,14 +75,19 @@ fn compute_motion_counts_tabs_newlines_and_wide_characters() {
 
 #[test]
 fn compute_motion_continues_lines_at_width() {
+    // `contin` is true only when the scan just continued a line (`contin_hpos && prev_hpos == 0`,
+    // GNU `src/indent.c:1841`), so "abcde" sets `contin = true` and "abcdef" resets it to `false`.
+    let buf = buffer_with("abcde");
+    assert_eq!(scan_all(&buf, limits(4)), at(5, 1, 1, 4, true));
+
     let buf = buffer_with("abcdef");
-    assert_eq!(scan_all(&buf, limits(4)), at(6, 2, 1, 1, true));
+    assert_eq!(scan_all(&buf, limits(4)), at(6, 2, 1, 1, false));
 }
 
 #[test]
 fn compute_motion_stops_at_topos() {
     let buf = buffer_with("abcdef");
-    let stop = MotionLimits {
+    let stop = PlainMotionLimits {
         to_hpos: 3,
         to_vpos: 0,
         ..limits(80)
@@ -168,8 +170,8 @@ fn compute_motion_does_not_continue_at_exact_width() {
     assert_eq!(scan_all(&buf, limits(4)), at(4, 4, 0, 3, false));
 
     let buf = buffer_with("ab\t");
-    let tab4 = MotionLimits {
-        tab_width: 4,
+    let tab4 = PlainMotionLimits {
+        tab_width: TabWidth::from(Value::fixnum(4)),
         ..limits(4)
     };
     assert_eq!(scan_all(&buf, tab4), at(3, 4, 0, 2, false));
