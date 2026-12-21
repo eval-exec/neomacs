@@ -157,13 +157,9 @@ fn selection_reply_value(reply: SelectionReply) -> Option<SelectionValue> {
         SelectionReply::Absent(_) | SelectionReply::Targets(_) => None,
     }
 }
-#[cfg(not(feature = "neo-term"))]
-use neomacs_display_runtime::render_thread::run_render_loop_current_thread;
-#[cfg(feature = "neo-term")]
-use neomacs_display_runtime::render_thread::run_render_loop_current_thread_with_terminals;
 use neomacs_display_runtime::render_thread::{
-    RenderEventLoop, RenderEventLoopProxy, RenderLoopError, SharedImageRenderState,
-    SharedMonitorInfo, StartupInterrupt,
+    RenderEventLoop, RenderEventLoopProxy, RenderLoopError, RenderLoopTerminals,
+    SharedImageRenderState, SharedMonitorInfo, StartupInterrupt, run_render_loop_current_thread,
 };
 use neomacs_display_runtime::shader_surface::{
     SurfaceChannelSource as RendererChannelSource, SurfaceContract,
@@ -179,10 +175,7 @@ use neomacs_display_runtime::thread_comm::{
     WindowCommand, WindowFullscreenMode, WindowIconCommand,
 };
 #[cfg(feature = "neo-term")]
-use neomacs_display_runtime::{
-    terminal::{SharedTerminals, new_shared_terminals},
-    thread_comm::TerminalCommand,
-};
+use neomacs_display_runtime::{terminal::SharedTerminals, thread_comm::TerminalCommand};
 use neomacs_layout_engine::font::metrics::{FontMetricsService, SelectedFontInfo};
 use neomacs_layout_engine::font::sizing::{
     FontSizing, FrameFontScalePolicy, OpeningPx, ResolvedFrameFontScale, resolve_frame_font_scale,
@@ -5536,6 +5529,7 @@ struct GuiRuntime {
     image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
     gui_image_metadata: SharedImageRenderState,
     shared_monitors: SharedMonitorInfo,
+    shared_terminals: RenderLoopTerminals,
 }
 
 /// `None` when the renderer cannot accept the initial font preferences, which
@@ -5583,6 +5577,7 @@ fn build_gui_runtime(
             neomacs_display_runtime::render_thread::ImageRenderState::default(),
         ),
         shared_monitors: Arc::new((Mutex::new(Vec::new()), Condvar::new())),
+        shared_terminals: RenderLoopTerminals::new(),
     })
 }
 
@@ -5610,9 +5605,8 @@ fn run_gui_main_thread(
         image_decode_client,
         gui_image_metadata,
         shared_monitors,
+        shared_terminals,
     } = gui;
-    #[cfg(feature = "neo-term")]
-    let shared_terminals = new_shared_terminals();
 
     let evaluator_handle = spawn_gui_evaluator_worker(
         mode,
@@ -5625,7 +5619,6 @@ fn run_gui_main_thread(
         image_decode_client,
         Arc::clone(&gui_image_metadata),
         Arc::clone(&shared_monitors),
-        #[cfg(feature = "neo-term")]
         shared_terminals.clone(),
         render_waker.clone(),
     );
@@ -5633,31 +5626,15 @@ fn run_gui_main_thread(
     // Enter winit immediately. Its startup lifecycle waits without blocking
     // native dispatch, and creates the first window only with font-owned size.
     tracing::info!("GUI event loop entering on OS main thread while evaluator prepares");
-    let render_result = {
-        #[cfg(feature = "neo-term")]
-        {
-            run_render_loop_current_thread_with_terminals(
-                event_loop,
-                render_comms,
-                startup_ready,
-                "Neomacs".to_string(),
-                Arc::clone(&gui_image_metadata),
-                Arc::clone(&shared_monitors),
-                shared_terminals,
-            )
-        }
-        #[cfg(not(feature = "neo-term"))]
-        {
-            run_render_loop_current_thread(
-                event_loop,
-                render_comms,
-                startup_ready,
-                "Neomacs".to_string(),
-                Arc::clone(&gui_image_metadata),
-                Arc::clone(&shared_monitors),
-            )
-        }
-    };
+    let render_result = run_render_loop_current_thread(
+        event_loop,
+        render_comms,
+        startup_ready,
+        "Neomacs".to_string(),
+        Arc::clone(&gui_image_metadata),
+        Arc::clone(&shared_monitors),
+        shared_terminals,
+    );
     if let Err(err) = &render_result {
         match err {
             RenderLoopError::StartupInterrupted(interrupt) => {
@@ -5759,7 +5736,7 @@ fn spawn_gui_evaluator_worker(
     image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
     gui_image_metadata: SharedImageRenderState,
     shared_monitors: SharedMonitorInfo,
-    #[cfg(feature = "neo-term")] shared_terminals: SharedTerminals,
+    shared_terminals: RenderLoopTerminals,
     render_waker: GuiEventLoopWaker,
 ) -> std::thread::JoinHandle<EvaluatorExit> {
     let cmd_tx_for_panic = emacs_comms.cmd_tx.clone();
@@ -5785,7 +5762,6 @@ fn spawn_gui_evaluator_worker(
                     image_decode_client,
                     gui_image_metadata,
                     shared_monitors,
-                    #[cfg(feature = "neo-term")]
                     shared_terminals,
                     render_waker,
                 )
@@ -5905,6 +5881,7 @@ struct LateGuiRenderSide {
     startup_ready: neomacs_display_runtime::render_thread::InitialWindowReceiver,
     gui_image_metadata: SharedImageRenderState,
     shared_monitors: SharedMonitorInfo,
+    shared_terminals: RenderLoopTerminals,
 }
 
 /// The half that crosses to the Lisp thread, which installs the host.
@@ -5917,6 +5894,7 @@ struct LateGuiHandoff {
     image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
     gui_image_metadata: SharedImageRenderState,
     shared_monitors: SharedMonitorInfo,
+    shared_terminals: RenderLoopTerminals,
     startup_reply: neomacs_display_runtime::render_thread::InitialWindowReply,
 }
 
@@ -6075,6 +6053,7 @@ fn open_late_gui_connection(
         image_decode_client,
         gui_image_metadata,
         shared_monitors,
+        shared_terminals,
     } = runtime;
     Ok((
         LateGuiHandoff {
@@ -6086,6 +6065,7 @@ fn open_late_gui_connection(
             image_decode_client,
             gui_image_metadata: Arc::clone(&gui_image_metadata),
             shared_monitors: Arc::clone(&shared_monitors),
+            shared_terminals: shared_terminals.clone(),
             startup_reply,
         },
         LateGuiRenderSide {
@@ -6094,6 +6074,7 @@ fn open_late_gui_connection(
             startup_ready,
             gui_image_metadata,
             shared_monitors,
+            shared_terminals,
         },
     ))
 }
@@ -6177,6 +6158,7 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                 startup_ready,
                 gui_image_metadata,
                 shared_monitors,
+                shared_terminals,
             } = render_side;
             struct MarkRendererExitedOnDrop(SharedImageRenderState);
             impl Drop for MarkRendererExitedOnDrop {
@@ -6185,13 +6167,14 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                 }
             }
             let _mark_exited = MarkRendererExitedOnDrop(Arc::clone(&gui_image_metadata));
-            let result = neomacs_display_runtime::render_thread::run_render_loop_current_thread(
+            let result = run_render_loop_current_thread(
                 event_loop,
                 render_comms,
                 startup_ready,
                 "Neomacs".to_owned(),
                 gui_image_metadata,
                 shared_monitors,
+                shared_terminals,
             );
             drop(_mark_exited);
             drop(render_font_observer_owner);
@@ -6241,16 +6224,13 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
             image_decode_client,
             gui_image_metadata,
             shared_monitors,
+            shared_terminals,
             startup_reply,
         } = handoff;
         let startup = self.startup.clone();
         let host_input = self.input.clone();
         let secondary_ttys = self.secondary_ttys.clone();
         let connection_handle = self.connection_handle.clone();
-        #[cfg(feature = "neo-term")]
-        let terminals = new_shared_terminals();
-        #[cfg(not(feature = "neo-term"))]
-        let terminals = ();
         Ok(Some(OpenedGraphicalConnection {
             identity,
             install: Box::new(move |eval: &mut Context| {
@@ -6266,7 +6246,7 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                     &render_waker,
                     image_decode_client,
                     &gui_image_metadata,
-                    terminals,
+                    shared_terminals,
                     GuiHostInstall::Late { input: host_input },
                 );
                 let mut font_observer = font_observer;
@@ -6353,12 +6333,6 @@ enum GuiHostInstall {
     },
 }
 
-/// The terminal registry a GUI host publishes, absent without `neo-term`.
-#[cfg(feature = "neo-term")]
-type GuiTerminals = SharedTerminals;
-#[cfg(not(feature = "neo-term"))]
-type GuiTerminals = ();
-
 /// Prepare the GUI display host and its paired input publisher without yet
 /// committing `DisplayHost` onto `evaluator`, so callers can spawn the input
 /// bridge before mutating `evaluator.display_host`.
@@ -6372,7 +6346,7 @@ fn prepare_gui_host(
     render_waker: &GuiEventLoopWaker,
     image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
     gui_image_metadata: &SharedImageRenderState,
-    terminals: GuiTerminals,
+    terminals: RenderLoopTerminals,
     install: GuiHostInstall,
 ) -> (
     Box<PrimaryWindowDisplayHost>,
@@ -6465,7 +6439,9 @@ fn prepare_gui_host(
     );
     let image_redisplay_waker = RedisplayWaker::new(input.clone());
     #[cfg(feature = "neo-term")]
-    let terminal_state = TerminalHostState::new(terminals);
+    let terminal_state = TerminalHostState::new(terminals.into_shared());
+    #[cfg(not(feature = "neo-term"))]
+    let _ = terminals;
     let host = Box::new(PrimaryWindowDisplayHost {
         resources,
         system_fonts: bootstrap_display.font_defaults.system_fonts(),
@@ -6535,7 +6511,7 @@ fn install_gui_host(
     render_waker: &GuiEventLoopWaker,
     image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
     gui_image_metadata: &SharedImageRenderState,
-    terminals: GuiTerminals,
+    terminals: RenderLoopTerminals,
     install: GuiHostInstall,
 ) -> (
     InputPublisher,
@@ -6824,7 +6800,7 @@ fn run_gui_evaluator_worker(
     image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
     gui_image_metadata: SharedImageRenderState,
     shared_monitors: SharedMonitorInfo,
-    #[cfg(feature = "neo-term")] shared_terminals: SharedTerminals,
+    shared_terminals: RenderLoopTerminals,
     render_waker: GuiEventLoopWaker,
 ) -> EvaluatorExit {
     let mut evaluator = create_startup_evaluator_for_mode(mode, &startup);
@@ -6838,10 +6814,6 @@ fn run_gui_evaluator_worker(
     prime_initial_monitor_snapshot(&shared_monitors);
     reset_terminal_host();
     reset_terminal_runtime();
-    #[cfg(feature = "neo-term")]
-    let terminals = shared_terminals;
-    #[cfg(not(feature = "neo-term"))]
-    let terminals = ();
     let (input_publisher, input, font_display) = install_gui_host(
         &mut evaluator,
         &startup,
@@ -6851,7 +6823,7 @@ fn run_gui_evaluator_worker(
         &render_waker,
         image_decode_client,
         &gui_image_metadata,
-        terminals,
+        shared_terminals,
         GuiHostInstall::Startup,
     );
     let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
@@ -7399,15 +7371,19 @@ pub unsafe fn run(mode: RuntimeMode) {
 
     let interactivity =
         Interactivity::from_noninteractive(startup.noninteractive || startup.daemon.is_some());
-    // Daemons still bootstrap an initial TTY frame. A daemon that can only
-    // host graphics from startup (an inherited WAYLAND_SOCKET, which cannot be
-    // deferred, or a platform without late connections) retains native
-    // hosting on the OS main thread; the existing startup lifecycle waits
-    // without creating a window until Lisp receives the first graphical frame
-    // request. A Linux daemon otherwise opens no display until a frame asks
-    // for one, as GNU daemons do: a process has one winit event loop, and a
-    // connection opened here would refuse every later display, including one
-    // a compositor hosted in this process publishes after startup.
+    // Daemons still bootstrap an initial TTY frame. Plan daemon graphical
+    // hosting once here: a daemon that can only host graphics from startup (an
+    // inherited WAYLAND_SOCKET, which cannot be deferred, or a platform without
+    // late connections) retains native hosting on the OS main thread; a Linux
+    // daemon otherwise opens no display until a frame asks for one, as GNU
+    // daemons do, because a process has one winit event loop and a connection
+    // opened here would refuse every later display, including one a compositor
+    // hosted in this process publishes after startup.
+    let daemon_gui_plan = if startup.daemon.is_some() && !startup.noninteractive {
+        neomacs_display_runtime::display_identity::plan_daemon_gui_hosting()
+    } else {
+        neomacs_display_runtime::display_identity::DaemonGuiHostingPlan::HeadlessOnly
+    };
     let gui_connection = if startup.frontend == FrontendKind::Gui {
         let system_name = graphical_system_name();
         Some(
@@ -7428,29 +7404,30 @@ pub unsafe fn run(mode: RuntimeMode) {
                 }
             },
         )
-    } else if startup.daemon.is_some()
-        && !startup.noninteractive
-        && !neomacs_display_runtime::display_identity::daemon_may_open_gui_host_later()
-        && neomacs_display_runtime::display_identity::should_open_daemon_gui_host()
-    {
-        let system_name = graphical_system_name();
-        match neomacs_display_runtime::render_thread::open_gui_connection_host(&system_name) {
-            Ok(host) => match finish_gui_connection(interactivity, &host) {
-                Ok(setup) => Some((host, setup)),
-                Err(error) => {
-                    // An unavailable inherited display must not prevent ordinary
-                    // daemon startup or its TTY/evaluation clients.
-                    tracing::warn!(%error, "daemon continuing without graphical hosting");
-                    None
-                }
-            },
-            Err(error) => {
-                tracing::warn!(%error, "daemon continuing without graphical hosting");
-                None
-            }
-        }
     } else {
-        None
+        match daemon_gui_plan {
+            neomacs_display_runtime::display_identity::DaemonGuiHostingPlan::OpenAtStartup => {
+                let system_name = graphical_system_name();
+                match neomacs_display_runtime::render_thread::open_gui_connection_host(&system_name)
+                {
+                    Ok(host) => match finish_gui_connection(interactivity, &host) {
+                        Ok(setup) => Some((host, setup)),
+                        Err(error) => {
+                            // An unavailable inherited display must not prevent ordinary
+                            // daemon startup or its TTY/evaluation clients.
+                            tracing::warn!(%error, "daemon continuing without graphical hosting");
+                            None
+                        }
+                    },
+                    Err(error) => {
+                        tracing::warn!(%error, "daemon continuing without graphical hosting");
+                        None
+                    }
+                }
+            }
+            neomacs_display_runtime::display_identity::DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+            | neomacs_display_runtime::display_identity::DaemonGuiHostingPlan::HeadlessOnly => None,
+        }
     };
     // Optional localhost performance diagnostics server (off unless
     // NEOMACS_DIAGNOSTICS_PORT is set). Started before the GUI/TTY fork; the
@@ -7544,32 +7521,33 @@ pub unsafe fn run(mode: RuntimeMode) {
     evaluator.set_variable("dump-mode", Value::NIL);
     tracing::info!("Context initialized");
 
-    // A daemon that may open a graphical connection later gets the
-    // establisher below. Its first connection takes the primary terminal slot.
-    let may_open_gui_later = startup.daemon.is_some()
-        && !startup.noninteractive
-        && neomacs_display_runtime::display_identity::daemon_may_open_gui_host_later();
-
     // 3. Bootstrap the host-side initial frame/buffers.
-    let frame_id = if may_open_gui_later {
-        // As a daemon that hosts graphics from startup does, keep the initial
-        // frame on a terminal of its own and leave the primary slot unused for
-        // the connection. GNU `x_term_init` creates a new terminal for a
-        // display, so the initial frame stays on `initial_terminal`, with no
-        // window system, after the last graphical frame is deleted. This runs
-        // before the outer command loop starts, so no keyboard is reading
-        // from the slot it retires.
-        let frame_id = bootstrap_gui_startup_terminal(&mut evaluator);
-        neovm_core::emacs_core::terminal::pure::retire_unattached_initial_terminal(&mut evaluator)
+    let frame_id = match daemon_gui_plan {
+        neomacs_display_runtime::display_identity::DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame => {
+            // As a daemon that hosts graphics from startup does, keep the
+            // initial frame on a terminal of its own and leave the primary slot
+            // unused for the connection. GNU `x_term_init` creates a new
+            // terminal for a display, so the initial frame stays on
+            // `initial_terminal`, with no window system, after the last
+            // graphical frame is deleted. This runs before the outer command
+            // loop starts, so no keyboard is reading from the slot it retires.
+            let frame_id = bootstrap_gui_startup_terminal(&mut evaluator);
+            neovm_core::emacs_core::terminal::pure::retire_unattached_initial_terminal(
+                &mut evaluator,
+            )
             .expect("daemon bootstrap reserved the graphical terminal without attached frames");
-        frame_id
-    } else {
-        let _bootstrap = bootstrap_buffers(&mut evaluator, width, height, bootstrap_display);
-        evaluator
-            .frame_manager()
-            .selected_frame()
-            .expect("No selected frame after bootstrap")
-            .id
+            frame_id
+        }
+        // `OpenAtStartup` reaches here only when startup host creation failed above.
+        neomacs_display_runtime::display_identity::DaemonGuiHostingPlan::OpenAtStartup
+        | neomacs_display_runtime::display_identity::DaemonGuiHostingPlan::HeadlessOnly => {
+            let _bootstrap = bootstrap_buffers(&mut evaluator, width, height, bootstrap_display);
+            evaluator
+                .frame_manager()
+                .selected_frame()
+                .expect("No selected frame after bootstrap")
+                .id
+        }
     };
     configure_gnu_startup_state(&mut evaluator, frame_id, &startup);
     if tty_init::should_enable_live_tty_io(&startup) {
@@ -7698,7 +7676,11 @@ pub unsafe fn run(mode: RuntimeMode) {
     // the display was inherited or appeared after startup. Only an inherited
     // WAYLAND_SOCKET was opened at startup.
     let late_gui_connection = LateGuiConnectionHandle::default();
-    if may_open_gui_later && let Some(input) = late_gui_input {
+    if let (
+        neomacs_display_runtime::display_identity::DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame,
+        Some(input),
+    ) = (daemon_gui_plan, late_gui_input)
+    {
         // The layer that installs the neo frame-creation method. The startup
         // GUI path loads it before any frame is asked for; a daemon has to load
         // it too, or `(make-frame '((window-system . neo)))` — which is what a
