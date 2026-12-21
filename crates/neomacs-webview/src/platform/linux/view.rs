@@ -909,6 +909,25 @@ impl WpeWebView {
         }
     }
 
+    /// Change the backing resolution without changing CSS or input coordinates.
+    pub(super) fn set_scale(
+        &self,
+        scale: neomacs_display_protocol::DeviceScale,
+    ) -> Result<(), String> {
+        // SAFETY: the reactor owns this live view and borrows its toplevel only here.
+        unsafe {
+            let toplevel = plat::wpe_view_get_toplevel(self.wpe_view);
+            if toplevel.is_null() {
+                return Err("WPE view has no toplevel".into());
+            }
+            let scale = f64::from(scale.get());
+            if plat::wpe_toplevel_get_scale(toplevel) != scale {
+                plat::wpe_toplevel_scale_changed(toplevel, scale);
+            }
+        }
+        Ok(())
+    }
+
     /// Resize the view
     pub fn resize(&mut self, width: u32, height: u32) {
         self.width = width;
