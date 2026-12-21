@@ -1268,19 +1268,21 @@ fn decode_via_utf8(bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
             return Ok(());
         }
         // `(payload bits of the leading byte, how many continuation bytes,
-        //   the largest character the form may encode)`.
+        //   minimum non-overlong code point, maximum code point)`.
+        // Mirrors GNU `decode_coding_utf_8` (`src/coding.c:1357-1406`).
         let form = match b0 {
-            0xC2..=0xDF => Some((u32::from(b0 & 0x1F), 1, u32::MAX)),
-            0xE0..=0xEF => Some((u32::from(b0 & 0x0F), 2, u32::MAX)),
-            0xF0..=0xF7 => Some((u32::from(b0 & 0x07), 3, u32::MAX)),
+            0xC2..=0xDF => Some((u32::from(b0 & 0x1F), 1, 0x80, 0x7FF)),
+            0xE0..=0xEF => Some((u32::from(b0 & 0x0F), 2, 0x800, 0xFFFF)),
+            0xF0..=0xF7 => Some((u32::from(b0 & 0x07), 3, 0x1_0000, 0x1F_FFFF)),
             0xF8..=0xFB => Some((
                 u32::from(b0 & 0x03),
                 4,
+                0x20_0000,
                 neovm_value::emacs_char::MAX_5_BYTE_CHAR,
             )),
             _ => None,
         };
-        let Some((mut code, continuations, max)) = form else {
+        let Some((mut code, continuations, min, max)) = form else {
             sink.push_raw(b0);
             return Ok(());
         };
@@ -1293,7 +1295,8 @@ fn decode_via_utf8(bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
             }
             code = (code << 6) | u32::from(byte & 0x3F);
         }
-        if valid && code <= max {
+        let is_surrogate = (0xD800..=0xDFFF).contains(&code);
+        if valid && (min..=max).contains(&code) && !is_surrogate {
             sink.push(code, None);
             return Ok(());
         }

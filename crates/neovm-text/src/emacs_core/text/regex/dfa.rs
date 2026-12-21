@@ -856,6 +856,18 @@ pub(crate) struct BaseTableView<'a>(pub(crate) &'a dyn SyntaxLookup);
 pub struct BaseTableView<'a>(pub &'a dyn SyntaxLookup);
 
 impl SyntaxLookup for BaseTableView<'_> {
+    fn symbol_mode(&self) -> neovm_value::tagged::SymbolMode {
+        self.0.symbol_mode()
+    }
+
+    fn is_upper(&self, c: char) -> bool {
+        self.0.is_upper(c)
+    }
+
+    fn is_lower(&self, c: char) -> bool {
+        self.0.is_lower(c)
+    }
+
     fn emacs_char_syntax(&self, c: emacs_char::EmacsChar) -> SyntaxClass {
         self.0.emacs_char_syntax(c)
     }

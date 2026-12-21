@@ -126,6 +126,7 @@ fn assert_cached_syntax_table_lives(owner: SyntaxCacheOwner) {
         ),
         category_table: None,
         word_boundary: Default::default(),
+        case_table: neovm_text::emacs_core::casetab::CaseTableOverride::none(),
     };
     let pattern = LispString::from_utf8("[[:word:]]");
     match owner {

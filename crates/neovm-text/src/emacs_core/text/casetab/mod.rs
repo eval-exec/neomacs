@@ -333,7 +333,7 @@ pub enum CaseMap {
 #[derive(Clone, Copy, Debug)]
 #[doc(hidden)]
 pub enum CaseTableOverride {
-    Standard,
+    Standard(SymbolMode),
     Installed(InstalledCaseTables),
 }
 
@@ -375,7 +375,12 @@ impl CaseTableOverride {
     /// default path so the hardwired Unicode mapping is used verbatim.
     #[doc(hidden)]
     pub fn none() -> Self {
-        Self::Standard
+        Self::Standard(SymbolMode::Bare)
+    }
+
+    #[doc(hidden)]
+    pub fn standard_with_symbols(mode: SymbolMode) -> Self {
+        Self::Standard(mode)
     }
 
     /// True when a non-standard case table is installed.
@@ -388,19 +393,19 @@ impl CaseTableOverride {
     /// override straight from a buffer's installed case table (subsidiary tables
     /// already exist once `set-case-table` ran). Used where only an immutable
     /// buffer is in scope (replace-match case analysis).
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn for_buffer_readonly_with_symbols(
+    #[doc(hidden)]
+    pub fn for_buffer_readonly_with_symbols(
         buf: &neovm_edit::buffer::Buffer,
         mode: SymbolMode,
     ) -> Self {
         use neovm_edit::buffer::buffer::BUFFER_SLOT_CASE_TABLE;
         let table = buf.slots()[BUFFER_SLOT_CASE_TABLE.index()];
         if !is_case_table_with_symbols(&table, mode) {
-            return Self::none();
+            return Self::Standard(mode);
         }
         let standard = STANDARD_CASE_TABLE_OBJECT.with(|slot| *slot.borrow());
         if standard.is_some_and(|s| s.bits() == table.bits()) {
-            return Self::none();
+            return Self::Standard(mode);
         }
         Self::Installed(InstalledCaseTables {
             down: table,
@@ -412,23 +417,32 @@ impl CaseTableOverride {
     }
 
     /// GNU `UPPERCASEP(c)`: downcasing through the case table changes the char.
-    /// Standard tables use Unicode; missing installed entries mean identity.
+    /// Consults the installed table when custom, otherwise the active standard
+    /// case table (`STANDARD_CASE_TABLE_OBJECT`) or GNU-compatible downcase.
     pub(crate) fn is_upper(&self, ch: char) -> bool {
-        match self.map(CaseMap::Down, ch as i64) {
-            Some(down) => down != ch as i64,
-            None => ch.is_uppercase(),
+        let code = ch as i64;
+        match *self {
+            Self::Standard(mode) => standard_case_table_is_upper(ch, mode),
+            Self::Installed(tables) => self.map(CaseMap::Down, code).map_or_else(
+                || standard_case_table_is_upper(ch, tables.symbol_mode),
+                |down| down != code,
+            ),
         }
     }
 
     /// GNU `LOWERCASEP(c)`: not uppercase, and upcasing through the case table
-    /// changes the char. Missing installed entries mean identity.
+    /// changes the char.
     pub(crate) fn is_lower(&self, ch: char) -> bool {
         if self.is_upper(ch) {
             return false;
         }
-        match self.map(CaseMap::Up, ch as i64) {
-            Some(up) => up != ch as i64,
-            None => ch.is_lowercase(),
+        let code = ch as i64;
+        match *self {
+            Self::Standard(mode) => standard_case_table_is_lower(ch, mode),
+            Self::Installed(tables) => self.map(CaseMap::Up, code).map_or_else(
+                || standard_case_table_is_lower(ch, tables.symbol_mode),
+                |up| up != code,
+            ),
         }
     }
 
@@ -454,6 +468,42 @@ impl CaseTableOverride {
                 .unwrap_or(code),
         )
     }
+}
+
+/// GNU `uppercasep(c)` against the standard case table (`src/buffer.h:1666-1670`):
+/// true iff downcasing through `Vstandard_case_table` changes `c`.
+pub(crate) fn standard_case_table_is_upper(ch: char, mode: SymbolMode) -> bool {
+    let code = ch as i64;
+    if let Some(table) = STANDARD_CASE_TABLE_OBJECT.with(|slot| *slot.borrow())
+        && is_case_table_subsidiary(&table)
+    {
+        let down = super::chartable::ct_lookup_with_symbols(&table, code, mode)
+            .ok()
+            .and_then(fixnum_char)
+            .unwrap_or(code);
+        return down != code;
+    }
+    neovm_value::emacs_char::downcase_char_code_emacs_compat(code) != code
+}
+
+/// GNU `lowercasep(c)` against the standard case table (`src/buffer.h:1673-1677`):
+/// true iff `!uppercasep(c)` and upcasing through `Vstandard_case_table` changes `c`.
+pub(crate) fn standard_case_table_is_lower(ch: char, mode: SymbolMode) -> bool {
+    if standard_case_table_is_upper(ch, mode) {
+        return false;
+    }
+    let code = ch as i64;
+    if let Some(table) = STANDARD_CASE_TABLE_OBJECT.with(|slot| *slot.borrow()) {
+        let up_table = case_table_extra(table, 0);
+        if is_case_table_subsidiary(&up_table) {
+            let up = super::chartable::ct_lookup_with_symbols(&up_table, code, mode)
+                .ok()
+                .and_then(fixnum_char)
+                .unwrap_or(code);
+            return up != code;
+        }
+    }
+    neovm_value::emacs_char::upcase_char_code_emacs_compat(code) != code
 }
 
 fn is_case_table_subsidiary(table: &Value) -> bool {

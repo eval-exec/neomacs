@@ -134,7 +134,7 @@ pub fn case_table_override_for_current_buffer(
     // The standard table's explicit entries already match the hardwired
     // ASCII path; skip the override entirely so we stay byte-identical.
     if table.bits() == standard.bits() {
-        return Ok(CaseTableOverride::Standard);
+        return Ok(CaseTableOverride::standard_with_symbols(mode));
     }
     // A custom table is installed: make sure the up/canon subsidiary tables
     // exist (GNU `set_case_table` recomputes them lazily via extras[1] nil).
