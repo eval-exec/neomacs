@@ -335,12 +335,20 @@ impl RenderApp {
                     size.height
                 );
                 self.monitor_refresh_gate.mark_dirty();
+                self.reconcile_window_scale(
+                    window_id,
+                    super::surface_resize::ScaleReconciliationTrigger::WindowSurfaceResized,
+                );
 
                 self.apply_native_surface_resize(window_id, size);
             }
 
             WindowEvent::Moved(position) => {
                 self.monitor_refresh_gate.mark_dirty();
+                self.reconcile_window_scale(
+                    window_id,
+                    super::surface_resize::ScaleReconciliationTrigger::WindowMoved,
+                );
                 let emacs_fid = self.emacs_frame_for_window_event(window_id);
                 if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id) {
                     ws.publish_moved_position(&self.comms, emacs_fid, position.x, position.y);
@@ -348,6 +356,12 @@ impl RenderApp {
             }
 
             WindowEvent::Focused(focused) => {
+                if focused {
+                    self.reconcile_window_scale(
+                        window_id,
+                        super::surface_resize::ScaleReconciliationTrigger::WindowFocused,
+                    );
+                }
                 #[cfg(target_os = "linux")]
                 if focused {
                     self.retry_pending_wayland_selections(

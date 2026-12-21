@@ -2851,6 +2851,63 @@ fn mouse_button_slot(button: MouseButton) -> usize {
 // Prefix argument
 // ---------------------------------------------------------------------------
 
+const FRAME_SCALE_CHANGE_EPSILON: f64 = 1e-6;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FrameResizeOutcome {
+    frame_id: neovm_value::display_vocab::FrameId,
+    bounds_changed: bool,
+    rescaled_child_frames: Vec<neovm_value::display_vocab::FrameId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FrameResizePublication {
+    frame_id: neovm_value::display_vocab::FrameId,
+    window_bounds_changed: bool,
+}
+
+fn push_resize_outcome_publications(
+    outcome: FrameResizeOutcome,
+    publications: &mut Vec<FrameResizePublication>,
+) {
+    publications.push(FrameResizePublication {
+        frame_id: outcome.frame_id,
+        window_bounds_changed: outcome.bounds_changed,
+    });
+    for child_fid in outcome.rescaled_child_frames {
+        publications.push(FrameResizePublication {
+            frame_id: child_fid,
+            window_bounds_changed: false,
+        });
+    }
+}
+
+fn collect_descendant_child_frames(
+    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
+    root_fid: neovm_value::display_vocab::FrameId,
+) -> Vec<neovm_value::display_vocab::FrameId> {
+    let all_frames = frames.frame_list();
+    let max_depth = all_frames.len();
+    let mut descendants = Vec::new();
+    for candidate in all_frames {
+        if candidate == root_fid {
+            continue;
+        }
+        let mut current = candidate;
+        for _ in 0..max_depth {
+            let Some(parent) = frames.frame_parent_id(current) else {
+                break;
+            };
+            if parent == root_fid {
+                descendants.push(candidate);
+                break;
+            }
+            current = parent;
+        }
+    }
+    descendants
+}
+
 fn apply_resize_input_event_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
@@ -2858,21 +2915,25 @@ fn apply_resize_input_event_in_keyboard_runtime(
     height: u32,
     scale_factor: f64,
     emacs_frame_id: u64,
-) -> Option<neovm_value::display_vocab::FrameId> {
+) -> Option<FrameResizeOutcome> {
     let target_fid = if emacs_frame_id == 0 {
         frames.selected_frame().map(|frame| frame.id)
     } else {
         Some(neovm_value::display_vocab::FrameId(emacs_frame_id))
     };
 
-    if let Some(fid) = target_fid
-        && let Some(frame) = frames.get_mut(fid)
-    {
-        frame.device_scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
-            scale_factor
-        } else {
-            1.0
-        };
+    let fid = target_fid?;
+    let new_scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+
+    let (bounds_changed, scale_changed) = {
+        let frame = frames.get_mut(fid)?;
+        let old_scale = frame.device_scale_factor;
+        let scale_changed = (old_scale - new_scale).abs() > FRAME_SCALE_CHANGE_EPSILON;
+        frame.device_scale_factor = new_scale;
         let old_root_bounds = *frame.root_window().bounds();
         let pending = frame.pending_gui_resize;
         crate::emacs_core::eval::lifecycle::resize_frame_pixelwise_with_buffer_constraints(
@@ -2890,10 +2951,29 @@ fn apply_resize_input_event_in_keyboard_runtime(
                 committed_text_height,
             )
         });
-        (old_root_bounds != *frame.root_window().bounds()).then_some(fid)
-    } else {
-        None
+        (
+            old_root_bounds != *frame.root_window().bounds(),
+            scale_changed,
+        )
+    };
+
+    let mut rescaled_child_frames = Vec::new();
+    if scale_changed {
+        for child_fid in collect_descendant_child_frames(frames, fid) {
+            if let Some(child) = frames.get_mut(child_fid)
+                && (child.device_scale_factor - new_scale).abs() > FRAME_SCALE_CHANGE_EPSILON
+            {
+                child.device_scale_factor = new_scale;
+                rescaled_child_frames.push(child_fid);
+            }
+        }
     }
+
+    (bounds_changed || scale_changed).then_some(FrameResizeOutcome {
+        frame_id: fid,
+        bounds_changed,
+        rescaled_child_frames,
+    })
 }
 
 fn apply_gui_resize_request_completion(
@@ -3070,7 +3150,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     buffers: &neovm_edit::buffer::BufferManager,
     input_rx: Option<crossbeam_channel::Receiver<InputEvent>>,
     keyboard: &mut KeyboardRuntime,
-    publications: &mut Vec<neovm_value::display_vocab::FrameId>,
+    publications: &mut Vec<FrameResizePublication>,
 ) -> (bool, bool) {
     let mut applied_resize = false;
     let mut size_changed = false;
@@ -3113,7 +3193,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                 scale_factor,
                 emacs_frame_id,
             } => {
-                if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
+                if let Some(outcome) = apply_resize_input_event_in_keyboard_runtime(
                     frames,
                     buffers,
                     width,
@@ -3122,7 +3202,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                     emacs_frame_id,
                 ) {
                     size_changed = true;
-                    publications.push(frame);
+                    push_resize_outcome_publications(outcome, publications);
                 }
                 applied_resize = true;
             }
@@ -4392,7 +4472,7 @@ impl crate::emacs_core::eval::Context {
                         .fixed_parameter(neovm_value::display_vocab::FrameQueryParam::WindowSystem)
                 );
             }
-            if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
+            if let Some(outcome) = apply_resize_input_event_in_keyboard_runtime(
                 &mut self.frames,
                 &self.edit.buffers,
                 width,
@@ -4400,13 +4480,13 @@ impl crate::emacs_core::eval::Context {
                 scale_factor,
                 emacs_frame_id,
             ) {
-                super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-                self.gnu_mark_frame_redisplay(frame);
-                self.gnu_mark_frame_window_change(frame);
-                // A child frame's size lives in its own geometry, which no
-                // parent redisplay signature covers, and a child frame's
-                // pixelwise resize arrives here as a host acknowledgement.
-                // Bump the legacy generation so the new size is published.
+                let mut publications = Vec::new();
+                push_resize_outcome_publications(outcome, &mut publications);
+                self.publish_frame_resize_outcomes(&publications);
+                // A child frame's size or scale lives in its own geometry,
+                // which no parent redisplay signature covers, and a pure DPI
+                // scale transition keeps logical bounds unchanged while still
+                // requiring a fresh device-scaled presentation.
                 self.invalidate_redisplay();
             }
             if let Some(frame) = self.frames.get(fid) {
@@ -4532,6 +4612,16 @@ impl crate::emacs_core::eval::Context {
         };
         apply_opening_gui_frame_size_in_keyboard_runtime(&mut self.frames, &self.edit.buffers, size)
     }
+    fn publish_frame_resize_outcomes(&mut self, publications: &[FrameResizePublication]) {
+        for publication in publications {
+            super::redisplay_hooks::adjust_gui_glyph_matrices(self, publication.frame_id, false);
+            self.gnu_mark_frame_redisplay(publication.frame_id);
+            if publication.window_bounds_changed {
+                self.gnu_mark_frame_window_change(publication.frame_id);
+            }
+        }
+    }
+
     fn sync_pending_resize_events_inner(&mut self) -> (bool, bool) {
         if self.command_loop.keyboard.pending_input_events.is_empty()
             && !self.has_host_input()
@@ -4557,13 +4647,12 @@ impl crate::emacs_core::eval::Context {
         );
         if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
             size_changed = true;
-            publications.push(frame);
+            publications.push(FrameResizePublication {
+                frame_id: frame,
+                window_bounds_changed: true,
+            });
         }
-        for frame in publications {
-            super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-            self.gnu_mark_frame_redisplay(frame);
-            self.gnu_mark_frame_window_change(frame);
-        }
+        self.publish_frame_resize_outcomes(&publications);
         if applied_resize {
             // Same reason as `apply_resize_input_event`: the legacy policy
             // has no publication queue, and a child's geometry is not part

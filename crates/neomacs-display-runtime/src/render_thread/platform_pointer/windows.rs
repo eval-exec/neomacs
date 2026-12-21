@@ -138,7 +138,9 @@ mod native {
 
     fn effective_scale(window: Option<&dyn Window>) -> f64 {
         window.map_or(1.0, |win| {
-            crate::render_thread::state::effective_window_scale_factor(win.scale_factor())
+            crate::render_thread::state::effective_window_scale_factor(
+                crate::render_thread::surface_resize::observe_live_window_scale(win).raw_scale,
+            )
         })
     }
 
