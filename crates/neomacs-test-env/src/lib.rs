@@ -1131,6 +1131,12 @@ fn lisp_string_quote(value: &str) -> String {
     quoted
 }
 
+pub mod binary;
+pub use binary::{
+    NEOMACS_BIN_ENV, NEOMACS_EXE_NAME, NeomacsBinarySource, ResolvedNeomacsBinary,
+    default_neomacs_binary_path, neomacs_binary_path, resolve_neomacs_binary,
+    resolve_neomacs_binary_from_override,
+};
 pub mod fresh_build_stamp;
 pub mod gated_sigstop;
 
@@ -1150,3 +1156,7 @@ mod spawn_architecture;
 #[cfg(test)]
 #[path = "pin_bypass_test.rs"]
 mod pin_bypass;
+
+#[cfg(test)]
+#[path = "binary_env_architecture_test.rs"]
+mod binary_env_architecture;

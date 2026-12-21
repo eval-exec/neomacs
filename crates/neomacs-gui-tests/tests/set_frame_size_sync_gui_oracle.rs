@@ -95,9 +95,7 @@ fn set_frame_size_immediate_geometry_matches_gnu_gui_x11() {
         oracle.is_attested(),
         "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
 
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
@@ -181,9 +179,7 @@ fn set_frame_size_after_delayed_noop_and_earlier_resize_settles_to_target_on_x11
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-set-frame-size-sync-gui-oracle")
         .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/set-frame-size-domino-x11.el");
     let result_path = artifacts.join("probe-result.txt");
 

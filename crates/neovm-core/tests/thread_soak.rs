@@ -49,8 +49,8 @@
 //! Portability: this module lives in the single `core` integration binary (the
 //! one-binary-per-crate lint). The rows and the launcher are tracked under
 //! `crates/neovm-core/tests/soak/`, and the editor is resolved from
-//! `NEOVM_BINARY_PATH` / `NEOMACS_BIN` (both exported by CI for the runtime
-//! artifact) or the workspace's `target/release-fast/neomacs`; a missing editor
+//! `NEOMACS_BIN` (exported by CI for the runtime artifact) or the workspace's
+//! `target/release/neomacs`; a missing editor
 //! fails with the actionable build message. `SOAK_CPUS` is empty by default
 //! (no `taskset`) because CI runners have no CPUs 14-31; the soak lane sets
 //! `0-3,14-31`. Default runs therefore execute the smoke; long arms and the
@@ -461,9 +461,6 @@ struct Config {
     row_env: Vec<(String, String)>,
 }
 
-/// Editor directory for the sandboxed run: `NEOVM_BINARY_PATH` (the path CI
-/// exports for the runtime artifact) or `NEOMACS_BIN`, else the workspace's
-/// release build. Accepts either the binary itself or its directory.
 /// Resolve the pinned GNU Emacs binary for soak GNU parity rows:
 /// 1. `TB_GNU_BIN` (explicit soak override),
 /// 2. `NEOVM_FORCE_ORACLE_PATH` (standard oracle override),
@@ -490,18 +487,16 @@ fn resolve_gnu_oracle_bin(repo: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Editor directory for the sandboxed run: `NEOMACS_BIN` (or the workspace's
+/// `target/release/neomacs` default). Accepts either the binary itself or its
+/// directory.
 fn resolve_editor_dir(repo: &Path) -> PathBuf {
-    for var in ["NEOVM_BINARY_PATH", "NEOMACS_BIN"] {
-        if let Some(value) = env::var_os(var) {
-            let path = PathBuf::from(value);
-            return if path.is_dir() {
-                path
-            } else {
-                path.parent().map(Path::to_path_buf).unwrap_or(path)
-            };
-        }
+    let path = neomacs_test_env::neomacs_binary_path(repo);
+    if path.is_dir() {
+        path
+    } else {
+        path.parent().map(Path::to_path_buf).unwrap_or(path)
     }
-    repo.join("target/release")
 }
 
 impl Config {
@@ -560,9 +555,7 @@ impl Config {
             arm: Arm::parse(&env::var("SOAK_ARM").unwrap_or_else(|_| "green".to_owned())),
             seed,
             scenario_secs,
-            bin: env::var_os("SOAK_BIN")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| resolve_editor_dir(&repo)),
+            bin: resolve_editor_dir(&repo),
             rows: env::var_os("SOAK_ROWS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| repo.join("crates/neovm-core/tests/soak/rows")),
@@ -1641,8 +1634,8 @@ fn soak() {
     );
     assert!(
         config.bin.join("neomacs").is_file(),
-        "editor binary missing at {}; build it with `cargo xtask fresh-build --profile release-fast` \
-         or point SOAK_BIN (or NEOVM_BINARY_PATH/NEOMACS_BIN) at a built editor",
+        "editor binary missing at {}; build it with `cargo xtask fresh-build --release` \
+         or point NEOMACS_BIN at a built editor",
         config.bin.display()
     );
 

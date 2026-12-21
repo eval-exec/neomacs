@@ -73,7 +73,7 @@ fn real_gui_smoke_generates_surface_readback_png() {
     // Display oracle: assert what redisplay actually produced, not what the
     // fixture's Lisp said it intended.
     let snapshot_txt = std::fs::read_to_string(&result.artifacts.frame_snapshot_txt)
-        .expect("frame snapshot text artifact (rebuild target/release-fast/neomacs if stale)");
+        .expect("frame snapshot text artifact (rebuild target/release/neomacs if stale)");
     assert!(
         snapshot_txt.contains("=== frame "),
         "snapshot frame header:\n{snapshot_txt:.500}"
@@ -197,7 +197,7 @@ fn xwidget_skip_probe_matches_xwidget_internal_feature() {
 /// stack ("the wpe gate is verified locally where the WPE stack is
 /// installed").  A runtime without that feature has no backend to compose a
 /// page with, so the pixel proof is opt-in like NEOMACS_GUI_TEST_BACKEND:
-/// run `cargo xtask fresh-build --profile release-fast --features webview` and set
+/// run `cargo xtask fresh-build --release --features webview` and set
 /// NEOMACS_GUI_TEST_WEBVIEW=1 to exercise it.
 fn webview_runtime_expected() -> bool {
     std::env::var_os("NEOMACS_GUI_TEST_WEBVIEW").is_some()
@@ -272,7 +272,7 @@ fn assert_oversized_xwidget_page_visible(
             "skipping oversized xwidget composition regression: {binary:?} has no \
              xwidget backend ((featurep 'xwidget-internal) is nil). The default \
              Linux runtime is built without the `webview` feature. Run \
-             `cargo xtask fresh-build --profile release-fast --features webview` and set \
+             `cargo xtask fresh-build --release --features webview` and set \
              NEOMACS_GUI_TEST_WEBVIEW=1 to exercise the glyph layout and the WPE \
              pixel proof"
         );
@@ -971,11 +971,7 @@ fn workspace_root() -> PathBuf {
 }
 
 fn neomacs_binary(workspace_root: &std::path::Path) -> PathBuf {
-    if let Some(path) = std::env::var_os("NEOMACS_GUI_TEST_BINARY") {
-        return PathBuf::from(path);
-    }
-
-    workspace_root.join("target/release-fast/neomacs")
+    neomacs_test_env::neomacs_binary_path(workspace_root)
 }
 
 fn gnu_emacs_binary() -> PathBuf {

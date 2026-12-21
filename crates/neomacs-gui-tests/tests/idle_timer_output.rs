@@ -15,9 +15,7 @@ fn idle_timer_preserves_its_epoch_and_paints_amid_background_activity() {
     let control = neomacs_test_env::TestScratchDir::new("gui-idle-timer-output")
         .expect("create owned GUI scratch");
     fs::create_dir_all(&control).unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
         Ok("wayland" | "linux-wayland") => GuiBackend::LinuxWayland,
         Ok("x11" | "linux-x11") | Err(_) => GuiBackend::LinuxX11,

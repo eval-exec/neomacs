@@ -2,7 +2,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunResult, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 #[cfg(target_os = "linux")]
 #[path = "native_display/linux_scroll.rs"]
@@ -216,15 +216,7 @@ fn run_native_contract(name: &str, fixture: &str, resources: bool) -> GuiRunResu
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            root.join(if cfg!(windows) {
-                "target/release-fast/neomacs.exe"
-            } else {
-                "target/release-fast/neomacs"
-            })
-        });
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

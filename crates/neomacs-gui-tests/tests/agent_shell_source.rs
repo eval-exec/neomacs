@@ -59,11 +59,11 @@ fn melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu() {
     let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let gnu = fs::canonicalize(neomacs_test_oracle::gnu::gnu_oracle().executable_path()).unwrap();
-    let neo = PathBuf::from(std::env::var_os("NEOMACS_GUI_TEST_BINARY").unwrap());
+    let root = neomacs_infra::workspace_root();
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     // This reproduced package/oracle pair uses owned X11 sessions. Native
     // Wayland and the reporter's macOS/Doom setup need their own receipts.
     let backend = GuiBackend::LinuxX11;
-    let root = neomacs_infra::workspace_root();
     let runtime = std::env::var_os("NEOMACS_RUNTIME_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());

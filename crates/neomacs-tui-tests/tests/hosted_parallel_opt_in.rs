@@ -16,9 +16,7 @@ use std::{fs, path::PathBuf, time::Duration};
 
 fn neomacs_bin() -> PathBuf {
     let root = neomacs_infra::workspace_root();
-    std::env::var_os("NEOMACS_TUI_NEOMACS_BIN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
+    neomacs_test_env::neomacs_binary_path(&root)
 }
 
 #[test]

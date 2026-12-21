@@ -12,13 +12,7 @@ use neomacs_gui_tests::{
 };
 
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-    thread,
-    time::Duration,
-};
+use std::{fs, path::Path, process::Command, thread, time::Duration};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -47,9 +41,7 @@ fn native_org_word_wrap_cursor_survives_property_invalidation() {
 
 fn native(mode: Mode) {
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     run(&binary, "native", mode);
 }
 

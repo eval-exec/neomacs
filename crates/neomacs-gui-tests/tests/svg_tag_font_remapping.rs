@@ -4,7 +4,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner,
 };
-use std::{path::PathBuf, process::Command, time::Duration};
+use std::{process::Command, time::Duration};
 
 #[test]
 // Prerequisites: fresh binary/runtime, Weston, and DejaVu Sans Mono.
@@ -31,9 +31,7 @@ fn svg_tag_box_follows_remapped_window_font_without_scaling_its_text_font() {
             "pinned SVG package setup failed: {status}"
         );
     }
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-svg-tag-font-remapping")
         .expect("create owned GUI scratch");
     let backend = GuiBackend::LinuxWayland;

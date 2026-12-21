@@ -221,9 +221,7 @@ fn x11_xdnd_file_and_directory_drop_matches_gnu() {
         oracle.is_attested(),
         "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
 
     let run_scratch_1 =
         neomacs_test_env::TestScratchDir::new(&format!("gui-file_drop_gui_oracle-{}", "gnu"))

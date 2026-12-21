@@ -37,6 +37,7 @@ class RunCalibratedScrollGatesTests(unittest.TestCase):
             "SCROLL120_USE_PREBUILT_BINARY",
             "SCROLL120_ORACLE_BIN",
             "SCROLL120_ORACLE_MANIFEST",
+            "NEOMACS_BIN",
             "NEOMACS_GUI_SCROLL_STREAM_INPUTS",
         ):
             env.pop(var, None)
@@ -153,7 +154,7 @@ class RunCalibratedScrollGatesTests(unittest.TestCase):
                 ],
                 {
                     "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                    "NEOMACS_GUI_TEST_BINARY": str(fake_neomacs),
+                    "NEOMACS_BIN": str(fake_neomacs),
                     "NEOMACS_GUI_SCROLL_STREAM_INPUTS": "600",
                     "SCROLL120_LOADAVG_FILE": str(loadavg),
                     "SCROLL120_GOVERNOR_FILE": str(governor),
@@ -336,7 +337,7 @@ class RunCalibratedScrollGatesTests(unittest.TestCase):
                 {
                     "PATH": str(bin_dir),
                     "SCROLL120_TEST_ACTUAL_HOSTNAME": "TreeRoot",
-                    "NEOMACS_GUI_TEST_BINARY": str(fake_neomacs),
+                    "NEOMACS_BIN": str(fake_neomacs),
                     "SCROLL120_TIP_SHA": "9ca34ffd1c9450183825ab916cac313729bdf419",
                     "SCROLL120_LOADAVG_FILE": str(loadavg),
                     "SCROLL120_GOVERNOR_FILE": str(governor),
@@ -467,7 +468,7 @@ class RunCalibratedScrollGatesTests(unittest.TestCase):
                     "PATH": str(bin_dir),
                     "SCROLL120_TEST_ACTUAL_HOSTNAME": "TreeRoot",
                     "SCROLL120_USE_PREBUILT_BINARY": "1",
-                    "NEOMACS_GUI_TEST_BINARY": str(fake_neomacs),
+                    "NEOMACS_BIN": str(fake_neomacs),
                     "SCROLL120_ORACLE_BIN": str(fake_oracle),
                     "SCROLL120_ORACLE_MANIFEST": str(oracle_manifest),
                     "SCROLL120_TIP_SHA": "9ca34ffd1c9450183825ab916cac313729bdf419",

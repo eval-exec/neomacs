@@ -12,14 +12,7 @@ use neomacs_gui_tests::{
     GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use serde_json::Value;
-use std::{
-    ffi::c_void,
-    fs,
-    path::{Path, PathBuf},
-    ptr::NonNull,
-    thread,
-    time::Duration,
-};
+use std::{ffi::c_void, fs, path::Path, ptr::NonNull, thread, time::Duration};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::{
@@ -61,9 +54,7 @@ fn native_windows_focus_routes_typing_to_the_focused_frame() {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-frame-focus-windows")
         .expect("create owned GUI scratch");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs.exe"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let plan = GuiTestPlan::new(
         GuiBackend::Windows,
         &root,

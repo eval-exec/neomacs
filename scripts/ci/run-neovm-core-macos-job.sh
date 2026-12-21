@@ -66,4 +66,5 @@ scripts/ci/check-text-quoting-locale.sh "$target_dir/release-fast/neomacs" "$gnu
 # (neomacs-test-oracle) from this variable, and a missing oracle panics inside
 # them rather than skipping.
 NEOVM_FORCE_ORACLE_PATH="$gnu" \
+NEOMACS_BIN="$target_dir/release-fast/neomacs" \
     cargo nextest run -p neovm-core --test-threads 16 --no-fail-fast

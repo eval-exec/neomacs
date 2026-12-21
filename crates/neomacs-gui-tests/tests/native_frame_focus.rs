@@ -3,7 +3,7 @@
 //!
 //! Run against a fresh release runtime:
 //! `NEOMACS_GUI_TEST_BACKEND=x11 cargo nextest run -p neomacs-gui-tests --test native_frame_focus`
-//! `NEOMACS_GUI_TEST_BINARY` can also point to GNU Emacs for the same X11 scenario.
+//! `NEOMACS_BIN` can also point to GNU Emacs for the same X11 scenario.
 
 #![cfg(target_os = "linux")]
 
@@ -37,9 +37,7 @@ fn native_x11_focus_routes_typing_to_the_focused_frame() {
         .start_session(&artifacts)
         .expect("isolated headless X11 display");
     wait_for_x11(session.env()).expect("X11 client connection");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         &root,

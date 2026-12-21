@@ -13,7 +13,6 @@ use neomacs_gui_tests::{
     GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use std::fs;
-use std::path::PathBuf;
 use std::time::Duration;
 
 const RED: [u8; 3] = [0xff, 0x00, 0x00];
@@ -143,9 +142,7 @@ fn failed_image_display_geometry_and_hollow_box_match_gnu() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,
@@ -308,9 +305,7 @@ fn inline_media_row_paint_order_matches_gnu() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

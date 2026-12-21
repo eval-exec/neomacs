@@ -6,7 +6,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[derive(Clone, Copy)]
 enum CommandLine {
@@ -70,9 +70,7 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     // Pin discovery inputs even for the explicit-directory cases. Neither
     // editor may consult the operator's config, package cache or state.
     let home = artifacts.join("home");

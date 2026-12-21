@@ -22,6 +22,7 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       # Record TUI casts for triage, but never pace the graded run: pacing
       # changes timing-sensitive screens and can trip the 600 s watchdog.
       NEOMACS_TUI_RECORD: on
