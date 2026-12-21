@@ -1793,20 +1793,6 @@ fn read_exec_error(fd: std::os::fd::OwnedFd) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-unsafe fn reap_failed_child(pid: libc::pid_t) {
-    loop {
-        let mut status: libc::c_int = 0;
-        // SAFETY: `pid` is the child just created by this process and not
-        // reaped elsewhere.
-        let reaped = unsafe { libc::waitpid(pid, &mut status, 0) };
-        if reaped == -1 && current_errno() == libc::EINTR {
-            continue;
-        }
-        break;
-    }
-}
-
-#[cfg(unix)]
 fn finish_spawn(pid: libc::pid_t, io: PreparedIo) -> Result<SpawnedChild, SpawnError> {
     if pid <= 0 {
         return Err(SpawnError::Os(io::Error::other(
@@ -2026,8 +2012,17 @@ mod fork {
         match read_exec_error(read_fd) {
             Ok(()) => finish_spawn(pid, launch.io),
             Err(error) => {
-                // SAFETY: the failed child has written its errno and exited.
-                unsafe { reap_failed_child(pid) };
+                // The child reported an exec failure and is exiting (or its
+                // report could not be read, and it may still be running).
+                // This port no longer keeps it, so it is recorded as a
+                // deleted child for the deferred collector to reap, as GNU's
+                // SIGCHLD handler reaps a `record_deleted_pid` entry
+                // (src/process.c:7700-7715); the spawning mutator never
+                // blocks in `waitpid`. `pid` is positive here, so adoption
+                // cannot fail.
+                if let Ok(child) = SpawnedChild::from_reapable(pid as u32, None, None, None) {
+                    crate::emacs_core::process::reap::defer_abandoned_child(child);
+                }
                 Err(error.into())
             }
         }
@@ -2057,6 +2052,9 @@ mod posix {
             *const libc::c_char,
         ) -> libc::c_int;
 
+        // SAFETY: `AddChdirFn` is an `extern "C"` function-pointer type.
+        unsafe impl crate::emacs_core::foreign_fn::ForeignFnAbi for AddChdirFn {}
+
         unsafe extern "C" {
             // `<spawn.h>` (macOS 10.15+, deprecated in macOS 26.0 in favor of
             // standardized `posix_spawn_file_actions_addchdir`).
@@ -2076,20 +2074,14 @@ mod posix {
                 // Prefer the POSIX.1-2024 `posix_spawn_file_actions_addchdir`
                 // symbol when present (macOS 26+), falling back to `_np` on
                 // macOS 10.15–25.
-                // SAFETY: `dlsym` on `RTLD_DEFAULT` with a NUL-terminated name.
-                let symbol = unsafe {
-                    libc::dlsym(
-                        libc::RTLD_DEFAULT,
-                        c"posix_spawn_file_actions_addchdir".as_ptr(),
+                // SAFETY: macOS 26+ `<spawn.h>` declares the same signature as
+                // `AddChdirFn`; older releases define no such symbol.
+                (unsafe {
+                    crate::emacs_core::foreign_fn::dlsym_default::<AddChdirFn>(
+                        c"posix_spawn_file_actions_addchdir",
                     )
-                };
-                if !symbol.is_null() {
-                    // SAFETY: macOS 26+ `<spawn.h>` declares the same signature
-                    // as `AddChdirFn`.
-                    unsafe { std::mem::transmute::<*mut libc::c_void, AddChdirFn>(symbol) }
-                } else {
-                    posix_spawn_file_actions_addchdir_np
-                }
+                })
+                .unwrap_or(posix_spawn_file_actions_addchdir_np)
             });
             // SAFETY: caller guarantees `file_actions` is initialized and
             // `path` is a valid NUL-terminated C string.

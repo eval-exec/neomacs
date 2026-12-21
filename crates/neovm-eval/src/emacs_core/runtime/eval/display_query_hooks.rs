@@ -65,8 +65,6 @@ pub(crate) type InvisibleSourceRunEndQuery =
     fn(&mut Context, BufferId, usize, InvisibleRunContext) -> Result<Option<usize>, Flow>;
 /// GNU `autocmp_chars`'s native font/frame lookup (without invoking Lisp `font-at`).
 pub(crate) type CompositionFontOrFrameAt = fn(&mut Context, i64, Value) -> Option<Value>;
-/// Invalidate any active scoped composition font-resolution pass before Lisp re-entry.
-pub(crate) type InvalidateCompositionFontPass = fn();
 /// Build the font object for what `open-font` opened, in the calling
 /// thread's heap (the display layer owns the font-object pipeline).
 pub(crate) type FontObjectFromOpened = fn(&OpenedFontEntity) -> Value;
@@ -94,7 +92,6 @@ pub struct DisplayWindowHooks {
     invisible_status: InvisibleStatusQuery,
     invisible_source_run_end: InvisibleSourceRunEndQuery,
     composition_font_or_frame_at: CompositionFontOrFrameAt,
-    invalidate_composition_font_pass: InvalidateCompositionFontPass,
     font_object_from_opened: FontObjectFromOpened,
 }
 
@@ -117,7 +114,6 @@ impl DisplayWindowHooks {
         invisible_status: InvisibleStatusQuery,
         invisible_source_run_end: InvisibleSourceRunEndQuery,
         composition_font_or_frame_at: CompositionFontOrFrameAt,
-        invalidate_composition_font_pass: InvalidateCompositionFontPass,
         font_object_from_opened: FontObjectFromOpened,
     ) -> Self {
         Self {
@@ -136,7 +132,6 @@ impl DisplayWindowHooks {
             invisible_status,
             invisible_source_run_end,
             composition_font_or_frame_at,
-            invalidate_composition_font_pass,
             font_object_from_opened,
         }
     }
@@ -214,11 +209,6 @@ impl DisplayWindowHooks {
     #[doc(hidden)]
     pub(crate) fn composition_font_or_frame_at(&self) -> CompositionFontOrFrameAt {
         self.composition_font_or_frame_at
-    }
-
-    #[doc(hidden)]
-    pub(crate) fn invalidate_composition_font_pass(&self) -> InvalidateCompositionFontPass {
-        self.invalidate_composition_font_pass
     }
 
     #[doc(hidden)]
@@ -451,9 +441,44 @@ pub(crate) fn composition_font_or_frame_at(
     (installed_window_hooks().composition_font_or_frame_at())(eval, pos, string)
 }
 
-/// Invalidate any active scoped composition font-resolution pass before Lisp re-entry.
-pub(crate) fn invalidate_composition_font_pass() {
-    (installed_window_hooks().invalidate_composition_font_pass())();
+/// The display layer's memo for one automatic-composition resolution pass:
+/// facts about the current buffer, window and faces that stay true while no
+/// Lisp runs, plus the fonts already resolved under them.
+///
+/// A memo is a pure cache. Every answer equals the unmemoized
+/// [`composition_font_or_frame_at`] for the same state.
+pub trait CompositionFontMemo {
+    /// GNU `autocmp_chars`'s font object (GUI frame) or frame (non-window
+    /// frame) for current-buffer position POS.
+    fn font_or_frame_at(&mut self, eval: &mut Context, pos: i64) -> Option<Value>;
+
+    /// Lisp is about to run (`auto-composition-function`): drop every fact it
+    /// could change.
+    fn invalidate(&mut self);
+}
+
+/// One automatic-composition resolution pass, owned by the caller that runs
+/// it (one layout window's span resolution) and passed down explicitly.
+///
+/// The pass is a value, not ambient state: two passes never share a memo, and
+/// a pass ends when its owner drops it, on unwind too.
+pub struct CompositionFontPass {
+    memo: Box<dyn CompositionFontMemo>,
+}
+
+impl CompositionFontPass {
+    /// A pass over MEMO, which the display layer supplies.
+    pub fn new(memo: Box<dyn CompositionFontMemo>) -> Self {
+        Self { memo }
+    }
+
+    pub(crate) fn font_or_frame_at(&mut self, eval: &mut Context, pos: i64) -> Option<Value> {
+        self.memo.font_or_frame_at(eval, pos)
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.memo.invalidate();
+    }
 }
 
 /// The font object for what `open-font` opened, built in this thread's heap.

@@ -1264,13 +1264,14 @@ fn batched_line_composition_resolution_matches_per_target_find_composition_inter
         Ok(Value::NIL)
     });
 
-    // Batched: `resolve_automatic_composition_gstrings_in_buffer` inside
-    // `CompositionFontPassGuard`.
+    // Batched: `resolve_automatic_composition_gstrings_in_buffer` inside one
+    // composition font pass.
     let mut actual: Vec<(usize, Value)> = Vec::new();
     let _ = eval.with_current_buffer_scope(buf_id, |eval| {
-        let _pass = neovm_core::emacs_core::font::enter_composition_font_pass();
+        let mut pass = neovm_core::emacs_core::font::composition_font_pass();
         neovm_core::emacs_core::composite::resolve_automatic_composition_gstrings_in_buffer(
             eval,
+            &mut pass,
             &targets,
             |eval, start, gstring| {
                 let gstring = eval.composition_gstring_put_cache(gstring);

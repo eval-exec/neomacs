@@ -2997,6 +2997,11 @@ pub struct FrameFontQueryCache {
 }
 
 impl FrameFontQueryCache {
+    /// The `face-font-rescale-alist` capture the current stamp holds, if any.
+    pub fn rescale_rules(&self) -> Option<&std::sync::Arc<super::font_rescale::FontRescaleRules>> {
+        self.stamp.as_ref().map(|stamp| &stamp.rescale_rules)
+    }
+
     pub fn clear(&mut self) {
         self.stamp = None;
         self.face_fonts.clear();
@@ -3067,7 +3072,15 @@ impl GcTrace for FrameFontQueryCache {
         if let Some(stamp) = &self.stamp {
             roots.extend(stamp.char_script_table);
         }
-        roots.extend(self.face_fonts.values().copied());
+        for (&(face, _), &font) in &self.face_fonts {
+            // A face key names an uninterned symbol only when the symbol is
+            // not canonical; keep it alive so its `SymId` cannot be reused
+            // under a cached font.
+            if !neovm_value::intern::is_canonical_id(face) {
+                roots.push(Value::from_sym_id(face));
+            }
+            roots.push(font);
+        }
         for slots in self.named_font_info.values() {
             roots.extend_from_slice(slots);
         }

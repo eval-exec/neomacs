@@ -3915,9 +3915,13 @@ impl LayoutEngine {
                 // engine cannot evaluate it, so capture the caller's live binding
                 // here, at the evaluator-side boundary every frame layout passes
                 // through, and bind this pass's opens to it.
-                font_metrics.set_face_font_rescale_rules(
-                    neovm_core::emacs_core::fontset::capture_face_font_rescale_rules_arc(evaluator),
-                );
+                // Offer the pass's previous capture so a steady alist keeps its `Arc`.
+                let rescale_rules =
+                    neovm_core::emacs_core::fontset::capture_face_font_rescale_rules_arc(
+                        evaluator,
+                        Some(font_metrics.face_font_rescale_rules()),
+                    );
+                font_metrics.set_face_font_rescale_rules(rescale_rules);
                 let iso639_changed =
                     neovm_core::emacs_core::fontset::refresh_current_iso639_language(evaluator);
                 let symbol_policy_changed = font_metrics

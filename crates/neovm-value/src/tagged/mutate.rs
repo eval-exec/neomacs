@@ -393,6 +393,44 @@ pub(crate) fn set_cons_car_in_store(
     store_cons_slot(store, cell, ConsSlot::Car, value, ConsJournalPolicy::Record).is_ok()
 }
 
+/// Store into one slot of an interval plist cons on behalf of
+/// `TextPropertyTable`. Same barrier, journal and syntax-tick discipline as
+/// [`set_cons_car`]/[`set_cons_cdr`]; only the exposed-plist epoch is left
+/// alone, because the table publishes its own revisions for this write.
+#[inline(always)]
+pub(crate) fn set_text_property_plist_slot(
+    cell: TaggedValue,
+    slot: ConsSlot,
+    value: TaggedValue,
+) -> bool {
+    let store = super::gc::current_heap_store_state_ptr();
+    let origin = super::cons_cell::permit::ConsWriteOrigin::TextPropertyTable;
+    if !store.is_null() {
+        // SAFETY: `store` points to the installed heap's live inline `StoreState`.
+        let store = unsafe { &*store };
+        let _ = super::cons_cell::permit::store_cons_slot_from(
+            store,
+            cell,
+            slot,
+            value,
+            ConsJournalPolicy::Record,
+            origin,
+        );
+    } else {
+        with_store_state(|store| {
+            let _ = super::cons_cell::permit::store_cons_slot_from(
+                store,
+                cell,
+                slot,
+                value,
+                ConsJournalPolicy::Record,
+                origin,
+            );
+        });
+    }
+    cell.is_cons()
+}
+
 #[inline(always)]
 pub fn set_cons_cdr(cell: TaggedValue, value: TaggedValue) -> bool {
     let store = super::gc::current_heap_store_state_ptr();

@@ -454,6 +454,24 @@ impl Drop for ExposedPlistWriteGuard {
     }
 }
 
+/// Who issued a cons store, as the exposed-interval-plist epoch sees it.
+///
+/// Crate-private: only `TextPropertyTable`'s typed plist edits may claim
+/// [`ConsWriteOrigin::TextPropertyTable`]; every public store is
+/// [`ConsWriteOrigin::External`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConsWriteOrigin {
+    /// Lisp `setcar`/`setcdr`, the VM, or any Rust code outside the
+    /// text-property table. A store into an exposed interval plist advances
+    /// the exposed-plist mutation epoch.
+    External,
+    /// `TextPropertyTable`'s own plist edit (`put-text-property`,
+    /// `remove-text-properties`, ...). It already advances `property_names`,
+    /// `props_modified_tick` and `PlistRevisions::writes`, so it must not also
+    /// advance the external epoch.
+    TextPropertyTable,
+}
+
 #[inline(always)]
 pub fn store_cons_slot<'a>(
     store: &'a StoreState,
@@ -461,6 +479,18 @@ pub fn store_cons_slot<'a>(
     slot: ConsSlot,
     value: TaggedValue,
     journal: ConsJournalPolicy<'a>,
+) -> Result<(), ConsWriteError> {
+    store_cons_slot_from(store, cell, slot, value, journal, ConsWriteOrigin::External)
+}
+
+#[inline(always)]
+pub(crate) fn store_cons_slot_from<'a>(
+    store: &'a StoreState,
+    cell: TaggedValue,
+    slot: ConsSlot,
+    value: TaggedValue,
+    journal: ConsJournalPolicy<'a>,
+    origin: ConsWriteOrigin,
 ) -> Result<(), ConsWriteError> {
     if !cell.is_cons() {
         return reject_non_cons_store(store, cell);
@@ -481,7 +511,12 @@ pub fn store_cons_slot<'a>(
         }
     };
     let _syntax_bump = SyntaxConsBumpGuard(touches_syntax_cons);
-    let touches_exposed_plist = crate::tagged::gc::external_cons_write_touches_exposed_plist(cell);
+    let touches_exposed_plist = match origin {
+        ConsWriteOrigin::External => {
+            crate::tagged::gc::external_cons_write_touches_exposed_plist(cell)
+        }
+        ConsWriteOrigin::TextPropertyTable => false,
+    };
     let _exposed_plist_bump = ExposedPlistWriteGuard(touches_exposed_plist);
     match journal {
         ConsJournalPolicy::Record => {

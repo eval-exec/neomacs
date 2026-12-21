@@ -2481,9 +2481,10 @@ impl LayoutBufferSnapshot {
         let misses = unseeded_starts.len();
         if !unseeded_starts.is_empty() {
             let _ = evaluator.with_current_buffer_scope(buffer_id, |eval| {
-                let _font_pass = neovm_core::emacs_core::font::enter_composition_font_pass();
+                let mut font_pass = neovm_core::emacs_core::font::composition_font_pass();
                 neovm_core::emacs_core::composite::resolve_automatic_composition_gstrings_in_buffer(
                     eval,
+                    &mut font_pass,
                     &unseeded_starts,
                     |eval, start, gstring| {
                         tracing::debug!(
