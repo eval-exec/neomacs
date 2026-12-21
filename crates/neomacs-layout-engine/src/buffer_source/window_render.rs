@@ -687,7 +687,12 @@ where
         }
 
         let source_request = if let Some(scroll) = &scroll {
+            // `scroll.exposed_text_y` is already the window-relative origin of
+            // the first regenerated row (including any active `vscroll`), so
+            // clear `geometry.vscroll` to avoid subtracting it a second time in
+            // `geometry.row_origin_y()`.
             geometry.text_y = params.bounds.y + scroll.exposed_text_y;
+            geometry.vscroll = 0.0;
             geometry.display_text_row_base = scroll.exposed_row_base;
             // Phase 3 below-reuse: BOUND the walk to the edited line only — the
             // rows below it are reused (charpos-shifted) and supplied as reused
