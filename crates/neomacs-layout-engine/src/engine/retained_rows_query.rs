@@ -118,6 +118,7 @@ impl LayoutEngine {
             || !accepted.regions_materialized
             || retained.key.chars_modified_tick != buffer.chars_modified_tick()
             || retained.key.props_modified_tick != buffer.props_modified_tick()
+            || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
             || retained.key.show_trailing_whitespace
             || retained.key.display_line_numbers.enabled()
             || retained.key.selective_display != 0
@@ -259,6 +260,7 @@ impl LayoutEngine {
             || !accepted.regions_materialized
             || retained.key.chars_modified_tick != buffer.chars_modified_tick()
             || retained.key.props_modified_tick != buffer.props_modified_tick()
+            || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
             || retained.key.show_trailing_whitespace
             || retained.key.display_line_numbers.enabled()
             || retained.key.selective_display != 0

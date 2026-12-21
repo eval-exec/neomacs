@@ -811,6 +811,10 @@ pub struct RetainedWindowMatrix {
     pub presented_cursor: Option<PhysCursor>,
     /// Sealed frame-face generation that owns every ID referenced by `matrix`.
     pub(crate) face_generation: FrameFaceGeneration,
+    /// Monotonic interval-tree mutation tick of the buffer's text properties
+    /// when this matrix was committed. Catches direct text-property mutations
+    /// that do not advance `props_modified_tick`.
+    pub(crate) text_props_mutation_tick: Option<u64>,
     /// Whether the chrome this matrix carries displayed `%c` / `%C`. GNU's
     /// `w->column_number_displayed`; a column is the one point-dependent
     /// construct the same-row precondition does not pin, so chrome that shows

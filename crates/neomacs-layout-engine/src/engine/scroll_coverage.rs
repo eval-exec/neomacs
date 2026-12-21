@@ -1137,6 +1137,7 @@ impl LayoutEngine {
             }),
             presented_cursor: None,
             face_generation: retained.face_generation,
+            text_props_mutation_tick: retained.text_props_mutation_tick,
             chrome_uses_column: false,
             chrome_modified_flag: retained.chrome_modified_flag,
             chrome_fingerprints: None,

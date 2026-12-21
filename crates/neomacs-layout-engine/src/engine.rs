@@ -8042,6 +8042,10 @@ impl LayoutEngine {
                             display_snapshot,
                             presented_cursor: presented_cursors.get(&window_id).cloned(),
                             face_generation: sealed_face_arena.generation(),
+                            text_props_mutation_tick: evaluator
+                                .buffer_manager()
+                                .get(neovm_core::buffer::BufferId(displayed_buffer_id))
+                                .map(neovm_core::buffer::Buffer::text_props_mutation_tick),
                             // A window that SKIPPED its chrome this frame has
                             // no generation record, and its retained chrome is
                             // the same chrome as last frame — so carry the
