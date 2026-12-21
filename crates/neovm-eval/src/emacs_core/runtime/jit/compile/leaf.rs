@@ -1242,6 +1242,19 @@ impl CompiledLeaf {
         cleared
     }
 
+    /// Clear every armed bytecode and source spec slot in this leaf (invoked on
+    /// the cold bytecode-constants-mutation invalidation path so neither named
+    /// nor source direct-call slots can jump into stale baked constants).
+    #[cold]
+    pub fn clear_all_spec_slots(&self) {
+        for slot in self.bytecode_spec_slots() {
+            slot.clear_leaf();
+        }
+        for slot in self.source_spec_slots() {
+            slot.clear_source();
+        }
+    }
+
     /// Whether this leaf's code is backed by a loaded AOT `.so` (vs the JIT's
     /// `JITModule`). Test/diagnostic aid for proving the AOT cache path engaged.
     #[doc(hidden)]

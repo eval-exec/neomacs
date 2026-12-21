@@ -476,6 +476,80 @@ fn bump_leaf_slot_epoch() {
     LEAF_SLOT_EPOCH.fetch_add(1, Ordering::Relaxed);
 }
 
+thread_local! {
+    /// Last `BYTECODE_CONSTANTS_MUTATION_EPOCH` synchronized on this thread.
+    static LAST_CONSTANTS_MUTATION_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Synchronize this thread's JIT caches with any cross-thread or local
+/// mutation of a bytecode constants vector: clear all armed spec/direct-call
+/// slots, retire all compiled/inlined/OSR leaves (keeping retired leaves live
+/// and GC-traced for any active native frames), and bump `LEAF_SLOT_EPOCH`.
+#[cold]
+#[inline(never)]
+pub(crate) fn sync_constants_mutation_epoch_slow(epoch: u64) {
+    LAST_CONSTANTS_MUTATION_EPOCH.with(|cell| cell.set(epoch));
+    COMPILED.with(|c| {
+        let mut cache = c.borrow_mut();
+        for entry in cache.values() {
+            if let Some(leaf) = entry.live_leaf() {
+                visit_leaf_family(leaf, &mut |l| l.clear_all_spec_slots());
+            }
+            if let Some(job) = entry.pending_job() {
+                job.leaf().clear_all_spec_slots();
+            }
+        }
+        for leaf in &cache.retired {
+            visit_leaf_family(leaf, &mut |l| l.clear_all_spec_slots());
+        }
+        let ids: Vec<u64> = cache.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            cache.remove(id);
+        }
+    });
+    INLINE_DEPS.with(|deps| deps.borrow_mut().clear());
+    OSR_PENDING.with(|pending| pending.borrow_mut().clear());
+    let retired_osr: Vec<_> = OSR_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .drain()
+            .filter_map(|(_, entry)| entry.map(|entry| entry.leaf))
+            .collect()
+    });
+    if !retired_osr.is_empty() {
+        COMPILED.with(|c| {
+            let mut cache = c.borrow_mut();
+            for leaf in retired_osr {
+                leaf.clear_all_spec_slots();
+                cache.retire(leaf);
+            }
+        });
+    }
+    bump_leaf_slot_epoch();
+}
+
+#[inline(always)]
+pub(crate) fn sync_constants_mutation_epoch() {
+    let epoch = neovm_value::tagged::mutate::bytecode_constants_mutation_epoch();
+    if epoch != LAST_CONSTANTS_MUTATION_EPOCH.with(std::cell::Cell::get) {
+        sync_constants_mutation_epoch_slow(epoch);
+    }
+}
+
+#[cold]
+fn on_bytecode_constants_mutated() {
+    sync_constants_mutation_epoch();
+}
+
+pub(crate) fn ensure_bytecode_constants_mutation_hook_registered() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        neovm_value::tagged::mutate::register_bytecode_constants_mutation_hook(
+            on_bytecode_constants_mutated,
+        );
+    });
+}
+
 /// Green admission reuses the existing generated/Rust epoch probes. Each
 /// acquiring owner invalidates source slots before dispatch, so a World-shared
 /// RuntimeState never admits a foreign owner's TLS leaf.
@@ -3197,6 +3271,11 @@ pub(crate) unsafe fn try_run_compiled(
         ctx.is_null() || !unsafe { (*ctx).legacy_jit_withdrawn() },
         "contract breach: try_run_compiled called after legacy serial JIT withdrawal"
     );
+    ensure_bytecode_constants_mutation_hook_registered();
+    sync_constants_mutation_epoch();
+    if func_value.bytecode_constants_mutated() {
+        return Ok(None);
+    }
     let id = func.jit_runtime().compiled_id_or_assign();
     if id > max_compiled_id() {
         return Ok(None);
@@ -3560,6 +3639,11 @@ pub(crate) unsafe fn run_armed_leaf(
         ctx.is_null() || !unsafe { (*ctx).legacy_jit_withdrawn() },
         "contract breach: run_armed_leaf called after legacy serial JIT withdrawal"
     );
+    ensure_bytecode_constants_mutation_hook_registered();
+    sync_constants_mutation_epoch();
+    if func_value.bytecode_constants_mutated() {
+        return Ok(None);
+    }
     // Outermost armed call: the raw entry publishes no bases. The live tag
     // says native code is on the stack. A nested armed call during a framed
     // tail must not hide that frame's pointer. No snapshot and no extra `Rc`:
@@ -3594,6 +3678,8 @@ pub(crate) unsafe fn arm_leaf_slot(ctx: *mut Context, func: &ByteCodeFunction) {
         ctx.is_null() || !unsafe { (*ctx).legacy_jit_withdrawn() },
         "contract breach: arm_leaf_slot called after legacy serial JIT withdrawal"
     );
+    ensure_bytecode_constants_mutation_hook_registered();
+    sync_constants_mutation_epoch();
     let rt = func.jit_runtime();
     let epoch = leaf_slot_epoch();
     if rt.armed_leaf_word(epoch).is_some() {

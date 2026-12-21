@@ -552,10 +552,10 @@ impl TaggedHeap {
         let nwords = words.len();
         self.add_memory_use_count(MemoryUseCountSlot::VectorCells, 1 + nwords as u64);
         let obj = BoolVectorObj::new_with_header(
-            VecLikeHeader {
-                gc: GcHeader::new_marked(HeapObjectKind::VecLike, self.mark_parity),
-                type_tag: VecLikeType::BoolVector,
-            },
+            VecLikeHeader::with_gc(
+                GcHeader::new_marked(HeapObjectKind::VecLike, self.mark_parity),
+                VecLikeType::BoolVector,
+            ),
             nbits,
             words,
         );
@@ -573,10 +573,10 @@ impl TaggedHeap {
         let nwords = words.len();
         self.add_memory_use_count(MemoryUseCountSlot::VectorCells, 1 + nwords as u64);
         let obj = BoolVectorObj::from_slice_with_header(
-            VecLikeHeader {
-                gc: GcHeader::new_marked(HeapObjectKind::VecLike, self.mark_parity),
-                type_tag: VecLikeType::BoolVector,
-            },
+            VecLikeHeader::with_gc(
+                GcHeader::new_marked(HeapObjectKind::VecLike, self.mark_parity),
+                VecLikeType::BoolVector,
+            ),
             nbits,
             words,
         );
@@ -811,6 +811,7 @@ impl TaggedHeap {
         proto: &crate::tagged::bytecode::chunk::ByteCodeFunction,
         constants: LispValueVec,
         code: TaggedValue,
+        doc_string: TaggedValue,
     ) -> TaggedValue {
         // Every clone BEFORE the slot is claimed: `alloc_slot` marks it
         // allocated, and the sweep would drop whatever a panic left there.
@@ -829,9 +830,10 @@ impl TaggedHeap {
             // FULL-HEADER WRITE: never partially reuse prior slot bytes.
             addr_of_mut!((*ptr).header).write(VecLikeHeader::new(VecLikeType::ByteCode));
             image.write(addr_of_mut!((*ptr).data), constants);
-            // Pre-publish, like every field above: `code` is reachable from
-            // the prototype, so no barrier is owed.
-            addr_of_mut!((*ptr).slot_objects).write(ByteCodeSlotObjects::with_code(code));
+            // Pre-publish, like every field above: `code` and `doc_string` are
+            // reachable from the prototype, so no barrier is owed.
+            addr_of_mut!((*ptr).slot_objects)
+                .write(ByteCodeSlotObjects::with_shared_slots(code, doc_string));
             // BORN-AT-PARITY, unconditionally — the link seam's store (see
             // `link_veclike`).
             (*ptr).header.gc.set_marked(self.mark_parity);
@@ -1041,10 +1043,10 @@ impl TaggedHeap {
             std::ptr::write(
                 ptr,
                 BignumObj {
-                    header: VecLikeHeader {
-                        gc: GcHeader::new_marked(HeapObjectKind::VecLike, self.mark_parity),
-                        type_tag: VecLikeType::Bignum,
-                    },
+                    header: VecLikeHeader::with_gc(
+                        GcHeader::new_marked(HeapObjectKind::VecLike, self.mark_parity),
+                        VecLikeType::Bignum,
+                    ),
                     value,
                 },
             );

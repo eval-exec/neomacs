@@ -195,7 +195,9 @@ use neovm_value::value;
 // v63: charset IDs are sequential physical slots; allocator state is validated.
 // v64: hash-table entries are serialized as `(key, value)` `DumpValue` pairs;
 //   `DumpHashKey` is removed because `HashTableStorage` indexes live `Value`s.
-const FORMAT_VERSION: u32 = 64;
+// v65: `DumpByteCodeFunction` adds `doc_string_object` (and mapped `ByteCodeObj`
+//   grows by 8 bytes).
+const FORMAT_VERSION: u32 = 65;
 
 const FINGERPRINT_PLACEHOLDER: [u8; 32] = *b"NEOMACS_PDUMP_FINGERPRINT_SLOT!!";
 

@@ -2618,10 +2618,14 @@ fn with_bytecode_literal_slots<R>(value: &Value, f: impl FnOnce(&[Value]) -> R) 
     crate::emacs_core::eval::push_scratch_gc_root(constants);
 
     let depth = bc.max_stack().value();
-    let doc = bc
-        .doc_form
-        .or_else(|| bc.docstring.as_ref().map(|d| Value::heap_string(d.clone())))
-        .unwrap_or(Value::NIL);
+    let doc =
+        if let Some(doc) = value.bytecode_slot_object_if_created(ByteCodeSlotObject::DocString) {
+            doc
+        } else {
+            bc.doc_form
+                .or_else(|| bc.docstring.as_ref().map(|d| Value::heap_string(d.clone())))
+                .unwrap_or(Value::NIL)
+        };
     crate::emacs_core::eval::push_scratch_gc_root(doc);
 
     let interactive = bc.interactive.unwrap_or(Value::NIL);

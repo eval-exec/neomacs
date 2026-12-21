@@ -536,8 +536,9 @@ impl<'a> Vm<'a> {
             super::VERIFIED_RESUME_ENTRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let result = match entry {
-            ChainFrameEntry::Run => self.run_loop(
+            ChainFrameEntry::Run => self.run_loop_with_value(
                 code,
+                frame.function,
                 frame_base,
                 &mut pc,
                 &mut handlers,
@@ -551,8 +552,9 @@ impl<'a> Vm<'a> {
                 // cannot return `Ok` here, and a restarted frame must not
                 // inherit the old proof.
                 match self.resume_nonlocal(code, &mut pc, &mut handlers, &mut bind_stack, flow) {
-                    Ok(()) => self.run_loop(
+                    Ok(()) => self.run_loop_with_value(
                         code,
+                        frame.function,
                         frame_base,
                         &mut pc,
                         &mut handlers,

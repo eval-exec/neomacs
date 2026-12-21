@@ -87,11 +87,11 @@ fn oracle_closure_constants_aset_is_seen_by_the_function() {
 "#;
 
     let expect = expect_test::expect![[r#""OK (4 99 t 100)""#]];
-    crate::common::assert_oracle_divergence_expect(form, expect);
+    crate::common::assert_oracle_parity_expect(form, expect);
 }
 
-/// Expected failure: slot 4, a docstring, is one string object in GNU, shared
-/// by `make-closure` instances. Neomacs builds a fresh string per read.
+/// Slot 4, a docstring, is one string object in GNU, shared by `make-closure`
+/// instances (`ByteCodeSlotObject::DocString`).
 #[test]
 fn oracle_closure_docstring_slot_is_eq_stable() {
     return_if_neovm_enable_oracle_proptest_not_set!();
@@ -105,7 +105,7 @@ fn oracle_closure_docstring_slot_is_eq_stable() {
 "#;
 
     let expect = expect_test::expect![[r#""OK (t t \"Doc.\")""#]];
-    crate::common::assert_oracle_divergence_expect(form, expect);
+    crate::common::assert_oracle_parity_expect(form, expect);
 }
 
 /// `make-byte-code` returns a closure whose slots 1 and 2 ARE the string and
@@ -124,8 +124,8 @@ fn oracle_make_byte_code_slots_are_its_arguments() {
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 
-/// Expected failure until P3.2 L4b: an `aset` into the vector given to
-/// `make-byte-code` changes what the function returns in GNU.
+/// An `aset` into the vector given to `make-byte-code` changes what the
+/// function returns, matching GNU `src/alloc.c:3569-3571` and `src/bytecode.c:504`.
 #[test]
 fn oracle_make_byte_code_constants_aset_is_seen_by_the_function() {
     return_if_neovm_enable_oracle_proptest_not_set!();
@@ -136,5 +136,5 @@ fn oracle_make_byte_code_constants_aset_is_seen_by_the_function() {
 "#;
 
     let expect = expect_test::expect![[r#""OK (42 43)""#]];
-    crate::common::assert_oracle_divergence_expect(form, expect);
+    crate::common::assert_oracle_parity_expect(form, expect);
 }

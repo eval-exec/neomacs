@@ -1197,23 +1197,103 @@ enum OsrOutcome {
 /// `Breturn` resumes a caller. Whether a frame is the entry frame is represented
 /// by the caller stack, not by a nullable code sentinel, so every frame has
 /// valid code.
+#[derive(Clone, Copy)]
+enum InterpreterCallee<'a> {
+    HeapObj(&'a neovm_value::tagged::header::ByteCodeObj),
+    Standalone(&'a ByteCodeFunction),
+}
+
+/// Compact 8-byte tagged pointer identifying the executing frame's bytecode
+/// object (`HeapObj`, low bit 1) or standalone `&ByteCodeFunction`
+/// (`Standalone`, low bit 0). Keeping the handle 1 word preserves the
+/// 64-byte `InterpreterFrame` layout while allowing Tier-0 to read a live
+/// `slot_objects.constants` vector on `HeapObj` frames.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
-struct InterpreterFunction(std::ptr::NonNull<ByteCodeFunction>);
+struct InterpreterFunction(usize);
 
 impl InterpreterFunction {
+    const HEAP_OBJ_BIT: usize = 1;
+
+    #[cfg(test)]
+    #[inline(always)]
     #[doc(hidden)]
     pub fn new(code: &ByteCodeFunction) -> Self {
-        Self(std::ptr::NonNull::from(code))
+        Self::from_func_and_value(code, Value::NIL)
     }
 
-    #[inline]
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn from_func_and_value(code: &ByteCodeFunction, func_value: Value) -> Self {
+        if func_value.veclike_type() == Some(neovm_value::tagged::header::VecLikeType::ByteCode)
+            && let Some(header) = func_value.as_veclike_ptr()
+        {
+            let addr = header as usize;
+            debug_assert_eq!(addr & Self::HEAP_OBJ_BIT, 0);
+            return Self(addr | Self::HEAP_OBJ_BIT);
+        }
+        let addr = std::ptr::from_ref(code) as usize;
+        debug_assert_eq!(addr & Self::HEAP_OBJ_BIT, 0);
+        Self(addr)
+    }
+
+    #[inline(always)]
+    fn callee(&self) -> InterpreterCallee<'_> {
+        if self.0 & Self::HEAP_OBJ_BIT != 0 {
+            let ptr =
+                (self.0 & !Self::HEAP_OBJ_BIT) as *const neovm_value::tagged::header::ByteCodeObj;
+            // SAFETY: the entry frame's `BcFrame.fun` / consumed caller operand
+            // roots this immovable bytecode arena slot for the frame's lifetime.
+            InterpreterCallee::HeapObj(unsafe { &*ptr })
+        } else {
+            let ptr = self.0 as *const ByteCodeFunction;
+            // SAFETY: the standalone entry borrow outlives `run_loop`.
+            InterpreterCallee::Standalone(unsafe { &*ptr })
+        }
+    }
+
+    #[inline(always)]
     #[doc(hidden)]
     pub fn code(&self) -> &ByteCodeFunction {
-        // SAFETY: the entry borrow outlives `run_loop`; every nested frame's
-        // consumed caller operand roots its immutable, immovable bytecode arena
-        // slot.
-        unsafe { self.0.as_ref() }
+        match self.callee() {
+            InterpreterCallee::HeapObj(obj) => &obj.data,
+            InterpreterCallee::Standalone(func) => func,
+        }
+    }
+
+    /// Live constants pool for the active frame (`slot_objects.constants` when
+    /// installed so `aset` mutations are immediately visible to execution,
+    /// matching GNU `src/bytecode.c:504`, else `data.constants`).
+    #[inline(always)]
+    pub fn constants_slice(&self) -> &[Value] {
+        match self.callee() {
+            InterpreterCallee::HeapObj(obj) => {
+                if let Some(vec_val) = obj.slot_objects.live_constants_vector()
+                    && let Some(header) = vec_val.as_veclike_ptr()
+                {
+                    let vec_obj = header as *const neovm_value::tagged::header::VectorObj;
+                    // SAFETY: `live_constants_vector` proved a live `VectorObj`
+                    // rooted by `obj.slot_objects`; callers re-derive after
+                    // every `rejoin_phase!` / `Op::Aset` that could COW-swap
+                    // its backing.
+                    let live = unsafe { (*vec_obj).data.as_slice() };
+                    if live.len() >= obj.data.constants().len() {
+                        return live;
+                    }
+                }
+                obj.data.constants().as_slice()
+            }
+            InterpreterCallee::Standalone(func) => func.constants().as_slice(),
+        }
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    pub fn has_mutated_constants(&self) -> bool {
+        match self.callee() {
+            InterpreterCallee::HeapObj(obj) => obj.slot_objects.has_mutated_constants(),
+            InterpreterCallee::Standalone(_) => false,
+        }
     }
 }
 
@@ -1703,7 +1783,7 @@ impl PreparedInterpreterCallee {
     pub fn new(value: Value, code: &ByteCodeFunction, view: ActiveCodeView) -> Self {
         Self {
             value,
-            function: InterpreterFunction::new(code),
+            function: InterpreterFunction::from_func_and_value(code, value),
             code: view,
         }
     }
@@ -4642,8 +4722,9 @@ impl<'a> Vm<'a> {
         if trust_stack_proof {
             VERIFIED_RESUME_ENTRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        let result = self.run_loop(
+        let result = self.run_loop_with_value(
             func,
+            func_value,
             frame_base,
             &mut pc,
             &mut handlers,
@@ -4886,8 +4967,9 @@ impl<'a> Vm<'a> {
                         .push_specpdl_with(|| SpecBinding::LexicalEnv { old_lexenv });
                     self.ctx.lexenv = env;
                 }
-                let result = self.run_loop(
+                let result = self.run_loop_with_value(
                     func,
+                    func_value,
                     frame_base,
                     &mut pc,
                     &mut handlers,
@@ -4975,8 +5057,9 @@ impl<'a> Vm<'a> {
                     );
                 }
             }
-            let result = self.run_loop(
+            let result = self.run_loop_with_value(
                 func,
+                func_value,
                 frame_base,
                 &mut pc,
                 &mut handlers,
@@ -5011,8 +5094,9 @@ impl<'a> Vm<'a> {
             }
         }
 
-        let result = self.run_loop(
+        let result = self.run_loop_with_value(
             func,
+            func_value,
             frame_base,
             &mut pc,
             &mut handlers,
@@ -6212,9 +6296,37 @@ impl<'a> Vm<'a> {
     /// The `<true>` body is only entered when a hidden frame is already live.
     #[inline(never)]
     #[doc(hidden)]
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn run_loop(
         &mut self,
         entry_func: &ByteCodeFunction,
+        frame_base: usize,
+        pc: &mut usize,
+        handlers: &mut HandlerStack,
+        bind_stack: &mut BindStack,
+        entry_osr_tried: bool,
+        trust_stack_proof: bool,
+    ) -> EvalResult {
+        self.run_loop_with_value(
+            entry_func,
+            Value::NIL,
+            frame_base,
+            pc,
+            handlers,
+            bind_stack,
+            entry_osr_tried,
+            trust_stack_proof,
+        )
+    }
+
+    #[inline(never)]
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_loop_with_value(
+        &mut self,
+        entry_func: &ByteCodeFunction,
+        entry_func_value: Value,
         frame_base: usize,
         pc: &mut usize,
         handlers: &mut HandlerStack,
@@ -6225,6 +6337,7 @@ impl<'a> Vm<'a> {
         if self.ctx.itu.active_frames_is_empty() {
             self.run_loop_tracked::<false>(
                 entry_func,
+                entry_func_value,
                 frame_base,
                 pc,
                 handlers,
@@ -6235,6 +6348,7 @@ impl<'a> Vm<'a> {
         } else {
             self.run_loop_tracked::<true>(
                 entry_func,
+                entry_func_value,
                 frame_base,
                 pc,
                 handlers,
@@ -6247,9 +6361,11 @@ impl<'a> Vm<'a> {
 
     #[inline(never)]
     #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
     fn run_loop_tracked<const ITU_TRACK: bool>(
         &mut self,
         entry_func: &ByteCodeFunction,
+        entry_func_value: Value,
         frame_base: usize,
         pc: &mut usize,
         handlers: &mut HandlerStack,
@@ -6289,7 +6405,7 @@ impl<'a> Vm<'a> {
         );
 
         let entry_frame = InterpreterFrame {
-            function: InterpreterFunction::new(entry_func),
+            function: InterpreterFunction::from_func_and_value(entry_func, entry_func_value),
             code: ActiveCodeView::of(entry_func),
             frame_base,
             // The charge that entered the driver is already published in the
@@ -6548,10 +6664,11 @@ impl<'a> Vm<'a> {
             // `Breturn` rather than re-deriving them; the frame carries the
             // same pair, resolved when it was built.
             let ops = code.ops();
-            // The constant pool stays a per-activation derivation: it is one
-            // match on the storage kind, where the instruction stream costs a
-            // lazy-decode probe.
-            let constants: &[Value] = func.constants().as_slice();
+            // The live constant pool: `slot_objects.constants` when installed,
+            // else `func.constants()`. Re-derived on every `rejoin_phase_checked!`
+            // and `Op::Aset` so mutations and concurrent-GC COW swaps are
+            // always observed safely.
+            let mut constants: &[Value] = function.constants_slice();
             // Do not keep `frame_base + max_stack` live across the opcode
             // loop. The verified proof already rejects a push past max_stack,
             // and the checked driver recomputes the limit only on the cold
@@ -6678,6 +6795,7 @@ impl<'a> Vm<'a> {
                                 self.owner_ticket_end_or_abort();
                             }
                             rejoin_phase_raw!();
+                            constants = function.constants_slice();
                             continue;
                         }
                         ResumeFlowOutcome::ResumeFrame => {
@@ -6830,7 +6948,7 @@ impl<'a> Vm<'a> {
                         self.owner_ticket_begin_for_op(
                             &(),
                             ops.get(pc_local.saturating_sub(1)),
-                            func.constants().as_slice(),
+                            constants,
                             owner_dispatches,
                         );
                     }
@@ -6970,6 +7088,7 @@ impl<'a> Vm<'a> {
                             // switch, then the heat load.
                             #[cfg(feature = "jit")]
                             if !osr_tried
+                                && !function.has_mutated_constants()
                                 && (!ITU_ACTIVE || itu_source_depth.is_none())
                                 && crate::emacs_core::jit::jit_osr_on()
                                 && func.jit_runtime().is_hot()
@@ -7055,6 +7174,10 @@ impl<'a> Vm<'a> {
             macro_rules! rejoin_phase_checked {
                 () => {{
                     rejoin_phase!();
+                    #[allow(unused_assignments)]
+                    {
+                        constants = function.constants_slice();
+                    }
                     // Verified bodies never truncate below the frame. Gating
                     // the compare keeps that monomorph from paying for it.
                     if !VERIFIED && cursor.len < frame_base {
@@ -9197,6 +9320,9 @@ impl<'a> Vm<'a> {
                         ));
                         stk!().truncate(start);
                         stk_push!(result);
+                        // Re-derive live constants in case `aset` mutated this
+                        // frame's own constants vector (or triggered COW).
+                        constants = function.constants_slice();
                     }
 
                     // -- Symbol operations --
@@ -10553,7 +10679,7 @@ impl<'a> Vm<'a> {
         // way a wrong arg count does -- `None` sends the call to the strict
         // `call_for_jit_stack` path, which arms it.  Cold: the
         // flag is down in every non-debugging process.
-        if ctx.debug_on_next_call_is_armed() {
+        if ctx.debug_on_next_call_is_armed() || callee.bytecode_constants_mutated() {
             return None;
         }
         let mut ptr = slot.leaf_ptr();
@@ -10607,7 +10733,9 @@ impl<'a> Vm<'a> {
             // register entry, armed last, for an exact-arity call of a
             // frameless body the shim would enter raw (the key's flags
             // clear). Knob-gated; nothing reads it but a direct site.
-            if crate::emacs_core::jit::compile::jit_direct_call_on() {
+            if crate::emacs_core::jit::compile::jit_direct_call_on()
+                && neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() == 0
+            {
                 // SAFETY: `slot` was just armed above via `slot.arm_leaf` with
                 // this cache-resident `leaf`, which stays live in the active or
                 // retired JIT cache for the slot's lifetime.
@@ -10753,7 +10881,7 @@ impl<'a> Vm<'a> {
         // GNU `bytecode.c:798`, as in `call_armed_callee_native`: an armed
         // `debug_on_next_call` must enter the entry debugger, which this path
         // cannot do mid-call, so it deopts to the strict path.
-        if ctx.debug_on_next_call_is_armed() {
+        if ctx.debug_on_next_call_is_armed() || callee.bytecode_constants_mutated() {
             return None;
         }
         let bc = callee.get_bytecode_data()?;
@@ -10795,7 +10923,7 @@ impl<'a> Vm<'a> {
         args_ptr: *const i64,
         nargs: usize,
     ) -> Option<crate::emacs_core::jit::cache::NativeCallOutcome> {
-        if ctx.debug_on_next_call_is_armed() {
+        if ctx.debug_on_next_call_is_armed() || callee.bytecode_constants_mutated() {
             return None;
         }
         let bc = callee.get_bytecode_data()?;

@@ -44,7 +44,10 @@ const MMAP_MAGIC: [u8; 16] = *b"NEOMMAPDUMP\0\0\0\0\0";
 // bytecode extras region by 16 bytes.
 // v17: bytecode extras carry full-width depth and explicit parameter kind.
 // v18: sequential physical charset IDs invalidate old allocator snapshots.
-const MMAP_FORMAT_VERSION: u32 = 18;
+// v19: `ByteCodeObj::slot_objects` gained `doc_string` (+8 bytes, shifting
+// bytecode extras), and mapped bytecode `constants_object` vectors carry
+// `VecLikeHeader::FLAG_BYTECODE_CONSTANTS`.
+const MMAP_FORMAT_VERSION: u32 = 19;
 
 /// The address every production image plans to map at. Above the worst-case
 /// mmap_rnd_bits=32 PIE window top (0x6555_5555_4000) and the ASAN shadow
