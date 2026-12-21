@@ -437,7 +437,7 @@ mod subr_impls {
         let buffer = if buffer_arg.is_nil() {
             current_buffer_value(eval)?
         } else {
-            builtin_get_buffer_create(eval, vec![buffer_arg, Value::NIL])?
+            builtin_get_buffer_create(eval, &[buffer_arg, Value::NIL])?
         };
         let (xwidget_id, webview_id) = eval.xwidgets_mut().next_ids();
         let xwidget = Value::make_xwidget(
@@ -624,7 +624,7 @@ mod subr_impls {
         if args[0].is_nil() {
             return Ok(Value::NIL);
         }
-        let buffer = builtin_get_buffer(&mut eval.edit.buffers, vec![args[0]])?;
+        let buffer = builtin_get_buffer(&mut eval.edit.buffers, &[args[0]])?;
         if buffer.is_nil() {
             return Ok(Value::NIL);
         }
