@@ -52,8 +52,8 @@ fn every_scale_row_is_a_batch_report_with_a_pinned_answer_count() {
     let rows = scale_rows();
     assert_eq!(
         rows.len(),
-        13,
-        "the ported Romacs rows plus the backward fold"
+        14,
+        "the ported Romacs rows plus the backward fold and the unskippable property scan"
     );
     for id in rows {
         assert!(

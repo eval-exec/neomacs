@@ -306,6 +306,7 @@ pub(crate) enum ScaleStressScenario {
     OverlayButtons,
     OverlayButtonsCategory,
     OverlayPropertyChange,
+    OverlayPropertyChangeFace,
     EglotRangeRegion,
     EglotImenu,
     OrgElementNotes,
@@ -324,6 +325,7 @@ impl ScaleStressScenario {
             Self::OverlayButtons => ScenarioId::ScaleOverlayButtons,
             Self::OverlayButtonsCategory => ScenarioId::ScaleOverlayButtonsCategory,
             Self::OverlayPropertyChange => ScenarioId::ScaleOverlayPropertyChange,
+            Self::OverlayPropertyChangeFace => ScenarioId::ScaleOverlayPropertyChangeFace,
             Self::EglotRangeRegion => ScenarioId::ScaleEglotRangeRegion,
             Self::EglotImenu => ScenarioId::ScaleEglotImenu,
             Self::OrgElementNotes => ScenarioId::ScaleOrgElementNotes,
@@ -341,6 +343,7 @@ impl ScaleStressScenario {
             Self::FoldMotion | Self::FoldMotionPlain | Self::FoldMotionBackward => 48,
             Self::OverlayButtons | Self::OverlayButtonsCategory | Self::JsonLines => 64,
             Self::OverlayPropertyChange => 256,
+            Self::OverlayPropertyChangeFace => 16,
             Self::EglotRangeRegion | Self::EglotImenu => 10,
             Self::OrgElementNotes | Self::OrgNewsUpHeading => 3,
             Self::OrgNewsNavigation => 400,
@@ -873,6 +876,9 @@ impl ScenarioId {
             }
             Self::ScaleOverlayPropertyChange => {
                 ScenarioTarget::ScaleStress(ScaleStressScenario::OverlayPropertyChange)
+            }
+            Self::ScaleOverlayPropertyChangeFace => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::OverlayPropertyChangeFace)
             }
             Self::ScaleEglotRangeRegion => {
                 ScenarioTarget::ScaleStress(ScaleStressScenario::EglotRangeRegion)

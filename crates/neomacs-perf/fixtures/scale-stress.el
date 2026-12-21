@@ -240,6 +240,15 @@ and spans up to 175, so every position sits under up to 16 overlays."
         (push (next-single-char-property-change 1 'invisible) answers))
       answers)))
 
+(defun neomacs-perf-scale--property-change-face-run (state)
+  "Query `face', which every overlay carries, so no presence summary can
+prove the answer: each query must visit every overlay boundary to 110001."
+  (with-current-buffer (plist-get state :buffer)
+    (let (answers)
+      (dotimes (_ 16)
+        (push (next-single-char-property-change 1 'face) answers))
+      answers)))
+
 (defun neomacs-perf-scale--property-change-verify (state answers)
   (with-current-buffer (plist-get state :buffer)
     (neomacs-perf-scale--check (= (point-max) 110001)
@@ -676,6 +685,10 @@ events; bookmark the last 16 errors of each record."
     ("scale-overlay-property-change"
      (list #'neomacs-perf-scale--property-change-prepare
            #'neomacs-perf-scale--property-change-run
+           #'neomacs-perf-scale--property-change-verify nil nil))
+    ("scale-overlay-property-change-face"
+     (list #'neomacs-perf-scale--property-change-prepare
+           #'neomacs-perf-scale--property-change-face-run
            #'neomacs-perf-scale--property-change-verify nil nil))
     ("scale-eglot-range-region"
      (list (lambda ()

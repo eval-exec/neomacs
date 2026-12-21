@@ -352,6 +352,9 @@ pub enum ScenarioId {
     /// 256 `next-single-char-property-change` queries for `invisible` under
     /// 10,000 overlapping bold overlays.
     ScaleOverlayPropertyChange,
+    /// 16 `next-single-char-property-change` queries for `face` over the same
+    /// buffer. Every overlay carries `face`, so the scan cannot be skipped.
+    ScaleOverlayPropertyChangeFace,
     /// `eglot-range-region` on ten UTF-16 ranges near the end of a
     /// 10,007,192-character line in a 19,108,949-character ASCII buffer.
     ScaleEglotRangeRegion,
@@ -1253,6 +1256,17 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 spec(
                     ScenarioId::ScaleOverlayPropertyChange,
                     "256 next-single-char-property-change queries under 10,000 overlapping overlays",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOverlayPropertyChangeFace => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOverlayPropertyChangeFace,
+                    "16 next-single-char-property-change queries for a property every overlay carries",
                     Frontend::Batch,
                     3,
                     MetricName::PerOperationWallTime,
