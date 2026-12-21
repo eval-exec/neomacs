@@ -2186,7 +2186,7 @@ impl RetainedWindowMatrix {
             // entry point above; ordinary and prepared scrolling keep their
             // existing eligibility rules.
             (face_damage.is_some() || RetainedWindowKey::scroll_eligible(&self.key, curr))
-                && curr.vscroll == 0
+                && self.key.vscroll == curr.vscroll
         };
         if !eligible {
             return None;
@@ -2510,7 +2510,7 @@ impl RetainedWindowMatrix {
         if self.validity != MatrixValidity::Valid {
             return None;
         }
-        if curr.vscroll != 0
+        if self.key.vscroll != curr.vscroll
             || !curr.scroll_margin.is_zero()
             || curr.display_line_numbers.point_motion_body_dependency()
                 == PointMotionBodyDependency::EntireWindow

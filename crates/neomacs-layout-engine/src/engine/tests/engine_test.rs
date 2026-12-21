@@ -173,6 +173,8 @@ mod issue_828_mode_line_pixel_test;
 
 #[path = "fontset_context_test.rs"]
 mod fontset_context_test;
+#[path = "ghostel_perf_bench_test.rs"]
+mod ghostel_perf_bench_test;
 #[path = "../../tests/engine_layout_validity_test.rs"]
 mod layout_validity;
 #[path = "lazy_text_hit_test.rs"]

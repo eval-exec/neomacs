@@ -1,0 +1,356 @@
+//! Headless 1500-line ghostel-like GUI layout microbenchmark.
+//!
+//! Run with:
+//! `cargo test --profile release-fast -p neomacs-layout-engine --lib ghostel_perf_bench -- --ignored --nocapture`
+
+use super::*;
+use std::time::Instant;
+
+fn build_ghostel_1500_lines() -> (String, Vec<usize>) {
+    let mut text = String::with_capacity(1500 * 96);
+    let mut line_starts = Vec::with_capacity(1501);
+    let mut char_pos = 1usize;
+    for i in 0..1500 {
+        line_starts.push(char_pos);
+        let line = format!(
+            "[11:{:02}:{:02}] kw@mac ~/code/neomacs (main) 输出行#{:04}: status=ok latency=12ms 汉字对齐\n",
+            (i / 60) % 60,
+            i % 60,
+            i
+        );
+        char_pos += line.chars().count();
+        text.push_str(&line);
+    }
+    line_starts.push(char_pos);
+    (text, line_starts)
+}
+
+fn apply_ghostel_props(eval: &mut neovm_core::emacs_core::Context) {
+    // Apply realistic ghostel properties on the bottom 120 lines (viewport + scroll window):
+    // - multiple colored `face` spans per line
+    // - `display` `((min-width ((16))) (height 0.85))` on each CJK char
+    eval.eval_str(
+        r##"(save-excursion
+             (goto-char (point-max))
+             (forward-line -120)
+             (let ((disp '((min-width ((16))) (height 0.85)))
+                   (f1 '(:foreground "#89b4fa"))
+                   (f2 '(:foreground "#a6e3a1" :weight bold))
+                   (f3 '(:foreground "#f9e2af")))
+               (while (null (eobp))
+                 (let ((bol (point))
+                       (eol (line-end-position)))
+                   (if (< (+ bol 10) eol)
+                       (put-text-property bol (+ bol 10) 'face f1))
+                   (if (< (+ bol 28) eol)
+                       (put-text-property (+ bol 11) (+ bol 28) 'face f2))
+                   (if (< (+ bol 45) eol)
+                       (put-text-property (+ bol 29) (+ bol 45) 'face f3))
+                   (goto-char bol)
+                   (while (< (point) eol)
+                     (let ((ch (char-after)))
+                       (if (and ch (>= ch #x4e00))
+                           (put-text-property (point) (1+ (point)) 'display disp)))
+                     (forward-char 1)))
+                 (forward-line 1))))"##,
+    )
+    .expect("apply ghostel props");
+}
+
+#[test]
+#[ignore = "manual headless performance benchmark for 1500-line ghostel workload"]
+fn ghostel_perf_bench_1500_lines() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    let start_line = 1455usize;
+    let start_pos = line_starts[start_line];
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {start_pos}) (goto-char (point-max)))"
+    ))
+    .expect("position viewport");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    // Warm up caches
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // 1. Cold full layout (fresh engine each time, 10 iters)
+    let t0 = Instant::now();
+    for _ in 0..10 {
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+    }
+    let full_ms = t0.elapsed().as_secs_f64() * 1000.0 / 10.0;
+
+    // 2. Bottom-line edit with vscroll = 0 (20 iters)
+    eval.eval_str("(set-window-vscroll (selected-window) 0 t)")
+        .expect("vscroll 0");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for i in 0..20 {
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char (point-max)) (insert \"{}\"))",
+            if i % 2 == 0 { "x" } else { "y" }
+        ))
+        .expect("insert");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    let edit_v0_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let edit_v0_stats = engine.last_layout_stats().clone();
+
+    // 3. Bottom-line edit with vscroll = 7 preserved (ghostel bottom-anchor typical state, 20 iters)
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {}) (goto-char {}))",
+        line_starts[1400], line_starts[1430]
+    ))
+    .expect("position mid-buffer for vscroll 7");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 7.0, true, true)
+        .expect("vscroll 7");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for i in 0..20 {
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char {}) (insert \"{}\"))",
+            line_starts[1430],
+            if i % 2 == 0 { "a" } else { "b" }
+        ))
+        .expect("insert");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("preserve vscroll 7");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    let edit_v7_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let edit_v7_stats = engine.last_layout_stats().clone();
+
+    // 4. Continuous 3-line scroll UP across unseen lines with vscroll = 0 (20 iters)
+    eval.eval_str("(set-window-vscroll (selected-window) 0 t)")
+        .expect("vscroll 0");
+    let mut cur_line = start_line;
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {})",
+        line_starts[cur_line]
+    ))
+    .expect("set start");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for _ in 0..20 {
+        cur_line -= 3;
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {})",
+            line_starts[cur_line]
+        ))
+        .expect("scroll");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    let scroll_v0_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let scroll_v0_stats = engine.last_layout_stats().clone();
+
+    // 5. Continuous 3-line scroll DOWN across unseen lines with vscroll = 7 (20 iters)
+    eval.eval_str("(set-window-vscroll (selected-window) 7 t)")
+        .expect("vscroll 7");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for _ in 0..20 {
+        cur_line += 3;
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {})",
+            line_starts[cur_line]
+        ))
+        .expect("scroll");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    let scroll_v7_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let scroll_v7_stats = engine.last_layout_stats().clone();
+
+    // 6. TextExtent query (ghostel--pixel-anchor window-text-pixel-size, 20 iters)
+    let end_pos = eval
+        .edit
+        .buffers
+        .get(buf_id)
+        .unwrap()
+        .point_max_lisp_char_pos();
+    let scope = neovm_core::window::WindowLayoutQueryScope::TextExtent {
+        buffer: buf_id,
+        start: neovm_edit::buffer::LispCharPos1::new(start_pos as i64),
+        end: end_pos,
+        width: Some(1200),
+        height: None,
+    };
+    let t0 = Instant::now();
+    for _ in 0..20 {
+        let _ = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("TextExtent query");
+    }
+    let text_extent_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+
+    eprintln!("\n=== Ghostel 1500-line Headless Layout Benchmark ===");
+    eprintln!("1. Full cold layout (50 rows):       {full_ms:7.3} ms/frame");
+    eprintln!(
+        "2. Bottom-line edit (vscroll = 0):   {edit_v0_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        edit_v0_stats.relaid_body_rows,
+        edit_v0_stats.reused_rows,
+        edit_v0_stats.reused_shifted_rows,
+        edit_v0_stats.window_classes.values().collect::<Vec<_>>(),
+    );
+    eprintln!(
+        "3. Bottom-line edit (vscroll = 7):   {edit_v7_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        edit_v7_stats.relaid_body_rows,
+        edit_v7_stats.reused_rows,
+        edit_v7_stats.reused_shifted_rows,
+        edit_v7_stats.window_classes.values().collect::<Vec<_>>(),
+    );
+    eprintln!(
+        "4. 3-line scroll UP (vscroll = 0):   {scroll_v0_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        scroll_v0_stats.relaid_body_rows,
+        scroll_v0_stats.reused_rows,
+        scroll_v0_stats.reused_shifted_rows,
+        scroll_v0_stats.window_classes.values().collect::<Vec<_>>(),
+    );
+    eprintln!(
+        "5. 3-line scroll DN (vscroll = 7):   {scroll_v7_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        scroll_v7_stats.relaid_body_rows,
+        scroll_v7_stats.reused_rows,
+        scroll_v7_stats.reused_shifted_rows,
+        scroll_v7_stats.window_classes.values().collect::<Vec<_>>(),
+    );
+    eprintln!("6. TextExtent query (50 rows):       {text_extent_ms:7.3} ms/query");
+    eprintln!("===================================================\n");
+}
+
+#[test]
+fn preserved_nonzero_vscroll_reuses_rows_with_exact_parity() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    let set_vscroll = |eval: &mut neovm_core::emacs_core::Context, px: f64| {
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, px, true, true)
+            .expect("set_window_vscroll");
+    };
+    let get_vscroll = |eval: &neovm_core::emacs_core::Context| -> i32 {
+        match eval
+            .frame_manager()
+            .get(frame_id)
+            .and_then(|f| f.find_window(win_id))
+        {
+            Some(neovm_core::window::Window::Leaf { vscroll, .. }) => *vscroll,
+            _ => 0,
+        }
+    };
+
+    // Position window-start at line 1400 and point at line 1430 (mid-buffer, well
+    // inside the 823px viewport) with preserved vscroll = 7px (stored as -7, row0.y == -7.0).
+    let start_pos = line_starts[1400];
+    let edit_pos = line_starts[1430];
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {start_pos})
+                (goto-char {edit_pos}))"
+    ))
+    .expect("position viewport");
+    set_vscroll(&mut eval, 7.0);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        get_vscroll(&eval),
+        -7,
+        "vscroll must remain -7 when point is inside the viewport"
+    );
+
+    // 1. Edit on line 1430 while keeping vscroll = 7px preserved.
+    eval.eval_str(&format!(
+        "(save-excursion (goto-char {edit_pos}) (insert \"Z\"))"
+    ))
+    .expect("insert on line 1430");
+    set_vscroll(&mut eval, 7.0);
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let edit_stats = engine.last_layout_stats().clone();
+    assert!(
+        edit_stats.reused_rows > 25,
+        "expected edit replay to reuse rows with unchanged vscroll=7, got stats: {edit_stats:?}"
+    );
+    let incremental_edit = selected_window_layout_trace(&eval, &engine, frame_id);
+    assert_eq!(
+        f32::from_bits(incremental_edit.matrix_rows[0].pixel_y_bits),
+        -7.0,
+        "row 0 must be shifted by -vscroll (-7.0)"
+    );
+    set_vscroll(&mut eval, 7.0);
+    let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+    fresh.layout_frame_rust(&mut eval, frame_id);
+    let reference_edit = selected_window_layout_trace(&eval, &fresh, frame_id);
+    assert_eq!(
+        incremental_edit, reference_edit,
+        "edit replay with unchanged vscroll=7 must match full layout exactly"
+    );
+
+    // 2. Scroll down 2 lines while keeping vscroll = 7px preserved.
+    let next_start = line_starts[1402];
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {next_start})"
+    ))
+    .expect("scroll down");
+    set_vscroll(&mut eval, 7.0);
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let scroll_stats = engine.last_layout_stats().clone();
+    assert!(
+        scroll_stats.reused_shifted_rows > 30,
+        "expected scroll replay to shift-reuse rows with unchanged vscroll=7, got stats: {scroll_stats:?}"
+    );
+    let incremental_scroll = selected_window_layout_trace(&eval, &engine, frame_id);
+    assert_eq!(
+        f32::from_bits(incremental_scroll.matrix_rows[0].pixel_y_bits),
+        -7.0,
+        "scrolled row 0 must still be shifted by -vscroll (-7.0)"
+    );
+    set_vscroll(&mut eval, 7.0);
+    let mut fresh2 = crate::font::metrics::test_catalog::layout_engine();
+    fresh2.layout_frame_rust(&mut eval, frame_id);
+    let reference_scroll = selected_window_layout_trace(&eval, &fresh2, frame_id);
+    assert_eq!(
+        incremental_scroll, reference_scroll,
+        "scroll replay with unchanged vscroll=7 must match full layout exactly"
+    );
+
+    // 3. Scroll UP 2 lines while keeping vscroll = 7px preserved.
+    let back_start = line_starts[1400];
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {back_start})"
+    ))
+    .expect("scroll up");
+    set_vscroll(&mut eval, 7.0);
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let incremental_back = selected_window_layout_trace(&eval, &engine, frame_id);
+    assert_eq!(
+        f32::from_bits(incremental_back.matrix_rows[0].pixel_y_bits),
+        -7.0,
+        "backward-scrolled row 0 must still be shifted by -vscroll (-7.0)"
+    );
+    set_vscroll(&mut eval, 7.0);
+    let mut fresh3 = crate::font::metrics::test_catalog::layout_engine();
+    fresh3.layout_frame_rust(&mut eval, frame_id);
+    let reference_back = selected_window_layout_trace(&eval, &fresh3, frame_id);
+    assert_eq!(
+        incremental_back, reference_back,
+        "backward scroll replay with unchanged vscroll=7 must match full layout exactly"
+    );
+}
