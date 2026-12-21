@@ -323,6 +323,54 @@ pub enum ScenarioId {
     GreenThreadYieldPingPong,
     /// The same per-worker turn count, using one mutex and condition variable.
     GreenThreadMutexHandoffPingPong,
+
+    /// The `scale-*` rows: ordinary editing primitives at extreme input sizes,
+    /// ported from the batch workloads Romacs published in its
+    /// `doc/benchmarks.md` (December 2026).  Like `ElispBenchmarks`, this
+    /// repository did not design them, and they sit exactly where that
+    /// comparison found Neomacs slowest while no row here could see it.
+    ///
+    /// All are deliberately absent from `STANDARD_SCENARIOS`: they have no
+    /// calibrated baseline, and their pathological inputs predict nothing
+    /// about a typical session's geometric mean.  Every answer is checked in
+    /// the fixture and its SHA-256 reported, so two editors' runs can be
+    /// compared for agreement as well as speed.
+    ///
+    /// `next-line` 48 times over two 250,000-line `invisible` folds whose
+    /// lines alternate bold and italic faces.
+    ScaleFoldMotion,
+    /// The same fold without faces: separates fold motion from face churn.
+    ScaleFoldMotionPlain,
+    /// The styled fold with `previous-line`.  Not on the Romacs page; added
+    /// because its on-screen fold measured a 33x down/up asymmetry here.
+    ScaleFoldMotionBackward,
+    /// 64 `forward-button`/`backward-button` jumps across a 100,000-line log
+    /// whose every line carries its own direct-`face` overlay.
+    ScaleOverlayButtons,
+    /// The same jumps over 10,000 overlays that set `category` instead.
+    ScaleOverlayButtonsCategory,
+    /// 256 `next-single-char-property-change` queries for `invisible` under
+    /// 10,000 overlapping bold overlays.
+    ScaleOverlayPropertyChange,
+    /// `eglot-range-region` on ten UTF-16 ranges near the end of a
+    /// 10,007,192-character line in a 19,108,949-character ASCII buffer.
+    ScaleEglotRangeRegion,
+    /// `eglot--imenu-DocumentSymbol` over the same ten symbols.
+    ScaleEglotImenu,
+    /// Three summary edits, each followed by `org-element-at-point` deep in
+    /// 180,000 heading-less paragraphs.
+    ScaleOrgElementNotes,
+    /// Three comment insertions in `etc/ORG-NEWS`, each followed by
+    /// `org-up-heading-safe` to an Agenda section, with undo enabled.
+    ScaleOrgNewsUpHeading,
+    /// `org-up-heading-safe` and `org-end-of-subtree` from 200 starts in
+    /// `etc/ORG-NEWS`, without edits.
+    ScaleOrgNewsNavigation,
+    /// `goto-char` and `current-column` at 64 bookmarks in four ASCII JSON
+    /// Lines records of just under 16 MiB each.
+    ScaleJsonLines,
+    /// `dired-noselect` and a line count over 5,000 files.
+    ScaleDired,
 }
 
 impl ScenarioId {
@@ -1142,6 +1190,149 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     Frontend::Batch,
                     1,
                     MetricName::PerOperationCpuTime,
+                )
+            }
+        }
+        ScenarioId::ScaleFoldMotion => {
+            &const {
+                spec(
+                    ScenarioId::ScaleFoldMotion,
+                    "next-line 48 times over two 250,000-line invisible folds with alternating bold/italic lines",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleFoldMotionPlain => {
+            &const {
+                spec(
+                    ScenarioId::ScaleFoldMotionPlain,
+                    "next-line 48 times over two 250,000-line invisible folds without faces",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleFoldMotionBackward => {
+            &const {
+                spec(
+                    ScenarioId::ScaleFoldMotionBackward,
+                    "previous-line 48 times over two 250,000-line invisible folds with alternating bold/italic lines",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOverlayButtons => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOverlayButtons,
+                    "64 forward-button/backward-button jumps across 100,000 per-line direct-face overlays",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOverlayButtonsCategory => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOverlayButtonsCategory,
+                    "64 forward-button/backward-button jumps across 10,000 per-line category overlays",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOverlayPropertyChange => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOverlayPropertyChange,
+                    "256 next-single-char-property-change queries under 10,000 overlapping overlays",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleEglotRangeRegion => {
+            &const {
+                spec(
+                    ScenarioId::ScaleEglotRangeRegion,
+                    "eglot-range-region on ten UTF-16 ranges near the end of a 10,007,192-character line",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleEglotImenu => {
+            &const {
+                spec(
+                    ScenarioId::ScaleEglotImenu,
+                    "eglot--imenu-DocumentSymbol over ten symbols near the end of a 10,007,192-character line",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOrgElementNotes => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOrgElementNotes,
+                    "Three summary edits, each followed by org-element-at-point deep in 180,000 paragraphs",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOrgNewsUpHeading => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOrgNewsUpHeading,
+                    "Three comment edits in etc/ORG-NEWS, each followed by org-up-heading-safe, undo enabled",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleOrgNewsNavigation => {
+            &const {
+                spec(
+                    ScenarioId::ScaleOrgNewsNavigation,
+                    "org-up-heading-safe and org-end-of-subtree from 200 starts in etc/ORG-NEWS",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleJsonLines => {
+            &const {
+                spec(
+                    ScenarioId::ScaleJsonLines,
+                    "goto-char and current-column at 64 bookmarks in four 16 MiB ASCII JSON Lines records",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::ScaleDired => {
+            &const {
+                spec(
+                    ScenarioId::ScaleDired,
+                    "dired-noselect and a line count over 5,000 files",
+                    Frontend::Batch,
+                    3,
+                    MetricName::PerOperationWallTime,
                 )
             }
         }
