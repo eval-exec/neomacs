@@ -39,7 +39,10 @@
     (princ line)
     (flush-standard-output)))
 
-(global-set-key [f9] (lambda () (interactive) (setq esp--f9 t)))
+(global-set-key [f9] (lambda ()
+                       (interactive)
+                       (setq esp--f9 t)
+                       (esp--log "F9-RECEIVED")))
 (add-hook 'pre-command-hook
           (lambda () (push last-command-event esp--events)))
 

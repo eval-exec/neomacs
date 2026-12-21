@@ -32,7 +32,7 @@ use crate::display_source_walk::DisplaySourcePositionConsumption;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::{LayoutBufferView, ResolvedFace};
 use neomacs_display_protocol::types::FaceId;
-use neovm_core::buffer::{BufferId, CharLen};
+use neovm_core::buffer::{BufferId, CharLen, CharPos0};
 
 pub(crate) struct BufferSourceWalk<'request, B: LayoutBufferView> {
     producer: BufferElementProducer<'request, B>,
@@ -230,6 +230,12 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
 
     pub(crate) fn can_restart_after_buffer_newline(&self, charpos: i64) -> bool {
         self.producer.can_restart_after_buffer_newline(charpos)
+    }
+
+    /// Advance the producer's underlying buffer cursor past a plain trailing
+    /// `'\n'` consumed directly by the plain-row router.
+    pub(crate) fn advance_past_direct_newline(&mut self, newline_char_pos: CharPos0) {
+        self.producer.advance_past_direct_newline(newline_char_pos);
     }
 
     /// Reseat the producer at a row-wrap retry position so the current character

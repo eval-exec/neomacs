@@ -330,8 +330,7 @@ fn validate_gui_capacity_state(
     }
     assert_eq!(state["editor_role"], editor);
     let expected_window_system = match editor {
-        "gnu" => "x",
-        "neo" => "neo",
+        "gnu" | "neo" => "x",
         other => panic!("unsupported GUI capacity editor role: {other}"),
     };
     assert_eq!(state["window_system"], expected_window_system);

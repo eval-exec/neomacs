@@ -76,7 +76,10 @@
 (defun exp--launch ()
   "Launch a real xterm with a recognisable per-run title."
   (condition-case err
-      (progn (start-process "xterm" nil "xterm" "-title" exp--probe-title)
+      ;; Disable OSC title-ops so host shell PS1 escapes cannot overwrite `-title'.
+      (progn (start-process "xterm" nil "xterm"
+                            "-xrm" "XTerm*allowTitleOps: false"
+                            "-title" exp--probe-title)
              (exp--log "launched xterm title=%s" exp--probe-title))
     (error (exp--log "xterm launch ERROR: %S" err))))
 

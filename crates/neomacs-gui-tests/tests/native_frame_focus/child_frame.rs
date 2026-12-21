@@ -118,8 +118,6 @@ fn exercise_child_frame_focus(
                 && state["selected_is_child"] == Value::Bool(true)
         },
     )?;
-    // Give the render thread a moment to process `FocusWindow` before sending XTEST key.
-    thread::sleep(Duration::from_millis(100));
     xdotool(env, &["key", "--clearmodifiers", "q"])?;
     let after_q = wait_until(
         artifacts,
@@ -158,7 +156,6 @@ fn exercise_child_frame_focus(
                 && state["selected_is_child"] == Value::Bool(true)
         },
     )?;
-    thread::sleep(Duration::from_millis(100));
     xdotool(env, &["key", "--clearmodifiers", "ctrl+g"])?;
     let after_cg = wait_until(
         artifacts,
@@ -179,7 +176,6 @@ fn exercise_child_frame_focus(
     );
 
     // 3. After child deletion, focus must revert cleanly to the parent frame.
-    thread::sleep(Duration::from_millis(100));
     type_text(env, "b")?;
     wait_until(
         artifacts,
