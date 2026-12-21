@@ -496,12 +496,47 @@ impl std::hash::Hash for GstringChars {
     }
 }
 
-/// The cache key for shaped gstrings: the header's font identity plus the
-/// run's characters.
+/// Header slot 0 identity in GNU `gstring_hash_table` (`src/composite.c:1945-1988`):
+/// either an opened font object on graphical frames or a coding-system symbol
+/// (such as `utf-8-unix`) on terminal/batch frames.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum GstringHeaderKey {
+    Font(SharedGstringFontIdentity),
+    CodingSymbol(crate::intern::SymId),
+}
+
+/// The cache key for shaped gstrings: the header's font or terminal coding
+/// identity plus the run's characters.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GstringShapeCacheKey {
-    pub font: SharedGstringFontIdentity,
+    pub header: GstringHeaderKey,
     pub chars: GstringChars,
+}
+
+#[inline]
+fn gstring_header_key_from_value(head: Value) -> Option<GstringHeaderKey> {
+    if let Some(data) = head.as_font_data() {
+        return Some(GstringHeaderKey::Font(data.gstring_identity()?));
+    }
+    if let ValueKind::Symbol(sym_id) = head.kind() {
+        return Some(GstringHeaderKey::CodingSymbol(sym_id));
+    }
+    None
+}
+
+/// Build the shaped-gstring cache key from a header slot-0 value (opened font
+/// object or coding-system symbol) and character codes directly, without
+/// allocating a Lisp header vector.
+#[inline]
+pub fn gstring_cache_key_from_header_and_codes(
+    header_head: Value,
+    codes: &[u32],
+) -> Option<GstringShapeCacheKey> {
+    let header = gstring_header_key_from_value(header_head)?;
+    Some(GstringShapeCacheKey {
+        header,
+        chars: GstringChars::from_u32_slice(codes),
+    })
 }
 
 /// Build the shaped-gstring cache key from an opened font object and character
@@ -511,18 +546,14 @@ pub fn gstring_cache_key_from_font_and_codes(
     font: Value,
     codes: &[u32],
 ) -> Option<GstringShapeCacheKey> {
-    let data = font.as_font_data()?;
-    let font = data.gstring_identity()?;
-    Some(GstringShapeCacheKey {
-        font,
-        chars: GstringChars::from_u32_slice(codes),
-    })
+    gstring_cache_key_from_header_and_codes(font, codes)
 }
 
 /// Build the shaped-gstring cache key from a gstring header.  `None` when the
-/// header does not name an opened font object, or contains a font field this
-/// session cannot fingerprint faithfully; the caller then must not use the
-/// cache rather than risk sharing a gstring across two different faces.
+/// header does not name an opened font object or coding-system symbol, or
+/// contains a font field this session cannot fingerprint faithfully; the caller
+/// then must not use the cache rather than risk sharing a gstring across two
+/// different faces.
 pub fn gstring_cache_key_from_header(header: &Value) -> Option<GstringShapeCacheKey> {
     gstring_cache_key_from_header_slots(header.as_vector_data()?)
 }
@@ -532,11 +563,9 @@ pub fn gstring_cache_key_from_header(header: &Value) -> Option<GstringShapeCache
 pub fn gstring_cache_key_from_header_slots(
     slots: &crate::tagged::header::LispValueSlice,
 ) -> Option<GstringShapeCacheKey> {
-    let font = slots.first()?;
-    let data = font.as_font_data()?;
-    let font = data.gstring_identity()?;
+    let header = gstring_header_key_from_value(slots.first()?)?;
     let chars = GstringChars::from_header_slots(&slots[1..])?;
-    Some(GstringShapeCacheKey { font, chars })
+    Some(GstringShapeCacheKey { header, chars })
 }
 
 /// Append an injective, allocation-free binary fingerprint of one font-object

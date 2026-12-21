@@ -41,6 +41,10 @@ macro_rules! global_state {
             /// bytes to `Context` and preserves all JIT/Context layout pins.
             pub(crate) native_menu_bar_dispatch:
                 crate::emacs_core::eval::keyboard::NativeMenuBarDispatchTable,
+            /// composite.c `gstring_work` / `gstring_work_headers`.
+            /// Accessor-owned on World `GlobalState` so scratch vectors add zero
+            /// bytes to `Context` and preserve all JIT/Context layout pins.
+            pub(crate) gstring_scratch: GstringScratchWorkspace,
             /// Evaluator-thread refresh callback invoked for `NativeMenuBarRefreshRequest`.
             /// Accessor-owned on World `GlobalState` (see `native_menu_bar_dispatch`).
             pub(crate) native_menu_bar_refresh_fn:
@@ -155,6 +159,75 @@ global_state! {
     gstring_shape_cache: HashMap<neovm_value::display_vocab::GstringShapeCacheKey, Value>,
 }
 
+/// Reusable scratch vectors for `composition-get-gstring` (GNU
+/// `src/composite.c:840-918, 1990-1995`: `gstring_work` and
+/// `gstring_work_headers`).
+///
+/// Always traced as World roots alongside `gstring_shape_cache`. Because
+/// `composition_gstring_put_cache` copies header and glyph vectors when
+/// inserting into `gstring_shape_cache`, mutating these scratch vectors in
+/// place never aliases cached gstrings and matches GNU Emacs's observable `eq`
+/// reuse for uncached compositions.
+#[derive(Debug)]
+pub(crate) struct GstringScratchWorkspace {
+    work: Value,
+    headers: [Value; 8],
+}
+
+impl Default for GstringScratchWorkspace {
+    fn default() -> Self {
+        Self {
+            work: Value::NIL,
+            headers: [Value::NIL; 8],
+        }
+    }
+}
+
+impl GstringScratchWorkspace {
+    pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        visit(self.work);
+        for header in self.headers {
+            visit(header);
+        }
+    }
+
+    pub(crate) fn acquire_header(&mut self, header_head: Value, codes: &[u32]) -> Value {
+        let len = codes.len();
+        if (1..=8).contains(&len) {
+            let slot = &mut self.headers[len - 1];
+            let valid = slot
+                .as_vector_data()
+                .is_some_and(|vec| vec.len() == len + 1);
+            if !valid {
+                *slot = Value::vector(vec![Value::NIL; len + 1]);
+            }
+            let header = *slot;
+            header.set_vector_slot(0, header_head);
+            for (i, &code) in codes.iter().enumerate() {
+                header.set_vector_slot(i + 1, Value::fixnum(i64::from(code)));
+            }
+            header
+        } else {
+            let mut encoded = Vec::with_capacity(1 + len);
+            encoded.push(header_head);
+            encoded.extend(codes.iter().map(|&code| Value::fixnum(i64::from(code))));
+            Value::vector(encoded)
+        }
+    }
+
+    pub(crate) fn acquire_work(&mut self, header: Value, glyph_count: usize) -> Value {
+        let needed_len = (glyph_count + 2).max(10);
+        let current_len = self.work.as_vector_data().map_or(0, |vec| vec.len());
+        if current_len < needed_len {
+            self.work = Value::vector(vec![Value::NIL; needed_len]);
+        }
+        let work = self.work;
+        work.set_vector_slot(0, header);
+        work.set_vector_slot(1, Value::NIL);
+        work
+    }
+}
+
 impl GlobalState {
     /// A fresh World's state with the caller's drained-image fields applied.
     ///
@@ -225,6 +298,7 @@ impl GlobalState {
             pending_safe_funcalls: Vec::new(),
             fringe_bitmaps: super::super::builtins::fringe_bitmap::FringeBitmapRegistry::new(),
             gstring_shape_cache: HashMap::new(),
+            gstring_scratch: GstringScratchWorkspace::default(),
             visual_config: neomacs_display_protocol::VisualConfig::default(),
             native_menu_bar_dispatch:
                 crate::emacs_core::eval::keyboard::NativeMenuBarDispatchTable::default(),
@@ -297,6 +371,7 @@ impl GlobalState {
             last_redisplay_signature,
             pending_safe_funcalls,
             gstring_shape_cache,
+            gstring_scratch,
             native_menu_bar_dispatch,
             native_tool_bar_dispatch,
             // Non-`Value` scalar / Rust-only fields (no GC roots):
@@ -349,6 +424,7 @@ impl GlobalState {
         }
         group("gstring_shape_cache");
         super::font_shape::trace_gstring_shape_cache(gstring_shape_cache, visit);
+        gstring_scratch.trace_roots_with(visit);
         group("proc_timer");
         processes.trace_roots_with(visit);
         group("registers");

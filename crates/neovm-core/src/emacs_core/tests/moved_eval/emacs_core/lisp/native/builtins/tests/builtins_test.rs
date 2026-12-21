@@ -1915,12 +1915,29 @@ fn eval_get_file_buffer_matches_visited_paths() {
     let exact = builtin_get_file_buffer(&mut eval, &[Value::string(&file)]).unwrap();
     assert_eq!(exact, Value::make_buffer(id));
 
-    let truename = std::fs::canonicalize(&path)
-        .expect("canonicalize file")
-        .to_string_lossy()
-        .to_string();
-    let true_match = builtin_get_file_buffer(&mut eval, &[Value::string(truename)]).unwrap();
-    assert_eq!(true_match, Value::make_buffer(id));
+    // GNU `Fget_file_buffer` (`src/buffer.c:493-522`) expands FILENAME once and
+    // compares against each live buffer's `buffer-file-name` via `string-equal`
+    // without canonicalizing symlinks (symlink matching is `get-truename-buffer`
+    // / `find-buffer-visiting`).
+    let link_path = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-gfb-link-{}-{}",
+            std::process::id(),
+            "eval"
+        ))
+        .expect("relative symlink fixture path"),
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&path, &link_path).expect("create symlink");
+        let link = link_path.to_string_lossy().to_string();
+        let link_match = builtin_get_file_buffer(&mut eval, &[Value::string(link)]).unwrap();
+        assert!(
+            link_match.is_nil(),
+            "get-file-buffer must not canonicalize symlinks (GNU src/buffer.c:493-522)"
+        );
+        let _ = std::fs::remove_file(&link_path);
+    }
 
     let default_dir = format!("{}/", path.parent().unwrap().to_string_lossy());
     let basename = path.file_name().unwrap().to_string_lossy().to_string();

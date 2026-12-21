@@ -523,6 +523,36 @@ impl EditHost for Context {
         )
     }
 
+    fn prepare_get_file_buffer(
+        &mut self,
+        filename: Value,
+    ) -> Result<neovm_edit::emacs_core::edit_host::FileBufferLookup, Flow> {
+        let roots = self.save_specpdl_roots();
+        self.push_specpdl_root(filename);
+        let expanded_result =
+            super::lifecycle::expand_file_name_entry(self, &[filename, Value::NIL]);
+        let expanded = match expanded_result {
+            Ok(value) => value,
+            Err(flow) => {
+                self.restore_specpdl_roots(roots);
+                return Err(flow);
+            }
+        };
+        self.push_specpdl_root(expanded);
+        let handled = super::lifecycle::dispatch_file_handler(self, "get-file-buffer", &[expanded]);
+        let lookup = match handled {
+            Ok(Some(value)) => {
+                Ok(neovm_edit::emacs_core::edit_host::FileBufferLookup::Handled(value))
+            }
+            Ok(None) => self
+                .expect_lisp_string(expanded)
+                .map(|s| neovm_edit::emacs_core::edit_host::FileBufferLookup::Search(s.clone())),
+            Err(flow) => Err(flow),
+        };
+        self.restore_specpdl_roots(roots);
+        lookup
+    }
+
     fn lock_file(&mut self, filename: Value) -> Result<(), Flow> {
         let _ = crate::emacs_core::eval::lifecycle::lock_file(self, filename)?;
         Ok(())

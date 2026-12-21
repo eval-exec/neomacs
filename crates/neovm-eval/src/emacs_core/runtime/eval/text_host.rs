@@ -63,13 +63,62 @@ impl TextHost for Context {
         self.gstring_shape_cache.get(&key).copied()
     }
 
-    fn composition_gstring_cache_lookup_font_codes(
+    fn composition_gstring_cache_lookup_header_codes(
         &mut self,
-        font: Value,
+        header_head: Value,
         codes: &[u32],
     ) -> Option<Value> {
-        let key = neovm_value::display_vocab::gstring_cache_key_from_font_and_codes(font, codes)?;
+        let key = neovm_value::display_vocab::gstring_cache_key_from_header_and_codes(
+            header_head,
+            codes,
+        )?;
         self.gstring_shape_cache.get(&key).copied()
+    }
+
+    fn acquire_gstring_scratch(&mut self, header_head: Value, codes: &[u32]) -> Value {
+        let scratch = &mut self.global_state_mut().gstring_scratch;
+        let header = scratch.acquire_header(header_head, codes);
+        scratch.acquire_work(header, codes.len())
+    }
+
+    fn call_auto_composition_function(
+        &mut self,
+        auto_composition: Value,
+        func: Value,
+        start: i64,
+        end: i64,
+        font: Value,
+        string: Value,
+    ) -> Option<Value> {
+        let roots = self.save_specpdl_roots();
+        self.push_specpdl_root(auto_composition);
+        self.push_specpdl_root(func);
+        self.push_specpdl_root(font);
+        self.push_specpdl_root(string);
+        let result = crate::emacs_core::builtins::search::with_preserved_match_data(self, |ctx| {
+            let excursion = if string.is_nil() {
+                ctx.record_save_excursion()
+            } else {
+                None
+            };
+            let call_res = ctx.safe_funcall(
+                auto_composition,
+                vec![
+                    func,
+                    Value::fixnum(start),
+                    Value::fixnum(end),
+                    font,
+                    string,
+                    Value::NIL,
+                ],
+            );
+            match excursion {
+                Some(count) => ctx.unbind_to_with_result(count, call_res),
+                None => call_res,
+            }
+        });
+        self.restore_specpdl_roots(roots);
+        result.ok().filter(|v| !v.is_nil())
     }
 
     fn invalidate_composition_font_pass(pass: &mut Self::CompositionFontPass) {
