@@ -987,7 +987,7 @@ fn presentation_identity_rejects_zero() {
 }
 
 #[test]
-fn presented_child_placement_uses_immediate_parent_coordinates_without_chrome_or_desktop_offsets() {
+fn presented_child_placement_applies_external_bar_insets_without_desktop_offsets() {
     crate::test_utils::init_test_tracing();
     use super::geometry::PresentationId;
 
@@ -1034,12 +1034,14 @@ fn presented_child_placement_uses_immediate_parent_coordinates_without_chrome_or
         ),
         (100.0, 80.0)
     );
+    // GNU positions child frames below their parent's external menu and tool
+    // bars (30 + 40 = 70), while ignoring desktop coordinates (900, 700).
     assert_eq!(
         (
             child_place.root_relative().x(),
             child_place.root_relative().y()
         ),
-        (100.0, 80.0)
+        (100.0, 150.0)
     );
     let nested_place = manager
         .place_active_frame(nested, PresentationId::new(42))
@@ -1056,7 +1058,7 @@ fn presented_child_placement_uses_immediate_parent_coordinates_without_chrome_or
             nested_place.root_relative().x(),
             nested_place.root_relative().y()
         ),
-        (115.0, 92.0)
+        (115.0, 162.0)
     );
     assert!(matches!(
         manager.place_active_frame(nested, PresentationId::new(41)),

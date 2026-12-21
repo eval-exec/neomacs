@@ -1934,7 +1934,10 @@ pub struct FontObjectData {
     pub metrics: FontObjectMetrics,
     /// The strike the host opened, which glyph measurement and shaping use.
     pub render_pixel_size: std::num::NonZeroU32,
-    pub capability: TaggedValue,
+    /// Immutable OpenType GSUB/GPOS capability snapshot, materialized into a
+    /// fresh Lisp cons tree on demand (`font-info`, `query-font`, `font-get :otf`)
+    /// so caller mutations cannot corrupt the font object.
+    pub capability: Option<std::sync::Arc<neovm_display_identity::font::FontOtfCapability>>,
     /// Exact backend identity retained from realization.  This is deliberately
     /// not reduced to file/index: native selectors and variation coordinates
     /// are required to reopen the same font instance.
@@ -1951,7 +1954,7 @@ impl FontObjectData {
         fields: LispValueVec,
         metrics: FontObjectMetrics,
         render_pixel_size: std::num::NonZeroU32,
-        capability: TaggedValue,
+        capability: Option<std::sync::Arc<neovm_display_identity::font::FontOtfCapability>>,
         identity: neovm_display_identity::font::ResolvedFontIdentity,
     ) -> Self {
         Self {

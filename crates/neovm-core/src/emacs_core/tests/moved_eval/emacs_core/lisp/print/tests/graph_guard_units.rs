@@ -179,7 +179,7 @@ fn repeated_font_object_is_labelled_like_gnu() {
             average_width: 8,
         },
         std::num::NonZeroU32::MIN,
-        Value::NIL,
+        None,
         ResolvedFontIdentity::from_memory(
             FontBackendKind::Fontconfig,
             "test:font".to_string(),

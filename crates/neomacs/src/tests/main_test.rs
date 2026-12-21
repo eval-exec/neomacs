@@ -3822,13 +3822,19 @@ fn eval_after_gnu_gui_startup(source: &str) -> String {
 }
 
 #[test]
-fn bootstrap_buffers_realize_default_face_from_frame_font_parameter() {
+fn bootstrap_buffers_realize_default_face_from_opened_frame_font() {
     let mut eval = create_bootstrap_evaluator_with_features(BOOTSTRAP_CORE_FEATURES)
         .expect("bootstrap evaluator");
     let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
     let expected_family_value = eval
-        .eval_str("(font-get (frame-parameter nil 'font-parameter) :family)")
+        .eval_str("(font-get (face-attribute 'default :font) :family)")
         .expect("bootstrap frame font family");
+    assert!(
+        eval.eval_str("(frame-parameter nil 'font-parameter)")
+            .expect("default startup font-parameter")
+            .is_nil(),
+        "default startup without an explicit font request must keep font-parameter nil"
+    );
     let expected_family = expected_family_value
         .as_utf8_str()
         .or_else(|| expected_family_value.as_bare_symbol_name())
@@ -3863,7 +3869,7 @@ fn cocoa_startup_uses_backend_default_size_instead_of_linux_ten_points() {
     // GNU nsfns.m supplies fontsize=0; Core Text's documented default opening
     // size is 12pt. This tests shared policy, not native AppKit discovery.
     assert_eq!(
-        eval.eval_str("(font-get (frame-parameter nil 'font-parameter) :size)")
+        eval.eval_str("(font-get (face-attribute 'default :font) :size)")
             .expect("opened startup font")
             .as_int(),
         Some(12),
@@ -9401,7 +9407,7 @@ fn bootstrap_buffers_seed_frame_with_renderer_metrics() {
     let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
     assert_selected_frame_matches_materialized_default_metrics(&eval);
     let expected_pixel_size = eval
-        .eval_str("(font-get (frame-parameter nil 'font-parameter) :size)")
+        .eval_str("(font-get (face-attribute 'default :font) :size)")
         .expect("bootstrap font pixel size")
         .as_int()
         .expect("integer bootstrap font pixel size") as f32;
@@ -12883,7 +12889,9 @@ fn bootstrap_chrome_test(eval: &mut Context) -> super::super::BootstrapResult {
             super::super::startup_font::BootstrapFont::Gui(Box::new(selected)),
         );
         let value = eval
-            .eval_str("(frame-parameter nil 'font-parameter)")
+            .frame_manager()
+            .selected_frame()
+            .and_then(|frame| frame.frame_font)
             .expect("retained bootstrap font object");
         let opened = value.as_font_data().expect("opened startup font");
         let path = std::path::Path::new(opened.identity.file_path.as_deref().expect("font file"));
