@@ -184,8 +184,10 @@ fn verify_warm_gui_fonts(
         return None;
     }
 
-    let rescale_rules =
-        neovm_core::emacs_core::fontset::capture_face_font_rescale_rules_arc(evaluator);
+    let rescale_rules = neovm_core::emacs_core::fontset::capture_face_font_rescale_rules_arc(
+        evaluator,
+        Some(&parked.key.rescale_rules),
+    );
     let rescale_matches = std::sync::Arc::ptr_eq(&parked.key.rescale_rules, &rescale_rules)
         || parked.key.rescale_rules.bit_eq(&rescale_rules);
     let use_primary_font = crate::neovm_bridge::visible_value(

@@ -1417,12 +1417,13 @@ fn automatic_composition_enabled<H: TextHost>(ctx: &H, multibyte: bool) -> bool 
 /// Lisp (`auto-composition-function`) had to execute (gstring cache miss).
 fn shape_composition_gstring_tracked<H: TextHost>(
     ctx: &mut H,
+    mut pass: Option<&mut H::CompositionFontPass>,
     start: i64,
     end: i64,
     func: Value,
     string: Value,
 ) -> (Option<Value>, bool) {
-    let Some(font) = ctx.composition_font_or_frame_at(start, string) else {
+    let Some(font) = ctx.composition_font_or_frame_at(pass.as_deref_mut(), start, string) else {
         return (None, false);
     };
     let Ok(gstring) = composition_get_gstring(
@@ -1462,10 +1463,13 @@ fn shape_composition_gstring_tracked<H: TextHost>(
     if auto_composition.is_nil() {
         return (None, false);
     }
-    // Invalidate any scoped composition font-resolution pass before entering
-    // Lisp so side effects on faces, remappings, overlays, or variables are
-    // observed immediately (including by re-entrant composition probes).
-    ctx.invalidate_composition_font_pass();
+    // Invalidate the caller's composition font-resolution pass before
+    // entering Lisp so side effects on faces, remappings, overlays, or
+    // variables are observed by its next lookup. Re-entrant composition
+    // probes inside the rule run without a pass.
+    if let Some(pass) = pass {
+        H::invalidate_composition_font_pass(pass);
+    }
     // GNU `autocmp_chars` uses `safe_calln`, not `eval`: the arguments are
     // VALUES (the rule's FUNC symbol, the font/frame object, STRING) and must
     // not be evaluated as variables.  Its `record_unwind_save_match_data`
@@ -1510,12 +1514,13 @@ fn shape_composition_gstring_tracked<H: TextHost>(
 
 fn shape_composition_gstring<H: TextHost>(
     ctx: &mut H,
+    pass: Option<&mut H::CompositionFontPass>,
     start: i64,
     end: i64,
     func: Value,
     string: Value,
 ) -> Option<Value> {
-    shape_composition_gstring_tracked(ctx, start, end, func, string).0
+    shape_composition_gstring_tracked(ctx, pass, start, end, func, string).0
 }
 
 /// The string-arm automatic composition search: GNU
@@ -1541,7 +1546,7 @@ fn find_automatic_composition_in_string<H: TextHost>(
     };
     let limit = (limit >= 0).then_some(limit);
     let mut shape = |start: usize, end: usize, func: Value| {
-        shape_composition_gstring(ctx, start as i64, end as i64, func, string)
+        shape_composition_gstring(ctx, None, start as i64, end as i64, func, string)
     };
     rules
         .find_automatic_composition(text, pos, limit, 0, &mut shape)
@@ -1558,6 +1563,7 @@ fn find_automatic_composition_in_string<H: TextHost>(
 /// 1-based and end-exclusive, like the property-based search beside it.
 fn find_automatic_composition_in_buffer<H: TextHost>(
     ctx: &mut H,
+    mut pass: Option<&mut H::CompositionFontPass>,
     pos: i64,
     to: i64,
 ) -> Option<(i64, i64, Value)> {
@@ -1635,6 +1641,7 @@ fn find_automatic_composition_in_buffer<H: TextHost>(
     let mut shape = |start: usize, end: usize, func: Value| {
         shape_composition_gstring(
             ctx,
+            pass.as_deref_mut(),
             head + start as i64,
             head + end as i64,
             func,
@@ -1682,12 +1689,14 @@ impl AsciiCompositionRules {
 /// starts at `start_0 + 1`.
 fn resolve_single_automatic_target<H: TextHost>(
     ctx: &mut H,
+    pass: &mut H::CompositionFontPass,
     start_0: usize,
     on_resolved: &mut impl FnMut(&mut H, usize, Value),
 ) {
     let pos_1 = start_0 as i64 + 1;
-    let Ok(result) = find_composition_internal(
+    let Ok(result) = find_composition_internal_in_pass(
         ctx,
+        Some(pass),
         &[Value::fixnum(pos_1), Value::NIL, Value::NIL, Value::NIL],
     ) else {
         return;
@@ -1719,6 +1728,7 @@ fn resolve_single_automatic_target<H: TextHost>(
 #[doc(hidden)]
 pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
     ctx: &mut H,
+    pass: &mut H::CompositionFontPass,
     target_starts_0: &[usize],
     mut on_resolved: impl FnMut(&mut H, usize, Value),
 ) {
@@ -1858,6 +1868,7 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
 
         let outcome = sweep_line_automatic_compositions(
             ctx,
+            pass,
             rules,
             &ascii_rules,
             &text,
@@ -1872,7 +1883,7 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
             }
             LineSweepOutcome::FallbackFrom(next_idx) => {
                 for &rel in &rel_targets[next_idx..] {
-                    resolve_single_automatic_target(ctx, head_0 + rel, &mut on_resolved);
+                    resolve_single_automatic_target(ctx, pass, head_0 + rel, &mut on_resolved);
                 }
                 // Fallback may have invoked Lisp via `find_composition_internal`;
                 // always refresh cached rules before the next line.
@@ -1884,6 +1895,7 @@ pub fn resolve_automatic_composition_gstrings_in_buffer<H: TextHost>(
 
 fn sweep_line_automatic_compositions<H: TextHost>(
     ctx: &mut H,
+    pass: &mut H::CompositionFontPass,
     rules: AutomaticCompositionRules,
     ascii_rules: &AsciiCompositionRules,
     text: &str,
@@ -1998,6 +2010,7 @@ fn sweep_line_automatic_compositions<H: TextHost>(
                 }
                 let (maybe_gstring, ran_lisp) = shape_composition_gstring_tracked(
                     ctx,
+                    Some(&mut *pass),
                     head_1 + start as i64,
                     head_1 + end as i64,
                     fields.at(2),
@@ -2051,6 +2064,16 @@ fn sweep_line_automatic_compositions<H: TextHost>(
 /// WIDTH)` for stored compositions or `(FROM TO GSTRING)` for automatic ones.
 #[doc(hidden)]
 pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+    find_composition_internal_in_pass(ctx, None, args)
+}
+
+/// [`find_composition_internal`] inside the caller's composition font PASS,
+/// when it runs one.
+fn find_composition_internal_in_pass<H: TextHost>(
+    ctx: &mut H,
+    mut pass: Option<&mut H::CompositionFontPass>,
+    args: &[Value],
+) -> EvalResult {
     expect_args("find-composition-internal", &args, 4)?;
     expect_integer_or_marker_p(&args[0])?;
     if !args[1].is_nil() {
@@ -2155,7 +2178,7 @@ pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> Ev
             // automatic composition sits strictly closer to POS (GNU
             // Ffind_composition_internal's second branch).
             Some((start, end, property)) if !(start <= pos && pos < end) => {
-                match find_automatic_composition_in_buffer(ctx, pos, to) {
+                match find_automatic_composition_in_buffer(ctx, pass.as_deref_mut(), pos, to) {
                     Some((s, e, gstring)) if (if e <= pos { e > end } else { s < start }) => {
                         Some(LocatedComposition::Automatic {
                             start: s,
@@ -2178,13 +2201,13 @@ pub fn find_composition_internal<H: TextHost>(ctx: &mut H, args: &[Value]) -> Ev
                 })
             }
             .or_else(|| {
-                find_automatic_composition_in_buffer(ctx, pos, to).map(|(s, e, gstring)| {
-                    LocatedComposition::Automatic {
+                find_automatic_composition_in_buffer(ctx, pass.as_deref_mut(), pos, to).map(
+                    |(s, e, gstring)| LocatedComposition::Automatic {
                         start: s,
                         end: e,
                         gstring,
-                    }
-                })
+                    },
+                )
             }),
         }
     };

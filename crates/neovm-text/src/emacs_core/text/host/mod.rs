@@ -45,6 +45,12 @@ use crate::encoding::{CodingEncoderState, RuntimeCodingSystem};
 pub use neovm_value::display_vocab::GlyphTextMetrics;
 
 pub trait TextHost: EditHost {
+    /// The host's memo for one automatic-composition resolution pass. The
+    /// caller that runs the pass owns it and threads it down explicitly; text
+    /// bodies only carry it to [`Self::composition_font_or_frame_at`] and
+    /// [`Self::invalidate_composition_font_pass`]. TEXT-HOST row.
+    type CompositionFontPass;
+
     /// The text phase opener: the owner's variable-read view, from DISJOINT
     /// field borrows. It is [`EditHost::Vars`] — there is no second view type
     /// (T6.0). Open it in the narrowest scope the body allows; while it
@@ -112,10 +118,10 @@ pub trait TextHost: EditHost {
         self.composition_gstring_cache_lookup(Value::vector(encoded))
     }
 
-    /// Invalidate any active scoped composition font-resolution pass before
-    /// executing a Lisp automatic-composition rule that could mutate faces,
-    /// overlays, variables, or buffer state.  TEXT-HOST row.
-    fn invalidate_composition_font_pass(&mut self) {}
+    /// Invalidate PASS before executing a Lisp automatic-composition rule
+    /// that could mutate faces, overlays, variables, or buffer state.
+    /// TEXT-HOST row.
+    fn invalidate_composition_font_pass(pass: &mut Self::CompositionFontPass);
 
     /// GNU `clear-composition-cache`: reset the gstring table, then clear the
     /// face cache (GNU returns `(clear-face-cache t)`).  TEXT-HOST row.
@@ -133,11 +139,14 @@ pub trait TextHost: EditHost {
     /// without invoking Lisp `font-at`.  Returns the displaying window's frame
     /// on non-window (TTY/batch) frames, the resolved font object on graphical
     /// frames, or `None` when automatic composition is inhibited or no font
-    /// object can be resolved.  TEXT-HOST row.
-    fn composition_font_or_frame_at(&mut self, pos: i64, string: Value) -> Option<Value> {
-        let _ = (pos, string);
-        None
-    }
+    /// object can be resolved.  PASS, when the caller runs one, memoizes
+    /// buffer positions; every answer equals the unmemoized one.  TEXT-HOST row.
+    fn composition_font_or_frame_at(
+        &mut self,
+        pass: Option<&mut Self::CompositionFontPass>,
+        pos: i64,
+        string: Value,
+    ) -> Option<Value>;
 
     /// GNU `font->driver->text_extents` for character CH of FONT-OBJECT,
     /// with the driver's encoded font code.  `composition-get-gstring` fills

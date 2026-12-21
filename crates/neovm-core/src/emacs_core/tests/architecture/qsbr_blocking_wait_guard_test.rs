@@ -825,6 +825,10 @@ struct BlockingWaitScan {
     skip_not_unix_items: bool,
     current_impl_self_ty: Option<String>,
     current_impl_trait_name: Option<String>,
+    /// The trait whose items are being visited. A default method body is a
+    /// function of its own: without a frame its calls would be attributed to
+    /// `<top level>`, a caller-less root that cuts the reverse walk.
+    current_trait_name: Option<String>,
     file_configures_o_nonblock: bool,
     file_mentions_types: BTreeSet<String>,
     impl_spawns_os_thread: BTreeSet<String>,
@@ -1031,7 +1035,26 @@ impl<'ast> Visit<'ast> for BlockingWaitScan {
             item.ident.to_string(),
             classify_visibility(&item.vis, false),
         ));
+        let outer = self.current_trait_name.replace(item.ident.to_string());
         visit::visit_item_trait(self, item);
+        self.current_trait_name = outer;
+    }
+
+    fn visit_trait_item_fn(&mut self, function: &'ast syn::TraitItemFn) {
+        if self.should_skip_item(&function.attrs) {
+            return;
+        }
+        if function.default.is_none() {
+            return;
+        }
+        let trait_name = self.current_trait_name.clone();
+        self.enter_fn(
+            &function.sig,
+            &syn::Visibility::Inherited,
+            None,
+            trait_name,
+            |this| visit::visit_trait_item_fn(this, function),
+        );
     }
 
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {

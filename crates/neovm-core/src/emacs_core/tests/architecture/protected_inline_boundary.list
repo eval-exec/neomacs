@@ -33,10 +33,10 @@ never	emacs_core/lisp/native/builtins/cons_list.rs	bytecode_nth_values	run_loop
 never	emacs_core/lisp/native/builtins/cons_list.rs	nreverse_value	run_loop
 never	emacs_core/lisp/native/builtins/cons_list.rs	nthcdr_impl_scan	run_loop
 never	emacs_core/commands/window_hooks/mod.rs	builtin_current_window_configuration	run_loop
-never	emacs_core/lisp/native/builtins/strings.rs	builtin_concat_slice	run_loop
+never	emacs_core/lisp/native/builtins/strings.rs	builtin_concat	run_loop
 never	emacs_core/lisp/native/builtins/strings.rs	builtin_string_equal_2	run_loop
 never	emacs_core/lisp/native/builtins/strings.rs	builtin_string_lessp_2	run_loop
-never	emacs_core/lisp/native/builtins/strings.rs	builtin_substring_slice	run_loop
+never	emacs_core/lisp/native/builtins/strings.rs	builtin_substring	run_loop
 never	emacs_core/lisp/native/builtins/symbols.rs	builtin_fset_2	run_loop
 never	emacs_core/lisp/native/builtins/symbols.rs	builtin_set_2	run_loop
 never	emacs_core/lisp/native/builtins/symbols.rs	builtin_symbol_value_1	run_loop
@@ -248,6 +248,7 @@ never	tagged/mutate.rs	set_cons_cdr_without_heap	run_loop
 always	tagged/mutate.rs	set_cons_car_in_store	run_loop,inline
 always	tagged/mutate.rs	set_cons_cdr_in_store	run_loop,inline
 always	tagged/cons_cell/permit.rs	store_cons_slot	run_loop,inline
+always	tagged/cons_cell/permit.rs	store_cons_slot_from	run_loop,inline
 never	tagged/cons_cell/permit.rs	store_cons_slot_engaged	run_loop
 never	tagged/cons_cell/permit.rs	reject_non_cons_store	run_loop
 always	tagged/cons_cell/permit.rs	ConsWritePermit::prepare_in_store	run_loop,inline

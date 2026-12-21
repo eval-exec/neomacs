@@ -3268,26 +3268,74 @@ fn gstring_cache_key_from_font_and_codes_matches_header_inline_and_heap() {
 }
 
 #[test]
-fn composition_font_pass_guard_restores_on_unwind_and_invalidates_cleanly() {
-    // GH #840 Wave 5: `CompositionFontPassGuard` must restore thread-local
-    // state unconditionally on both normal drop and panic unwind, and
-    // `invalidate_composition_font_pass` must reset warm pass state without
-    // panicking whether a pass is active or not.
+fn composition_font_pass_answers_like_the_unmemoized_lookup_across_invalidation() {
+    // GH #840 Wave 5 memoizes `autocmp_chars`'s font lookup for one layout
+    // window's pass. The pass is a value its caller owns (no thread-local
+    // state), and a pure cache: every answer equals the unmemoized lookup,
+    // after `invalidate` too; separate passes share nothing; a string
+    // position never goes through the memo.
+    use neovm_text::emacs_core::text_host::TextHost as _;
     crate::test_utils::init_test_tracing();
-    invalidate_composition_font_pass();
-    let unwind = std::panic::catch_unwind(|| {
-        let _outer = enter_composition_font_pass();
-        let _inner = enter_composition_font_pass();
-        invalidate_composition_font_pass();
-        panic!("simulated unwind inside composition font pass");
-    });
-    assert!(unwind.is_err());
-    COMPOSITION_FONT_PASS.with(|slot| {
-        assert!(
-            slot.borrow().is_none(),
-            "RAII guard must clear thread-local pass state on unwind"
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    ensure_selected_gui_frame(&mut eval);
+    eval.edit
+        .buffers
+        .current_buffer_mut()
+        .expect("current buffer")
+        .insert("cafe\u{0301}\n");
+    eval.obarray_mut()
+        .set_symbol_value("auto-composition-mode", Value::T);
+    eval.set_display_host(Box::new(FontAtDisplayHost {
+        matched: Some(resolved_font_match(
+            "DejaVu Sans Mono",
+            None,
+            Some("DejaVuSansMono"),
+            Some(0x45),
+            FontPxProbeResult {
+                pixel_size: 14,
+                height: 16,
+                ascent: 12,
+                descent: 4,
+                max_width: 8,
+                space_width: 8,
+                average_width: 8,
+            },
+            None,
+        )),
+        match_char: Some(u32::from('e')),
+        ..Default::default()
+    }));
+
+    let unmemoized = composition_font_or_frame_at(&mut eval, 4, Value::NIL)
+        .expect("GUI frame must resolve a font object");
+    let mut pass = composition_font_pass();
+    for _ in 0..4 {
+        assert_eq!(
+            eval.composition_font_or_frame_at(Some(&mut pass), 4, Value::NIL),
+            Some(unmemoized),
+            "a warm pass must answer like the unmemoized lookup"
         );
-    });
+    }
+    <Context as neovm_text::emacs_core::text_host::TextHost>::invalidate_composition_font_pass(
+        &mut pass,
+    );
+    assert_eq!(
+        eval.composition_font_or_frame_at(Some(&mut pass), 4, Value::NIL),
+        Some(unmemoized),
+        "an invalidated pass must rebuild and answer like the unmemoized lookup"
+    );
+    let mut other = composition_font_pass();
+    assert_eq!(
+        eval.composition_font_or_frame_at(Some(&mut other), 4, Value::NIL),
+        Some(unmemoized),
+        "a second pass must not depend on the first"
+    );
+    let string = Value::string("cafe\u{0301}");
+    assert_eq!(
+        eval.composition_font_or_frame_at(Some(&mut pass), 3, string),
+        composition_font_or_frame_at(&mut eval, 3, string),
+        "a string position must bypass the pass"
+    );
 }
 
 /// GH #840 R3 (#21077): mutating the default face or `face-remapping-alist`
@@ -6290,21 +6338,31 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
     );
     assert_eq!(*probe_calls.borrow(), 1);
 
-    // 3. `face-font-rescale-alist` Arc cache reuses Arc on steady state and
-    //    invalidates immediately on in-place `setcdr` mutation (as well as
-    //    invalidating FrameFontQueryCache).
+    // 3. A `face-font-rescale-alist` capture reuses the offered Arc on steady
+    //    state and refuses it immediately on in-place `setcdr` mutation (as
+    //    well as invalidating FrameFontQueryCache).
     eval.eval_str("(setq face-font-rescale-alist '((\"-cdac$\" . 1.3)))")
         .expect("set rescale alist");
     let r1 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
-        &eval,
+        &eval, None,
     );
     let r2 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
         &eval,
+        Some(&r1),
     );
     assert!(
         std::sync::Arc::ptr_eq(&r1, &r2),
-        "unchanged string-pattern face-font-rescale-alist must reuse the cached Arc"
+        "unchanged string-pattern face-font-rescale-alist must reuse the offered Arc"
     );
+    let unoffered =
+        neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
+            &eval, None,
+        );
+    assert!(
+        !std::sync::Arc::ptr_eq(&r1, &unoffered),
+        "a capture with nothing offered must not reuse ambient per-thread state"
+    );
+    assert_eq!(*r1, *unoffered);
     let _ = crate::emacs_core::xfaces::builtin_face_font(&mut eval, &[Value::symbol("default")])
         .expect("face-font under rescale");
     let calls_before_mutate = *char_calls.borrow();
@@ -6312,6 +6370,7 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
         .expect("in-place setcdr");
     let r3 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
         &eval,
+        Some(&r2),
     );
     assert!(
         !std::sync::Arc::ptr_eq(&r2, &r3),
@@ -6372,18 +6431,18 @@ fn face_font_and_named_font_info_caches_hit_and_invalidate_1181() {
     eval.eval_str("(set (make-local-variable 'face-font-rescale-alist) '((\"CacheMono\" . 2.0)))")
         .expect("set local rescale in buf A");
     let ra = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
-        &eval,
+        &eval, None,
     );
     assert_eq!(ra.rules().len(), 1);
     assert_eq!(ra.rules()[0].ratio, 2.0);
     eval.edit.buffers.set_current(buf_b);
     let rb = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
-        &eval,
+        &eval, None,
     );
     assert_eq!(rb.rules()[0].ratio, 1.5);
     eval.edit.buffers.set_current(buf_a);
     let ra2 = neovm_eval::emacs_core::eval::data::font_rescale::capture_face_font_rescale_rules_arc(
-        &eval,
+        &eval, None,
     );
     assert_eq!(ra2.rules()[0].ratio, 2.0);
 }

@@ -209,21 +209,21 @@ pub fn capture_face_font_rescale_rules(
     FontRescaleRules::capture(value)
 }
 
-/// Capture the live `face-font-rescale-alist` binding as a shared [`std::sync::Arc`],
-/// reusing one process-wide empty instance whenever the variable is `nil` or
-/// parses to no rules, and reusing a per-thread cached `Arc` when the live
-/// string-pattern alist matches structurally (so downstream `Arc::ptr_eq`
-/// caches stay warm with zero per-call allocation while remaining 100% immune
-/// to `let`-bindings and in-place `setcar`/`setcdr` mutations).
+/// Capture the live `face-font-rescale-alist` binding as a shared [`std::sync::Arc`].
+///
+/// `nil`, or an alist that parses to no rules, shares one process-wide empty
+/// instance. `previous` is the capture the caller is about to compare this one
+/// against (a cached stamp's or a parked key's): when the live string-pattern
+/// alist still matches it entry by entry, that `Arc` is returned again, so the
+/// caller's `Arc::ptr_eq` fast path hits with no parse and no allocation. The
+/// match reads the live conses, so a `let` binding or an in-place
+/// `setcar`/`setcdr` yields a fresh capture.
 pub fn capture_face_font_rescale_rules_arc(
     eval: &crate::emacs_core::eval::Context,
+    previous: Option<&std::sync::Arc<FontRescaleRules>>,
 ) -> std::sync::Arc<FontRescaleRules> {
     static EMPTY: std::sync::OnceLock<std::sync::Arc<FontRescaleRules>> =
         std::sync::OnceLock::new();
-    thread_local! {
-        static LAST_PATTERN_ALIST: std::cell::RefCell<Option<std::sync::Arc<FontRescaleRules>>> =
-            const { std::cell::RefCell::new(None) };
-    }
     let empty = || {
         std::sync::Arc::clone(
             EMPTY.get_or_init(|| std::sync::Arc::new(FontRescaleRules::default())),
@@ -235,25 +235,14 @@ pub fn capture_face_font_rescale_rules_arc(
     if value.is_nil() {
         return empty();
     }
-    if let Some(cached) = LAST_PATTERN_ALIST.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .filter(|rules| rules.matches_pattern_alist(value))
-            .map(std::sync::Arc::clone)
-    }) {
-        return cached;
+    if let Some(previous) = previous.filter(|rules| rules.matches_pattern_alist(value)) {
+        return std::sync::Arc::clone(previous);
     }
     let captured = FontRescaleRules::capture(value);
     if captured.is_empty() {
         empty()
     } else {
-        let arc = std::sync::Arc::new(captured);
-        if arc.matches_pattern_alist(value) {
-            LAST_PATTERN_ALIST.with(|slot| {
-                *slot.borrow_mut() = Some(std::sync::Arc::clone(&arc));
-            });
-        }
-        arc
+        std::sync::Arc::new(captured)
     }
 }
 

@@ -189,7 +189,9 @@ fn macos_packaging_script_validates_custom_icon_override() {
     // Non-.icns file is rejected cleanly (including leading-dash filenames,
     // which must not be misinterpreted as flags by dirname/basename).
     for filename in ["not-an-icon.icns", "-leading-dash.icns"] {
-        let bogus = dir.path().join(filename);
+        let bogus = dir.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(filename).expect("relative bogus icon name"),
+        );
         fs::write(&bogus, b"\x00\x01\x02\x03not icns").expect("write bogus icon");
 
         let output = std::process::Command::new("bash")

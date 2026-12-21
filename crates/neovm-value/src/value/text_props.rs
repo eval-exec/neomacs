@@ -32,9 +32,8 @@ use crate::error::{Flow, LispCondition, signal};
 use crate::gc_trace::GcTrace;
 use crate::tagged::collection_reads::{self, LivePlistJournal};
 use crate::tagged::gc::{
-    ExposedPlistMutationEpoch, InternalTextPropWriteGuard, cons_is_exposed_plist,
-    current_exposed_plist_mutation_epoch, mark_exposed_plist_pair, mark_exposed_plist_prefix,
-    mark_exposed_plist_spine,
+    ExposedPlistMutationEpoch, cons_is_exposed_plist, current_exposed_plist_mutation_epoch,
+    mark_exposed_plist_pair, mark_exposed_plist_prefix, mark_exposed_plist_spine,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -997,10 +996,7 @@ fn plist_value_put_replace(
                 return false;
             }
             revisions.note_shared_write();
-            {
-                let _internal = InternalTextPropWriteGuard::enter();
-                rest.set_car(value);
-            }
+            rest.set_car_from_text_property_table(value);
             return true;
         }
         tail = rest.cons_cdr();
@@ -1049,10 +1045,7 @@ fn plist_value_put_replace_appending_new(
                 return false;
             }
             revisions.note_shared_write();
-            {
-                let _internal = InternalTextPropWriteGuard::enter();
-                rest.set_car(value);
-            }
+            rest.set_car_from_text_property_table(value);
             return true;
         }
         prev = tail;
@@ -1085,10 +1078,7 @@ fn plist_value_put_replace_appending_new(
         // `prev` is the last complete pair's key cell; its cdr is the pair's
         // value cell, whose cdr is the malformed tail or nil.
         revisions.note_shared_write();
-        {
-            let _internal = InternalTextPropWriteGuard::enter();
-            prev.cons_cdr().set_cdr(pair);
-        }
+        prev.cons_cdr().set_cdr_from_text_property_table(pair);
     }
     restore_scratch_gc_roots(saved);
     true
@@ -1132,10 +1122,7 @@ fn plist_value_remove(plist: &mut Value, key: Value, revisions: &PlistRevisions)
             let this_val = this.cons_cdr();
             if this_val.is_cons() {
                 revisions.note_shared_write();
-                {
-                    let _internal = InternalTextPropWriteGuard::enter();
-                    val_cell.set_cdr(this_val.cons_cdr());
-                }
+                val_cell.set_cdr_from_text_property_table(this_val.cons_cdr());
                 changed = true;
                 continue; // stay on the same tail; another match may follow
             }

@@ -548,7 +548,7 @@ pub(crate) fn try_resolve_live_frame_font_request_with_lface(
         // The state entry point has no evaluator, so capture the caller's
         // live binding here and carry it in the request (GNU reads
         // `face-font-rescale-alist` at this open).
-        let rescale_rules = super::fontset::capture_face_font_rescale_rules_arc(eval);
+        let rescale_rules = capture_frame_rescale_rules(eval, frame_id);
         return Ok(eval.with_local_display_host_opt(|eval, display_host| {
             try_resolve_live_frame_font_request_in_state(
                 eval.frame_manager(),
@@ -5293,7 +5293,7 @@ pub(crate) fn resolve_font_match(
     // font open. Capture the caller's live binding here, at the evaluator
     // boundary, so this open carries it and no other thread or `let` scope
     // can observe it.
-    let rescale_rules = super::fontset::capture_face_font_rescale_rules_arc(eval);
+    let rescale_rules = capture_frame_rescale_rules(eval, frame_id);
     // GNU `reorder_font_vector` reads `current-iso639-language` live while
     // ranking a spec with `:lang` and no charset definition.
     let _ = super::fontset::refresh_current_iso639_language(eval);
@@ -5553,14 +5553,13 @@ type CompositionFontCacheKey = (
     Option<SymId>,
 );
 
-/// Pure-Rust, GC-safe pass cache active only inside a
-/// [`CompositionFontPassGuard`] (e.g. one window's
-/// `resolve_automatic_composition_advances`).
+/// Pure-Rust, GC-safe cache held by one [`DisplayCompositionFontMemo`] (one
+/// window's `resolve_automatic_composition_advances` pass).
 ///
 /// Stores ZERO raw Lisp `Value`s: resolved fonts are indexed indirectly by
 /// their key into `frame.face_realization.opened_font_objects` (which is a
 /// GC root), so a GC cycle during a font open can never leave a dangling
-/// handle in thread-local storage.
+/// handle in the pass.
 struct CompositionFontPassCache {
     buffer_id: neovm_edit::buffer::BufferId,
     buffer_modiff: i64,
@@ -5602,47 +5601,69 @@ enum CompositionFontPassState {
     Warm(Box<CompositionFontPassCache>),
 }
 
-thread_local! {
-    static COMPOSITION_FONT_PASS: std::cell::RefCell<Option<CompositionFontPassState>> =
-        const { std::cell::RefCell::new(None) };
+/// The display layer's
+/// [`CompositionFontMemo`](neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontMemo):
+/// the pass cache, built on the first lookup and rebuilt when Lisp ran or the
+/// buffer, overlays or faces changed since.
+struct DisplayCompositionFontMemo {
+    state: CompositionFontPassState,
 }
 
-/// RAII scope guard enabling pass-local memoization inside
-/// [`composition_font_or_frame_at`] for a single layout window's
-/// automatic-composition resolution pass.
-///
-/// Restores any outer pass state on drop (including unwinds) and is cleared
-/// automatically via [`invalidate_composition_font_pass`] before any Lisp
-/// composition rule executes.
-#[must_use]
-pub struct CompositionFontPassGuard {
-    previous: Option<CompositionFontPassState>,
-}
+impl neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontMemo
+    for DisplayCompositionFontMemo
+{
+    fn font_or_frame_at(
+        &mut self,
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        pos: i64,
+    ) -> Option<Value> {
+        let state = std::mem::replace(&mut self.state, CompositionFontPassState::Armed);
+        let mut active_cache = match state {
+            CompositionFontPassState::Warm(cache) => {
+                let still_valid = eval.edit.buffers.current_buffer().is_some_and(|buf| {
+                    cache.is_valid_for(
+                        buf.id(),
+                        buf.modified_tick(),
+                        buf.overlay_modified_tick(),
+                        eval.face_change_count(),
+                    )
+                });
+                if still_valid {
+                    Some(cache)
+                } else {
+                    build_composition_font_pass_cache(eval)
+                }
+            }
+            CompositionFontPassState::Armed => build_composition_font_pass_cache(eval),
+        };
+        let result = match active_cache.as_deref_mut() {
+            Some(cache) => composition_font_or_frame_at_with_pass(eval, pos, cache),
+            None => None,
+        };
+        self.state = match active_cache {
+            Some(cache) => CompositionFontPassState::Warm(cache),
+            None => CompositionFontPassState::Armed,
+        };
+        result
+    }
 
-impl Drop for CompositionFontPassGuard {
-    fn drop(&mut self) {
-        COMPOSITION_FONT_PASS.with(|slot| {
-            *slot.borrow_mut() = self.previous.take();
-        });
+    fn invalidate(&mut self) {
+        if matches!(self.state, CompositionFontPassState::Warm(_)) {
+            self.state = CompositionFontPassState::Armed;
+        }
     }
 }
 
-/// Enter a scoped composition font-resolution pass.
-pub fn enter_composition_font_pass() -> CompositionFontPassGuard {
-    let previous = COMPOSITION_FONT_PASS
-        .with(|slot| slot.borrow_mut().replace(CompositionFontPassState::Armed));
-    CompositionFontPassGuard { previous }
-}
-
-/// Invalidate any active [`CompositionFontPassGuard`] before executing Lisp
-/// that may mutate faces, remappings, overlays, or display variables.
-pub(crate) fn invalidate_composition_font_pass() {
-    COMPOSITION_FONT_PASS.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        if matches!(*guard, Some(CompositionFontPassState::Warm(_))) {
-            *guard = Some(CompositionFontPassState::Armed);
-        }
-    });
+/// A fresh composition font pass for one layout window's automatic-composition
+/// resolution, to thread through
+/// `resolve_automatic_composition_gstrings_in_buffer`.
+pub fn composition_font_pass()
+-> neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontPass {
+    neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontPass::new(Box::new(
+        DisplayCompositionFontMemo {
+            state: CompositionFontPassState::Armed,
+        },
+    ))
 }
 
 fn composition_mode_allowed(eval: &mut neovm_eval::emacs_core::eval::Context) -> bool {
@@ -5909,44 +5930,6 @@ pub(crate) fn composition_font_or_frame_at(
     pos: i64,
     string: Value,
 ) -> Option<Value> {
-    if string.is_nil() {
-        let taken_pass = COMPOSITION_FONT_PASS.with(|slot| slot.borrow_mut().take());
-        if let Some(pass_state) = taken_pass {
-            let mut active_cache = match pass_state {
-                CompositionFontPassState::Warm(cache) => {
-                    let still_valid = eval.edit.buffers.current_buffer().is_some_and(|buf| {
-                        cache.is_valid_for(
-                            buf.id(),
-                            buf.modified_tick(),
-                            buf.overlay_modified_tick(),
-                            eval.face_change_count(),
-                        )
-                    });
-                    if still_valid {
-                        Some(cache)
-                    } else {
-                        build_composition_font_pass_cache(eval)
-                    }
-                }
-                CompositionFontPassState::Armed => build_composition_font_pass_cache(eval),
-            };
-            let result = match active_cache.as_deref_mut() {
-                Some(cache) => composition_font_or_frame_at_with_pass(eval, pos, cache),
-                None => None,
-            };
-            let restored_state = match active_cache {
-                Some(cache) => CompositionFontPassState::Warm(cache),
-                None => CompositionFontPassState::Armed,
-            };
-            COMPOSITION_FONT_PASS.with(|slot| {
-                if slot.borrow().is_none() {
-                    *slot.borrow_mut() = Some(restored_state);
-                }
-            });
-            return result;
-        }
-    }
-
     if !composition_mode_allowed(eval) {
         return None;
     }
@@ -6327,6 +6310,20 @@ fn current_iso639_language_sym() -> SymId {
     *SYM.get_or_init(|| intern("current-iso639-language"))
 }
 
+/// Capture `face-font-rescale-alist` for an open on FRAME_ID, offering the
+/// capture FRAME_ID's font-query stamp already holds for reuse (see
+/// [`super::fontset::capture_face_font_rescale_rules_arc`]).
+fn capture_frame_rescale_rules(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+) -> std::sync::Arc<crate::emacs_core::fontset::FontRescaleRules> {
+    let previous = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|frame| frame.face_realization.font_query_cache.rescale_rules());
+    super::fontset::capture_face_font_rescale_rules_arc(eval, previous)
+}
+
 /// Compute the complete, side-effect-free invalidation stamp gating per-frame
 /// `face-font` and `font-info(NAME)` O(1) caches on `frame_id`.
 pub(crate) fn frame_font_query_stamp(
@@ -6345,7 +6342,7 @@ pub(crate) fn frame_font_query_stamp(
         .is_none_or(|value| !value.is_nil());
     let char_script_table =
         eval.builtin_var_value(neovm_value::intern::WellKnown::CharScriptTable.id());
-    let rescale_rules = super::fontset::capture_face_font_rescale_rules_arc(eval);
+    let rescale_rules = capture_frame_rescale_rules(eval, frame_id);
     let frame = eval.frame_manager().get(frame_id)?;
     let frame_fontsize_bits = frame
         .fixed_parameter(crate::window::FrameQueryParam::Fontsize)
