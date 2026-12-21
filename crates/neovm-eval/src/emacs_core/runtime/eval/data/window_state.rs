@@ -4146,6 +4146,16 @@ impl WindowPresentationSnapshot {
         }
     }
 
+    /// Consume this presentation snapshot, moving the underlying
+    /// [`WindowDisplaySnapshot`] without cloning when uniquely owned.
+    pub fn into_display_snapshot(self) -> WindowDisplaySnapshot {
+        match self {
+            Self::LiveWindow(snapshot) | Self::GeometryOnly(snapshot) => {
+                std::sync::Arc::unwrap_or_clone(snapshot)
+            }
+        }
+    }
+
     /// Mutable access; copies the snapshot first if another holder shares it.
     pub fn display_snapshot_mut(&mut self) -> &mut WindowDisplaySnapshot {
         match self {

@@ -84,6 +84,13 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 width,
                 height,
                 ..
+            }
+            | WindowLayoutQueryScope::TextExtentGeometry {
+                start,
+                end,
+                width,
+                height,
+                ..
             } => {
                 // `TextExtent` (`window-text-pixel-size`, GNU `src/xdisp.c:11724-12055`)
                 // records its `TO` stop limit separately in `measurement_end_charpos`
@@ -277,6 +284,13 @@ pub(super) fn resolve_window_display_source_params(
         use neovm_core::window::WindowLayoutQueryScope;
         let start = match scope {
             WindowLayoutQueryScope::TextExtent {
+                start,
+                end,
+                width,
+                height,
+                ..
+            }
+            | WindowLayoutQueryScope::TextExtentGeometry {
                 start,
                 end,
                 width,

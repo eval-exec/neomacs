@@ -2458,6 +2458,12 @@ impl FontMetricsService {
         self.rescale_rules = rules;
     }
 
+    pub(crate) fn face_font_rescale_rules(
+        &self,
+    ) -> &std::sync::Arc<neovm_core::emacs_core::fontset::FontRescaleRules> {
+        &self.rescale_rules
+    }
+
     /// Bind font openings to their graphical connection before using this
     /// service. Display labels can compare equal for independent connections,
     /// so every call replaces the binding.
