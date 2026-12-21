@@ -466,6 +466,21 @@ pub(crate) struct EditSyncReached {
     pub(crate) y: f32,
 }
 
+/// Whether a candidate row placed at `new_y` is clipped by `bottom_y`.
+///
+/// Empty-line fillers (`!displays_text && ends_at_zv`) must fit wholly inside
+/// the text area (matching `EndOfBufferRowsFillRequest::fill`,
+/// `end_of_buffer_rows.rs:319`), whereas text rows stay visible while their
+/// top edge is above `bottom_y - 0.5`.
+#[inline]
+pub(super) fn row_clipped_at_bottom(row: &GlyphRow, new_y: f32, bottom_y: f32) -> bool {
+    if !row.displays_text && row.ends_at_zv {
+        new_y + row.height_px > bottom_y + 0.5
+    } else {
+        new_y >= bottom_y - 0.5
+    }
+}
+
 impl EditSyncPlan {
     /// Phase-A face admission does not inspect buffer positions or cursor bits.
     pub(crate) fn face_rows(&self) -> impl Iterator<Item = &GlyphRow> {
@@ -575,11 +590,9 @@ impl EditSyncPlan {
         if edit_sync_still_enabled()
             && dvpos == 0
             && !shift_y
-            && self
-                .rows
-                .placement_rows()
-                .iter()
-                .all(|(index, row)| row.pixel_y < bottom_y - 0.5 && *index < index_limit)
+            && self.rows.placement_rows().iter().all(|(index, row)| {
+                !row_clipped_at_bottom(row, row.pixel_y, bottom_y) && *index < index_limit
+            })
         {
             return self.install(reached, bottom_y, index_limit);
         }
@@ -619,9 +632,9 @@ impl EditSyncPlan {
         if edit_sync_still_enabled()
             && dvpos == 0
             && !shift_y
-            && candidate_rows
-                .iter()
-                .all(|(index, row)| row.pixel_y < bottom_y - 0.5 && *index < index_limit)
+            && candidate_rows.iter().all(|(index, row)| {
+                !row_clipped_at_bottom(row, row.pixel_y, bottom_y) && *index < index_limit
+            })
         {
             return EditSyncInstall {
                 rows: candidate_rows,
@@ -643,7 +656,7 @@ impl EditSyncPlan {
             let Ok(new_index) = usize::try_from(old_index as i64 + dvpos) else {
                 continue;
             };
-            if new_y >= bottom_y - 0.5 || new_index >= index_limit {
+            if row_clipped_at_bottom(&row, new_y, bottom_y) || new_index >= index_limit {
                 continue;
             }
             kept.insert(old_index as i64, new_index as i64);

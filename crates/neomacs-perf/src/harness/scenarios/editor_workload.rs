@@ -47,6 +47,8 @@ pub(crate) const CJK_DISTINCT_MINIMUM: u64 = 60;
 pub(crate) const PROCESS_CARRYOVER_CHUNKS: u64 = 64;
 /// Partial-run carryover boundaries per iteration (`PROCESS_CARRYOVER_CHUNKS - 1`).
 pub(crate) const PROCESS_CARRYOVER_BOUNDARIES: u64 = PROCESS_CARRYOVER_CHUNKS - 1;
+/// Pixel-scroll redisplay steps per iteration of `pixel-scroll-vscroll`.
+pub(crate) const PIXEL_SCROLL_VSCROLL_STEPS: u64 = 40;
 
 pub(crate) fn prepare(
     workspace_root: &Path,
@@ -553,6 +555,17 @@ pub(crate) fn validate_editor_workload_result(
         }
         ScenarioId::CopyModePositionQueries => {
             require_positive_phase(&mut mismatches, "motion-phase-time", result.motion_phase_us);
+        }
+        ScenarioId::PixelScrollVscroll => {
+            require_positive_phase(&mut mismatches, "motion-phase-time", result.motion_phase_us);
+            let expected_redisplays =
+                u64::from(request.iterations.get()) * PIXEL_SCROLL_VSCROLL_STEPS;
+            mismatch(
+                &mut mismatches,
+                "pixel-scroll-redisplays",
+                expected_redisplays,
+                result.redisplay_count,
+            );
         }
         ScenarioId::CjkFontLockPulse => {
             require_positive_phase(

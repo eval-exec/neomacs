@@ -10195,7 +10195,7 @@ impl LayoutEngine {
                     window = params.window_id,
                     differing = ?prev.key.differing_fields(curr_key),
                     validity = ?prev.validity,
-                    vscroll = curr_key.vscroll,
+                    vscroll = ?curr_key.vscroll,
                     dirty_start,
                     dirty_end,
                     delta,

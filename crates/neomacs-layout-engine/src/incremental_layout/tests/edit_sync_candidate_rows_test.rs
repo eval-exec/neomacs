@@ -459,7 +459,7 @@ fn fixture_key(window_start: i64, point: i64) -> RetainedWindowKey {
             },
         ),
         hscroll: 0,
-        vscroll: 0,
+        vscroll: crate::incremental_layout::VscrollMode::ZERO_GUI,
         wrap_mode: LineWrapMode::Truncate,
         word_wrap: false,
         word_wrap_policy: Default::default(),

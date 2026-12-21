@@ -1610,14 +1610,29 @@ impl BufferSourceOutputSetup {
                     buf_access.charpos_to_bytepos(pos.get() as i64) as usize,
                 )
             };
-            let scroll_positions = (!below_reused).then(|| {
-                TextWindowRedisplayPositions::from_output_rows(
-                    &output_emitter,
-                    scroll.new_window_start,
-                    source.walk_end(),
-                    char_to_byte,
-                )
-            });
+            if geometry.bottom_chrome_rows > 0 {
+                let mode_line_row = geometry.allocated_mode_line_row();
+                let collides_with_mode_line = scroll
+                    .reused_rows
+                    .iter()
+                    .any(|(idx, _)| *idx >= mode_line_row)
+                    || output_emitter
+                        .rows()
+                        .iter()
+                        .any(|row| usize::try_from(row.row).is_ok_and(|idx| idx >= mode_line_row));
+                if collides_with_mode_line {
+                    return BufferSourceRenderAttemptOutcome::ReplayMispredicted;
+                }
+            }
+            let scroll_positions =
+                (!below_reused && !output_emitter.rows().is_empty()).then(|| {
+                    TextWindowRedisplayPositions::from_output_rows(
+                        &output_emitter,
+                        scroll.new_window_start,
+                        source.walk_end(),
+                        char_to_byte,
+                    )
+                });
 
             // Install the reused (shifted, already-finalized) rows and splice
             // their snapshots/points into the emitter.

@@ -27,7 +27,7 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
             },
         ),
         hscroll: 0,
-        vscroll: 0,
+        vscroll: VscrollMode::ZERO_GUI,
         wrap_mode: LineWrapMode::Truncate,
         word_wrap: false,
         word_wrap_policy: Default::default(),
@@ -452,8 +452,52 @@ fn scroll_replay_bails_on_tick_change() {
 fn scroll_replay_bails_on_vscroll() {
     let m = synthetic_matrix(0, 5);
     let mut curr = synthetic_key(20, 25);
-    curr.vscroll = 1; // pixel-level scroll offset
+    curr.vscroll = VscrollMode::ShrinkViewport { raw: 1 }; // pixel-level scroll offset
     assert!(m.scroll_replay(&curr).is_none());
+}
+
+#[test]
+fn vscroll_mode_handles_boundaries_minibuffer_and_tty_safely() {
+    assert_eq!(
+        VscrollMode::from_window_params(-14, true, false),
+        VscrollMode::ShiftContentUp { pixels: 14 }
+    );
+    assert_eq!(
+        VscrollMode::from_window_params(-14, true, false).raw_vscroll(),
+        -14
+    );
+    assert_eq!(
+        VscrollMode::from_window_params(-14, false, false),
+        VscrollMode::ShrinkViewport { raw: -14 }
+    );
+    assert_eq!(
+        VscrollMode::from_window_params(-14, true, true),
+        VscrollMode::ShrinkViewport { raw: -14 }
+    );
+    assert_eq!(
+        VscrollMode::from_window_params(5, true, false),
+        VscrollMode::ShrinkViewport { raw: 5 }
+    );
+    assert_eq!(
+        VscrollMode::from_window_params(i32::MIN, true, false),
+        VscrollMode::ShrinkViewport { raw: i32::MIN }
+    );
+    // Saturating negation never panics or flips sign even for extreme `u32` pixels.
+    assert_eq!(
+        VscrollMode::ShiftContentUp { pixels: u32::MAX }.raw_vscroll(),
+        i32::MIN
+    );
+    assert_eq!(
+        VscrollMode::ShiftContentUp {
+            pixels: (i32::MAX as u32) + 1
+        }
+        .raw_vscroll(),
+        i32::MIN
+    );
+    assert_eq!(
+        VscrollMode::ShrinkViewport { raw: 0 }.delta_to(VscrollMode::ShrinkViewport { raw: -4 }),
+        VscrollChange::ViewportGeometryChanged
+    );
 }
 
 #[test]
@@ -924,12 +968,12 @@ fn fontset_revision_invalidates_every_retained_row_fast_path() {
 #[test]
 fn intrinsic_row_content_survives_fractional_viewport_capacity_changes() {
     let mut before = synthetic_key(4320, 4320);
-    before.vscroll = -8;
+    before.vscroll = VscrollMode::ShiftContentUp { pixels: 8 };
     before.viewport_rows = 31;
     let mut placed = before.clone();
     placed.window_start += 24;
     placed.point += 24;
-    placed.vscroll = -4;
+    placed.vscroll = VscrollMode::ShiftContentUp { pixels: 4 };
     placed.viewport_rows = 30;
 
     assert!(RetainedWindowKey::row_content_eligible(&before, &placed));
@@ -953,11 +997,11 @@ fn intrinsic_row_content_survives_fractional_viewport_capacity_changes() {
 #[test]
 fn fractional_row_content_reuse_keeps_intrinsic_layout_invalidators() {
     let mut before = synthetic_key(4320, 4320);
-    before.vscroll = -8;
+    before.vscroll = VscrollMode::ShiftContentUp { pixels: 8 };
     before.viewport_rows = 31;
     let mut placed = before.clone();
     placed.window_start += 24;
-    placed.vscroll = -4;
+    placed.vscroll = VscrollMode::ShiftContentUp { pixels: 4 };
     placed.viewport_rows = 30;
     assert!(RetainedWindowKey::row_content_eligible(&before, &placed));
 
@@ -1006,7 +1050,7 @@ fn wrapped_projection_requires_the_same_source_origin_and_a_complete_join() {
     let mut retained = synthetic_matrix(0, 5);
     MatrixRow::make_mut(&mut retained.matrix.rows[0]).continued = true;
     let mut same_origin = retained.key.clone();
-    same_origin.vscroll = -4;
+    same_origin.vscroll = VscrollMode::ShiftContentUp { pixels: 4 };
     assert!(
         retained
             .prepared_projection_prefix(&same_origin, -4.0)
