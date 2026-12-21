@@ -153,3 +153,28 @@ fn oracle_prop_stopbefore_prev_syntax_divergence() {
     let expect = expect_test::expect![[r#""OK ((0 nil nil nil nil nil 0 nil nil nil nil) 3)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+/// Strict parity for the same STOPBEFORE case.  GNU's `stop:` label
+/// (`src/syntax.c:3464-3467`) restores `prev_prev_from_syntax` before `done`
+/// publishes element 10 (`syntax.c:3484-3485`), so the stop character's own
+/// syntax does not leak.  Neomacs records that syntax and then breaks
+/// (`crates/neovm-text/src/emacs_core/text/syntax/parse_loop.rs:499-504` and
+/// `:756-768`); element 10 is published from that value
+/// (`mod.rs:7837-7853`).  On `". (d) /x"` with `?(` = `"()1n"`, GNU yields
+/// nil in element 10 and Neomacs yields `4259844`.
+#[test]
+fn oracle_parse_partial_sexp_stopbefore_prev_syntax_parity() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"
+(with-temp-buffer
+  (let ((st (make-syntax-table)))
+    (modify-syntax-entry ?\( "()1n" st)
+    (modify-syntax-entry ?\) ")(4n" st)
+    (modify-syntax-entry ?* ". 23n" st)
+    (set-syntax-table st))
+  (insert ". (d) /x")
+  (list (parse-partial-sexp 1 5 nil t) (point)))
+"#;
+    let expect = expect_test::expect![[r#""OK ((0 nil nil nil nil nil 0 nil nil nil nil) 3)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
