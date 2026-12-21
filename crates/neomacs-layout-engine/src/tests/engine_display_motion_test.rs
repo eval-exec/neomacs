@@ -1540,16 +1540,23 @@ fn small_backward_pixel_measurement_starts_with_bounded_rows() {
         .get_mut(frame)
         .unwrap()
         .window_system = Some(Value::symbol("neomacs"));
-    let counts = Rc::new(RefCell::new(Vec::new()));
-    let observed = counts.clone();
+    let budgets = Rc::new(RefCell::new(Vec::new()));
+    let observed = budgets.clone();
     let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
-        if let WindowLayoutQueryScope::Rows { count, .. }
-        | WindowLayoutQueryScope::RowsUntil { count, .. }
-        | WindowLayoutQueryScope::RowGeometry { count, .. }
-        | WindowLayoutQueryScope::RowGeometryUntil { count, .. } = &scope
-        {
-            observed.borrow_mut().push(count.get());
+        match &scope {
+            WindowLayoutQueryScope::Rows { count, .. }
+            | WindowLayoutQueryScope::RowsUntil { count, .. }
+            | WindowLayoutQueryScope::RowGeometry { count, .. }
+            | WindowLayoutQueryScope::RowGeometryUntil { count, .. } => {
+                observed.borrow_mut().push(count.get());
+            }
+            WindowLayoutQueryScope::PixelsGeometry { height, .. }
+            | WindowLayoutQueryScope::PixelsGeometryUntil { height, .. } => {
+                // Convert pixel budget to 16px default-row units.
+                observed.borrow_mut().push(height.get().div_ceil(16));
+            }
+            _ => {}
         }
         match query.query_window_layout(eval, frame, window, scope) {
             Ok(query) => WindowLayoutQueryOutcome::Ready(query),
@@ -1562,11 +1569,11 @@ fn small_backward_pixel_measurement_starts_with_bounded_rows() {
         neovm_core::emacs_core::print::print_value(&result),
         "(16 1997)"
     );
-    assert!(!counts.borrow().is_empty());
+    assert!(!budgets.borrow().is_empty());
     assert!(
-        counts.borrow().iter().all(|count| *count <= 4),
+        budgets.borrow().iter().all(|rows| *rows <= 4),
         "one-pixel measurement overmeasured: {:?}",
-        counts.borrow()
+        budgets.borrow()
     );
 }
 

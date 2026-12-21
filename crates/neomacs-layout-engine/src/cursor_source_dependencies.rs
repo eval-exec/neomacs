@@ -33,8 +33,13 @@ const _: () = assert!(std::mem::size_of::<CaptureState>() == std::mem::size_of::
 struct Observation {
     reads: Option<CollectionReads>,
     roots: Vec<OwnedRoots>,
-    // Source strings AND directly interpreted payload operands.
+    // Source strings AND directly interpreted display-payload operands.
     strings: rustc_hash::FxHashSet<SourceObjectIdentity>,
+    // Mutable cons/vector face specifications read while resolving faces.
+    // Cannot carry `cursor` overrides; tracked separately so localized
+    // face-overlay/colored-scroll partial walks stay replayable up to
+    // `MAX_PARTIAL_FACE_DELTAS` before resetting on a canonical walk.
+    face_collections: rustc_hash::FxHashSet<SourceObjectIdentity>,
     retainer: OwnedRootRetainer,
     state: CaptureState,
 }
@@ -86,6 +91,11 @@ pub(crate) fn no_active_observation() -> bool {
 #[derive(Clone, Debug)]
 pub(crate) struct CursorSourceDependencies(Rc<DependencyAuthority>);
 
+/// Maximum number of distinct face-collection partial-walk layers retained
+/// before degrading to [`DependencyAuthority::FrameOnly`] so stale face roots
+/// are released on the next canonical walk.
+const MAX_PARTIAL_FACE_DELTAS: usize = 8;
+
 /// Original producer evidence that replay needs no Lisp-string cursor override.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OrdinaryCursorSourceProof(());
@@ -95,7 +105,14 @@ enum DependencyAuthority {
         reads: CollectionReads,
         _roots: Vec<OwnedRoots>,
         strings: rustc_hash::FxHashSet<SourceObjectIdentity>,
+        face_collections: rustc_hash::FxHashSet<SourceObjectIdentity>,
         ordinary: Option<OrdinaryCursorSourceProof>,
+    },
+    // Canonical base plus a bounded number of partial-walk face-collection
+    // deltas (no new display strings or decoded display payloads).
+    CanonicalWithFaceDeltas {
+        base: CursorSourceDependencies,
+        face_deltas: Vec<CursorSourceDependencies>,
     },
     // Original prepared-row producer evidence and its original source leases.
     // The domain is opaque, so partial walks cannot claim subset inclusion.
@@ -117,6 +134,9 @@ impl CursorSourceDependencies {
     pub(crate) fn unchanged(&self) -> bool {
         match self.0.as_ref() {
             DependencyAuthority::Canonical { reads, .. } => reads.unchanged_and_observe(),
+            DependencyAuthority::CanonicalWithFaceDeltas { base, face_deltas } => {
+                base.unchanged() && face_deltas.iter().all(Self::unchanged)
+            }
             DependencyAuthority::PreparedRows { reads, .. } => reads.unchanged_and_observe(),
             DependencyAuthority::PreparedUnion(sources) => sources.iter().all(Self::unchanged),
             DependencyAuthority::FrameOnly { previous, fresh } => {
@@ -129,19 +149,46 @@ impl CursorSourceDependencies {
     pub(crate) fn can_replay(&self) -> bool {
         !matches!(self.0.as_ref(), DependencyAuthority::FrameOnly { .. })
     }
-    /// Complete canonical walks with observed absence of explicit cursors, or successful owned
-    /// row programs (which reject all non-nil string `cursor` properties), allow
-    /// moved-point reconstruction. This proof applies only to unchanged rows.
-    pub(crate) fn ordinary_cursor_source_proof(&self) -> Option<OrdinaryCursorSourceProof> {
-        let ordinary = match self.0.as_ref() {
+    fn is_ordinary_cursor_source(&self) -> bool {
+        match self.0.as_ref() {
             DependencyAuthority::Canonical { ordinary, .. } => ordinary.is_some(),
+            DependencyAuthority::CanonicalWithFaceDeltas { base, face_deltas } => {
+                base.is_ordinary_cursor_source()
+                    && face_deltas.iter().all(Self::is_ordinary_cursor_source)
+            }
             DependencyAuthority::PreparedRows { .. } => true,
-            DependencyAuthority::PreparedUnion(parts) => parts
-                .iter()
-                .all(|part| part.ordinary_cursor_source_proof().is_some()),
-            DependencyAuthority::FrameOnly { .. } => false,
-        };
-        (ordinary && self.unchanged()).then_some(OrdinaryCursorSourceProof(()))
+            DependencyAuthority::PreparedUnion(parts) => {
+                parts.iter().all(Self::is_ordinary_cursor_source)
+            }
+            DependencyAuthority::FrameOnly { previous, fresh } => {
+                previous.is_ordinary_cursor_source() && fresh.is_ordinary_cursor_source()
+            }
+        }
+    }
+
+    fn contains_face_collection(&self, id: &SourceObjectIdentity) -> bool {
+        match self.0.as_ref() {
+            DependencyAuthority::Canonical {
+                face_collections, ..
+            } => face_collections.contains(id),
+            DependencyAuthority::CanonicalWithFaceDeltas { base, face_deltas } => {
+                base.contains_face_collection(id)
+                    || face_deltas
+                        .iter()
+                        .any(|delta| delta.contains_face_collection(id))
+            }
+            _ => false,
+        }
+    }
+
+    /// Complete canonical walks with observed absence of explicit cursors,
+    /// successful owned row programs (which reject all non-nil string `cursor`
+    /// properties), or a frame-only partial union whose both halves prove
+    /// ordinary cursor sources allow moved-point reconstruction. This proof
+    /// applies only while all underlying reads remain unchanged.
+    pub(crate) fn ordinary_cursor_source_proof(&self) -> Option<OrdinaryCursorSourceProof> {
+        (self.is_ordinary_cursor_source() && self.unchanged())
+            .then_some(OrdinaryCursorSourceProof(()))
     }
     /// Preserve a prepared page producer's original evidence and leases. This
     /// does not recapture or rebase dependencies when a cached page is selected.
@@ -161,6 +208,12 @@ impl CursorSourceDependencies {
             match source.0.as_ref() {
                 DependencyAuthority::PreparedUnion(parts) => {
                     parts.iter().all(|part| append(part.clone(), leaves))
+                }
+                DependencyAuthority::CanonicalWithFaceDeltas { base, face_deltas } => {
+                    append(base.clone(), leaves)
+                        && face_deltas
+                            .iter()
+                            .all(|delta| append(delta.clone(), leaves))
                 }
                 DependencyAuthority::FrameOnly { .. } => false,
                 _ => {
@@ -188,7 +241,9 @@ impl CursorSourceDependencies {
     }
     /// Unchanged original inputs certify retained rows, while actual new reads
     /// certify walked rows. Keep the ORIGINAL certificate for a known domain;
-    /// new sources require a bounded frame-only union, not a rebased witness.
+    /// new display sources require a bounded frame-only union, while pure face
+    /// collections accumulate up to [`MAX_PARTIAL_FACE_DELTAS`] before resetting
+    /// to frame-only.
     pub(crate) fn after_partial_walk(&self, fresh: Self) -> Option<Self> {
         if matches!(
             self.0.as_ref(),
@@ -200,28 +255,79 @@ impl CursorSourceDependencies {
             })));
         }
         let DependencyAuthority::Canonical {
-            strings: previous, ..
-        } = self.0.as_ref()
-        else {
-            return None;
-        };
-        let DependencyAuthority::Canonical {
-            strings: current, ..
+            strings: current_strings,
+            face_collections: current_faces,
+            ..
         } = fresh.0.as_ref()
         else {
             return None;
         };
-        if previous.is_empty() {
-            // Retained rows had no string inputs; all current source inputs
-            // were actually observed in the newly walked rows.
-            Some(fresh)
-        } else if current.is_subset(previous) {
-            Some(self.clone())
-        } else {
-            Some(Self(Rc::new(DependencyAuthority::FrameOnly {
-                previous: self.clone(),
-                fresh,
-            })))
+        match self.0.as_ref() {
+            DependencyAuthority::Canonical {
+                strings: previous_strings,
+                face_collections: previous_faces,
+                ..
+            } => {
+                if previous_strings.is_empty() && previous_faces.is_empty() {
+                    // Retained rows had no observed heap inputs; all current
+                    // source inputs were actually observed in the walked rows.
+                    Some(fresh)
+                } else if !current_strings.is_subset(previous_strings) {
+                    Some(Self(Rc::new(DependencyAuthority::FrameOnly {
+                        previous: self.clone(),
+                        fresh,
+                    })))
+                } else if current_faces.is_subset(previous_faces) {
+                    Some(self.clone())
+                } else {
+                    Some(Self(Rc::new(
+                        DependencyAuthority::CanonicalWithFaceDeltas {
+                            base: self.clone(),
+                            face_deltas: vec![fresh],
+                        },
+                    )))
+                }
+            }
+            DependencyAuthority::CanonicalWithFaceDeltas { base, face_deltas } => {
+                let DependencyAuthority::Canonical {
+                    strings: base_strings,
+                    ..
+                } = base.0.as_ref()
+                else {
+                    return None;
+                };
+                if !current_strings.is_subset(base_strings) {
+                    return Some(Self(Rc::new(DependencyAuthority::FrameOnly {
+                        previous: self.clone(),
+                        fresh,
+                    })));
+                }
+                if current_faces
+                    .iter()
+                    .all(|id| self.contains_face_collection(id))
+                {
+                    return Some(self.clone());
+                }
+                if face_deltas.len() < MAX_PARTIAL_FACE_DELTAS {
+                    let mut next_deltas = Vec::with_capacity(face_deltas.len() + 1);
+                    next_deltas.extend(face_deltas.iter().cloned());
+                    next_deltas.push(fresh);
+                    Some(Self(Rc::new(
+                        DependencyAuthority::CanonicalWithFaceDeltas {
+                            base: base.clone(),
+                            face_deltas: next_deltas,
+                        },
+                    )))
+                } else {
+                    Some(Self(Rc::new(DependencyAuthority::FrameOnly {
+                        previous: self.clone(),
+                        fresh,
+                    })))
+                }
+            }
+            DependencyAuthority::PreparedRows { .. }
+            | DependencyAuthority::PreparedUnion(_)
+            | DependencyAuthority::FrameOnly { .. } => None,
         }
     }
 }
@@ -274,6 +380,7 @@ impl Capture {
                 reads: owner,
                 roots: Vec::new(),
                 strings: rustc_hash::FxHashSet::default(),
+                face_collections: rustc_hash::FxHashSet::default(),
                 state: if owner_present {
                     CaptureState::Ordinary
                 } else {
@@ -335,6 +442,7 @@ impl Capture {
                 reads: observation.reads?,
                 _roots: observation.roots,
                 strings: observation.strings,
+                face_collections: observation.face_collections,
                 ordinary: (observation.state == CaptureState::Ordinary)
                     .then_some(OrdinaryCursorSourceProof(())),
             },
@@ -370,13 +478,15 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
         }
         let identity = SourceObjectIdentity(value.bits());
         if !observation.strings.contains(&identity) {
-            let Some(roots) = observation.retainer.retain([value]) else {
-                observation.state = CaptureState::Incomplete;
-                return None;
-            };
-            // Root each original object once, before its first projection.
-            // Repeated projections must still record mutation observations.
-            observation.roots.push(roots);
+            if !observation.face_collections.contains(&identity) {
+                let Some(roots) = observation.retainer.retain([value]) else {
+                    observation.state = CaptureState::Incomplete;
+                    return None;
+                };
+                // Root each original object once, before its first projection.
+                // Repeated projections must still record mutation observations.
+                observation.roots.push(roots);
+            }
             observation.strings.insert(identity);
         }
         Some(())
@@ -412,11 +522,11 @@ pub(crate) fn observe_heap_projection<T>(value: Value, project: impl FnOnce() ->
     }
 }
 
-/// Observe all mutable Lisp collections (`cons` or `vector`) in `values` under
-/// one shared `collection_reads::capture_for_memo` scope. When `values` contains
-/// no cons/vector operands (e.g. symbol faces), runs `project` directly with
-/// zero capture overhead.
-pub(crate) fn observe_heap_projections<T>(
+/// Observe all mutable Lisp face-spec collections (`cons` or `vector`) in
+/// `values` under one shared `collection_reads::capture_for_memo` scope.
+/// When `values` contains no cons/vector operands (e.g. symbol faces), runs
+/// `project` directly with zero capture overhead.
+pub(crate) fn observe_face_collections<T>(
     values: impl IntoIterator<Item = Value>,
     project: impl FnOnce() -> T,
 ) -> T {
@@ -454,13 +564,15 @@ pub(crate) fn observe_heap_projections<T>(
             .chain(heap_overflow.iter().copied())
         {
             let identity = SourceObjectIdentity(value.bits());
-            if !observation.strings.contains(&identity) {
-                let Some(roots) = observation.retainer.retain([value]) else {
-                    observation.state = CaptureState::Incomplete;
-                    return None;
-                };
-                observation.roots.push(roots);
-                observation.strings.insert(identity);
+            if !observation.face_collections.contains(&identity) {
+                if !observation.strings.contains(&identity) {
+                    let Some(roots) = observation.retainer.retain([value]) else {
+                        observation.state = CaptureState::Incomplete;
+                        return None;
+                    };
+                    observation.roots.push(roots);
+                }
+                observation.face_collections.insert(identity);
             }
         }
         Some(())

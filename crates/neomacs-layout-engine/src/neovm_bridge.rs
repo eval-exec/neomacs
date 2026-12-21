@@ -9184,7 +9184,7 @@ impl FaceResolver {
     ) -> Option<ResolvedFace> {
         let mut remap_stack = Vec::new();
         let mut composition = UnresolvedFaceComposition::default();
-        crate::cursor_source_dependencies::observe_heap_projections(sources.values(), || {
+        crate::cursor_source_dependencies::observe_face_collections(sources.values(), || {
             for value in sources.values() {
                 composition.merge_optional(self.resolve_buffer_face_value_overlay_spec_inner(
                     remapping,

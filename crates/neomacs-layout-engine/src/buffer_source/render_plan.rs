@@ -1621,6 +1621,10 @@ impl BufferSourceOutputSetup {
                         .iter()
                         .any(|row| usize::try_from(row.row).is_ok_and(|idx| idx >= mode_line_row));
                 if collides_with_mode_line {
+                    crate::window_output::restore_text_window_retry_checkpoint(
+                        output.reborrow(),
+                        retry_checkpoint,
+                    );
                     return BufferSourceRenderAttemptOutcome::ReplayMispredicted;
                 }
             }

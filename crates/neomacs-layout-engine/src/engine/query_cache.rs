@@ -100,6 +100,15 @@ pub(super) struct QueryCache {
     entries: VecDeque<Entry>,
 }
 
+/// Exact prefix row count and pixel height spanning `[start, end)` extracted
+/// from a verified fresh measurement entry in [`QueryCache`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct CachedPrefixMetrics {
+    pub(super) rows: usize,
+    pub(super) height: i64,
+    pub(super) first_row_height: i64,
+}
+
 impl QueryCache {
     pub(super) fn clear(&mut self) {
         self.entries.clear();
@@ -190,6 +199,166 @@ impl QueryCache {
             WindowLayoutQueryScope::Position { target },
             PartitionRequest::Measured(partition),
         )
+    }
+
+    /// Look up the exact row count and pixel height of a fresh cached
+    /// `Rows`/`RowGeometry`/`Pixels`/`PixelsGeometry` prefix spanning `[start, end)`
+    /// (e.g. measured moments earlier by `window-text-pixel-size` during
+    /// `pixel-scroll-precision-scroll-up-page`).
+    pub(super) fn cached_prefix_metrics_to(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+        start: neovm_core::buffer::LispCharPos1,
+        end: neovm_core::buffer::LispCharPos1,
+        point_move_affects_geometry: bool,
+    ) -> Option<CachedPrefixMetrics> {
+        if start >= end {
+            return None;
+        }
+        let frame_owner = evaluator.frame_manager().get(frame)?;
+        let buffer_id = frame_owner.find_window(window)?.buffer_id()?;
+        let buffer = evaluator.buffer_manager().get(buffer_id)?;
+        let live_point = buffer.point_lisp_char_pos();
+        let current =
+            evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buffer_id)?;
+        self.entries.iter().rev().find_map(|entry| {
+            if entry.frame != frame
+                || entry.window != window
+                || entry.row_coverage != QueryRowCoverage::Complete
+                || !matches!(
+                    entry.scope,
+                    WindowLayoutQueryScope::Rows { .. }
+                        | WindowLayoutQueryScope::RowGeometry { .. }
+                        | WindowLayoutQueryScope::Pixels { .. }
+                        | WindowLayoutQueryScope::PixelsGeometry { .. }
+                )
+            {
+                return None;
+            }
+            let (query, collections) = match &entry.payload {
+                Payload::Legacy { query, collections } => (query, collections),
+                Payload::Certified(_) => return None,
+            };
+            let snapshot = query.geometry()?;
+            if !snapshot.regions_materialized
+                || !snapshot.chrome_strings.is_empty()
+                || snapshot.display_when_status
+                    != neovm_core::window::SnapshotDisplayWhenStatus::NoSites
+            {
+                return None;
+            }
+            let recorded = snapshot.layout_freshness.as_ref()?;
+            // Point movement (either buffer point or a non-selected window's
+            // saved point) invalidates cached prefix geometry whenever
+            // point-sensitive layout is active or either the recorded or live
+            // point falls inside the measured prefix `[start, end)`. Point at
+            // `end` itself (`(goto-char (window-start))` during backward
+            // `vertical-motion`) sits on the next line after the prefix's
+            // terminating newline and does not affect rows in `[start, end)`.
+            let buffer_point_moved = entry.source_point != live_point;
+            let window_point_moved = recorded.window.point != current.window.point;
+            if (buffer_point_moved || window_point_moved) && point_move_affects_geometry {
+                return None;
+            }
+            if buffer_point_moved
+                && ((entry.source_point >= start && entry.source_point < end)
+                    || (live_point >= start && live_point < end))
+            {
+                return None;
+            }
+            if window_point_moved
+                && ((recorded.window.point >= start && recorded.window.point < end)
+                    || (current.window.point >= start && current.window.point < end))
+            {
+                return None;
+            }
+            let mut aligned = current.clone();
+            aligned.window.point = recorded.window.point;
+            let pinned = recorded.match_for_reuse(
+                &aligned,
+                SnapshotReuseScope::QueryRowContent,
+                FontificationHookMatch::DeferredToPendingFontificationCheck,
+            )?;
+            let SnapshotFontificationStatus::Satisfied(_) = snapshot_fontification_status_for_span(
+                evaluator,
+                buffer,
+                snapshot,
+                pinned,
+                FontificationSpan::EntireSnapshot,
+            ) else {
+                return None;
+            };
+            if !collections.unchanged_and_observe() {
+                return None;
+            }
+            if !layout_query_plists_are_current(evaluator, buffer, snapshot, start, end) {
+                return None;
+            }
+            let body_rows: Vec<&neovm_core::window::DisplayRowSnapshot> = snapshot
+                .rows
+                .iter()
+                .filter(|row| row.start_buffer_pos.is_some())
+                .collect();
+            let entry_start = query_source_start(entry.scope, recorded.window.window_start);
+            let first = body_rows.iter().position(|row| {
+                row.start_buffer_pos == Some(start)
+                    && (entry_start == start
+                        || entry
+                            .restart_rows
+                            .iter()
+                            .any(|(anchor, index)| *anchor == start && *index == row.row))
+            })?;
+            let first_row = body_rows[first];
+            if first_row.height <= 0 {
+                return None;
+            }
+            let mut count = 0usize;
+            let mut total_height = 0i64;
+            let mut expected_row = first_row.row;
+            let mut expected_y = first_row.y;
+            for (idx, row) in body_rows[first..].iter().enumerate() {
+                if row.height <= 0
+                    || row.row != expected_row
+                    || row.y != expected_y
+                    || !row.end_source.is_buffer()
+                    || row.truncated_end_buffer_pos.is_some()
+                {
+                    return None;
+                }
+                count += 1;
+                total_height = total_height.checked_add(row.height)?;
+                expected_row = expected_row.checked_add(1)?;
+                expected_y = expected_y.checked_add(row.height)?;
+                // Require a certified subsequent restart row at `end` on the
+                // exact expected row index and `y`: this simultaneously proves
+                // a clean non-continued newline restart at `end` and exact
+                // integer vertical translation (`query_translation_is_exact`).
+                if let Some(next) = body_rows.get(first + idx + 1) {
+                    if next.start_buffer_pos == Some(end) {
+                        if next.row == expected_row
+                            && next.y == expected_y
+                            && entry
+                                .restart_rows
+                                .iter()
+                                .any(|(anchor, index)| *anchor == end && *index == next.row)
+                        {
+                            return Some(CachedPrefixMetrics {
+                                rows: count,
+                                height: total_height,
+                                first_row_height: first_row.height,
+                            });
+                        }
+                        return None;
+                    }
+                    if next.start_buffer_pos.is_some_and(|p| p > end) {
+                        return None;
+                    }
+                }
+            }
+            None
+        })
     }
 
     fn get_with_partition(
@@ -310,6 +479,14 @@ impl QueryCache {
                         | WindowLayoutQueryScope::PixelsGeometry { start, .. }
                 ) if cached_start < start && entry.restart_rows.iter()
                     .any(|(anchor, _)| *anchor == start)
+            ) || matches!(
+                (entry.scope, scope),
+                (
+                    WindowLayoutQueryScope::Rows { start: cached_start, .. }
+                        | WindowLayoutQueryScope::RowGeometry { start: cached_start, .. },
+                    WindowLayoutQueryScope::RowGeometry { start, .. }
+                ) if cached_start < start && entry.restart_rows.iter()
+                    .any(|(anchor, _)| *anchor == start)
             );
             tracing::trace!(target: "neomacs_layout_engine::query_cache", ?scope,
                 entry_scope = ?entry.scope, covers_scope,
@@ -374,6 +551,29 @@ impl QueryCache {
             else {
                 return None;
             };
+            if let (
+                WindowLayoutQueryScope::Rows {
+                    start: cached_start,
+                    ..
+                }
+                | WindowLayoutQueryScope::RowGeometry {
+                    start: cached_start,
+                    ..
+                },
+                WindowLayoutQueryScope::RowGeometry { start, count },
+            ) = (entry.scope, scope)
+                && cached_start < start
+            {
+                return slicing::row_geometry_slice(
+                    query,
+                    &current,
+                    source_point,
+                    start,
+                    count,
+                    &entry.restart_rows,
+                    fontification_cleared,
+                );
+            }
             if let (
                 WindowLayoutQueryScope::Pixels {
                     start: cached_start,

@@ -9018,6 +9018,7 @@ impl LayoutEngine {
             {
                 // This success-only native move is the sole certified return.
                 // No trace, sink or callback follows its final validation.
+                self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(hit.into_query());
             }
             // An unproved selected Rows request must run the canonical walk;
@@ -9030,6 +9031,7 @@ impl LayoutEngine {
                 && !position_query
                 && let Some(query) = self.query_cache.get(evaluator, frame_id, window_id, scope)
             {
+                self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(query);
             }
             if !position_query
@@ -9037,11 +9039,13 @@ impl LayoutEngine {
                     .prepared_viewports
                     .measure_rows(evaluator, frame_id, window_id, scope)
             {
+                self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(query);
             }
             if let Some(query) =
                 self.query_published_gui_rows(evaluator, frame_id, window_id, scope)
             {
+                self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(query);
             }
             if matches!(scope, neovm_core::window::WindowLayoutQueryScope::Viewport)
@@ -12813,7 +12817,10 @@ impl LayoutEngine {
                     self.query_row_coverage = query_row_coverage;
                     self.query_target_prefix_policy = query_target_prefix_policy;
                 }
-                if params.measurement_pixels.is_some() {
+                if params.measurement_pixels.is_some()
+                    || (params.measurement_rows.is_some()
+                        && params.measurement_stop_after_charpos.is_none())
+                {
                     self.query_restart_rows = query_restart_rows;
                 }
                 if let Some(snapshot) = window_snapshot

@@ -2347,3 +2347,546 @@ fn pixel_scroll_copy_mode_bench() {
         elapsed_ms / steps as f64
     );
 }
+
+#[test]
+fn shifted_position_reuse_matches_canonical_point_and_body_rows_across_scroll_directions() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[1420];
+    let start_fwd = line_starts[1422];
+    let start_bwd = line_starts[1418];
+    let pt_pos = line_starts[1430];
+    let target = neovm_edit::buffer::LispCharPos1::new(pt_pos as i64);
+    let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
+
+    let extract = |q: &neovm_core::window::WindowLayoutQuery| {
+        let geom = q.geometry().expect("geom");
+        let pt = geom.point_for_buffer_pos(target).expect("target point");
+        let body_pos = geom.text_body_position(pt.row, pt.y);
+        (pt, body_pos)
+    };
+
+    let (fast_vs, fast_fwd, fast_bwd) = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn
+               (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+               (let ((ov (make-overlay (point-max) (point-max))))
+                 (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+               (set-window-start (selected-window) {start0})
+               (goto-char {pt_pos}))"
+        ))
+        .expect("setup");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        // (a) Pure vscroll content shift.
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 14.0, true, true)
+            .expect("set vscroll 14");
+        let q_vs = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("vscroll Position");
+        assert_eq!(warm.query_body_cache_state, QueryBodyCacheState::Reused);
+        let g_vs = q_vs.geometry().expect("vs geom");
+        assert!(g_vs.logical_cursor.is_none());
+        assert!(g_vs.phys_cursor.is_none());
+        assert!(g_vs.window_end_record.is_none());
+        assert!(g_vs.posn_matrix.is_none());
+
+        // (b) Forward window-start + vscroll shift.
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {start_fwd} t)"
+        ))
+        .expect("fwd start");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 5.0, true, true)
+            .expect("set vscroll 5");
+        let q_fwd = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("fwd Position");
+        assert_eq!(warm.query_body_cache_state, QueryBodyCacheState::Reused);
+
+        // (c) Backward window-start + vscroll after PixelsGeometry populates QueryCache.
+        let pg_scope = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+            start: neovm_edit::buffer::LispCharPos1::new(start_bwd as i64),
+            height: std::num::NonZeroUsize::new(64).expect("non-zero"),
+        };
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pg_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("PixelsGeometry prefix");
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {start_bwd} t)"
+        ))
+        .expect("bwd start");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 9.0, true, true)
+            .expect("set vscroll 9");
+        let q_bwd = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("bwd Position");
+        assert_eq!(warm.query_body_cache_state, QueryBodyCacheState::Reused);
+
+        (extract(&q_vs), extract(&q_fwd), extract(&q_bwd))
+    };
+
+    let canonical = |start: usize, vs: f64| {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn
+               (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+               (let ((ov (make-overlay (point-max) (point-max))))
+                 (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+               (set-window-start (selected-window) {start} t)
+               (goto-char {pt_pos}))"
+        ))
+        .expect("ref setup");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, vs, true, true)
+            .expect("ref vscroll");
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("ref Position");
+        assert_eq!(cold.query_body_cache_state, QueryBodyCacheState::Produced);
+        extract(&q)
+    };
+
+    assert_eq!(
+        fast_vs,
+        canonical(start0, 14.0),
+        "pure vscroll Position + body_rows must match canonical"
+    );
+    assert_eq!(
+        fast_fwd,
+        canonical(start_fwd, 5.0),
+        "forward scroll Position + body_rows must match canonical"
+    );
+    assert_eq!(
+        fast_bwd,
+        canonical(start_bwd, 9.0),
+        "backward scroll Position + body_rows must match canonical"
+    );
+}
+
+#[test]
+fn row_geometry_cache_slice_reuses_cached_rows_and_preserves_full_presentation() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    // Keep point far outside [100..115].
+    eval.eval_str(&format!("(goto-char {})", line_starts[500]))
+        .expect("goto");
+
+    let start_wide = neovm_edit::buffer::LispCharPos1::new(line_starts[100] as i64);
+    let start_slice = neovm_edit::buffer::LispCharPos1::new(line_starts[103] as i64);
+    let slice_scope = neovm_core::window::WindowLayoutQueryScope::RowGeometry {
+        start: start_slice,
+        count: std::num::NonZeroUsize::new(4).expect("non-zero"),
+    };
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    let _ = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Rows {
+                start: start_wide,
+                count: std::num::NonZeroUsize::new(10).expect("non-zero"),
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("wide Rows");
+    let sliced = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            slice_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("sliced RowGeometry");
+    assert_eq!(
+        warm.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "RowGeometry starting at a certified interior restart row must slice QueryCache"
+    );
+    let sliced_geom = sliced.geometry().expect("sliced geom");
+    assert_eq!(
+        sliced_geom.content_kind,
+        neovm_core::window::SnapshotContentKind::FullPresentation,
+        "GUI RowGeometry slice must preserve FullPresentation"
+    );
+    assert!(
+        sliced_geom.point_for_buffer_pos(start_slice).is_some(),
+        "GUI RowGeometry slice with FullPresentation must retain shifted points"
+    );
+    assert_eq!(sliced_geom.body_rows.len(), 4);
+
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    let canonical = cold
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            slice_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("canonical RowGeometry");
+    assert_eq!(cold.query_body_cache_state, QueryBodyCacheState::Produced);
+    let canon_geom = canonical.geometry().expect("canon geom");
+    assert_eq!(sliced.end(), canonical.end());
+    assert_eq!(sliced_geom.rows, canon_geom.rows);
+    assert_eq!(sliced_geom.body_rows, canon_geom.body_rows);
+    assert_eq!(
+        sliced_geom.point_for_buffer_pos(start_slice),
+        canon_geom.point_for_buffer_pos(start_slice)
+    );
+}
+
+#[test]
+fn shifted_position_reuse_rejects_inplace_overlay_face_mutation_and_tty_shrink_viewport() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[1420];
+    let pt_pos = line_starts[1430];
+    let target = neovm_edit::buffer::LispCharPos1::new(pt_pos as i64);
+    let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
+
+    // 1. In-place mutation of an overlay face plist cons cell must invalidate
+    // `CursorSourceDependencies` and force canonical layout.
+    {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn
+               (setq neo-face-plist (list :height 1.0))
+               (let ((ov (make-overlay {start0} {pt_pos})))
+                 (overlay-put ov 'face neo-face-plist))
+               (set-window-start (selected-window) {start0})
+               (goto-char {pt_pos}))"
+        ))
+        .expect("setup");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 6.0, true, true)
+            .expect("vscroll");
+        eval.eval_str("(setcar (cdr neo-face-plist) 2.5)")
+            .expect("mutate face plist in place");
+        let _ = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("Position after face mutation");
+        assert_eq!(
+            engine.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "in-place overlay face plist mutation must invalidate shifted Position reuse"
+        );
+    }
+
+    // 2. TTY frame (`VscrollMode::ShrinkViewport`) with non-zero vscroll must
+    // not vertically shift rows via the GUI shifted Position reuse path.
+    {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 120, 40);
+        eval.eval_str(&format!(
+            "(progn
+               (set-window-start (selected-window) {start0})
+               (goto-char {pt_pos}))"
+        ))
+        .expect("tty setup");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        {
+            let frame = eval
+                .frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("tty frame");
+            if let Some(neovm_core::window::Window::Leaf { vscroll, .. }) =
+                frame.find_window_mut(win_id)
+            {
+                *vscroll = -1;
+            }
+            frame.remove_redisplay_snapshot(win_id);
+        }
+        let _ = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("tty Position");
+        assert_eq!(
+            engine.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "TTY ShrinkViewport vscroll must not reuse GUI shifted Position path"
+        );
+    }
+
+    // 3. GUI minibuffer window (`VscrollMode::ShrinkViewport`) with non-zero
+    // vscroll via `set_window_vscroll` must likewise decline shifted reuse.
+    {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        let mini_id = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .minibuffer_window
+            .expect("minibuffer window");
+        eval.eval_str(
+            "(save-current-buffer
+               (set-buffer (window-buffer (minibuffer-window)))
+               (erase-buffer)
+               (insert \"mini line 1\\nmini line 2\\nmini line 3\\n\")
+               (goto-char 1))",
+        )
+        .expect("minibuffer setup");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        eval.frame_manager_mut()
+            .set_window_vscroll(mini_id, 6.0, true, true)
+            .expect("minibuffer vscroll");
+        let _ = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                mini_id,
+                neovm_core::window::WindowLayoutQueryScope::Position {
+                    target: neovm_edit::buffer::LispCharPos1::new(1),
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("minibuffer Position");
+        assert_eq!(
+            engine.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "GUI minibuffer ShrinkViewport vscroll must not reuse shifted Position path"
+        );
+    }
+}
+
+#[test]
+fn end_to_end_backward_pixel_scroll_and_pos_visible_reuse_matches_canonical() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[1420];
+    let start_bwd = line_starts[1417];
+    let pt_pos = line_starts[1428];
+
+    let run = |warm_first: bool| {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn
+               (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+               (let ((ov (make-overlay (point-max) (point-max))))
+                 (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+               (set-window-start (selected-window) {start0})
+               (goto-char {pt_pos}))"
+        ))
+        .expect("setup");
+
+        let reused_position = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reused_position_cb = std::sync::Arc::clone(&reused_position);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        if warm_first {
+            engine.layout_frame_rust(&mut eval, frame_id);
+        }
+        eval.install_window_layout_query(move |eval, frame, window, scope| {
+            let is_position = matches!(
+                scope,
+                neovm_core::window::WindowLayoutQueryScope::Position { .. }
+            );
+            match engine.query_window_layout_with_policy(
+                eval,
+                frame,
+                window,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            ) {
+                Ok(query) => {
+                    if is_position && engine.query_body_cache_state == QueryBodyCacheState::Reused {
+                        reused_position_cb.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    neovm_core::window::WindowLayoutQueryOutcome::Ready(query)
+                }
+                Err(err) => neovm_core::window::WindowLayoutQueryOutcome::Failed(err),
+            }
+        })
+        .expect("install layout query");
+
+        // Backward pixel measurement from window-start (matching
+        // `pixel-scroll-precision-scroll-down`, exercising `PixelsGeometry` +
+        // `backtrack_for_pixel_delta` + `QueryCache` population) followed by
+        // `set-window-start` + `set-window-vscroll` + `pos-visible-in-window-p`
+        // + `posn-at-point` (exercising shifted retained `Position` reuse).
+        let extent_start = eval
+            .eval_str(&format!(
+                "(nth 2 (window-text-pixel-size (selected-window) (cons {start0} -60) {start0} nil nil nil t))"
+            ))
+            .expect("backward window-text-pixel-size")
+            .as_fixnum()
+            .expect("backward start fixnum");
+        assert!(
+            extent_start < start0 as i64 && extent_start >= line_starts[1414] as i64,
+            "unexpected backward pixel start {extent_start} for start0={start0}"
+        );
+        let _ = start_bwd;
+        eval.eval_str(&format!(
+            "(progn
+               (set-window-start (selected-window) {extent_start} t)
+               (goto-char {pt_pos}))"
+        ))
+        .expect("scroll backward");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+
+        let pos_vis = eval
+            .eval_str("(prin1-to-string (pos-visible-in-window-p (point) (selected-window) t))")
+            .expect("pos-visible-in-window-p")
+            .as_utf8_str()
+            .expect("string")
+            .to_string();
+        let posn = eval
+            .eval_str("(prin1-to-string (posn-at-point (point) (selected-window)))")
+            .expect("posn-at-point")
+            .as_utf8_str()
+            .expect("string")
+            .to_string();
+        (
+            pos_vis,
+            posn,
+            reused_position.load(std::sync::atomic::Ordering::Relaxed),
+        )
+    };
+
+    let (warm_vis, warm_posn, warm_reused) = run(true);
+    let (cold_vis, cold_posn, _cold_reused) = run(false);
+    assert!(
+        warm_reused >= 2,
+        "expected both pos-visible-in-window-p and posn-at-point to reuse shifted Position snapshot, got warm_reused={warm_reused}"
+    );
+    assert_eq!(
+        warm_vis, cold_vis,
+        "pos-visible-in-window-p after backward pixel motion + shifted Position reuse must match canonical"
+    );
+    assert_eq!(
+        warm_posn, cold_posn,
+        "posn-at-point after backward pixel motion + shifted Position reuse must match canonical"
+    );
+}
+
+#[test]
+fn shifted_position_reuse_rejects_wrapped_continuation_forward_scroll() {
+    // One long wrapped line spanning multiple visual rows followed by a normal line.
+    let long_line = format!("{}\nshort tail line\n", "abcdefghij".repeat(40));
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&long_line, 240, 400);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str("(progn (set-window-start (selected-window) 1) (goto-char 200))")
+        .expect("setup");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let cont_start = {
+        let live = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .redisplay_snapshot(win_id)
+            .expect("snapshot");
+        let body: Vec<_> = live
+            .rows
+            .iter()
+            .filter(|r| r.start_buffer_pos.is_some())
+            .collect();
+        assert!(
+            body.len() >= 3,
+            "expected wrapped line to produce >= 3 rows"
+        );
+        body[1].start_buffer_pos.expect("continuation start")
+    };
+    let target = neovm_edit::buffer::LispCharPos1::new(200);
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {} t)",
+        cont_start.as_i64()
+    ))
+    .expect("scroll onto continuation row");
+    let _ = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position { target },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position on wrapped continuation");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "forward scroll onto a wrapped continuation row must not shift retained snapshot"
+    );
+}
