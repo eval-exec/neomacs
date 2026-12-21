@@ -3,7 +3,7 @@
 use super::{LayoutEngine, prepared_viewports::measure_retained_rows};
 use crate::display_when::DisplayWhenRecord;
 use crate::fixed_symbols::{LINE_PREFIX, WRAP_PREFIX};
-use crate::incremental_layout::MatrixValidity;
+use crate::incremental_layout::{MatrixValidity, RetainedWindowMatrix};
 use crate::neovm_bridge::{
     ForwardScrollMeasurement, LayoutBufferView, RustBufferAccess, point_breaks_static_composition,
     visible_display_value,
@@ -31,13 +31,32 @@ enum PublishedGuiQuery {
     /// Geometry-only text extent (`WindowLayoutQueryScope::TextExtentGeometry`,
     /// used by `window-text-pixel-size` when `direct_text_extent` declines on
     /// non-ASCII, `display` properties, or non-zero `vscroll`).
-    TextExtentGeometry {
-        buffer_id: neovm_core::buffer::BufferId,
-        start: neovm_core::buffer::LispCharPos1,
-        end: neovm_core::buffer::LispCharPos1,
-        width: Option<usize>,
-        height: Option<std::num::NonZeroUsize>,
-    },
+    TextExtentGeometry(PublishedTextExtentRequest),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PublishedTextExtentRequest {
+    buffer_id: neovm_core::buffer::BufferId,
+    start: neovm_core::buffer::LispCharPos1,
+    end: neovm_core::buffer::LispCharPos1,
+    width: Option<usize>,
+    height: Option<std::num::NonZeroUsize>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PublishedGuiMatrixRequirements {
+    require_selected_window: bool,
+    expected_buffer: Option<neovm_core::buffer::BufferId>,
+    require_zero_vscroll: bool,
+    require_zero_extra_line_spacing: bool,
+    require_replayable_cursor_sources: bool,
+}
+
+struct ValidatedPublishedGuiMatrix<'a> {
+    buffer: &'a neovm_core::buffer::Buffer,
+    retained: &'a RetainedWindowMatrix,
+    accepted: &'a neovm_core::window::WindowDisplaySnapshot,
+    current: neovm_core::window::WindowDisplaySnapshotFreshness,
 }
 
 impl PublishedGuiQuery {
@@ -54,13 +73,13 @@ impl PublishedGuiQuery {
                 end,
                 width,
                 height,
-            } => Some(Self::TextExtentGeometry {
+            } => Some(Self::TextExtentGeometry(PublishedTextExtentRequest {
                 buffer_id: buffer,
                 start,
                 end,
                 width,
                 height,
-            }),
+            })),
             _ => None,
         }
     }
@@ -80,39 +99,42 @@ impl LayoutEngine {
                 start,
                 count,
             } => self.query_published_gui_rows_slice(evaluator, frame, window, scope, start, count),
-            PublishedGuiQuery::TextExtentGeometry {
-                buffer_id,
-                start,
-                end,
-                width,
-                height,
-            } => self.query_published_gui_text_extent_geometry(
-                evaluator, frame, window, buffer_id, start, end, width, height,
-            ),
+            PublishedGuiQuery::TextExtentGeometry(request) => {
+                self.query_published_gui_text_extent_geometry(evaluator, frame, window, request)
+            }
         }
     }
 
-    fn query_published_gui_rows_slice(
-        &self,
-        evaluator: &Context,
+    fn validate_published_gui_matrix<'a>(
+        &'a self,
+        evaluator: &'a Context,
         frame: FrameId,
         window: WindowId,
-        scope: WindowLayoutQueryScope,
-        start: neovm_core::buffer::LispCharPos1,
-        count: std::num::NonZeroUsize,
-    ) -> Option<WindowLayoutQuery> {
+        requirements: PublishedGuiMatrixRequirements,
+    ) -> Option<ValidatedPublishedGuiMatrix<'a>> {
         let live_frame = evaluator.frame_manager().get(frame)?;
-        if self.retained_frame != Some(frame)
-            || live_frame.effective_window_system().is_none()
-            || live_frame.selected_window != window
-        {
+        if self.retained_frame != Some(frame) || live_frame.effective_window_system().is_none() {
+            return None;
+        }
+        if requirements.require_selected_window && live_frame.selected_window != window {
             return None;
         }
         let buffer_id = live_frame.find_window(window)?.buffer_id()?;
+        if requirements
+            .expected_buffer
+            .is_some_and(|expected| expected != buffer_id)
+        {
+            return None;
+        }
         let buffer = evaluator.buffer_manager().get(buffer_id)?;
         let window_id = DisplayWindowId::new(window.0 as i64);
         let retained = self.retained_window_matrices.get(&window_id)?;
         let accepted = retained.display_snapshot.as_ref();
+        let line_spacing_ok = if requirements.require_zero_extra_line_spacing {
+            retained.key.extra_line_spacing == 0.0
+        } else {
+            retained.key.extra_line_spacing.fract() == 0.0
+        };
         if retained.validity != MatrixValidity::Valid
             || !std::ptr::eq(accepted, live_frame.redisplay_snapshot(window)?)
             || !accepted.regions_materialized
@@ -122,7 +144,7 @@ impl LayoutEngine {
             || retained.key.show_trailing_whitespace
             || retained.key.display_line_numbers.enabled()
             || retained.key.selective_display != 0
-            || retained.key.extra_line_spacing.fract() != 0.0
+            || !line_spacing_ok
         {
             return None;
         }
@@ -142,7 +164,7 @@ impl LayoutEngine {
         )?;
         if !current.overlays_face_only
             || current.window.hscroll != 0
-            || current.window.vscroll != 0
+            || (requirements.require_zero_vscroll && current.window.vscroll != 0)
             || buffer.point_lisp_char_pos() != current.window.point
             || point_breaks_static_composition(
                 buffer,
@@ -160,10 +182,10 @@ impl LayoutEngine {
 
         let history = self.frame_visual_histories.get(frame)?;
         let sources = history.cursor_sources_for(window_id)?;
-        // Row projection drops cursor geometry. A fresh walk is needed to
-        // resolve explicit string cursors, even when their sources are unchanged.
         if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites
             || sources.ordinary_cursor_source_proof().is_none()
+            || (requirements.require_replayable_cursor_sources
+                && (!sources.can_replay() || !sources.unchanged()))
             || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(buffer_id))
             || crate::neovm_bridge::resolve_single_layout_var(
                 buffer,
@@ -179,6 +201,41 @@ impl LayoutEngine {
         {
             return None;
         }
+
+        Some(ValidatedPublishedGuiMatrix {
+            buffer,
+            retained,
+            accepted,
+            current,
+        })
+    }
+
+    fn query_published_gui_rows_slice(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+        scope: WindowLayoutQueryScope,
+        start: neovm_core::buffer::LispCharPos1,
+        count: std::num::NonZeroUsize,
+    ) -> Option<WindowLayoutQuery> {
+        let ValidatedPublishedGuiMatrix {
+            buffer,
+            retained,
+            accepted,
+            current,
+        } = self.validate_published_gui_matrix(
+            evaluator,
+            frame,
+            window,
+            PublishedGuiMatrixRequirements {
+                require_selected_window: true,
+                expected_buffer: None,
+                require_zero_vscroll: true,
+                require_zero_extra_line_spacing: false,
+                require_replayable_cursor_sources: false,
+            },
+        )?;
 
         // An interior slice needs a real source restart and a visible row
         // after the requested range. Display strings and clipped edges do
@@ -238,97 +295,41 @@ impl LayoutEngine {
     /// declined (e.g. CJK/NerdFont, `display` properties, or non-zero `vscroll`)
     /// and `[start, end)` is covered by non-wrapping, non-truncated, LTR buffer
     /// rows in the current accepted layout.
-    #[allow(clippy::too_many_arguments)]
     fn query_published_gui_text_extent_geometry(
         &self,
         evaluator: &Context,
         frame: FrameId,
         window: WindowId,
-        buffer_id: neovm_core::buffer::BufferId,
-        start: neovm_core::buffer::LispCharPos1,
-        end: neovm_core::buffer::LispCharPos1,
-        width: Option<usize>,
-        height: Option<std::num::NonZeroUsize>,
+        request: PublishedTextExtentRequest,
     ) -> Option<WindowLayoutQuery> {
-        let live_frame = evaluator.frame_manager().get(frame)?;
-        if self.retained_frame != Some(frame) || live_frame.effective_window_system().is_none() {
+        // GNU `window_text_pixel_size` with `x == 0` forces single-glyph
+        // wrapping that cannot be answered from an unwrapped published row.
+        if request.width == Some(0) {
             return None;
         }
-        if live_frame.find_window(window)?.buffer_id()? != buffer_id {
-            return None;
-        }
-        let buffer = evaluator.buffer_manager().get(buffer_id)?;
-        let window_id = DisplayWindowId::new(window.0 as i64);
-        let retained = self.retained_window_matrices.get(&window_id)?;
-        let accepted = retained.display_snapshot.as_ref();
-        if retained.validity != MatrixValidity::Valid
-            || !std::ptr::eq(accepted, live_frame.redisplay_snapshot(window)?)
-            || !accepted.regions_materialized
-            || retained.key.chars_modified_tick != buffer.chars_modified_tick()
-            || retained.key.props_modified_tick != buffer.props_modified_tick()
-            || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
-            || retained.key.show_trailing_whitespace
-            || retained.key.display_line_numbers.enabled()
-            || retained.key.selective_display != 0
-            || retained.key.extra_line_spacing != 0.0
-        {
-            return None;
-        }
-        if accepted.regions.header_line.is_some() || accepted.regions.tab_line.is_some() {
-            return None;
-        }
-
-        let recorded = accepted.layout_freshness.as_ref()?;
-        let current = evaluator.window_display_snapshot_freshness(frame, window, buffer_id)?;
-        let pinned = recorded.match_for_reuse(
-            &current,
-            SnapshotReuseScope::ExactIgnoringPoint,
-            FontificationHookMatch::DeferredToPendingFontificationCheck,
+        let ValidatedPublishedGuiMatrix {
+            buffer,
+            retained,
+            accepted,
+            ..
+        } = self.validate_published_gui_matrix(
+            evaluator,
+            frame,
+            window,
+            PublishedGuiMatrixRequirements {
+                require_selected_window: false,
+                expected_buffer: Some(request.buffer_id),
+                require_zero_vscroll: false,
+                require_zero_extra_line_spacing: true,
+                require_replayable_cursor_sources: true,
+            },
         )?;
-        if !current.overlays_face_only
-            || current.window.hscroll != 0
-            || buffer.point_lisp_char_pos() != current.window.point
-            || point_breaks_static_composition(
-                buffer,
-                recorded.window.point.to_char_pos(),
-                current.window.point.to_char_pos(),
-            )
-        {
-            return None;
-        }
-        let SnapshotFontificationStatus::Satisfied(_) =
-            snapshot_fontification_status(evaluator, buffer, accepted, pinned)
-        else {
-            return None;
-        };
-
-        let history = self.frame_visual_histories.get(frame)?;
-        let sources = history.cursor_sources_for(window_id)?;
-        if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites
-            || sources.ordinary_cursor_source_proof().is_none()
-            || !sources.can_replay()
-            || !sources.unchanged()
-            || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(buffer_id))
-            || crate::neovm_bridge::resolve_single_layout_var(
-                buffer,
-                evaluator.variables(),
-                crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
-            )
-            .is_some_and(|value| !value.is_nil())
-            || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
-                visible_display_value(evaluator, buffer_id, property.id())
-                    .is_some_and(|value| !value.is_nil())
-                    || buffer.layout_text_prop_present_anywhere(Value::symbol(property))
-            })
-        {
-            return None;
-        }
 
         let accessible = buffer.accessible_char_region();
         let begv = accessible.start_lisp();
         let zv = accessible.end_lisp();
-        let start = start.clamp(begv, zv);
-        let end = end.clamp(begv, zv);
+        let start = request.start.clamp(begv, zv);
+        let end = request.end.clamp(begv, zv);
         if start >= end {
             return None;
         }
@@ -358,8 +359,13 @@ impl LayoutEngine {
 
         let end_preceded_by_newline =
             buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(end)) == Some('\n');
-        let y_limit_px = height.map(|h| i64::try_from(h.get()).unwrap_or(i64::MAX));
-        let max_width_px = width.map(|w| i64::try_from(w).unwrap_or(i64::MAX));
+        let y_limit_px = request
+            .height
+            .map(|h| i64::try_from(h.get()).unwrap_or(i64::MAX));
+        let max_width_px = request.width.map(|w| i64::try_from(w).unwrap_or(i64::MAX));
+        let width_differs_from_body = request
+            .width
+            .is_none_or(|w| (w as f32) != accepted.regions.text_body.width);
 
         let available = accepted.rows.get(first..)?;
         let mut count = 0usize;
@@ -400,13 +406,13 @@ impl LayoutEngine {
             }
             // GNU `window_text_pixel_size` disables bidi (`it.bidi_p = false`),
             // and non-wrapping/non-truncated lines have identical layout across
-            // any `x_limit >= row.end_x`. Require every text glyph to be pure
-            // LTR (`bidi_level == 0`) so embedded RTL runs cannot differ.
+            // any `x_limit >= exact_width_px` (unless a Stretch glyph such as
+            // `:align-to right/center` depends on the window width). Require
+            // every text glyph to be pure LTR (`bidi_level == 0`) and sum exact
+            // `f32` advances so fractional widths (e.g. `40.4px` vs `width: 40`)
+            // cannot diverge from canonical wrapping.
             if !glyphs.displays_text
                 || glyphs.reversed_p
-                || glyphs.glyphs[neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()]
-                    .iter()
-                    .any(|glyph| glyph.bidi_level != 0)
                 || glyphs.continued
                 || glyphs.truncated_left
                 || row.truncated_end_buffer_pos.is_some()
@@ -417,7 +423,26 @@ impl LayoutEngine {
             {
                 return None;
             }
-            if max_width_px.is_some_and(|limit| row.end_x > limit) {
+            let mut exact_width_px = 0.0f32;
+            for glyph in
+                &glyphs.glyphs[neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()]
+            {
+                if glyph.bidi_level != 0 {
+                    return None;
+                }
+                if width_differs_from_body
+                    && matches!(
+                        glyph.glyph_type,
+                        neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { .. }
+                    )
+                {
+                    return None;
+                }
+                exact_width_px += glyph.pixel_width;
+            }
+            if let Some(limit) = max_width_px
+                && (row.end_x > limit || exact_width_px > limit as f32)
+            {
                 return None;
             }
             let next_start = neovm_core::buffer::LispCharPos1::from_one_based_usize(
@@ -466,7 +491,8 @@ impl LayoutEngine {
         // When `end < zv` is preceded by `'\n'` and `y_limit` was not reached,
         // canonical `TextExtent` emits an empty insertion row at `end`. Only
         // synthesize it with `default_line_pixel_height` when `end` is proven
-        // not to carry a non-default-height face (and overlays are empty).
+        // to carry no face-affecting properties (face, font-lock-face,
+        // category, aliases, default-text-properties, or overlays).
         let needs_trailing_empty_row = covered_end
             && !stopped_by_y_limit
             && end_preceded_by_newline
@@ -474,13 +500,78 @@ impl LayoutEngine {
             && y_limit_px.is_none_or(|limit| cum_height < limit);
         let trailing_empty_row = if needs_trailing_empty_row {
             let default_h = retained.key.default_line_pixel_height.max(1);
+            let boundary_pos = end.to_char_pos();
+            let boundary_has_no_face_props = ["face", "font-lock-face", "category"]
+                .into_iter()
+                .all(|prop| {
+                    buffer
+                        .text_props_get_property_at_char_pos(boundary_pos, Value::symbol(prop))
+                        .is_none_or(Value::is_nil)
+                })
+                && [
+                    crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist,
+                    crate::neovm_bridge::LayoutVar::DefaultTextProperties,
+                ]
+                .into_iter()
+                .all(|var| {
+                    crate::neovm_bridge::resolve_single_layout_var(
+                        buffer,
+                        evaluator.variables(),
+                        var,
+                    )
+                    .is_none_or(|value| value.is_nil())
+                });
+            let next_row_proves_default_face_height = || -> Option<bool> {
+                if !["display", "invisible"].into_iter().all(|prop| {
+                    buffer
+                        .text_props_get_property_at_char_pos(boundary_pos, Value::symbol(prop))
+                        .is_none_or(Value::is_nil)
+                }) {
+                    return Some(false);
+                }
+                let next_row = available.get(count)?;
+                if next_row.start_buffer_pos != Some(end) || next_row.height != default_h {
+                    return Some(false);
+                }
+                let next_glyphs = retained
+                    .matrix
+                    .rows
+                    .get(usize::try_from(next_row.row).ok()?)?;
+                if !next_glyphs.displays_text {
+                    return Some(false);
+                }
+                let first_glyph = next_glyphs.glyphs
+                    [neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()]
+                .first()?;
+                if first_glyph.provenance
+                    != (neomacs_display_protocol::glyph_matrix::GlyphProvenance::Buffer {
+                        charpos: boundary_pos.get(),
+                    })
+                    || !matches!(
+                        first_glyph.glyph_type,
+                        neomacs_display_protocol::glyph_matrix::GlyphType::Char { .. }
+                    )
+                {
+                    return Some(false);
+                }
+                let arena = self.frame_face_arenas.get(&frame)?;
+                if arena.generation() != retained.face_generation {
+                    return Some(false);
+                }
+                let face = arena.committed_face(first_glyph.face_id)?;
+                let face_height =
+                    i64::from(face.font_ascent.max(0)) + i64::from(face.font_descent.max(0));
+                Some(
+                    face.box_type == neomacs_display_protocol::face::BoxType::None
+                        && !face
+                            .attributes
+                            .contains(neomacs_display_protocol::face::FaceAttributes::OVERLINE)
+                        && face_height == default_h,
+                )
+            };
             let boundary_face_is_default_height = buffer.overlays().is_empty()
-                && (buffer
-                    .text_props_get_property_at_char_pos(end.to_char_pos(), Value::symbol("face"))
-                    .is_none_or(Value::is_nil)
-                    || available.get(count).is_some_and(|next_row| {
-                        next_row.start_buffer_pos == Some(end) && next_row.height == default_h
-                    }));
+                && (boundary_has_no_face_props
+                    || next_row_proves_default_face_height().unwrap_or(false));
             if !boundary_face_is_default_height {
                 return None;
             }

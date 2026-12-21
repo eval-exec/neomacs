@@ -124,7 +124,7 @@ use crate::frame_layout_transaction::{FrameLayoutCoordinator, FrameRelayoutReque
 use crate::frame_visual_history::{FrameVisualHistories, FrameVisualHistory};
 use crate::incremental_layout::{
     CursorOnlyReplay, EditDamage, LayoutClass, LayoutStats, MatrixValidity, RetainedWindowKey,
-    RetainedWindowMatrix, ReusedMatrixRows, RowDamage, ScrollReplay,
+    RetainedWindowMatrix, ReusedMatrixRows, RowDamage, ScrollReplay, VerbatimBodyReplayKind,
 };
 use crate::layout_effect::{LayoutEffect, WindowScrollHookSite};
 use crate::redisplay_fontification::VisibleFontificationCoverage;
@@ -1568,11 +1568,11 @@ pub struct LayoutEngine {
     /// Cached resolved body font tables across `CursorOnlyReplay` /
     /// `GnuNoRedisplaySkip` frames.
     retained_frame_body_fonts: Option<crate::font::metrics::FrameBodyFontCache>,
-    /// Windows that took the Phase 1 cursor-only fast path this frame (their body
-    /// rows were reused, not relaid). Populated as each window is laid out, read
-    /// by the commit path to attribute rows to `reused_rows` and classify the
-    /// window `CursorOnly`. Reset per frame.
-    cursor_only_window_ids: rustc_hash::FxHashSet<DisplayWindowId>,
+    /// Windows whose body rows were replayed verbatim this frame (either
+    /// cursor-only or off-screen below-viewport edit reuse). Populated as each
+    /// window is laid out, read by the commit path to attribute rows to
+    /// `reused_rows` and record the matching `LayoutClass`. Reset per frame.
+    verbatim_body_replays: rustc_hash::FxHashMap<DisplayWindowId, VerbatimBodyReplayKind>,
     /// Windows skipped verbatim under GNU's `needs_no_redisplay` gate
     /// (`src/xdisp.c:14213-14231`, `:20479-20496`). Excluded from
     /// `acked_buffer_ids`, `note_gnu_frame_display_accepted`, and
@@ -2885,7 +2885,7 @@ impl LayoutEngine {
         self.window_snapshots.clear();
         self.query_restart_rows.clear();
         self.mini_preparation_height = None;
-        self.cursor_only_window_ids.clear();
+        self.verbatim_body_replays.clear();
         self.gnu_skipped_window_ids.clear();
         self.prepared_window_ids.clear();
         self.scroll_window_ids.clear();
@@ -3255,7 +3255,7 @@ impl LayoutEngine {
             if text_row_count < 2 {
                 continue;
             }
-            let body_id = if self.cursor_only_window_ids.contains(&entry.window_id)
+            let body_id = if self.verbatim_body_replays.contains_key(&entry.window_id)
                 && let Some(prev) = self.retained_window_matrices.get(&entry.window_id)
                 && prev.body_content_id != 0
             {
@@ -3399,7 +3399,7 @@ impl LayoutEngine {
             retained_window_chrome_metrics: AcceptedWindowChromeMetrics::default(),
             next_body_content_id: 0,
             retained_frame_body_fonts: None,
-            cursor_only_window_ids: rustc_hash::FxHashSet::default(),
+            verbatim_body_replays: rustc_hash::FxHashMap::default(),
             gnu_skipped_window_ids: rustc_hash::FxHashSet::default(),
             prepared_window_ids: rustc_hash::FxHashSet::default(),
             scroll_window_ids: rustc_hash::FxHashMap::default(),
@@ -3510,7 +3510,7 @@ impl LayoutEngine {
             retained_window_chrome_metrics: AcceptedWindowChromeMetrics::default(),
             next_body_content_id: 0,
             retained_frame_body_fonts: None,
-            cursor_only_window_ids: rustc_hash::FxHashSet::default(),
+            verbatim_body_replays: rustc_hash::FxHashMap::default(),
             gnu_skipped_window_ids: rustc_hash::FxHashSet::default(),
             prepared_window_ids: rustc_hash::FxHashSet::default(),
             scroll_window_ids: rustc_hash::FxHashMap::default(),
@@ -6016,7 +6016,8 @@ impl LayoutEngine {
                             .push(WindowPresentationSnapshot::LiveWindow(
                                 skip.display_snapshot,
                             ));
-                        self.cursor_only_window_ids.insert(wid);
+                        self.verbatim_body_replays
+                            .insert(wid, VerbatimBodyReplayKind::CursorOnly);
                         self.gnu_skipped_window_ids.insert(wid);
                         window_chrome_metrics.insert(wid, skip.retained_chrome_metrics);
                         retained_keys[window_index] = (
@@ -7824,13 +7825,14 @@ impl LayoutEngine {
                 .collect();
             for entry in &mut frame_state.window_matrices {
                 let window_id = entry.window_id;
-                let cursor_only = self.cursor_only_window_ids.contains(&window_id);
+                let verbatim_replay = self.verbatim_body_replays.get(&window_id).copied();
                 let scroll_reused = self.scroll_window_ids.get(&window_id).cloned();
                 let edit_reused = self.edit_window_ids.get(&window_id).cloned();
                 // Fast paths classify body vs chrome by ROLE (they reuse the
                 // buffer-text `Text` rows and re-walk all chrome roles); a full
                 // rebuild counts by the `mode_line` flag (the Phase 0a baseline).
-                let role_based = cursor_only || scroll_reused.is_some() || edit_reused.is_some();
+                let role_based =
+                    verbatim_replay.is_some() || scroll_reused.is_some() || edit_reused.is_some();
                 let mut enabled_body = 0usize;
                 let mut enabled_chrome = 0usize;
                 for row in &entry.matrix.rows {
@@ -7850,19 +7852,29 @@ impl LayoutEngine {
                 }
                 next_layout_stats.relaid_chrome_rows += enabled_chrome;
                 let is_mini_window = mini_windows.contains(&window_id);
-                if is_mini_window && cursor_only {
+                if is_mini_window
+                    && matches!(verbatim_replay, Some(VerbatimBodyReplayKind::CursorOnly))
+                {
                     // A mini-window standing still is its own class (the
                     // content windows' class counts keep meaning what they
                     // did); its row is reused like any other.
                     next_layout_stats.mini_window_still += 1;
                     next_layout_stats.reused_rows += enabled_body;
-                } else if cursor_only {
+                } else if let Some(replay_kind) = verbatim_replay {
                     // Body rows were reused verbatim (0 relaid); chrome re-walked.
                     next_layout_stats.reused_rows += enabled_body;
-                    if self.prepared_window_ids.contains(&window_id) {
-                        next_layout_stats.prepared_windows += 1;
+                    match replay_kind {
+                        VerbatimBodyReplayKind::CursorOnly => {
+                            if self.prepared_window_ids.contains(&window_id) {
+                                next_layout_stats.prepared_windows += 1;
+                            }
+                            next_layout_stats
+                                .record_window_class(window_id, LayoutClass::CursorOnly);
+                        }
+                        VerbatimBodyReplayKind::OffscreenBelowEdit => {
+                            next_layout_stats.record_window_class(window_id, LayoutClass::Edit);
+                        }
                     }
-                    next_layout_stats.record_window_class(window_id, LayoutClass::CursorOnly);
                 } else if let Some((ref reused, _dvpos)) = scroll_reused {
                     // Overlapping rows reused shifted; the rest were newly exposed
                     // and walked.
@@ -7910,7 +7922,7 @@ impl LayoutEngine {
                             entry.matrix.set_row_damage(idx, RowDamage::New);
                             continue;
                         }
-                        let d = if cursor_only {
+                        let d = if verbatim_replay.is_some() {
                             RowDamage::Reused
                         } else if let Some((ref reused, dvpos)) = scroll_reused {
                             if reused.contains(idx) {
@@ -8053,10 +8065,33 @@ impl LayoutEngine {
                             display_snapshot,
                             presented_cursor: presented_cursors.get(&window_id).cloned(),
                             face_generation: sealed_face_arena.generation(),
-                            text_props_mutation_tick: evaluator
-                                .buffer_manager()
-                                .get(neovm_core::buffer::BufferId(displayed_buffer_id))
-                                .map(neovm_core::buffer::Buffer::text_props_mutation_tick),
+                            // Carry the previous text-property mutation tick
+                            // whenever body rows were skipped, replayed
+                            // verbatim, or scrolled from retained rows so an
+                            // unwalked internal property write is never stamped
+                            // as verified against the live buffer. Prepared
+                            // viewport replays originate from an older capture
+                            // rather than `retained_window_matrices`, so leave
+                            // their tick unset (`None`) to fail closed.
+                            text_props_mutation_tick: if self
+                                .prepared_window_ids
+                                .contains(&window_id)
+                            {
+                                None
+                            } else if gnu_skipped
+                                || self.verbatim_body_replays.contains_key(&window_id)
+                                || self.scroll_window_ids.contains_key(&window_id)
+                            {
+                                self.retained_window_matrices
+                                    .get(&window_id)
+                                    .filter(|prev| prev.key.buffer_id == displayed_buffer_id)
+                                    .and_then(|prev| prev.text_props_mutation_tick)
+                            } else {
+                                evaluator
+                                    .buffer_manager()
+                                    .get(neovm_core::buffer::BufferId(displayed_buffer_id))
+                                    .map(neovm_core::buffer::Buffer::text_props_mutation_tick)
+                            },
                             unchanged_modified_tick: None,
                             // A window that SKIPPED its chrome this frame has
                             // no generation record, and its retained chrome is
@@ -9556,10 +9591,16 @@ impl LayoutEngine {
         else {
             return None;
         };
-        let dirty_start = match buffer.changed_char_range() {
+        let mut dirty_start = match buffer.changed_char_range() {
             Some((live_start, _)) => pre_start.min(live_start as i64),
             None => pre_start,
         };
+        if let Some(&beg) = self.pre_fontify_gnu_beg_unchanged.get(&params.buffer_id) {
+            dirty_start = dirty_start.min(beg);
+        }
+        if let Some(beg) = buffer.gnu_beg_unchanged() {
+            dirty_start = dirty_start.min(beg);
+        }
         if prev.key.point != curr_key.point
             && crate::neovm_bridge::point_breaks_static_composition(
                 buffer,
@@ -11709,6 +11750,7 @@ impl LayoutEngine {
                 }
             }
         };
+        let verbatim_replay_kind = cursor_only_replay.as_ref().map(|replay| replay.kind);
         let candidate_cursor_only_body_face_ids = cursor_only_replay
             .as_ref()
             .map(|replay| std::sync::Arc::clone(&replay.body_face_ids));
@@ -12772,8 +12814,10 @@ impl LayoutEngine {
                     snapshot.window_end_record = Some(window_end_record);
                 }
                 if cursor_only {
-                    self.cursor_only_window_ids
-                        .insert(DisplayWindowId::new(params.window_id));
+                    self.verbatim_body_replays.insert(
+                        DisplayWindowId::new(params.window_id),
+                        verbatim_replay_kind.unwrap_or(VerbatimBodyReplayKind::CursorOnly),
+                    );
                 }
                 if let Some(reused) = reused_matrix_rows {
                     let window_id = DisplayWindowId::new(params.window_id);

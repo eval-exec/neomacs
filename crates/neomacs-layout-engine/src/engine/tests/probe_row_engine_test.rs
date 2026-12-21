@@ -651,7 +651,7 @@ fn probe_row_runs_for_unknown_accuracy_while_body_rows_still_reuse() {
     eval.eval_str("(goto-char 5)").unwrap();
     engine.layout_frame_rust(&mut eval, frame_id);
     assert!(
-        engine.cursor_only_window_ids.contains(&target),
+        engine.verbatim_body_replays.contains_key(&target),
         "the selected target, not merely its minibuffer, actually reuses rows: {:?}",
         engine.last_layout_stats()
     );
@@ -707,7 +707,7 @@ fn probe_row_runs_for_unknown_accuracy_while_body_rows_still_reuse() {
     );
     engine.layout_frame_rust(&mut eval, frame_id);
     assert!(
-        engine.cursor_only_window_ids.contains(&target),
+        engine.verbatim_body_replays.contains_key(&target),
         "unknown GNU skip authority must not prevent internally safe row reuse: {:?}",
         engine.last_layout_stats()
     );

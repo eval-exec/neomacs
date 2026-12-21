@@ -968,6 +968,14 @@ fn offscreen_edit_strictly_below_viewport_reuses_all_rows_with_exact_parity() {
         stats.relaid_body_rows, 0,
         "edit strictly below viewport must relayout 0 body rows, got stats: {stats:?}"
     );
+    assert_eq!(
+        stats.cursor_only_windows, 0,
+        "off-screen below-viewport edit must classify as LayoutClass::Edit, not CursorOnly: {stats:?}"
+    );
+    assert_eq!(
+        stats.edit_windows, 1,
+        "off-screen below-viewport edit must record edit_windows = 1, got stats: {stats:?}"
+    );
     assert!(
         stats.reused_rows >= 30,
         "edit strictly below viewport must reuse all visible rows, got stats: {stats:?}"
@@ -1045,5 +1053,148 @@ fn offscreen_below_edit_declines_when_damage_baseline_was_reset_by_other_frame()
     assert_eq!(
         inc_trace, ref_trace,
         "declining stale damage baseline must render the intervening visible edit with exact parity"
+    );
+}
+
+#[test]
+fn published_gui_text_extent_declines_width_zero_stretch_and_boundary_font_lock_face() {
+    let text = "hello world\nsecond line\nthird line\n";
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(text, 800, 400);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    // Put a display stretch (:align-to right) on line 1 and a tall
+    // font-lock-face (with char-property-alias-alist mapping face -> font-lock-face)
+    // on line 3's boundary so the fast path must decline and match canonical.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'char-property-alias-alist) '((face font-lock-face)))
+           (put-text-property 6 7 'display '(space :align-to right))
+           (put-text-property 25 35 'font-lock-face '(:height 2.0)))",
+    )
+    .expect("install stretch and boundary font-lock-face");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let cases = [
+        (
+            "width_zero",
+            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer: buf_id,
+                start: neovm_edit::buffer::LispCharPos1::new(1),
+                end: neovm_edit::buffer::LispCharPos1::new(13),
+                width: Some(0),
+                height: None,
+            },
+        ),
+        (
+            "stretch_with_different_width",
+            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer: buf_id,
+                start: neovm_edit::buffer::LispCharPos1::new(1),
+                end: neovm_edit::buffer::LispCharPos1::new(13),
+                width: Some(300),
+                height: None,
+            },
+        ),
+        (
+            "stretch_with_unbounded_width",
+            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer: buf_id,
+                start: neovm_edit::buffer::LispCharPos1::new(1),
+                end: neovm_edit::buffer::LispCharPos1::new(13),
+                width: None,
+                height: None,
+            },
+        ),
+        (
+            "boundary_font_lock_face",
+            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer: buf_id,
+                start: neovm_edit::buffer::LispCharPos1::new(13),
+                end: neovm_edit::buffer::LispCharPos1::new(25),
+                width: None,
+                height: None,
+            },
+        ),
+    ];
+
+    for (label, scope) in cases {
+        assert!(
+            engine
+                .query_published_gui_rows(&eval, frame_id, win_id, scope)
+                .is_none(),
+            "{label}: published GUI text extent must decline to canonical walk"
+        );
+        let actual = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("query actual");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        let canonical = fresh
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("query canonical");
+        assert_eq!(actual.end(), canonical.end(), "{label}: end mismatch");
+        assert_eq!(
+            actual.geometry().map(|g| g.rows.clone()),
+            canonical.geometry().map(|g| g.rows.clone()),
+            "{label}: geometry mismatch"
+        );
+    }
+}
+
+#[test]
+fn published_gui_text_extent_declines_after_direct_text_prop_mutation_on_verbatim_replay() {
+    let text = "line one\nline two\nline three\n";
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(text, 800, 400);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // Mutate text property directly without advancing props_modified_tick
+    // (simulating an internal property write) and run a cursor-only frame.
+    {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::new(
+                neovm_edit::buffer::EmacsBytePos::new(0),
+                neovm_edit::buffer::EmacsBytePos::new(8),
+            ),
+            Value::symbol("display"),
+            Value::string("REPLACED"),
+        );
+    }
+    eval.eval_str("(goto-char 2)").expect("move point");
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: neovm_edit::buffer::LispCharPos1::new(1),
+        end: neovm_edit::buffer::LispCharPos1::new(10),
+        width: None,
+        height: None,
+    };
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_none(),
+        "verbatim replay must carry forward prior text_props_mutation_tick so silent property mutations invalidate published GUI text extent"
     );
 }

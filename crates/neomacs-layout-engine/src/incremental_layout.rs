@@ -905,17 +905,31 @@ enum BodyReplayBasis {
     EditStrictlyBelowViewport { dirty_start: i64 },
 }
 
-/// Everything the cursor-only fast path (Phase 1) needs to replay a window
+/// Why a window's body rows are being replayed verbatim.
+///
+/// Separating the cause lets commit-time telemetry record an off-screen
+/// below-viewport edit as [`LayoutClass::Edit`] rather than conflating it with
+/// [`LayoutClass::CursorOnly`] while sharing the verbatim body-replay machinery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VerbatimBodyReplayKind {
+    CursorOnly,
+    OffscreenBelowEdit,
+}
+
+/// Everything the verbatim body-replay fast path needs to replay a window
 /// without re-walking the buffer: the retained body rows to install verbatim,
 /// the point-independent emitter body state to seed, and the old/new point so
 /// the cursor can be cleared and re-decorated.
 ///
 /// Built in the engine window loop from the previous frame's
 /// [`RetainedWindowMatrix`] when [`RetainedWindowKey::cursor_only_eligible`]
-/// holds and the cursor neighbourhood is structurally safe; consumed inside the
-/// window render path in place of the body walk.
+/// or off-screen below-viewport edit reuse holds and the cursor neighbourhood
+/// is structurally safe; consumed inside the window render path in place of
+/// the body walk.
 #[derive(Clone, Debug)]
 pub struct CursorOnlyReplay {
+    /// Semantic cause of this verbatim body replay.
+    pub(crate) kind: VerbatimBodyReplayKind,
     /// `(matrix_row_index, finalized GlyphRow)` for each retained NON-chrome
     /// row, installed verbatim (cursor decoration stripped, re-applied for the
     /// new point).
@@ -1937,11 +1951,17 @@ impl RetainedWindowMatrix {
                 return Err(CursorOnlyDecline::EditTouchesViewport);
             }
             let (last_idx, last_row) = body_rows.last().expect("non-empty body_rows");
-            let last_truncated = self.display_snapshot.rows.iter().any(|snap| {
-                snap.row == *last_idx as i64 && snap.truncated_end_buffer_pos.is_some()
-            });
+            let Some(last_snap) = self
+                .display_snapshot
+                .rows
+                .iter()
+                .find(|snap| snap.row == *last_idx as i64)
+            else {
+                return Err(CursorOnlyDecline::EditTouchesViewport);
+            };
             if last_row.continued
-                || last_truncated
+                || last_snap.truncated_end_buffer_pos.is_some()
+                || !last_snap.end_source.is_buffer()
                 || last_row.ends_in_ellipsis
                 || last_row.ends_in_newline_from_string
             {
@@ -2234,7 +2254,14 @@ impl RetainedWindowMatrix {
             extend_referenced_face_ids(body_rows.iter().map(|(_, row)| row.as_ref()), &mut ids);
             ids.into_iter().collect::<Vec<_>>().into()
         }));
+        let kind = match basis {
+            BodyReplayBasis::UnchangedBuffer => VerbatimBodyReplayKind::CursorOnly,
+            BodyReplayBasis::EditStrictlyBelowViewport { .. } => {
+                VerbatimBodyReplayKind::OffscreenBelowEdit
+            }
+        };
         Ok(CursorOnlyReplay {
+            kind,
             body_rows,
             body_face_ids,
             body_row_snapshots,
