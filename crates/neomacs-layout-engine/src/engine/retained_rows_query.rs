@@ -165,6 +165,12 @@ impl LayoutEngine {
         if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites
             || sources.ordinary_cursor_source_proof().is_none()
             || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(buffer_id))
+            || crate::neovm_bridge::resolve_single_layout_var(
+                buffer,
+                evaluator.variables(),
+                crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
+            )
+            .is_some_and(|value| !value.is_nil())
             || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
                 visible_display_value(evaluator, buffer_id, property.id())
                     .is_some_and(|value| !value.is_nil())
@@ -264,7 +270,7 @@ impl LayoutEngine {
             || retained.key.show_trailing_whitespace
             || retained.key.display_line_numbers.enabled()
             || retained.key.selective_display != 0
-            || retained.key.extra_line_spacing.fract() != 0.0
+            || retained.key.extra_line_spacing != 0.0
         {
             return None;
         }
@@ -303,6 +309,12 @@ impl LayoutEngine {
             || !sources.can_replay()
             || !sources.unchanged()
             || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(buffer_id))
+            || crate::neovm_bridge::resolve_single_layout_var(
+                buffer,
+                evaluator.variables(),
+                crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
+            )
+            .is_some_and(|value| !value.is_nil())
             || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
                 visible_display_value(evaluator, buffer_id, property.id())
                     .is_some_and(|value| !value.is_nil())
