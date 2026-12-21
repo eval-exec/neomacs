@@ -606,7 +606,10 @@ fn the_c_surface_carries_all_31_of_gnus_x_only_variables_and_29_of_the_31_shared
     {
         "OK (31 0 31 5 30 nil)"
     } else {
-        "OK (31 31 31 29 93 nil)"
+        // 93 plus the 78 `x-pointer-*' cursor constants of term/x-win.el that
+        // neo-preload.el defines for X clients. The GNU 31.1 gtk3 oracle binds
+        // the same 78 and the C `x-pointer-shape' (79 `x-pointer-' names).
+        "OK (31 31 31 29 171 nil)"
     };
     assert_eq!(result, expected);
 }

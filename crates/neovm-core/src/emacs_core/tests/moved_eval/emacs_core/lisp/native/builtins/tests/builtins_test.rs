@@ -4963,9 +4963,11 @@ fn byte_position_and_clear_bitmap_semantics() {
     match byte_to_position_arity.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");
+            // GNU `funcall_subr' signals with the subr object itself:
+            // (wrong-number-of-arguments #<subr byte-to-position> 2).
             assert_eq!(
                 sig.data,
-                vec![Value::symbol("byte-to-position"), Value::fixnum(2)]
+                vec![Value::subr(intern("byte-to-position")), Value::fixnum(2)]
             );
         }
         other => panic!("unexpected flow: {other:?}"),
@@ -13507,11 +13509,31 @@ fn dispatch_builtin_pure_handles_fontset_placeholders() {
     let fontset = crate::emacs_core::builtins::dispatch_pure_builtin_for_test(
         &mut ctx,
         "fontset-font",
-        vec![Value::symbol("fontset-default"), Value::fixnum('a' as i64)],
+        vec![Value::T, Value::fixnum('a' as i64)],
     )
     .expect("fontset-font should resolve")
     .expect("fontset-font should evaluate");
     assert_eq!(fontset, Value::NIL);
+    // GNU `check_fontset_name' accepts t, nil or a string; any other NAME
+    // reaches CHECK_STRING (GNU 31.1 oracle:
+    // (wrong-type-argument stringp fontset-default)).
+    let name_err = crate::emacs_core::builtins::dispatch_pure_builtin_for_test(
+        &mut ctx,
+        "fontset-font",
+        vec![Value::symbol("fontset-default"), Value::fixnum('a' as i64)],
+    )
+    .expect("fontset-font should resolve")
+    .unwrap_err();
+    match name_err.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(
+                sig.data,
+                vec![Value::symbol("stringp"), Value::symbol("fontset-default")]
+            );
+        }
+        other => panic!("expected signal, got {other:?}"),
+    }
 
     let info_err = crate::emacs_core::builtins::dispatch_pure_builtin_for_test(
         &mut ctx,

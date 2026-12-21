@@ -3175,15 +3175,37 @@ const SYNTAX_FLAT_ASCII_SLOTS: usize = 4;
 /// slots most-recently-used first; hits and inserts only move those indices, so
 /// an eviction never copies a decoded array.
 #[inline]
-fn syntax_table_content_tick() -> (u64, u64) {
-    (
-        crate::emacs_core::chartable::char_table_write_tick(),
-        crate::emacs_core::chartable::syntax_cons_write_tick(),
-    )
+fn syntax_table_content_tick() -> SyntaxTableContentTick {
+    SyntaxTableContentTick {
+        char_table_writes: crate::emacs_core::chartable::char_table_write_tick(),
+        syntax_cons_writes: crate::emacs_core::chartable::syntax_cons_write_tick(),
+    }
+}
+
+/// The content key every cache of decoded syntax-table entries trusts: every
+/// char-table write or allocation, and every in-place write to a syntax
+/// descriptor cons.  Entries share one descriptor cons per class (GNU
+/// `Vsyntax_code_object`, syntax.c), so `(setcar (aref TABLE C) N)` changes
+/// every character of that class without writing the char-table; a key
+/// without the cons tick serves those characters' old classes.  The flat
+/// ASCII classifiers and the parse cache take the key from this one type so
+/// they cannot drift apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SyntaxTableContentTick {
+    char_table_writes: u64,
+    syntax_cons_writes: u64,
+}
+
+impl SyntaxTableContentTick {
+    /// The key of a cache that holds no entries yet.
+    const UNSET: Self = Self {
+        char_table_writes: 0,
+        syntax_cons_writes: 0,
+    };
 }
 
 struct FlatAsciiCache<E: Copy> {
-    tick: (u64, u64),
+    tick: SyntaxTableContentTick,
     len: usize,
     order: [usize; SYNTAX_FLAT_ASCII_SLOTS],
     bits: [usize; SYNTAX_FLAT_ASCII_SLOTS],
@@ -3193,7 +3215,7 @@ struct FlatAsciiCache<E: Copy> {
 impl<E: Copy> FlatAsciiCache<E> {
     const fn new(empty: E) -> Self {
         Self {
-            tick: (0, 0),
+            tick: SyntaxTableContentTick::UNSET,
             len: 0,
             order: [0; SYNTAX_FLAT_ASCII_SLOTS],
             bits: [0; SYNTAX_FLAT_ASCII_SLOTS],
@@ -3204,7 +3226,7 @@ impl<E: Copy> FlatAsciiCache<E> {
     /// Drop every entry when the global write tick moved: the tick is part of
     /// the key, so entries minted under an older tick can never be valid again.
     #[inline]
-    fn invalidate_stale(&mut self, tick: (u64, u64)) {
+    fn invalidate_stale(&mut self, tick: SyntaxTableContentTick) {
         if self.len != 0 && self.tick != tick {
             self.len = 0;
         }
@@ -3224,7 +3246,7 @@ impl<E: Copy> FlatAsciiCache<E> {
 
     /// Return the slot holding `bits` for `tick`, promoting it to the front.
     #[inline]
-    fn lookup(&mut self, bits: usize, tick: (u64, u64)) -> Option<usize> {
+    fn lookup(&mut self, bits: usize, tick: SyntaxTableContentTick) -> Option<usize> {
         self.invalidate_stale(tick);
         for pos in 0..self.len {
             if self.bits[self.order[pos]] == bits {
@@ -3238,7 +3260,7 @@ impl<E: Copy> FlatAsciiCache<E> {
     /// Store `entries` for `bits` at `tick`, evicting the least recently used
     /// slot when full, and return the slot.
     #[inline]
-    fn insert(&mut self, bits: usize, tick: (u64, u64), entries: [E; 128]) -> usize {
+    fn insert(&mut self, bits: usize, tick: SyntaxTableContentTick, entries: [E; 128]) -> usize {
         self.invalidate_stale(tick);
         let (slot, pos) = if self.len < SYNTAX_FLAT_ASCII_SLOTS {
             let slot = self.len;
@@ -3347,10 +3369,13 @@ fn flat_ascii_entries_for_table(table: &SyntaxTable) -> [ParseSyntaxEntry; 128] 
     if let Some(entries) = cached {
         return entries;
     }
-    let decoded = flat_ascii_syntax_entries(table);
+    // Project the shared decoded view rather than decoding again: one scan
+    // decodes a table's ASCII entries once, and this compact copy and the
+    // `Rc` view (whose generation the parse cache keys on) cannot disagree.
+    let decoded = flat_ascii_syntax_table(table);
     let entries = std::array::from_fn(|cp| ParseSyntaxEntry {
-        class: decoded[cp].class,
-        flags: decoded[cp].flags,
+        class: decoded.entries[cp].class,
+        flags: decoded.entries[cp].flags,
     });
     // The fill may have materialized the standard table (a char-table
     // allocation, hence a tick bump); key the entry on the tick it is valid at.
@@ -3375,43 +3400,101 @@ fn flat_ascii_entries_for_table(table: &SyntaxTable) -> [ParseSyntaxEntry; 128] 
 pub(crate) struct FlatAsciiSyntaxTable {
     pub(crate) entries: [SyntaxEntry; 128],
     pub(crate) classes: [SyntaxClass; 128],
+    /// Which decoded contents these are; see [`AsciiSyntaxGeneration`].
+    pub(crate) generation: AsciiSyntaxGeneration,
 }
 
 impl FlatAsciiSyntaxTable {
     fn from_entries(entries: [SyntaxEntry; 128]) -> Self {
         let classes = std::array::from_fn(|cp| entries[cp].class);
-        Self { entries, classes }
+        Self {
+            entries,
+            classes,
+            generation: AsciiSyntaxGeneration::next(),
+        }
+    }
+}
+
+/// The identity of one decoded ASCII view of a syntax table.
+///
+/// A [`SyntaxTableContentTick`] moves on every in-place write that *might*
+/// change a syntax entry: any `setcar` whose old or new car is a fixnum,
+/// including `syntax-table` property values no table holds. A decode is
+/// re-made when the tick moves, but it keeps its generation when the 128 ASCII
+/// entries it decodes to are unchanged, so two equal generations mean equal
+/// ASCII entries for the same table. Caches that trust ASCII entries without
+/// logging each descriptor cons (the parse cache) key on this, not on the tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AsciiSyntaxGeneration(u64);
+
+impl AsciiSyntaxGeneration {
+    fn next() -> Self {
+        // A process-wide counter: generations are compared, never ordered,
+        // and a static keeps the thread-local layout unchanged.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 }
 
 struct FlatAsciiRcCache {
-    tick: (u64, u64),
+    tick: SyntaxTableContentTick,
     len: usize,
     order: [usize; SYNTAX_FLAT_ASCII_SLOTS],
     bits: [usize; SYNTAX_FLAT_ASCII_SLOTS],
     entries: [Option<std::rc::Rc<FlatAsciiSyntaxTable>>; SYNTAX_FLAT_ASCII_SLOTS],
+    /// Decodes made under an older tick, kept by table identity only so a
+    /// re-decode with the same entries can keep their generation. Never
+    /// served as a hit.
+    previous: [Option<(usize, std::rc::Rc<FlatAsciiSyntaxTable>)>; SYNTAX_FLAT_ASCII_SLOTS],
 }
 
 impl FlatAsciiRcCache {
     const fn new() -> Self {
         Self {
-            tick: (0, 0),
+            tick: SyntaxTableContentTick::UNSET,
             len: 0,
             order: [0; SYNTAX_FLAT_ASCII_SLOTS],
             bits: [0; SYNTAX_FLAT_ASCII_SLOTS],
             entries: [const { None }; SYNTAX_FLAT_ASCII_SLOTS],
+            previous: [const { None }; SYNTAX_FLAT_ASCII_SLOTS],
         }
     }
 
     #[inline]
-    fn invalidate_stale(&mut self, tick: (u64, u64)) {
+    fn invalidate_stale(&mut self, tick: SyntaxTableContentTick) {
         if self.len != 0 && self.tick != tick {
-            for slot in &mut self.entries[..self.len] {
-                *slot = None;
+            // Any older decode is a valid comparison base: equal entries are
+            // equal contents, whatever tick they were decoded under.
+            for slot in 0..self.len {
+                if let Some(table) = self.entries[slot].take() {
+                    self.previous[slot] = Some((self.bits[slot], table));
+                }
             }
             self.len = 0;
         }
         self.tick = tick;
+    }
+
+    /// The decode for `bits`: the previous one when it decodes to the same
+    /// entries (same generation), or a new one.
+    fn revalidate(
+        &mut self,
+        bits: usize,
+        entries: [SyntaxEntry; 128],
+    ) -> std::rc::Rc<FlatAsciiSyntaxTable> {
+        for previous in &mut self.previous {
+            if let Some((previous_bits, table)) = previous
+                && *previous_bits == bits
+            {
+                let same = table.entries == entries;
+                let (_, table) = previous.take().expect("matched above");
+                if same {
+                    return table;
+                }
+                break;
+            }
+        }
+        std::rc::Rc::new(FlatAsciiSyntaxTable::from_entries(entries))
     }
 
     #[inline]
@@ -3428,7 +3511,7 @@ impl FlatAsciiRcCache {
     fn lookup(
         &mut self,
         bits: usize,
-        tick: (u64, u64),
+        tick: SyntaxTableContentTick,
     ) -> Option<&std::rc::Rc<FlatAsciiSyntaxTable>> {
         self.invalidate_stale(tick);
         for pos in 0..self.len {
@@ -3444,7 +3527,7 @@ impl FlatAsciiRcCache {
     fn insert(
         &mut self,
         bits: usize,
-        tick: (u64, u64),
+        tick: SyntaxTableContentTick,
         table: std::rc::Rc<FlatAsciiSyntaxTable>,
     ) -> std::rc::Rc<FlatAsciiSyntaxTable> {
         self.invalidate_stale(tick);
@@ -3558,13 +3641,14 @@ fn refill_flat_ascii_syntax_table_cache(
     bits: usize,
 ) -> std::rc::Rc<FlatAsciiSyntaxTable> {
     let entries = flat_ascii_syntax_entries(table);
-    let built = std::rc::Rc::new(FlatAsciiSyntaxTable::from_entries(entries));
     // The fill may have materialized the standard table (a char-table
     // allocation, hence a tick bump); key the entry on the tick it is valid at.
     let tick = syntax_table_content_tick();
     SYNTAX_FLAT_ASCII_ENTRY_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let cache = slot.get_or_insert_with(|| Box::new(FlatAsciiRcCache::new()));
+        cache.invalidate_stale(tick);
+        let built = cache.revalidate(bits, entries);
         cache.insert(bits, tick, built)
     })
 }

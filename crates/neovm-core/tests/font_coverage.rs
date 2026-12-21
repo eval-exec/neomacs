@@ -5,6 +5,7 @@ use neovm_core::emacs_core::{
     load_boot::create_bootstrap_evaluator_cached,
 };
 use neovm_core::heap_types::LispString;
+use neovm_display::test_support::authority::xfaces_ensure_selected_gui_frame_for_test;
 
 struct CoverageHost;
 impl DisplayHost for CoverageHost {
@@ -57,6 +58,10 @@ impl DisplayHost for CoverageHost {
 #[test]
 fn lisp_reports_known_coverage_and_deferred_entity_checks() {
     let mut eval = create_bootstrap_evaluator_cached().unwrap();
+    // GNU keeps font drivers on window-system frames only (font.c
+    // `font_list_entities' walks `f->font_driver_list'), so a batch terminal
+    // frame finds no font. Coverage needs a window-system frame.
+    xfaces_ensure_selected_gui_frame_for_test(&mut eval);
     eval.set_display_host(Box::new(CoverageHost));
     let result = eval
         .eval_str(
@@ -73,6 +78,10 @@ fn lisp_reports_known_coverage_and_deferred_entity_checks() {
 #[test]
 fn font_coverage_validates_full_emacs_character_and_frame_domains() {
     let mut eval = create_bootstrap_evaluator_cached().unwrap();
+    // GNU keeps font drivers on window-system frames only (font.c
+    // `font_list_entities' walks `f->font_driver_list'), so a batch terminal
+    // frame finds no font. Coverage needs a window-system frame.
+    xfaces_ensure_selected_gui_frame_for_test(&mut eval);
     eval.set_display_host(Box::new(CoverageHost));
     let result = eval
         .eval_str(

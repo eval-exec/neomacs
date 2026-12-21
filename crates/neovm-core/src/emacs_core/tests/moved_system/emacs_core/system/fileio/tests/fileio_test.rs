@@ -5356,7 +5356,10 @@ fn decode_insert_file_contents_source_load_normalizes_detected_eols() {
 #[test]
 fn decode_insert_file_contents_accepts_chinese_big5_coding() {
     crate::test_utils::init_test_tracing();
-    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    // GNU defines charset `big5' in mule-conf.el and `chinese-big5' in
+    // language/chinese.el, so Big5 decoding needs the loaded Lisp; the bare
+    // bootstrap context has no Big5 charset map.
+    let mut eval = crate::test_utils::runtime_startup_context();
 
     let decoded =
         neovm_system::emacs_core::fileio::test_support::decode_insert_file_contents_for_test(
