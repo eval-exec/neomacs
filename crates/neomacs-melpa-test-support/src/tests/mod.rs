@@ -137,14 +137,14 @@ fn melpa_sandbox_home_fits_the_package_tui_prompt_row() {
 /// and auto-save-buffers-enhanced's checkout case fail in both editors once a
 /// long batch label pushed the sandbox into `/tmp`.
 #[test]
-fn melpa_sandbox_new_lives_below_the_melpa_cache_root() {
+fn melpa_sandbox_new_lives_below_the_checkout_sandbox_base() {
     let sandbox = MelpaSandbox::new("sandbox-layout-contract").expect("create melpa sandbox");
-    let cache_root = neomacs_infra::melpa_cache_root();
+    let sandbox_base = checkout_sandbox_base();
     assert!(
-        sandbox.root().starts_with(&cache_root),
-        "sandbox {} is not below the MELPA cache root {}",
+        sandbox.root().starts_with(&sandbox_base),
+        "sandbox {} is not below the checkout sandbox base {}",
         sandbox.root().display(),
-        cache_root.display()
+        sandbox_base.display()
     );
     require_checkout_root(sandbox.root()).expect("an ordinary sandbox lives inside the checkout");
     assert!(
@@ -217,5 +217,35 @@ fn outermost_checkout_root_keeps_a_logical_target_symlink_inside_the_checkout() 
     assert!(
         outermost_checkout_root(&canonical).is_none(),
         "an absolute path on the external volume is the skewing case"
+    );
+
+    let canonical_checkout = checkout.path().canonicalize().expect("canonical checkout");
+    assert_eq!(
+        CheckoutSandboxBase::resolve(checkout.path(), &link.join("melpa")),
+        CheckoutSandboxBase::PhysicalCheckoutScratch(
+            canonical_checkout.join("tmp").join("melpa-sandboxes")
+        ),
+        "symlinked target must place ephemeral sandboxes physically inside the checkout"
+    );
+    assert_eq!(
+        CheckoutSandboxBase::resolve(checkout.path(), &link.join("not-created-yet").join("melpa")),
+        CheckoutSandboxBase::PhysicalCheckoutScratch(
+            canonical_checkout.join("tmp").join("melpa-sandboxes")
+        ),
+        "non-existent cache dir below symlinked target still resolves via existing target ancestor"
+    );
+    assert_eq!(
+        CheckoutSandboxBase::resolve(checkout.path(), &external.path().join("melpa")),
+        CheckoutSandboxBase::CacheRoot(external.path().join("melpa")),
+        "out-of-checkout CARGO_TARGET_DIR must stay unredirected so require_checkout_root refuses it"
+    );
+    let real_checkout = tempfile::tempdir_in("/tmp").expect("real checkout");
+    std::fs::write(real_checkout.path().join(".git"), "gitdir: /unused\n").expect("marker");
+    let real_cache = real_checkout.path().join("target").join("melpa");
+    std::fs::create_dir_all(&real_cache).expect("real cache");
+    assert_eq!(
+        CheckoutSandboxBase::resolve(real_checkout.path(), &real_cache),
+        CheckoutSandboxBase::CacheRoot(real_cache),
+        "non-symlinked target keeps ephemeral sandboxes below melpa_cache_root"
     );
 }

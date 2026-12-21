@@ -5753,16 +5753,41 @@ fn wrap_direct_probe_logs(
     stderr: String,
     sandbox: &MelpaSandbox,
 ) -> EvalOutcome {
-    fn normalize_known_paths(value: String, sandbox: &MelpaSandbox) -> String {
+    fn normalize_known_paths(mut value: String, sandbox: &MelpaSandbox) -> String {
+        fn push_path(
+            replacements: &mut Vec<(String, &'static str)>,
+            path: &Path,
+            label: &'static str,
+        ) {
+            let logical = path.to_string_lossy().into_owned();
+            if logical.len() > 1 {
+                replacements.push((logical.clone(), label));
+            }
+            if let Ok(physical) = fs::canonicalize(path) {
+                let physical = physical.to_string_lossy().into_owned();
+                if physical.len() > 1 && physical != logical {
+                    replacements.push((physical, label));
+                }
+            }
+        }
+
+        let workspace = workspace_root();
+        let mut replacements: Vec<(String, &'static str)> = Vec::new();
+        push_path(&mut replacements, sandbox.root(), "[ORACLE-SANDBOX]");
+        let target_dir = workspace.join("target");
+        if let Ok(physical_target) = fs::canonicalize(&target_dir)
+            && physical_target != target_dir
+        {
+            let physical_target = physical_target.to_string_lossy().into_owned();
+            if physical_target.len() > 1 {
+                replacements.push((physical_target, "[ORACLE-WORKSPACE]/target"));
+            }
+        }
+        push_path(&mut replacements, &workspace, "[ORACLE-WORKSPACE]");
+        for (needle, replacement) in replacements {
+            value = value.replace(&needle, replacement);
+        }
         value
-            .replace(
-                &sandbox.root().to_string_lossy().into_owned(),
-                "[ORACLE-SANDBOX]",
-            )
-            .replace(
-                &workspace_root().to_string_lossy().into_owned(),
-                "[ORACLE-WORKSPACE]",
-            )
     }
 
     fn normalize_empty_terminal_noise(value: String) -> String {
