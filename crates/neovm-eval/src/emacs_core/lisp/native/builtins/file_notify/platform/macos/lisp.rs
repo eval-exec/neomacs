@@ -29,9 +29,9 @@ pub(crate) fn kqueue_add_watch(
                 Some(args[0]),
             )
         })?;
-    let expanded = (queries.expand_file_name)(ctx, vec![args[0], Value::NIL])?;
-    let normalized = (queries.directory_file_name)(ctx, vec![expanded])?;
-    if (queries.file_exists_p)(ctx, vec![normalized])?.is_nil() {
+    let expanded = (queries.expand_file_name)(ctx, &[args[0], Value::NIL])?;
+    let normalized = (queries.directory_file_name)(ctx, &[expanded])?;
+    if (queries.file_exists_p)(ctx, &[normalized])?.is_nil() {
         return Err(neovm_value::error::signal(
             "file-missing",
             vec![
