@@ -5296,6 +5296,13 @@ impl LayoutEngine {
                     }
                 }
 
+                if cursor_only.is_none() {
+                    if let Some(offscreen_edit) =
+                        self.build_offscreen_below_edit_replay(frame_id, params, key, evaluator)
+                    {
+                        cursor_only = Some(offscreen_edit);
+                    }
+                }
                 let mut is_edit = false;
                 let mut scroll = if cursor_only.is_none() {
                     if let Some(scroll) = self.build_scroll_replay(params, key, evaluator) {
@@ -9473,6 +9480,74 @@ impl LayoutEngine {
                 .fetch_add(chrome.rows.len(), std::sync::atomic::Ordering::Relaxed);
             replay.chrome = Some(chrome);
         } else if crate::incremental_layout::chrome_memo::chrome_memo_mode().enabled() {
+            replay.chrome_memo = prev.chrome_memo();
+        }
+        Some(replay)
+    }
+
+    /// GNU `try_window_id` return `2` (`src/xdisp.c:22776-22814`): when an edit
+    /// occurred strictly below the visible viewport and ZV is not visible in
+    /// the window, reuse all retained body rows verbatim while still evaluating
+    /// chrome (mode-line `%p` / `*`) freshly via `chrome_memo`.
+    fn build_offscreen_below_edit_replay(
+        &self,
+        frame_id: neovm_core::window::FrameId,
+        params: &WindowParams,
+        curr_key: &RetainedWindowKey,
+        evaluator: &neovm_core::emacs_core::Context,
+    ) -> Option<CursorOnlyReplay> {
+        let window_id = DisplayWindowId::new(params.window_id);
+        let prev = self.retained_window_matrices.get(&window_id)?;
+        if prev.key.overlay_digest != curr_key.overlay_digest {
+            return None;
+        }
+        let history = self.frame_visual_histories.get(frame_id)?;
+        // A `display (when ...)` form can inspect `(point-max)` or buffer state
+        // changed by the off-screen edit; require `NoSites`.
+        if history
+            .display_when_for(window_id)
+            .is_some_and(|r| r.record != crate::display_when::DisplayWhenRecord::NoSites)
+        {
+            return None;
+        }
+        let sources_ok = self
+            .retained_frame
+            .and_then(|frame| self.frame_visual_histories.get(frame))
+            .and_then(|history| history.cursor_sources_for(window_id))
+            .is_some_and(|sources| sources.can_replay() && sources.unchanged());
+        if !sources_ok {
+            return None;
+        }
+        let buffer = evaluator
+            .buffer_manager()
+            .get(neovm_core::buffer::BufferId(params.buffer_id))?;
+        let Some((pre_start, _pre_end)) = *self
+            .pre_fontify_dirty_spans
+            .get(&params.buffer_id)
+            .unwrap_or(&None)
+        else {
+            return None;
+        };
+        let dirty_start = match buffer.changed_char_range() {
+            Some((live_start, _)) => pre_start.min(live_start as i64),
+            None => pre_start,
+        };
+        if prev.key.point != curr_key.point
+            && crate::neovm_bridge::point_breaks_static_composition(
+                buffer,
+                neovm_core::buffer::CharPos0::new(prev.key.point.max(0) as usize),
+                neovm_core::buffer::CharPos0::new(curr_key.point.max(0) as usize),
+            )
+        {
+            return None;
+        }
+        let mut replay = prev
+            .offscreen_below_edit_replay(curr_key, dirty_start, Some(buffer))
+            .ok()?;
+        // Never blindly reuse retained chrome after a buffer edit (`%p`, `*`,
+        // or buffer size in the mode-line may change); keep `chrome: None` and
+        // attach `chrome_memo` so mode-line Lisp is evaluated freshly.
+        if crate::incremental_layout::chrome_memo::chrome_memo_mode().enabled() {
             replay.chrome_memo = prev.chrome_memo();
         }
         Some(replay)
