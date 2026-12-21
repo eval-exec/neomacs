@@ -8790,6 +8790,39 @@ impl BufferManager {
         }
     }
 
+    /// Find the first live buffer in `buffer_list()` order matching `predicate`
+    /// without allocating a temporary `Vec<BufferId>`.
+    pub fn find_live_buffer_in_order(
+        &self,
+        mut predicate: impl FnMut(&Buffer) -> bool,
+    ) -> Option<BufferId> {
+        let mut visited = 0usize;
+        for id in &self.buffer_order {
+            if let Some(buf) = self.buffers.get(id) {
+                visited += 1;
+                if predicate(buf) {
+                    return Some(*id);
+                }
+            }
+        }
+        if visited < self.buffers.len() {
+            let mut missing: Vec<BufferId> = self
+                .buffers
+                .keys()
+                .filter(|id| !self.buffer_order.contains(id))
+                .collect();
+            missing.sort_by_key(|id| id.0);
+            for id in missing {
+                if let Some(buf) = self.buffers.get(&id)
+                    && predicate(buf)
+                {
+                    return Some(id);
+                }
+            }
+        }
+        None
+    }
+
     /// List all live buffer ids in buffer-list order, with the most recently
     /// displayed or selected buffers first.
     pub fn buffer_list(&self) -> Vec<BufferId> {

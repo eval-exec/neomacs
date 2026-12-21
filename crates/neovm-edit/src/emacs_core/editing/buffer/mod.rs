@@ -1,4 +1,4 @@
-use crate::emacs_core::edit_host::{EditHost, EditVariableRead};
+use crate::emacs_core::edit_host::{EditHost, EditVariableRead, FileBufferLookup};
 
 use neovm_value::error::{
     EvalResult, Flow, LispCondition, TakeCount, expect_args, expect_args_range, expect_fixnum,
@@ -200,14 +200,13 @@ pub fn expect_integer_or_marker_in_buffers(
     crate::emacs_core::position::fix_position_with_buffers(buffers, value)
 }
 
-/// Local copy of the lisp builtins layer's `integer-or-marker-p` extractor
-/// (per-module copies are established practice below the split). Strictly
-/// fixnum-or-marker with the live-buffer marker read — NOT
-/// `position::fix_position_eval`, which additionally clamps bignums and so
-/// is not behavior-equivalent here.
-fn canonicalize_or_self(path: &std::path::Path) -> std::path::PathBuf {
-    neovm_value::system_vocab::host_path::canonicalize_host_path(path)
-        .unwrap_or_else(|_| path.to_path_buf())
+/// GNU `Fstring_equal` byte/character identity check (`src/fns.c`).
+#[inline]
+fn lisp_strings_string_equal(
+    a: &neovm_value::heap_types::LispString,
+    b: &neovm_value::heap_types::LispString,
+) -> bool {
+    a.schars() == b.schars() && a.sbytes() == b.sbytes() && a.as_bytes() == b.as_bytes()
 }
 
 /// Run a named hook through the host seam — the C13 editfns idiom: resolve
@@ -531,48 +530,39 @@ pub fn builtin_get_truename_buffer<H: EditHost>(host: &mut H, args: &[Value]) ->
             continue;
         };
         let filename = host.expect_lisp_string(args[0])?;
-        if truename.schars() == filename.schars()
-            && truename.sbytes() == filename.sbytes()
-            && truename.as_bytes() == filename.as_bytes()
-        {
+        if lisp_strings_string_equal(truename, filename) {
             return Ok(Value::make_buffer(id));
         }
     }
     Ok(Value::NIL)
 }
 
+/// GNU `Fget_file_buffer` (`src/buffer.c:493-522`): expand FILENAME once via
+/// `expand-file-name`, dispatch any matching `get-file-buffer` file-name
+/// handler, and otherwise scan live buffers in memory comparing each buffer's
+/// `buffer-file-name` directly with `Fstring_equal` (without per-buffer path
+/// expansion or filesystem `canonicalize`).
 #[doc(hidden)]
 pub fn builtin_get_file_buffer<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
-    expect_args("get-file-buffer", &args, 1)?;
-    let resolved = host.resolve_filename(expect_lisp_string(&args[0])?);
-    let resolved_path = super::file_name::lisp_file_name_to_path_buf(&resolved);
-    let resolved_true = canonicalize_or_self(&resolved_path);
-
-    let buffer_ids = {
-        let (edit, _) = host.edit_and_vars();
-        edit.buffers.buffer_list()
+    expect_args("get-file-buffer", args, 1)?;
+    let _ = expect_lisp_string(&args[0])?;
+    let expanded = match host.prepare_get_file_buffer(args[0])? {
+        FileBufferLookup::Handled(handled) => {
+            return Ok(if handled.is_buffer() {
+                handled
+            } else {
+                Value::NIL
+            });
+        }
+        FileBufferLookup::Search(expanded) => expanded,
     };
-    for id in buffer_ids {
-        let file_name = {
-            let (edit, _) = host.edit_and_vars();
-            match edit
-                .buffers
-                .get(id)
-                .and_then(|buf| buf.file_name_lisp_string())
-            {
-                Some(name) => name.clone(),
-                None => continue,
-            }
-        };
 
-        let candidate = host.resolve_filename(&file_name);
-        if candidate == resolved {
-            return Ok(Value::make_buffer(id));
-        }
-        let candidate_path = super::file_name::lisp_file_name_to_path_buf(&candidate);
-        if canonicalize_or_self(&candidate_path) == resolved_true {
-            return Ok(Value::make_buffer(id));
-        }
+    let (edit, _) = host.edit_and_vars();
+    if let Some(id) = edit.buffers.find_live_buffer_in_order(|buf| {
+        buf.file_name_lisp_string()
+            .is_some_and(|name| lisp_strings_string_equal(name, &expanded))
+    }) {
+        return Ok(Value::make_buffer(id));
     }
 
     Ok(Value::NIL)

@@ -624,6 +624,44 @@ mod unit_runtime {
     #[cfg(not(debug_assertions))]
     const DYNAMIC_MODULE_FINGERPRINT: Option<fn(&mut u64)> = None;
 
+    fn unit_expand_file_name_entry(ctx: &mut Context, args: &[Value]) -> EvalResult {
+        if args.is_empty() || args.len() > 2 {
+            return Err(neovm_value::error::signal(
+                neovm_value::error::LispCondition::WrongNumberOfArguments,
+                vec![
+                    Value::symbol("expand-file-name"),
+                    Value::fixnum(args.len() as i64),
+                ],
+            ));
+        }
+        let filename = ctx.expect_lisp_string(args[0])?.clone();
+        let default_dir = match args.get(1).copied() {
+            None => None,
+            Some(v) if v.is_nil() => None,
+            Some(v) => Some(ctx.expect_lisp_string(v)?.clone()),
+        };
+        let expanded = match default_dir {
+            Some(dir) => crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp(
+                &filename,
+                Some(&dir),
+            ),
+            None => {
+                crate::emacs_core::eval::data::file_name_expand::resolve_filename_lisp_for_eval(
+                    ctx, &filename,
+                )
+            }
+        };
+        Ok(Value::heap_string(expanded))
+    }
+
+    fn unit_dispatch_file_handler(
+        _ctx: &mut Context,
+        _operation: &str,
+        _args: &[Value],
+    ) -> Result<Option<Value>, neovm_value::error::Flow> {
+        Ok(None)
+    }
+
     static LIFECYCLE: LifecycleHooks = LifecycleHooks::new(
         DynamicModuleHooks::new(
             s::dynamic_module_reset,
@@ -671,8 +709,8 @@ mod unit_runtime {
             s::boot_clear_font_cache_state,
         ),
         FileIoHooks::new(
-            s::fileio_expand_file_name_entry,
-            s::fileio_dispatch_file_handler,
+            unit_expand_file_name_entry,
+            unit_dispatch_file_handler,
             s::fileio_lock_file,
             s::fileio_unlock_file,
             s::fileio_unlink_file_path,

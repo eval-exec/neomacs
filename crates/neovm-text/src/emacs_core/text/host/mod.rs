@@ -91,6 +91,58 @@ pub trait TextHost: EditHost {
     /// TEXT-HOST row.
     fn eval_sub(&mut self, form: Value) -> EvalResult;
 
+    /// Invoke GNU `autocmp_chars`'s `auto-composition-function` callback
+    /// (`src/composite.c:941, 976-982`) directly via `apply` with preserved
+    /// match data and (for buffer compositions) saved excursion, avoiding
+    /// per-call Lisp form allocation and `eval_sub`.  TEXT-HOST row.
+    fn call_auto_composition_function(
+        &mut self,
+        auto_composition: Value,
+        func: Value,
+        start: i64,
+        end: i64,
+        font: Value,
+        string: Value,
+    ) -> Option<Value> {
+        let quote = |value: Value| {
+            Value::list(vec![
+                Value::symbol(neovm_value::intern::intern("quote")),
+                value,
+            ])
+        };
+        let call = Value::list(vec![
+            Value::symbol(neovm_value::intern::intern("save-match-data")),
+            Value::list(vec![
+                Value::symbol(neovm_value::intern::intern("save-excursion")),
+                Value::list(vec![
+                    Value::symbol(neovm_value::intern::intern("funcall")),
+                    quote(auto_composition),
+                    quote(func),
+                    Value::fixnum(start),
+                    Value::fixnum(end),
+                    quote(font),
+                    quote(string),
+                    Value::NIL,
+                ]),
+            ]),
+        ]);
+        self.eval_sub(call).ok().filter(|v| !v.is_nil())
+    }
+
+    /// Acquire the reusable `gstring_work` vector populated with its header
+    /// slot (`[header, nil, ...]`), matching GNU `fill_gstring_header` +
+    /// `Fcomposition_get_gstring` (`src/composite.c:844-865, 1990-1995`).
+    fn acquire_gstring_scratch(&mut self, header_head: Value, codes: &[u32]) -> Value {
+        let mut encoded = Vec::with_capacity(1 + codes.len());
+        encoded.push(header_head);
+        encoded.extend(codes.iter().map(|&code| Value::fixnum(i64::from(code))));
+        let header = Value::vector(encoded);
+        let needed_len = (codes.len() + 2).max(10);
+        let mut work = vec![Value::NIL; needed_len];
+        work[0] = header;
+        Value::vector(work)
+    }
+
     /// GNU `composition_gstring_lookup_cache` (src/composite.c): the shaped
     /// gstring cached for HEADER, when one exists.  A hit carries a fixnum
     /// LGSTRING_ID, so the automatic-composition search can skip the rule
@@ -100,20 +152,17 @@ pub trait TextHost: EditHost {
         None
     }
 
-    /// Allocation-free `composition_gstring_lookup_cache` probe keyed by an
-    /// opened font object and raw character codes, avoiding a throwaway Lisp
-    /// header vector on cache hits.  TEXT-HOST row.
-    fn composition_gstring_cache_lookup_font_codes(
+    /// Allocation-free `composition_gstring_lookup_cache` probe keyed by a
+    /// header slot-0 value (opened font object or coding-system symbol) and
+    /// raw character codes, avoiding a throwaway Lisp header vector on cache
+    /// hits.  TEXT-HOST row.
+    fn composition_gstring_cache_lookup_header_codes(
         &mut self,
-        font: Value,
+        header_head: Value,
         codes: &[u32],
     ) -> Option<Value> {
         let mut encoded = Vec::with_capacity(1 + codes.len());
-        encoded.push(if font.is_font_object() {
-            font
-        } else {
-            Value::symbol("utf-8-unix")
-        });
+        encoded.push(header_head);
         encoded.extend(codes.iter().map(|&code| Value::fixnum(i64::from(code))));
         self.composition_gstring_cache_lookup(Value::vector(encoded))
     }
