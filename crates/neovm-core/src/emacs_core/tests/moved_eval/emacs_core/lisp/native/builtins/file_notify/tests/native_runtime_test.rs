@@ -43,10 +43,7 @@ fn kqueue_add_watch(
 }
 
 #[cfg(target_os = "macos")]
-fn kqueue_rm_watch(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+fn kqueue_rm_watch(eval: &mut neovm_eval::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     subr_call(eval, "kqueue-rm-watch", args)
 }
 
@@ -71,7 +68,7 @@ fn native_watch_is_valid(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     descriptor: Value,
 ) -> bool {
-    subr_call(eval, "w32notify-valid-p", vec![descriptor]).expect("query Windows watch validity")
+    subr_call(eval, "w32notify-valid-p", &[descriptor]).expect("query Windows watch validity")
         == Value::T
 }
 
