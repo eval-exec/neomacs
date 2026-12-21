@@ -1,7 +1,9 @@
 //! Native Lisp declarations owned by GNU `src/sqlite.c`'s mirror.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin1, SubrSpec};
+#[cfg(feature = "sqlite")]
+use neovm_eval::emacs_core::subr::{FixedMin2, FixedMin3, FixedMin4};
 
 // Keep declarations in GNU `syms_of_sqlite` order.  Item-level feature gates
 // leave only GNU's two capability probes when the backend is omitted.

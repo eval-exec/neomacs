@@ -154,6 +154,38 @@ pub struct FileNotifyHostQueries {
     pub file_exists_p: fn(&mut Context, &[Value]) -> neovm_value::error::EvalResult,
 }
 
+impl FileNotifyHostQueries {
+    /// Call `(expand-file-name FILE DEFAULT-DIRECTORY)` through the installed
+    /// host query table without exposing raw slice ABI assembly to platform
+    /// backends.
+    #[inline]
+    pub fn expand_file_name(
+        &self,
+        ctx: &mut Context,
+        file: Value,
+        default_directory: Value,
+    ) -> neovm_value::error::EvalResult {
+        (self.expand_file_name)(ctx, &[file, default_directory])
+    }
+
+    /// Call `(directory-file-name DIRECTORY)` through the installed host query
+    /// table.
+    #[inline]
+    pub fn directory_file_name(
+        &self,
+        ctx: &mut Context,
+        directory: Value,
+    ) -> neovm_value::error::EvalResult {
+        (self.directory_file_name)(ctx, &[directory])
+    }
+
+    /// Call `(file-exists-p FILE)` through the installed host query table.
+    #[inline]
+    pub fn file_exists_p(&self, ctx: &mut Context, file: Value) -> neovm_value::error::EvalResult {
+        (self.file_exists_p)(ctx, &[file])
+    }
+}
+
 impl EvalHookSet {
     /// Build the one canonical set core owns.
     #[allow(clippy::too_many_arguments)] // one cold descriptor, one install site
@@ -438,5 +470,47 @@ impl Context {
             "an existing Context implies a published eval hook set"
         );
         EvalHooksInstalled::mint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FileNotifyHostQueries;
+    use neovm_value::error::EvalResult;
+    use neovm_value::value::Value;
+
+    #[test]
+    fn file_notify_host_queries_typed_methods_forward_exact_slices() {
+        fn stub_expand(_ctx: &mut super::Context, args: &[Value]) -> EvalResult {
+            assert_eq!(args.len(), 2);
+            Ok(Value::cons(args[0], args[1]))
+        }
+        fn stub_dir(_ctx: &mut super::Context, args: &[Value]) -> EvalResult {
+            assert_eq!(args.len(), 1);
+            Ok(args[0])
+        }
+        fn stub_exists(_ctx: &mut super::Context, args: &[Value]) -> EvalResult {
+            assert_eq!(args.len(), 1);
+            Ok(Value::bool_val(args[0].is_truthy()))
+        }
+
+        let queries = FileNotifyHostQueries {
+            expand_file_name: stub_expand,
+            directory_file_name: stub_dir,
+            file_exists_p: stub_exists,
+        };
+        let mut ctx = super::Context::new(crate::test_utils::unit_runtime());
+        let file = Value::string("foo.txt");
+        let dir = Value::string("/tmp");
+
+        let expanded = queries.expand_file_name(&mut ctx, file, dir).unwrap();
+        assert_eq!(expanded.cons_car(), file);
+        assert_eq!(expanded.cons_cdr(), dir);
+        assert_eq!(queries.directory_file_name(&mut ctx, dir).unwrap(), dir);
+        assert_eq!(queries.file_exists_p(&mut ctx, file).unwrap(), Value::T);
+        assert_eq!(
+            queries.file_exists_p(&mut ctx, Value::NIL).unwrap(),
+            Value::NIL
+        );
     }
 }

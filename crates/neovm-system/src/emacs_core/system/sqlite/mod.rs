@@ -1420,18 +1420,32 @@ pub fn swap_world_state(_slot: &mut dyn std::any::Any) {}
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn is_sqlite_object(
-    args: Vec<neovm_value::value::Value>,
+    args: &[neovm_value::value::Value],
 ) -> neovm_value::error::EvalResult {
-    neovm_eval::emacs_core::builtins::expect_args("sqlitep", &args, 1)?;
+    neovm_eval::emacs_core::builtins::expect_args("sqlitep", args, 1)?;
     Ok(neovm_value::value::Value::NIL)
 }
 
 #[cfg(not(feature = "sqlite"))]
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn available_p(args: Vec<neovm_value::value::Value>) -> neovm_value::error::EvalResult {
-    neovm_eval::emacs_core::builtins::expect_args("sqlite-available-p", &args, 0)?;
+pub(crate) fn available_p(args: &[neovm_value::value::Value]) -> neovm_value::error::EvalResult {
+    neovm_eval::emacs_core::builtins::expect_args("sqlite-available-p", args, 0)?;
     Ok(neovm_value::value::Value::NIL)
+}
+
+#[cfg(all(test, not(feature = "sqlite")))]
+mod disabled_tests {
+    use super::{available_p, is_sqlite_object};
+    use neovm_value::value::Value;
+
+    #[test]
+    fn disabled_sqlite_probes_accept_slice_args_and_return_nil() {
+        assert_eq!(available_p(&[]).unwrap(), Value::NIL);
+        assert!(available_p(&[Value::NIL]).is_err());
+        assert_eq!(is_sqlite_object(&[Value::NIL]).unwrap(), Value::NIL);
+        assert!(is_sqlite_object(&[]).is_err());
+    }
 }
 
 #[doc(hidden)]
