@@ -1508,11 +1508,7 @@ fn root_new_interactive_args(
 /// the letter itself is inserted as it is, and the octal code takes 3 digits (`%03o`).
 fn invalid_interactive_control_letter_error(eval: &Context, letter: char) -> Flow {
     let codepoint = letter as u32;
-    let style = crate::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
-        eval.symbol_mode(),
-    );
+    let style = eval.effective_text_quoting_style();
     let open = crate::emacs_core::coding::requote_c_error_message("`", style);
     let close = crate::emacs_core::coding::requote_c_error_message("'", style);
     signal(

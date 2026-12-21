@@ -4189,16 +4189,10 @@ fn display_cannot_be_opened_error(
     eval: &neovm_eval::emacs_core::eval::Context,
     display: &str,
 ) -> Flow {
-    let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
-        eval.symbol_mode(),
-    );
-    let message = neovm_text::emacs_core::coding::requote_c_error_message(
-        &format!("Display {display} can't be opened"),
-        quoting,
-    );
-    signal("error", vec![Value::string(message)])
+    eval.signal_c_error(neovm_value::errors::CErrorMessage::with_string_arg(
+        "Display %s can't be opened",
+        display,
+    ))
 }
 
 /// Check DISPLAY and a non-nil XRM-STRING before admitting a connection.

@@ -36,6 +36,49 @@ use neovm_value::heap_types::LispString;
 use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::value::Value;
 
+impl Context {
+    /// Effective `text-quoting-style` for the current buffer and variables
+    /// (GNU `doprnt.c:493-499`, `src/doc.c`).
+    pub fn effective_text_quoting_style(&self) -> neovm_text::emacs_core::coding::TextQuotingStyle {
+        neovm_text::emacs_core::coding::effective_text_quoting_style(
+            self.variables(),
+            self.edit.buffers.current_buffer(),
+            self.symbol_mode(),
+        )
+    }
+
+    /// Format and signal a GNU C `error(...)` template respecting the current
+    /// buffer's `text-quoting-style` while leaving `%s` data verbatim
+    /// (`doprnt.c:493-499`).
+    #[cold]
+    #[inline(never)]
+    pub fn signal_c_error<'a>(
+        &self,
+        message: impl Into<neovm_value::errors::CErrorMessage<'a>>,
+    ) -> Flow {
+        let message = message.into();
+        let style = self.effective_text_quoting_style();
+        let template =
+            neovm_text::emacs_core::coding::requote_c_error_message(message.template(), style);
+        // GNU doprnt substitutes quotes in the format, not in `%s` data.
+        let text = match message.string_arg() {
+            Some(argument) => {
+                debug_assert_eq!(
+                    template.matches("%s").count(),
+                    1,
+                    "CErrorMessage::with_string_arg template must contain exactly one `%s`"
+                );
+                template.replacen("%s", argument, 1)
+            }
+            None => template,
+        };
+        neovm_value::error::signal(
+            neovm_value::error::LispCondition::Error,
+            vec![Value::string(text)],
+        )
+    }
+}
+
 impl EditHost for Context {
     fn set_current_buffer_multibyte(
         &mut self,
@@ -368,27 +411,11 @@ impl EditHost for Context {
 
     /// GNU eval.c:2285-2287 routes native error templates through doprnt;
     /// doprnt.c:493-499 translates quotes according to text-quoting-style.
-    /// Body moved verbatim from text/coding's inherent `impl Context`
-    /// (stage-3b: coding then names no Context at all).
+    /// Delegates to [`Context::signal_c_error`].
     #[cold]
     #[inline(never)]
     fn signal_c_error(&self, message: neovm_value::errors::CErrorMessage<'_>) -> Flow {
-        let style = neovm_text::emacs_core::coding::effective_text_quoting_style(
-            self.variables(),
-            self.edit.buffers.current_buffer(),
-            self.symbol_mode(),
-        );
-        let template =
-            neovm_text::emacs_core::coding::requote_c_error_message(message.template(), style);
-        // GNU doprnt substitutes quotes in the format, not in `%s` data.
-        let text = match message.string_arg() {
-            Some(argument) => template.replacen("%s", argument, 1),
-            None => template,
-        };
-        neovm_value::error::signal(
-            neovm_value::error::LispCondition::Error,
-            vec![Value::string(text)],
-        )
+        Context::signal_c_error(self, message)
     }
 
     fn apply(&mut self, function: Value, args: &[Value]) -> EvalResult {

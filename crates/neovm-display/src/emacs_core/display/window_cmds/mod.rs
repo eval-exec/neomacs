@@ -8469,17 +8469,9 @@ fn recenter_backward_origin(
                 buffer_id, point, ..
             } => {
                 if buffers.current_buffer_id() != Some(*buffer_id) {
-                    let quoting_style =
-                        neovm_text::emacs_core::coding::effective_text_quoting_style(
-                            eval.variables(),
-                            eval.edit.buffers.current_buffer(),
-                            eval.symbol_mode(),
-                        );
-                    let message = neovm_text::emacs_core::coding::requote_c_error_message(
+                    return Err(eval.signal_c_error(
                         "`recenter'ing a window that does not display current-buffer",
-                        quoting_style,
-                    );
-                    return Err(signal("error", vec![Value::string(message)]));
+                    ));
                 }
                 let point = buffers
                     .get(*buffer_id)

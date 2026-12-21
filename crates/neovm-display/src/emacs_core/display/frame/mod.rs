@@ -2947,6 +2947,52 @@ pub fn builtin_modify_frame_parameters(
     result
 }
 
+/// Valid `tool-bar-position` values accepted for a GUI frame on this target.
+///
+/// Compiled unconditionally (using `cfg!(target_os = "macos")` instead of
+/// `#[cfg(target_os = "macos")]`) so macOS-specific validation is always
+/// type-checked and unit-testable on every platform.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ToolBarPositionPolicy {
+    /// GNU macOS NS (`src/nsfns.m:774-779`, `ns_set_tool_bar_position`): only
+    /// `top` is allowed; any other value signals an error before mutating the
+    /// frame parameter or geometry.
+    TopOnly,
+    /// Current non-macOS Neomacs pass-through (GNU GTK/PGTK validates
+    /// `left`/`right`/`top`/`bottom` and non-GTK X11/W32 validates
+    /// `top`/`bottom`; this target policy preserves existing non-macOS
+    /// behavior without changing it here).
+    Unrestricted,
+}
+
+impl ToolBarPositionPolicy {
+    const fn for_current_target() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::TopOnly
+        } else {
+            Self::Unrestricted
+        }
+    }
+
+    fn validate(
+        self,
+        eval: &neovm_eval::emacs_core::eval::Context,
+        value: Value,
+    ) -> Result<(), Flow> {
+        match self {
+            Self::TopOnly => {
+                // GNU `src/nsfns.m:777` checks pointer identity `EQ (arg, Qtop)`,
+                // so an uninterned `(make-symbol "top")` must be rejected too.
+                if value.as_symbol_id(eval.symbol_mode()) != Some(intern("top")) {
+                    return Err(eval.signal_c_error("Tool bar position must be `top'"));
+                }
+                Ok(())
+            }
+            Self::Unrestricted => Ok(()),
+        }
+    }
+}
+
 fn modify_frame_parameters_rooted(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
@@ -2983,25 +3029,13 @@ fn modify_frame_parameters_rooted(
                 // macOS NS GUI frames, `tool-bar-position` must be `top`; any
                 // other value signals an error before mutating the parameter
                 // or frame geometry, respecting `text-quoting-style`.
-                #[cfg(target_os = "macos")]
                 if key_name == "tool-bar-position"
                     && eval
                         .frame_manager()
                         .get(fid)
                         .is_some_and(|frame| frame.effective_window_system().is_some())
-                    && !pair_cdr.is_symbol_named("top", symbol_mode)
                 {
-                    let quoting_style =
-                        neovm_text::emacs_core::coding::effective_text_quoting_style(
-                            eval.variables(),
-                            eval.edit.buffers.current_buffer(),
-                            symbol_mode,
-                        );
-                    let message = neovm_text::emacs_core::coding::requote_c_error_message(
-                        "Tool bar position must be `top'",
-                        quoting_style,
-                    );
-                    return Err(signal("error", vec![Value::string(message)]));
+                    ToolBarPositionPolicy::for_current_target().validate(eval, pair_cdr)?;
                 }
                 let chrome_change = chrome_resize::ChromeChange::capture(
                     eval,
@@ -4799,5 +4833,88 @@ mod ns_appearance_tests {
             ]
         );
         assert_eq!(*transparents.borrow(), vec![(fid, true), (fid, false)]);
+    }
+
+    #[test]
+    fn tool_bar_position_top_only_policy_respects_global_and_buffer_local_text_quoting_style() {
+        let mut eval = crate::test_utils::unit_context();
+
+        assert!(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, Value::symbol("top"))
+                .is_ok()
+        );
+        assert!(
+            ToolBarPositionPolicy::Unrestricted
+                .validate(&eval, Value::symbol("bottom"))
+                .is_ok()
+        );
+
+        let extract_msg = |flow: Flow| -> String {
+            match flow.into_kind() {
+                neovm_value::error::FlowKind::Signal(sig) => {
+                    assert_eq!(sig.symbol_name(), "error");
+                    assert_eq!(sig.data.len(), 1);
+                    sig.data
+                        .first()
+                        .and_then(|v| v.as_utf8_str())
+                        .expect("error message string")
+                        .to_string()
+                }
+                other => panic!("expected signal, got {other:?}"),
+            }
+        };
+
+        // Uninterned `(make-symbol "top")` must be rejected just like GNU `EQ (arg, Qtop)`.
+        let uninterned_top = eval
+            .eval_str(r#"(make-symbol "top")"#)
+            .expect("make-symbol top");
+        assert!(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, uninterned_top)
+                .is_err(),
+            "uninterned top must fail under TopOnly (GNU EQ(arg, Qtop))"
+        );
+
+        // Default (`curve`): curved quotes.
+        eval.set_variable("text-quoting-style", Value::NIL);
+        let msg = extract_msg(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, Value::symbol("bottom"))
+                .expect_err("bottom must fail under TopOnly"),
+        );
+        assert_eq!(msg, "Tool bar position must be \u{2018}top\u{2019}");
+
+        // Global `straight`: straight single quotes.
+        eval.set_variable("text-quoting-style", Value::symbol("straight"));
+        let msg = extract_msg(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, Value::symbol("left"))
+                .expect_err("left must fail under TopOnly"),
+        );
+        assert_eq!(msg, "Tool bar position must be 'top'");
+
+        // Buffer-local `grave` overrides global `straight` (the exact bug #1196 fixed).
+        eval.eval_str(
+            "(progn (make-local-variable 'text-quoting-style) (setq text-quoting-style 'grave))",
+        )
+        .expect("make text-quoting-style buffer-local");
+        let msg = extract_msg(
+            ToolBarPositionPolicy::TopOnly
+                .validate(&eval, Value::symbol("right"))
+                .expect_err("right must fail under TopOnly"),
+        );
+        assert_eq!(msg, "Tool bar position must be `top'");
+
+        // `CErrorMessage::with_string_arg` requotes only the template, leaving `%s` data verbatim.
+        eval.eval_str("(setq text-quoting-style 'curve)")
+            .expect("set buffer-local text-quoting-style to curve");
+        let msg = extract_msg(eval.signal_c_error(
+            neovm_value::errors::CErrorMessage::with_string_arg(
+                "Font `%s' is not defined",
+                "bad`font'name",
+            ),
+        ));
+        assert_eq!(msg, "Font \u{2018}bad`font'name\u{2019} is not defined");
     }
 }

@@ -675,16 +675,7 @@ pub fn builtin_commandp_interactive(eval: &mut Context, args: &[Value]) -> EvalR
             // its apostrophe follows the effective `text-quoting-style`.
             // Constructing a Rust string directly would permanently bake in
             // the straight-quote spelling and bypass that typed policy.
-            let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(
-                eval.variables(),
-                eval.edit.buffers.current_buffer(),
-                symbol_mode,
-            );
-            let message = neovm_text::emacs_core::coding::requote_c_error_message(
-                "Found an 'interactive-form' property!",
-                quoting_style,
-            );
-            return Err(signal("error", vec![Value::string(message)]));
+            return Err(eval.signal_c_error("Found an 'interactive-form' property!"));
         }
         let Some(next) = crate::emacs_core::builtins::symbols::symbol_function_cell_in_obarray(
             &eval.obarray(),
