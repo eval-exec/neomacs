@@ -346,21 +346,39 @@ fn regex_parity_proptest_smoke() {
     assert!(n >= 150, "smoke sweep compared too few cases: {n}");
 }
 
-/// Full ≥50k-case sweep. In snapshot mode this is a structural self-check. All
-/// non-snapshot modes compare every batch with GNU Emacs found on `PATH` or
-/// selected via `NEOVM_FORCE_ORACLE_PATH`.
-#[test]
-fn regex_parity_proptest_full() {
+/// Full ≥50k-case sweep, one test per seed stream so the four ~13.5k-case
+/// sweeps run in parallel instead of serially behind one watchdog. In snapshot
+/// mode each is a structural self-check. All non-snapshot modes compare every
+/// batch with GNU Emacs found on `PATH` or selected via
+/// `NEOVM_FORCE_ORACLE_PATH`.
+fn regex_parity_full_seed(seed: u64) {
     if !oracle_prop_enabled() {
         return;
     }
-    // 4 independent seed streams × 45 batches × 300 cases ≈ 54k cases.
-    let mut total = 0;
-    for seed in [0x1111_2222u64, 0x3333_4444, 0x5555_6666, 0x7777_8888] {
-        total += run_sweep(seed, 45, 300);
-    }
+    // 45 batches × 300 cases per seed; 4 seeds ≈ 54k cases.
+    let total = run_sweep(seed, 45, 300);
     assert!(
-        total >= 50_000,
-        "full sweep compared too few cases: {total}"
+        total >= 13_500,
+        "full sweep seed {seed:#x} compared too few cases: {total}"
     );
+}
+
+#[test]
+fn regex_parity_proptest_full_seed_1111_2222() {
+    regex_parity_full_seed(0x1111_2222);
+}
+
+#[test]
+fn regex_parity_proptest_full_seed_3333_4444() {
+    regex_parity_full_seed(0x3333_4444);
+}
+
+#[test]
+fn regex_parity_proptest_full_seed_5555_6666() {
+    regex_parity_full_seed(0x5555_6666);
+}
+
+#[test]
+fn regex_parity_proptest_full_seed_7777_8888() {
+    regex_parity_full_seed(0x7777_8888);
 }
