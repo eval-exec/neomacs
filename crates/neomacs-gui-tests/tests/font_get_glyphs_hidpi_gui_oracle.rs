@@ -298,9 +298,7 @@ fn opened_font_glyphs_match_layout_and_raster_at_native_scale_two() {
         oracle.is_attested(),
         "requires the pinned checked GNU oracle"
     );
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut observations = Vec::new();
     for height in [113, 120] {
         let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(

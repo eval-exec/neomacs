@@ -4,7 +4,7 @@
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, process::Command, time::Duration};
+use std::{fs, process::Command, time::Duration};
 
 #[test]
 // Prerequisites: requires GNU GUI Emacs, Xvfb, GSettings and Ubuntu Mono/DejaVu fonts.
@@ -408,9 +408,7 @@ fn run_live_font(
         .unwrap();
     let binary = match backend {
         GuiBackend::LinuxX11 => neomacs_test_oracle::gnu::gnu_oracle().executable_path(),
-        GuiBackend::LinuxWayland => std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target/release-fast/neomacs")),
+        GuiBackend::LinuxWayland => neomacs_test_env::neomacs_binary_path(&root),
         _ => unreachable!("live GSettings oracle runs on Linux"),
     };
     let mut plan = GuiTestPlan::new(

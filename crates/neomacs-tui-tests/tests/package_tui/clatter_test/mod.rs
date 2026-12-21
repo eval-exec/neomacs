@@ -14,9 +14,7 @@ fn clatter_process_filter_notification_completes_and_remains_visible() {
     let gnu = EmacsRuntime::gnu_emacs();
     let packages = PreparedPackageSet::from_locked_melpa(&gnu, CLATTER_PIN, "clatter-notify.el")
         .expect("prepare pinned real Clatter package");
-    let neo = std::env::var_os("NEOMACS_TUI_NEOMACS_BIN")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(neomacs_melpa_test_support::neomacs_binary);
+    let neo = neomacs_melpa_test_support::neomacs_binary();
     for (label, program) in [
         // The TUI PTY harness pins the child environment; this probe only
         // needs GNU's executable path (the canonical command would require

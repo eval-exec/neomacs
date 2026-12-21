@@ -3,7 +3,7 @@ use neomacs_gui_tests::{
     ProcessGuiCommandRunner,
 };
 use serde_json::Value;
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[test]
 fn third_recenter_keeps_point_fully_visible_at_bottom_with_taller_rows() {
@@ -15,9 +15,7 @@ fn third_recenter_keeps_point_fully_visible_at_bottom_with_taller_rows() {
         _ => panic!("set NEOMACS_GUI_TEST_BACKEND"),
     };
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-recenter-box-drawing")
         .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)

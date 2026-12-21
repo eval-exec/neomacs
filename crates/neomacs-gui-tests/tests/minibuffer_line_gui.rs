@@ -17,7 +17,7 @@ use neomacs_gui_tests::{
 };
 use neomacs_infra::packages;
 use neomacs_melpa_test_support::EmacsRuntime;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 #[test]
 fn minibuffer_line_renders_in_the_graphical_miniwindow() {
@@ -32,9 +32,7 @@ fn minibuffer_line_renders_in_the_graphical_miniwindow() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .expect("display session should start");
-    let program = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let program = neomacs_test_env::neomacs_binary_path(&root);
     // Provision through the ELPA lock row (name + version + commit; no
     // package source is vendored) into the shared cache.
     let provisioned = packages::provision(

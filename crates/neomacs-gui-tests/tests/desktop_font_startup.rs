@@ -4,7 +4,7 @@ use neomacs_gui_tests::{
     GuiBackend, GuiRunOptions, GuiRunResult, GuiRunStatus, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner, WaylandOutput, WestonDesktop, start_weston_with_desktop,
 };
-use std::{fs, path::PathBuf, process::Command, time::Duration};
+use std::{fs, process::Command, time::Duration};
 
 #[test]
 // Prerequisites: requires release binary/pdump, Weston, glib-compile-schemas, Ubuntu Mono and DejaVu fonts.
@@ -273,9 +273,7 @@ fn check_fixture_with_font(
     let fontconfig = crate::desktop_font_pins::desktop_font_fontconfig(&artifacts);
     let backend = GuiBackend::LinuxWayland;
     let session = start_weston_with_desktop(&artifacts, output, desktop).unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

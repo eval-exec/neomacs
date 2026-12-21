@@ -5,13 +5,11 @@ use std::{path::PathBuf, process::Command};
 /// means "this job prepared the environment", so a missing binary is a loud
 /// failure, not a skip.
 fn release_binary(root: &std::path::Path) -> PathBuf {
-    let path = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let path = neomacs_test_env::neomacs_binary_path(root);
     assert!(
         path.is_file(),
         "release-pdump-tests needs a release neomacs at {}; build it with \
-         `cargo xtask fresh-build --profile release-fast` or set NEOMACS_GUI_TEST_BINARY",
+         `cargo xtask fresh-build --release` or set NEOMACS_BIN",
         path.display(),
     );
     path

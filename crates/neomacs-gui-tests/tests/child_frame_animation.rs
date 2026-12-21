@@ -20,7 +20,7 @@
 use serde_json::Value;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command},
     thread,
     time::Duration,
@@ -206,9 +206,7 @@ focus_follows_mouse yes
     let display_env = session.env().to_vec();
     let state_path = artifacts.join("state.json");
     let snapshot_path = artifacts.join("snapshot.json");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let _editor = OwnedChild(
         Command::new(&binary)
             .args(["-Q", "-l"])

@@ -17,11 +17,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner,
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{fs, path::Path, time::Duration};
 
 /// Minimum solid-pixel count for each beveled `gamegrid` tile shade and for
 /// chromatic tetromino pixels on a 10x20 Tetris board.
@@ -123,9 +119,7 @@ fn tetris_xpm_color_symbols_matches_gnu(neo_backend: GuiBackend) {
         oracle.is_attested(),
         "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
 
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))

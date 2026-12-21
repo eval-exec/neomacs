@@ -68,9 +68,7 @@ fn native_border_drag_keeps_the_mode_line_height() {
     // screen coordinates are physical pixels on a per-monitor-aware desktop.
     unsafe { SetProcessDPIAware() };
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs.exe"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     assert!(binary.is_file(), "missing GUI binary {}", binary.display());
     let scratch = neomacs_test_env::TestScratchDir::new("gui-windows-border-drag")
         .expect("create owned GUI scratch");
@@ -233,9 +231,7 @@ fn native_continuous_border_drag_never_stretches_chrome_bands() {
     // screen coordinates are physical pixels on a per-monitor-aware desktop.
     unsafe { SetProcessDPIAware() };
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs.exe"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     assert!(binary.is_file(), "missing GUI binary {}", binary.display());
     let scratch = neomacs_test_env::TestScratchDir::new("gui-windows-continuous-border-drag")
         .expect("create owned GUI scratch");

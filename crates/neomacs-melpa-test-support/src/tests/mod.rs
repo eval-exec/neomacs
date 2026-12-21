@@ -10,23 +10,23 @@ use super::*;
 mod process_test;
 
 #[test]
-fn neomacs_binary_prefers_neomacs_bin_then_neovm_binary_path() {
+fn neomacs_binary_prefers_neomacs_bin_then_workspace_release_default() {
     let workspace = Path::new("/workspace");
     assert_eq!(
-        resolve_neomacs_binary(
-            Some(OsStr::new("/explicit/neomacs")),
-            Some(OsStr::new("/oracle/neomacs")),
-            workspace,
-        ),
+        resolve_neomacs_binary(Some(OsStr::new("/explicit/neomacs")), workspace),
         Path::new("/explicit/neomacs")
     );
     assert_eq!(
-        resolve_neomacs_binary(None, Some(OsStr::new("/oracle/neomacs")), workspace),
-        Path::new("/oracle/neomacs")
+        resolve_neomacs_binary(Some(OsStr::new("")), workspace),
+        workspace
+            .join("target/release")
+            .join(neomacs_test_env::NEOMACS_EXE_NAME)
     );
     assert_eq!(
-        resolve_neomacs_binary(None, None, workspace),
-        Path::new("/workspace/target/release-fast/neomacs")
+        resolve_neomacs_binary(None, workspace),
+        workspace
+            .join("target/release")
+            .join(neomacs_test_env::NEOMACS_EXE_NAME)
     );
 }
 

@@ -1,8 +1,8 @@
 //! Shared oracle helpers for Elisp unit tests.
 //!
 //! These helpers are intentionally test-only. The default snapshot mode only
-//! requires a fresh-built Neomacs runtime at `target/release-fast/neomacs` (or
-//! `NEOVM_BINARY_PATH`). Live oracle modes also require GNU Emacs on PATH (or
+//! requires a fresh-built Neomacs runtime at `target/release/neomacs` (or
+//! `NEOMACS_BIN`). Live oracle modes also require GNU Emacs on PATH (or
 //! via `NEOVM_FORCE_ORACLE_PATH`).
 
 use colored::Colorize;
@@ -455,12 +455,9 @@ fn oracle_emacs_available() -> bool {
 }
 
 pub(crate) fn neomacs_binary_path() -> String {
-    let path = std::env::var("NEOVM_BINARY_PATH").unwrap_or_else(|_| {
-        oracle_sandbox::project_root()
-            .join("target/release-fast/neomacs")
-            .to_string_lossy()
-            .into_owned()
-    });
+    let path = neomacs_test_env::neomacs_binary_path(oracle_sandbox::project_root())
+        .to_string_lossy()
+        .into_owned();
     ensure_fresh_build_attested(&path);
     path
 }
@@ -2257,7 +2254,7 @@ fn run_parity_under_envs(
 }
 
 /// Whether the AOT battery runs: `NEOVM_ORACLE_AOT=1`, set when the Neomacs
-/// binary under test (`NEOVM_BINARY_PATH`) was built with its dump-time
+/// binary under test (`NEOMACS_BIN`) was built with its dump-time
 /// preload (`cargo xtask fresh-build --aot-preload`). Without a preload there
 /// is nothing AOT could serve, so the battery would pass vacuously; it stays
 /// off unless asked for, and once asked for it refuses to be vacuous.

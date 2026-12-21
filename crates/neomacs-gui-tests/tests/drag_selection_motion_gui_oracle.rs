@@ -28,7 +28,7 @@ use neomacs_gui_tests::{
 use serde_json::Value;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     sync::{
         Arc,
@@ -302,9 +302,7 @@ fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
         oracle.is_attested(),
         "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
         "gui-drag_selection_motion_gui_oracle-{}",
         "gnu"
@@ -362,9 +360,7 @@ fn drag_redisplays_only_for_delivered_steps_like_gnu_on_x11() {
         oracle.is_attested(),
         "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let run_scratch_3 = neomacs_test_env::TestScratchDir::new(&format!(
         "gui-drag_selection_motion_gui_oracle-{}",
         "gnu"

@@ -6,7 +6,7 @@
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, io, path::PathBuf, time::Duration};
+use std::{fs, io, time::Duration};
 
 /// Honor explicit compositor selection, defaulting to the host's native backend.
 fn commit_probe_backend(configured: Option<&str>) -> GuiBackend {
@@ -35,9 +35,7 @@ fn run_fixture_probe(probe: &str, fixture: &str) {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
-    let program = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let program = neomacs_test_env::neomacs_binary_path(&root);
     let missing_telemetry = probe == "rtl-missing-telemetry";
     // Per-backend, per-process files: a repeat run or a concurrent run on
     // the other backend must never see this run's telemetry or results.

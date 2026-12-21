@@ -160,9 +160,7 @@ mod linux {
             serde_json::to_vec_pretty(&json!({"startup":ready,"restored":restored})).unwrap(),
         )
         .unwrap();
-        let neo = PathBuf::from(
-            std::env::var_os("NEOMACS_GUI_TEST_BINARY").expect("matching fresh Neo runtime"),
-        );
+        let neo = neomacs_test_env::neomacs_binary_path(&root);
         let mut gnu_live = editor(
             &root, &artifacts, "gnu-live", &oracle, true, &settings, &config,
         );

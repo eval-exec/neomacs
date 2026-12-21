@@ -12,7 +12,7 @@ use neomacs_gui_tests::{
     CommandSpec, DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions,
     GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 /// `etc/rgb.txt` for the names in the report. `green` and `maroon` are pinned
 /// against their CSS values (#008000 / #800000), `grayNN` against the ladder
@@ -122,9 +122,7 @@ fn xpm_named_colors_resolve_like_gnu_and_paint_that_way() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

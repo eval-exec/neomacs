@@ -13,7 +13,7 @@
 # the X server running after Neomacs exits.
 #
 # Environment:
-#   NEOMACS   path to the neomacs binary (default: target/release-fast/neomacs)
+#   NEOMACS_BIN   path to the neomacs binary (default: target/release/neomacs)
 #   EXWM_HARNESS_XELB_DIR / EXWM_HARNESS_EXWM_DIR
 #             provisioned xelb/exwm package directories.  When unset, the
 #             script asks neomacs-infra to prepare the pinned MELPA lock rows.
@@ -21,7 +21,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$here/../../../.." && pwd)"
-NEOMACS="${NEOMACS:-$repo_root/target/release-fast/neomacs}"
+NEOMACS="${NEOMACS_BIN:-${NEOMACS:-$repo_root/target/release/neomacs}}"
 
 keep=false
 server_args=()
@@ -37,7 +37,7 @@ done
 
 [[ -x "$NEOMACS" ]] || {
     echo "error: neomacs binary not found at $NEOMACS" >&2
-    echo "       build it with: cargo xtask fresh-build --profile release-fast" >&2
+    echo "       build it with: cargo xtask fresh-build --release" >&2
     exit 1
 }
 

@@ -4,7 +4,7 @@
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 fn run_geometry_probe(probe: &str, gnu: bool) {
     let root = neomacs_infra::crate_root!().join("../..");
@@ -21,9 +21,7 @@ fn run_geometry_probe(probe: &str, gnu: bool) {
     let program = if gnu {
         neomacs_test_oracle::gnu::gnu_oracle().executable_path()
     } else {
-        std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
+        neomacs_test_env::neomacs_binary_path(&root)
     };
     let mut plan = GuiTestPlan::new(
         backend,

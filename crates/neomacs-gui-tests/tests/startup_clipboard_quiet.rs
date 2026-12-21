@@ -12,7 +12,7 @@
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 fn startup_logs_no_clipboard_warn(backend: GuiBackend) {
     let root = neomacs_infra::workspace_root();
@@ -20,9 +20,7 @@ fn startup_logs_no_clipboard_warn(backend: GuiBackend) {
         .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/startup-clipboard-quiet.el");
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("session"))
         .unwrap();

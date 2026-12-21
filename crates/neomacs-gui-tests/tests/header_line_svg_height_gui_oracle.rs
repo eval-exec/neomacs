@@ -10,11 +10,7 @@
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{fs, path::Path, time::Duration};
 
 #[derive(Debug)]
 struct SvgHeaderObservation {
@@ -133,9 +129,7 @@ fn header_line_svg_height_matches_gnu(neo_backend: GuiBackend) {
         oracle.is_attested(),
         "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let stamp = neomacs_test_env::fresh_build_stamp::verify(&neo, &root.join("lisp"))
         .expect("native GUI binary requires its matching fresh-build stamp");
     assert!(

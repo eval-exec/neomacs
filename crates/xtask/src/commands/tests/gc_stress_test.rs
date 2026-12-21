@@ -1,24 +1,24 @@
 use super::*;
 
 #[test]
-fn default_gc_stress_uses_the_fast_test_runtime() {
+fn default_gc_stress_uses_the_release_runtime() {
     let options = parse(Path::new("/repo"), std::iter::empty()).unwrap();
     assert_eq!(
         options.editor,
-        Path::new("/repo/target/release-fast/neomacs")
+        neomacs_test_env::default_neomacs_binary_path(Path::new("/repo"))
     );
-    assert!(usage_text().contains("target/release-fast/neomacs"));
+    assert!(usage_text().contains("target/release/neomacs"));
 }
 
 #[test]
-fn explicit_gc_stress_editor_can_select_the_shipping_binary() {
+fn explicit_gc_stress_editor_can_select_an_override_binary() {
     let options = parse(
         Path::new("/repo"),
-        ["--editor", "/shipping/target/release/neomacs"].map(OsString::from),
+        ["--editor", "/custom/target/release-fast/neomacs"].map(OsString::from),
     )
     .unwrap();
     assert_eq!(
         options.editor,
-        Path::new("/shipping/target/release/neomacs")
+        Path::new("/custom/target/release-fast/neomacs")
     );
 }

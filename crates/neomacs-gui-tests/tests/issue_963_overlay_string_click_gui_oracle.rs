@@ -109,9 +109,7 @@ fn assert_matches_gnu(neo_backend: GuiBackend) {
         oracle.is_attested(),
         "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
 
     // GNU Emacs 31.1 oracle (`linux-gtk3`) runs under X11.
     let x11_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
@@ -337,9 +335,7 @@ fn issue_963_real_x11_mouse_click_on_overlay_inlay_matches_gnu() {
         oracle.is_attested(),
         "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let gnu_scratch = neomacs_test_env::TestScratchDir::new("gui-issue-963-x11-click-gnu")
         .expect("create GNU real click scratch");
     let neo_scratch = neomacs_test_env::TestScratchDir::new("gui-issue-963-x11-click-neo")

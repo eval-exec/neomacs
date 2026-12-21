@@ -6,7 +6,7 @@
 //! JIT's native-stack guard and stacker's probes, which trusted the limit,
 //! ran the stack into the kernel's guard gap (SIGSEGV). These run the real
 //! executable, so they need a release build with a matching pdump
-//! (`NEOMACS_GUI_TEST_BINARY` overrides the path, like `batch_startup.rs`).
+//! (`NEOMACS_BIN` overrides the path, like `batch_startup.rs`).
 
 #![cfg(all(target_os = "linux", feature = "release-pdump-tests"))]
 
@@ -19,13 +19,11 @@ fn root() -> PathBuf {
 }
 
 fn binary() -> PathBuf {
-    let path = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("target/release-fast/neomacs"));
+    let path = neomacs_test_env::neomacs_binary_path(root());
     assert!(
         path.is_file(),
         "release-pdump-tests needs a release neomacs at {}; build it with \
-         `cargo xtask fresh-build --profile release-fast` or set NEOMACS_GUI_TEST_BINARY",
+         `cargo xtask fresh-build --release` or set NEOMACS_BIN",
         path.display(),
     );
     path

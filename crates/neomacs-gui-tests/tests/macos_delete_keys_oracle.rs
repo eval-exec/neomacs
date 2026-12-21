@@ -180,9 +180,7 @@ fn editors(root: &Path) -> [(&'static str, PathBuf); 2] {
         oracle.is_attested(),
         "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(root);
     [("gnu", oracle.executable_path()), ("neo", neo)]
 }
 

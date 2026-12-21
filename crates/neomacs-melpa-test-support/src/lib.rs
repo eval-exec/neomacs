@@ -775,9 +775,8 @@ pub use neomacs_infra::packages::install::{
 };
 /// The path to the `neomacs` binary.
 ///
-/// `NEOMACS_BIN` wins. Otherwise `NEOVM_BINARY_PATH` is the oracle harness
-/// path, so a private `CARGO_TARGET_DIR` does not fall through to the
-/// worktree `target/release-fast` stamp. The workspace binary is the last resort.
+/// Resolved via [`neomacs_test_env::resolve_neomacs_binary`]: `NEOMACS_BIN`
+/// overrides the path, defaulting to `<workspace>/target/release/neomacs[.exe]`.
 ///
 /// The resolved binary is attested against its fresh-build stamp before it is
 /// returned.  A MELPA/treesit probe that spawns an editor whose Lisp tree was
@@ -791,13 +790,8 @@ pub use neomacs_infra::packages::install::{
 /// `NEOVM_SKIP_FRESH_BUILD_STAMP=<non-empty>` is the shared documented
 /// override and its value is echoed.
 pub fn neomacs_binary() -> PathBuf {
-    let neomacs_bin = std::env::var_os("NEOMACS_BIN");
-    let neovm_binary_path = std::env::var_os("NEOVM_BINARY_PATH");
-    let binary = resolve_neomacs_binary(
-        neomacs_bin.as_deref(),
-        neovm_binary_path.as_deref(),
-        &workspace_root(),
-    );
+    let neomacs_bin = std::env::var_os(neomacs_test_env::NEOMACS_BIN_ENV);
+    let binary = resolve_neomacs_binary(neomacs_bin.as_deref(), &workspace_root());
     attested_neomacs_binary(binary)
 }
 
@@ -805,15 +799,8 @@ pub fn neomacs_binary() -> PathBuf {
 ///
 /// Split from [`neomacs_binary`] so the order can be tested without the
 /// attestation cache, which records one verdict per process.
-pub(crate) fn resolve_neomacs_binary(
-    neomacs_bin: Option<&OsStr>,
-    neovm_binary_path: Option<&OsStr>,
-    workspace: &Path,
-) -> PathBuf {
-    neomacs_bin
-        .map(PathBuf::from)
-        .or_else(|| neovm_binary_path.map(PathBuf::from))
-        .unwrap_or_else(|| workspace.join("target/release-fast/neomacs"))
+pub(crate) fn resolve_neomacs_binary(neomacs_bin: Option<&OsStr>, workspace: &Path) -> PathBuf {
+    neomacs_test_env::resolve_neomacs_binary_from_override(neomacs_bin, workspace).into_path_buf()
 }
 
 /// [`neomacs_binary`]'s attestation half, split out so the pinning test can

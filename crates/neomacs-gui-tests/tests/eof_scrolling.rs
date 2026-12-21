@@ -5,7 +5,7 @@ use neomacs_gui_tests::{
     CommandSpec, DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions,
     GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 #[test]
 fn final_row_scrolling_matches_pinned_gnu_gui() {
@@ -54,9 +54,7 @@ fn final_row_scrolling_matches_pinned_gnu_gui() {
     let session = DisplayHarness::Xvfb
         .start_session(artifacts.join("native"))
         .expect("start native X11 display");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         &root,

@@ -5,14 +5,9 @@
 //! Run against Neomacs:
 //! `NEOMACS_GUI_TEST_BACKEND=x11 cargo nextest run -p neomacs-gui-tests --test native_frame_focus -E 'test(child_frame)'`
 //! Run against GNU Emacs 31.1 oracle:
-//! `NEOMACS_GUI_TEST_BACKEND=x11 NEOMACS_GUI_TEST_BINARY=$PWD/tmp/gnu-emacs-oracle/bin/emacs cargo nextest run -p neomacs-gui-tests --test native_frame_focus -E 'test(child_frame)'`
+//! `NEOMACS_GUI_TEST_BACKEND=x11 NEOMACS_BIN=$PWD/tmp/gnu-emacs-oracle/bin/emacs cargo nextest run -p neomacs-gui-tests --test native_frame_focus -E 'test(child_frame)'`
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    thread,
-    time::Duration,
-};
+use std::{fs, path::Path, thread, time::Duration};
 
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
@@ -41,9 +36,7 @@ fn child_frame_select_frame_set_input_focus_routes_q_and_ctrl_g() {
         .start_session(&artifacts)
         .expect("isolated headless X11 display");
     wait_for_x11(session.env()).expect("X11 client connection");
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         &root,

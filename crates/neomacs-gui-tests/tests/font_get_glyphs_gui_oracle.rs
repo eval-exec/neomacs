@@ -11,11 +11,7 @@ use neomacs_gui_tests::{
     ProcessGuiCommandRunner,
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{fs, path::Path, time::Duration};
 
 fn observe(
     root: &Path,
@@ -200,9 +196,7 @@ fn compare(backend: GuiBackend) {
     drop(gnu_session);
     assert_font_control(&reference, &font);
     assert_reference_matrix(&reference);
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let neo_session = DisplayHarness::for_backend(backend)
         .start_session(artifacts.join("neo-session"))
         .unwrap();

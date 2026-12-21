@@ -158,6 +158,7 @@ jobs:
         # Preferences are changed only on this ephemeral hosted runner. The
         # ordinary -Q smoke test remains a control for native-resource inhibition.
         env:
+          NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
           NEOMACS_GUI_RESOURCE_FAMILY: Menlo
           NEOMACS_GUI_RESOURCE_FONT: Menlo-13
         run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads num-cpus --no-fail-fast
@@ -167,6 +168,7 @@ jobs:
         # messages directly to its own child HWNDs without touching desktop
         # foreground focus, so the Windows suite runs safely in parallel.
         env:
+          NEOMACS_BIN: ${{ github.workspace }}\target\release-fast\neomacs.exe
           NEOMACS_GUI_RESOURCE_FAMILY: Consolas
           NEOMACS_GUI_RESOURCE_FONT: Consolas-16
         run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads num-cpus --no-fail-fast

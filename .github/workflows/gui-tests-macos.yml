@@ -59,7 +59,7 @@ jobs:
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
       NEOMACS_GUI_TEST_BACKEND: macos
-      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

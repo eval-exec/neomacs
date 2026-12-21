@@ -67,7 +67,7 @@ impl ExwmTestContext {
         let mut dependencies = None;
         if !binary.is_file() {
             missing.push(format!(
-                "Neomacs binary at {} (run `cargo xtask fresh-build --profile release-fast` or set NEOMACS_GUI_TEST_BINARY)",
+                "Neomacs binary at {} (run `cargo xtask fresh-build --release` or set NEOMACS_BIN)",
                 binary.display()
             ));
         }
@@ -609,8 +609,8 @@ fn provision_locked(
 }
 
 fn neomacs_binary(root: &Path) -> PathBuf {
-    configured_absolute_path("NEOMACS_GUI_TEST_BINARY")
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
+    configured_absolute_path(neomacs_test_env::NEOMACS_BIN_ENV)
+        .unwrap_or_else(|| neomacs_test_env::default_neomacs_binary_path(root))
 }
 
 fn find_on_path(program: &str) -> Option<PathBuf> {

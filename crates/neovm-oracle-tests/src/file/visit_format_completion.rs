@@ -8,7 +8,7 @@
 //!
 //! Run against a fresh candidate and the checked oracle:
 //! `NEOVM_ORACLE_MODE=verify NEOVM_FORCE_ORACLE_PATH="$oracle"`
-//! `NEOVM_BINARY_PATH="$candidate/runtime/neomacs"`
+//! `NEOMACS_BIN="$candidate/runtime/neomacs"`
 //! `NEOMACS_RUNTIME_ROOT="$candidate/runtime-root"`
 //! `cargo nextest run --locked --cargo-profile release-fast -p neovm-oracle-tests`
 //! `--lib -E 'test(file::visit_format_completion::)' --no-tests fail`
