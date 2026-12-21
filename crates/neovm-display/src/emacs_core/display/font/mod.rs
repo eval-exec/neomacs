@@ -498,11 +498,7 @@ fn build_frame_font_object_from_resolution(
             .map(LispString::from_utf8)
             .as_ref(),
         OpenedFontMetrics::from_probe(opened.metrics),
-        opened
-            .capability
-            .as_deref()
-            .map(otf_capability_to_lisp)
-            .unwrap_or(Value::NIL),
+        opened.capability.clone(),
         canonical.identity.clone(),
     )
 }
@@ -1811,6 +1807,12 @@ impl<'a> OpenedFont<'a> {
 
     fn query_vector(self) -> Value {
         let m = self.data.metrics;
+        let capability = self
+            .data
+            .capability
+            .as_deref()
+            .map(otf_capability_to_lisp)
+            .unwrap_or(Value::NIL);
         Value::vector(vec![
             self.property("name"),
             self.property("file"),
@@ -1820,18 +1822,24 @@ impl<'a> OpenedFont<'a> {
             Value::fixnum(m.descent),
             Value::fixnum(m.space_width),
             Value::fixnum(m.average_width),
-            self.data.capability,
+            capability,
         ])
     }
 
     fn info_vector(self) -> Value {
+        let capability = self
+            .data
+            .capability
+            .as_deref()
+            .map(otf_capability_to_lisp)
+            .unwrap_or(Value::NIL);
         self.data.metrics.info_vector(
             OpenedFontNames {
                 opened: self.property("name"),
                 full: self.property("full-name"),
             },
             self.property("file"),
-            self.data.capability,
+            capability,
         )
     }
 }
@@ -3228,7 +3236,11 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
                 if name.trim_start_matches(':') == "otf"
                     && let Some(data) = args[0].as_font_data()
                 {
-                    return Ok(font_object_otf_capability(data.capability));
+                    return Ok(data
+                        .capability
+                        .as_deref()
+                        .map(otf_capability_pair_to_lisp)
+                        .unwrap_or(Value::NIL));
                 }
                 return Ok(font_vector_get_flexible(elems, name).unwrap_or(Value::NIL));
             }
@@ -3250,16 +3262,6 @@ fn font_object_only_slot(key: &Value) -> bool {
         resolve_sym(id).trim_start_matches(':'),
         "name" | "full-name" | "file"
     )
-}
-
-/// Opened font objects store `(opentype . (GSUB . GPOS))` for `font-info`;
-/// GNU's `Ffont_get` exposes the raw `(GSUB . GPOS)` pair.
-fn font_object_otf_capability(capability: Value) -> Value {
-    if capability.is_cons() && capability.cons_car().is_bare_symbol_named("opentype") {
-        capability.cons_cdr()
-    } else {
-        capability
-    }
 }
 
 /// `(font-put FONT PROP VAL)` -- set a property in a font-spec and return VAL.
@@ -4411,7 +4413,7 @@ pub(crate) fn build_font_object_with_pixel_size(
         None,
         None,
         OpenedFontMetrics::fallback(pixel_size.unwrap_or(1)),
-        Value::NIL,
+        None,
         neomacs_display_protocol::font::ResolvedFontIdentity::from_memory(
             neomacs_display_protocol::font::FontBackendKind::Fontconfig,
             format!("test:{stable_name}"),
@@ -4494,7 +4496,7 @@ fn finish_opened_font(
     file: Option<&LispString>,
     full_name: Option<&LispString>,
     metrics: OpenedFontMetrics,
-    capability: Value,
+    capability: Option<std::sync::Arc<neovm_eval::emacs_core::eval::FontOtfCapability>>,
     identity: ResolvedFontIdentity,
 ) -> Value {
     // Render the public XLFD before changing the representation from an
@@ -4670,11 +4672,7 @@ fn opened_font_from_resolved_match_with_size(
             .map(LispString::from_utf8)
             .as_ref(),
         OpenedFontMetrics::from_probe(opened.metrics),
-        opened
-            .capability
-            .as_deref()
-            .map(otf_capability_to_lisp)
-            .unwrap_or(Value::NIL),
+        opened.capability.clone(),
         canonical.identity.clone(),
     )
 }
@@ -4739,7 +4737,7 @@ pub fn font_object_from_opened(
         neovm_value::tagged::header::LispValueVec::owned(fields),
         metrics,
         data.render_pixel_size,
-        data.capability,
+        data.capability.clone(),
         data.identity.clone(),
     ))
 }
@@ -4913,16 +4911,17 @@ fn gnu_style_first_name(
         .map(|row| row[0])
 }
 
-/// Open an entity at the requested size and report the actual metrics,
-/// following GNU font.c `font_open_entity`. A fixed-size entity takes
-/// precedence over the request; a driver-chosen size is the native driver's call.
-/// The returned names describe that opened font, never the frame font.
-fn font_info_vector_for_entity(
+/// Open an entity at the requested size and return an immutable pure-Rust
+/// snapshot of its `font-info` payload, following GNU font.c `font_open_entity`.
+/// A fixed-size entity takes precedence over the request; a driver-chosen size
+/// is the native driver's call. The returned names describe that opened font,
+/// never the frame font.
+fn font_info_snapshot_for_entity(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: crate::window::FrameId,
     entity: &Value,
     requested_size: FontOpeningSize,
-) -> Result<Option<Value>, Flow> {
+) -> Result<Option<neovm_eval::emacs_core::eval::data::face::CachedNamedFontInfo>, Flow> {
     let symbol_mode = eval.symbol_mode();
     let Some(elems) = entity.as_vector_data().map(|elems| elems.clone()) else {
         return Ok(None);
@@ -4961,7 +4960,7 @@ fn font_info_vector_for_entity(
     // metrics" as before; a quit or other hop terminal propagates.
     // ENTITY may be freshly built (a font name) and ELEMS is its field
     // copy: both are read after the hops below (S3b.1 hop-roots).
-    let mut roots: Vec<Value> = std::iter::once(*entity)
+    let roots: Vec<Value> = std::iter::once(*entity)
         .chain(elems.iter().copied())
         .collect();
     let Some(opened) = eval.routed_host_hop(roots.as_slice(), |eval| {
@@ -4972,21 +4971,22 @@ fn font_info_vector_for_entity(
     };
     let probe = opened.metrics;
     let driver_pixel_size = opened.driver_pixel_size;
-    let file_value = opened
-        .file
-        .map(Value::heap_string)
-        .or_else(|| font_vector_get_flexible(&elems, "file").filter(|value| value.is_string()))
-        .unwrap_or(Value::NIL);
+    let file = opened.file.or_else(|| {
+        font_vector_get_flexible(&elems, "file").and_then(|value| value.as_lisp_string().cloned())
+    });
     // Element 14: (opentype GSUB . GPOS) like GNU's
     // `Fcons (Qopentype, otf_capability (font))` (font.c Ffont_info).
-    let capability = match opened.capability.as_deref() {
-        Some(capability) => otf_capability_to_lisp(capability),
-        None => match file_value.as_utf8_str().map(str::to_owned) {
-            Some(file) => {
-                roots.push(file_value);
-                eval.routed_host_hop(roots.as_slice(), |eval| otf_capability_lisp(eval, &file))?
-            }
-            None => Value::NIL,
+    let capability = match opened.capability {
+        Some(capability) => Some(capability),
+        None => match file
+            .as_ref()
+            .and_then(|s| s.as_utf8_str())
+            .map(str::to_owned)
+        {
+            Some(file_path) => eval.routed_host_hop(roots.as_slice(), |eval| {
+                otf_capability_data(eval, &file_path)
+            })?,
+            None => None,
         },
     };
 
@@ -5021,19 +5021,46 @@ fn font_info_vector_for_entity(
         avg_width,
         registry
     );
+    let full_name = font_full_name(&elems, driver_pixel_size.lisp_value());
 
     let metrics = OpenedFontMetrics {
         pixel_size: driver_pixel_size.lisp_value(),
         ..OpenedFontMetrics::from_probe(probe)
     };
-    Ok(Some(metrics.info_vector(
+    Ok(Some(
+        neovm_eval::emacs_core::eval::data::face::CachedNamedFontInfo {
+            opened_name,
+            full_name,
+            metrics,
+            file,
+            capability,
+        },
+    ))
+}
+
+/// Materialize a fresh 14-element Lisp vector (with fresh strings and a fresh
+/// OpenType capability cons tree) from an immutable [`CachedNamedFontInfo`].
+fn materialize_named_font_info(
+    info: &neovm_eval::emacs_core::eval::data::face::CachedNamedFontInfo,
+) -> Value {
+    let file_value = info
+        .file
+        .clone()
+        .map(Value::heap_string)
+        .unwrap_or(Value::NIL);
+    let capability = info
+        .capability
+        .as_deref()
+        .map(otf_capability_to_lisp)
+        .unwrap_or(Value::NIL);
+    info.metrics.info_vector(
         OpenedFontNames {
-            opened: Value::string(opened_name),
-            full: Value::string(font_full_name(&elems, driver_pixel_size.lisp_value())),
+            opened: Value::string(&info.opened_name),
+            full: Value::string(&info.full_name),
         },
         file_value,
         capability,
-    )))
+    )
 }
 
 /// `font-info`'s metrics probe where the display host is (S3b.1 class
@@ -5125,26 +5152,23 @@ fn font_full_name(fields: &[Value], pixel_size: i64) -> String {
     full_name
 }
 
-/// `(opentype GSUB . GPOS)` for a font file, or nil when unavailable.
+/// OpenType capability snapshot for a font file, or `None` when unavailable.
 /// FILE's OpenType capability where the display host is (S3b.1 class
-/// 1b-ii). A host refusal or no catalog is nil, as before; a quit or other
+/// 1b-ii). A host refusal or no catalog is `None`, as before; a quit or other
 /// hop terminal propagates.
-fn otf_capability_lisp(
+fn otf_capability_data(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     file: &str,
-) -> Result<Value, Flow> {
+) -> Result<Option<std::sync::Arc<neovm_eval::emacs_core::eval::FontOtfCapability>>, Flow> {
     match eval.host_route_tier() {
         neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
             return Ok(eval
                 .with_local_display_host(|_eval, host| host.font_otf_capability(file, 0))
                 .expect("LocalMain has host")
                 .ok()
-                .flatten()
-                .as_deref()
-                .map(otf_capability_to_lisp)
-                .unwrap_or(Value::NIL));
+                .flatten());
         }
-        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(Value::NIL),
+        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(None),
         neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
         | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {}
     }
@@ -5154,13 +5178,10 @@ fn otf_capability_lisp(
             file: file.to_owned(),
             index: 0,
         })? {
-            Some(FontHostReply::Otf(Some((gsub, gpos)))) => {
-                otf_capability_to_lisp(&neovm_eval::emacs_core::eval::FontOtfCapability {
-                    gsub,
-                    gpos,
-                })
-            }
-            Some(_) | None => Value::NIL,
+            Some(FontHostReply::Otf(Some((gsub, gpos)))) => Some(std::sync::Arc::new(
+                neovm_eval::emacs_core::eval::FontOtfCapability { gsub, gpos },
+            )),
+            Some(_) | None => None,
         },
     )
 }
@@ -5193,12 +5214,13 @@ pub(crate) fn opened_font_otf_builds() -> u64 {
     OPENED_FONT_OTF_BUILDS.with(|count| count.get())
 }
 
-fn otf_capability_to_lisp(caps: &neovm_eval::emacs_core::eval::FontOtfCapability) -> Value {
+fn otf_capability_pair_to_lisp(caps: &neovm_eval::emacs_core::eval::FontOtfCapability) -> Value {
     note_opened_font_otf_build();
-    Value::cons(
-        Value::symbol("opentype"),
-        Value::cons(otf_side_to_lisp(&caps.gsub), otf_side_to_lisp(&caps.gpos)),
-    )
+    Value::cons(otf_side_to_lisp(&caps.gsub), otf_side_to_lisp(&caps.gpos))
+}
+
+fn otf_capability_to_lisp(caps: &neovm_eval::emacs_core::eval::FontOtfCapability) -> Value {
+    Value::cons(Value::symbol("opentype"), otf_capability_pair_to_lisp(caps))
 }
 
 /// Lisp form of one GSUB/GPOS side: list of `(SCRIPT (LANGSYS FEATURES...)
@@ -6423,14 +6445,14 @@ pub(crate) fn font_info(
                 }
             };
             if let Some(stamp) = stamp.as_ref()
-                && let Some(slots) = eval.frame_manager().get(frame_id).and_then(|frame| {
+                && let Some(cached) = eval.frame_manager().get(frame_id).and_then(|frame| {
                     frame
                         .face_realization
                         .font_query_cache
                         .get_named_font_info(stamp, name_cow.as_ref())
                 })
             {
-                return Ok(Value::vector(slots.to_vec()));
+                return Ok(materialize_named_font_info(cached));
             }
             // Share the GNU font-name parser with font-spec, including
             // fontconfig/Pango names and XLFD pixel/point units.
@@ -6451,19 +6473,20 @@ pub(crate) fn font_info(
             (entity, size, stamp.map(|stamp| (stamp, text)))
         }
     };
-    let result = font_info_vector_for_entity(eval, frame_id, &entity, size)?;
-    if let (Some((stamp, text)), Some(info_vec)) = (named_cache_key, result)
-        && let Some(elems) = info_vec.as_vector_data()
-        && elems.len() == neovm_eval::emacs_core::eval::data::face::FONT_INFO_VECTOR_LEN
+    let snapshot = font_info_snapshot_for_entity(eval, frame_id, &entity, size)?;
+    let Some(snapshot) = snapshot else {
+        return Ok(Value::NIL);
+    };
+    let result = materialize_named_font_info(&snapshot);
+    if let Some((stamp, text)) = named_cache_key
         && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
     {
-        let slots = std::array::from_fn(|idx| elems.at(idx));
         frame
             .face_realization
             .font_query_cache
-            .insert_named_font_info(&stamp, text, slots);
+            .insert_named_font_info(&stamp, text, snapshot);
     }
-    Ok(result.unwrap_or(Value::NIL))
+    Ok(result)
 }
 
 pub(crate) fn query_font(
@@ -6743,41 +6766,61 @@ fn font_list_memq(list: Value, member: Value) -> bool {
     false
 }
 
-/// GNU `font_check_otf_features` (`src/font.c:2358-2395`) over the Lisp
-/// capability shape stored on an opened font object.
-fn font_check_otf_features_lisp(
+fn canonical_symbol_name(value: Value) -> Option<&'static str> {
+    match value.kind() {
+        ValueKind::Symbol(id) if neovm_value::intern::is_canonical_id(id) => Some(resolve_sym(id)),
+        _ => None,
+    }
+}
+
+/// GNU `font_check_otf_features` (`src/font.c:2358-2395`) directly over the
+/// immutable OpenType capability stored on an opened font object.
+fn font_check_otf_features(
     script: Value,
     langsys: Value,
     features: Value,
-    table: Value,
+    side: &neovm_eval::emacs_core::eval::OtfSideCapability,
 ) -> bool {
-    let Some(script_entry) = font_alist_assq(table, script) else {
+    let Some(script_name) = canonical_symbol_name(script) else {
         return false;
     };
-    let lang_entries = script_entry.cons_cdr();
+    let Some((_, lang_entries)) = side.iter().find(|(tag, _)| tag == script_name) else {
+        return false;
+    };
     let lang_entry = if langsys.is_nil() {
         // GNU prefers the nil (default) language system, then the first
         // entry of the script's alist.
-        font_alist_assq(lang_entries, Value::NIL)
-            .or_else(|| lang_entries.is_cons().then(|| lang_entries.cons_car()))
+        lang_entries
+            .iter()
+            .find(|(tag, _)| tag.is_none())
+            .or_else(|| lang_entries.first())
     } else {
-        let Some(entry) = font_alist_assq(lang_entries, langsys) else {
+        let Some(lang_name) = canonical_symbol_name(langsys) else {
+            return false;
+        };
+        let Some(entry) = lang_entries
+            .iter()
+            .find(|(tag, _)| tag.as_deref() == Some(lang_name))
+        else {
             return false;
         };
         Some(entry)
     };
-    let feature_tags = match lang_entry {
-        Some(entry) if entry.is_cons() => entry.cons_cdr(),
-        _ => Value::NIL,
-    };
+    let feature_tags: &[String] = lang_entry
+        .map(|(_, features)| features.as_slice())
+        .unwrap_or(&[]);
     let mut negative = false;
     let mut tail = features;
     while tail.is_cons() {
         let feature = tail.cons_car();
         if feature.is_nil() {
             negative = true;
-        } else if font_list_memq(feature_tags, feature) == negative {
-            return false;
+        } else {
+            let present = canonical_symbol_name(feature)
+                .is_some_and(|name| feature_tags.iter().any(|tag| tag == name));
+            if present == negative {
+                return false;
+            }
         }
         tail = tail.cons_cdr();
     }
@@ -6787,22 +6830,16 @@ fn font_check_otf_features_lisp(
 /// GNU `font_check_otf` (`src/font.c:2399-2425`): GSUB and GPOS feature
 /// lists are checked independently. A side whose feature list is nil is not
 /// checked at all.
-fn font_check_otf_lisp(spec: Value, capability: Value) -> bool {
+fn font_check_otf(
+    spec: Value,
+    capability: Option<&neovm_eval::emacs_core::eval::FontOtfCapability>,
+) -> bool {
     if !spec.is_cons() {
         return false;
     }
-    // Opened font objects store `(opentype . (GSUB . GPOS))`, the shape
-    // `font-info` exposes. GNU's driver callback returns `(GSUB . GPOS)`.
-    let pair = if capability.is_cons() && capability.cons_car().is_bare_symbol_named("opentype") {
-        capability.cons_cdr()
-    } else {
-        capability
-    };
-    if !pair.is_cons() {
+    let Some(caps) = capability else {
         return false;
-    }
-    let gsub = pair.cons_car();
-    let gpos = pair.cons_cdr();
+    };
     let script = spec.cons_car();
     let mut rest = spec.cons_cdr();
     let langsys = if rest.is_cons() {
@@ -6824,9 +6861,9 @@ fn font_check_otf_lisp(spec: Value, capability: Value) -> bool {
     } else {
         Value::NIL
     };
-    (gsub_features.is_nil() || font_check_otf_features_lisp(script, langsys, gsub_features, gsub))
+    (gsub_features.is_nil() || font_check_otf_features(script, langsys, gsub_features, &caps.gsub))
         && (gpos_features.is_nil()
-            || font_check_otf_features_lisp(script, langsys, gpos_features, gpos))
+            || font_check_otf_features(script, langsys, gpos_features, &caps.gpos))
 }
 
 /// GNU `font_score`'s numeric code for a stored weight/slant/width value.
@@ -7222,7 +7259,7 @@ fn font_spec_matches_font_inner(
     let Some(data) = font.as_font_data() else {
         return Ok(false);
     };
-    Ok(font_check_otf_lisp(otf, data.capability))
+    Ok(font_check_otf(otf, data.capability.as_deref()))
 }
 
 pub(crate) fn font_match_p(

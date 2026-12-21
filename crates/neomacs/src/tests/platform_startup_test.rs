@@ -164,15 +164,23 @@ fn isolated_startup_font_probe() {
     }
     bootstrap_buffers(&mut eval, 960, 640, display);
     assert!(
-        eval.eval_str("(string= (frame-parameter nil 'font) (font-xlfd-name (frame-parameter nil 'font-parameter)))")
-            .unwrap()
-            .is_truthy(),
+        eval.eval_str(
+            "(string= (frame-parameter nil 'font) (font-xlfd-name (face-attribute 'default :font)))"
+        )
+        .unwrap()
+        .is_truthy(),
         "startup must publish the canonical name of its opened font"
+    );
+    assert!(
+        eval.eval_str("(frame-parameter nil 'font-parameter)")
+            .unwrap()
+            .is_nil(),
+        "default startup without an explicit font request must keep font-parameter nil"
     );
     let actual_family = eval.eval_str("(face-attribute 'default :family)").unwrap();
     assert_eq!(actual_family.as_utf8_str(), Some(family));
     assert_eq!(
-        eval.eval_str("(font-get (frame-parameter nil 'font-parameter) :size)")
+        eval.eval_str("(font-get (face-attribute 'default :font) :size)")
             .unwrap()
             .as_int(),
         Some(pixels)

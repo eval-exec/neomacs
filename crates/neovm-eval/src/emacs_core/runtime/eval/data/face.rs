@@ -2882,10 +2882,6 @@ pub fn bump_font_cache_generation() -> u64 {
         .wrapping_add(1)
 }
 
-/// Number of elements in GNU's `(font-info ...)` vector (`src/font.c:5674`).
-#[doc(hidden)]
-pub const FONT_INFO_VECTOR_LEN: usize = 14;
-
 /// Normalized value of GNU `current-iso639-language`, stored directly by value
 /// so in-place cons mutations (`setcar`/`setcdr`) never alias stale cache hits
 /// and common `nil` / single-symbol bindings allocate zero heap memory.
@@ -2971,6 +2967,22 @@ impl Eq for FrameFontQueryStamp {}
 const FRAME_FACE_FONT_CACHE_CAP: usize = 256;
 const FRAME_NAMED_FONT_INFO_CACHE_CAP: usize = 128;
 
+/// Pure-Rust immutable snapshot of a resolved `(font-info NAME)` lookup.
+///
+/// Stores no GC-managed `Value`s: every cache hit materializes fresh Lisp
+/// strings, a fresh vector, and a fresh OpenType capability cons tree, making
+/// caller mutations (`aset`, `setcar`, `setcdr`) structurally unable to
+/// corrupt cached state.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct CachedNamedFontInfo {
+    pub opened_name: String,
+    pub full_name: String,
+    pub metrics: neovm_value::tagged::header::FontObjectMetrics,
+    pub file: Option<neovm_value::heap_types::LispString>,
+    pub capability: Option<std::sync::Arc<neomacs_display_protocol::font::FontOtfCapability>>,
+}
+
 /// Bounded, GC-rooted per-frame cache for `(face-font FACE FRAME CHAR)` and
 /// `(font-info NAME FRAME)` lookups.
 ///
@@ -2979,9 +2991,10 @@ const FRAME_NAMED_FONT_INFO_CACHE_CAP: usize = 128;
 ///   [`GcTrace::trace_roots`].
 /// - Any mismatch against [`FrameFontQueryStamp`] retires both maps before
 ///   serving or inserting.
-/// - `(font-info NAME)` stores the [`FONT_INFO_VECTOR_LEN`] slot `Value`s and
-///   materializes a fresh Lisp vector on every hit so mutating vector slots
-///   (`aset`) never corrupts cached state (matching `OpenedFont::info_vector`).
+/// - `(font-info NAME)` stores pure-Rust [`CachedNamedFontInfo`] snapshots
+///   (zero GC roots) and materializes fresh Lisp strings, vector, and
+///   capability cons tree on every hit so caller mutation can never alias or
+///   corrupt cached state.
 #[doc(hidden)]
 #[derive(Default)]
 pub struct FrameFontQueryCache {
@@ -2993,7 +3006,7 @@ pub struct FrameFontQueryCache {
         ),
         Value,
     >,
-    named_font_info: FxHashMap<String, [Value; FONT_INFO_VECTOR_LEN]>,
+    named_font_info: FxHashMap<String, CachedNamedFontInfo>,
 }
 
 impl FrameFontQueryCache {
@@ -3046,24 +3059,24 @@ impl FrameFontQueryCache {
         &self,
         stamp: &FrameFontQueryStamp,
         name: &str,
-    ) -> Option<[Value; FONT_INFO_VECTOR_LEN]> {
+    ) -> Option<&CachedNamedFontInfo> {
         if self.stamp.as_ref() != Some(stamp) {
             return None;
         }
-        self.named_font_info.get(name).copied()
+        self.named_font_info.get(name)
     }
 
     pub fn insert_named_font_info(
         &mut self,
         stamp: &FrameFontQueryStamp,
         name: String,
-        slots: [Value; FONT_INFO_VECTOR_LEN],
+        info: CachedNamedFontInfo,
     ) {
         self.ensure_stamp(stamp);
         if self.named_font_info.len() >= FRAME_NAMED_FONT_INFO_CACHE_CAP {
             self.named_font_info.clear();
         }
-        self.named_font_info.insert(name, slots);
+        self.named_font_info.insert(name, info);
     }
 }
 
@@ -3080,9 +3093,6 @@ impl GcTrace for FrameFontQueryCache {
                 roots.push(Value::from_sym_id(face));
             }
             roots.push(font);
-        }
-        for slots in self.named_font_info.values() {
-            roots.extend_from_slice(slots);
         }
     }
 }
