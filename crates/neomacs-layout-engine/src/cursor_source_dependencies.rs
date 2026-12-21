@@ -400,6 +400,90 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
     result
 }
 
+/// Observe `value` only when it is a mutable Lisp collection (`cons` or `vector`).
+/// Immediate values (symbols, fixnums, nil) and strings (observed via
+/// `string_properties`) skip TLS lookup and capture overhead entirely.
+#[inline]
+pub(crate) fn observe_heap_projection<T>(value: Value, project: impl FnOnce() -> T) -> T {
+    if value.is_cons() || value.is_vector() {
+        observe_projection(value, project)
+    } else {
+        project()
+    }
+}
+
+/// Observe all mutable Lisp collections (`cons` or `vector`) in `values` under
+/// one shared `collection_reads::capture_for_memo` scope. When `values` contains
+/// no cons/vector operands (e.g. symbol faces), runs `project` directly with
+/// zero capture overhead.
+pub(crate) fn observe_heap_projections<T>(
+    values: impl IntoIterator<Item = Value>,
+    project: impl FnOnce() -> T,
+) -> T {
+    let mut heap_values = [Value::NIL; 8];
+    let mut heap_len = 0usize;
+    let mut heap_overflow: Vec<Value> = Vec::new();
+    for value in values {
+        if value.is_cons() || value.is_vector() {
+            if heap_len < heap_values.len() {
+                heap_values[heap_len] = value;
+                heap_len += 1;
+            } else {
+                heap_overflow.push(value);
+            }
+        }
+    }
+    if heap_len == 0 {
+        return project();
+    }
+    let rooted = ACTIVE.with(|active| {
+        let mut active = active.borrow_mut();
+        let observation = active.as_mut()?;
+        assert_not_in_host_service_turn();
+        if !observation
+            .reads
+            .as_ref()
+            .is_some_and(CollectionReads::unchanged_in_current_world)
+        {
+            observation.state = CaptureState::Incomplete;
+            return None;
+        }
+        for value in heap_values[..heap_len]
+            .iter()
+            .copied()
+            .chain(heap_overflow.iter().copied())
+        {
+            let identity = SourceObjectIdentity(value.bits());
+            if !observation.strings.contains(&identity) {
+                let Some(roots) = observation.retainer.retain([value]) else {
+                    observation.state = CaptureState::Incomplete;
+                    return None;
+                };
+                observation.roots.push(roots);
+                observation.strings.insert(identity);
+            }
+        }
+        Some(())
+    });
+    if rooted.is_none() {
+        return project();
+    }
+    let (result, reads) =
+        collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, project);
+    ACTIVE.with(|active| {
+        if let Some(observation) = active.borrow_mut().as_mut() {
+            let merged = match (observation.reads.as_mut(), reads) {
+                (Some(acc), Some(part)) => acc.try_merge_verified(part),
+                _ => false,
+            };
+            if !merged {
+                observation.state = CaptureState::Incomplete;
+            }
+        }
+    });
+    result
+}
+
 /// Observe presence AND absence of intervals before candidate selection.
 /// Property-less competing strings may gain `cursor` independently of ticks.
 pub(crate) fn string_properties(

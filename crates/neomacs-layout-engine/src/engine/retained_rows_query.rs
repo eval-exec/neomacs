@@ -11,8 +11,8 @@ use crate::neovm_bridge::{
 use neomacs_display_protocol::types::DisplayWindowId;
 use neovm_core::emacs_core::{Context, Value};
 use neovm_core::window::display::{
-    SnapshotFontificationStatus, WindowDisplayContextExt, layout_query_plists_are_current,
-    snapshot_fontification_status,
+    FontificationSpan, SnapshotFontificationStatus, WindowDisplayContextExt,
+    layout_query_plists_are_current, snapshot_fontification_status,
 };
 use neovm_core::window::{
     FontificationHookMatch, FrameId, SnapshotContentKind, SnapshotReuseScope, WindowId,
@@ -52,11 +52,38 @@ struct PublishedGuiMatrixRequirements {
     require_replayable_cursor_sources: bool,
 }
 
+struct ValidatedPublishedSnapshotBase<'a> {
+    live_frame: &'a neovm_core::window::Frame,
+    leaf: &'a neovm_core::window::Window,
+    buffer_id: neovm_core::buffer::BufferId,
+    buffer: &'a neovm_core::buffer::Buffer,
+    retained: &'a RetainedWindowMatrix,
+    published: std::sync::Arc<neovm_core::window::WindowDisplaySnapshot>,
+    sources: crate::cursor_source_dependencies::CursorSourceDependencies,
+}
+
 struct ValidatedPublishedGuiMatrix<'a> {
     buffer: &'a neovm_core::buffer::Buffer,
     retained: &'a RetainedWindowMatrix,
     accepted: &'a neovm_core::window::WindowDisplaySnapshot,
     current: neovm_core::window::WindowDisplaySnapshotFreshness,
+}
+
+/// Typed motion-query scope eligible to reuse a window's complete published
+/// `redisplay_snapshot` verbatim when only `point` may have moved since
+/// publication.
+pub(super) enum PublishedMotionSnapshotScope<'a> {
+    /// `WindowLayoutQueryScope::Viewport` (`(pos-visible-in-window-p t nil t)`,
+    /// `window-end`), keeping the accepted chrome partition.
+    Viewport,
+    /// `WindowLayoutQueryScope::Position { target }` AFTER
+    /// `MeasuredPositionChrome` has freshly measured chrome and verified the
+    /// live partition.
+    Position {
+        target: neovm_core::buffer::LispCharPos1,
+        params: &'a super::WindowParams,
+        layout: super::WindowLayoutBox,
+    },
 }
 
 impl PublishedGuiQuery {
@@ -105,6 +132,71 @@ impl LayoutEngine {
         }
     }
 
+    fn retained_window_matrix(
+        &self,
+        frame: FrameId,
+        window_id: DisplayWindowId,
+    ) -> Option<&RetainedWindowMatrix> {
+        if self.retained_frame == Some(frame) {
+            self.retained_window_matrices.get(&window_id)
+        } else {
+            self.retained_by_frame
+                .get(&frame)
+                .and_then(|parked| parked.matrices.get(&window_id))
+        }
+    }
+
+    /// Common soundness gate shared by every published-snapshot reuse path
+    /// (`Rows`, `TextExtentGeometry`, `Viewport`, and `Position`).
+    ///
+    /// Proves that the live window's published `redisplay_snapshot` is
+    /// pointer-identical to a valid retained matrix in this engine, matches
+    /// buffer char/prop/direct-text-prop mutation ticks, saw zero `display
+    /// (when ...)` sites, and holds an unconditional
+    /// `OrdinaryCursorSourceProof` (certifying both absence of explicit string
+    /// `'cursor` overrides and unchanged `CollectionReads` across all observed
+    /// strings, face plists, and cons/vector `display` specs).
+    fn validate_published_snapshot_base<'a>(
+        &'a self,
+        evaluator: &'a Context,
+        frame: FrameId,
+        window: WindowId,
+    ) -> Option<ValidatedPublishedSnapshotBase<'a>> {
+        let live_frame = evaluator.frame_manager().get(frame)?;
+        let leaf = live_frame.find_window(window)?;
+        let buffer_id = leaf.buffer_id()?;
+        let buffer = evaluator.buffer_manager().get(buffer_id)?;
+        let window_id = DisplayWindowId::new(window.0 as i64);
+        let retained = self.retained_window_matrix(frame, window_id)?;
+        let published = live_frame.shared_redisplay_snapshot(window)?;
+        if retained.validity != MatrixValidity::Valid
+            || !std::ptr::eq(retained.display_snapshot.as_ref(), published.as_ref())
+            || published.window_id != window
+            || !published.regions_materialized
+            || published.layout_freshness.is_none()
+            || retained.key.chars_modified_tick != buffer.chars_modified_tick()
+            || retained.key.props_modified_tick != buffer.props_modified_tick()
+            || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
+        {
+            return None;
+        }
+        let history = self.frame_visual_histories.get(frame)?;
+        if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites {
+            return None;
+        }
+        let sources = history.cursor_sources_for(window_id)?;
+        sources.ordinary_cursor_source_proof()?;
+        Some(ValidatedPublishedSnapshotBase {
+            live_frame,
+            leaf,
+            buffer_id,
+            buffer,
+            retained,
+            published,
+            sources,
+        })
+    }
+
     fn validate_published_gui_matrix<'a>(
         &'a self,
         evaluator: &'a Context,
@@ -112,36 +204,28 @@ impl LayoutEngine {
         window: WindowId,
         requirements: PublishedGuiMatrixRequirements,
     ) -> Option<ValidatedPublishedGuiMatrix<'a>> {
-        let live_frame = evaluator.frame_manager().get(frame)?;
-        if self.retained_frame != Some(frame) || live_frame.effective_window_system().is_none() {
+        let base = self.validate_published_snapshot_base(evaluator, frame, window)?;
+        if base.live_frame.effective_window_system().is_none() {
             return None;
         }
-        if requirements.require_selected_window && live_frame.selected_window != window {
+        if requirements.require_selected_window && base.live_frame.selected_window != window {
             return None;
         }
-        let buffer_id = live_frame.find_window(window)?.buffer_id()?;
         if requirements
             .expected_buffer
-            .is_some_and(|expected| expected != buffer_id)
+            .is_some_and(|expected| expected != base.buffer_id)
         {
             return None;
         }
-        let buffer = evaluator.buffer_manager().get(buffer_id)?;
-        let window_id = DisplayWindowId::new(window.0 as i64);
-        let retained = self.retained_window_matrices.get(&window_id)?;
+        let buffer = base.buffer;
+        let retained = base.retained;
         let accepted = retained.display_snapshot.as_ref();
         let line_spacing_ok = if requirements.require_zero_extra_line_spacing {
             retained.key.extra_line_spacing == 0.0
         } else {
             retained.key.extra_line_spacing.fract() == 0.0
         };
-        if retained.validity != MatrixValidity::Valid
-            || !std::ptr::eq(accepted, live_frame.redisplay_snapshot(window)?)
-            || !accepted.regions_materialized
-            || retained.key.chars_modified_tick != buffer.chars_modified_tick()
-            || retained.key.props_modified_tick != buffer.props_modified_tick()
-            || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
-            || retained.key.show_trailing_whitespace
+        if retained.key.show_trailing_whitespace
             || retained.key.display_line_numbers.enabled()
             || retained.key.selective_display != 0
             || !line_spacing_ok
@@ -156,7 +240,7 @@ impl LayoutEngine {
         }
 
         let recorded = accepted.layout_freshness.as_ref()?;
-        let current = evaluator.window_display_snapshot_freshness(frame, window, buffer_id)?;
+        let current = evaluator.window_display_snapshot_freshness(frame, window, base.buffer_id)?;
         let pinned = recorded.match_for_reuse(
             &current,
             SnapshotReuseScope::ExactIgnoringPoint,
@@ -180,13 +264,9 @@ impl LayoutEngine {
             return None;
         };
 
-        let history = self.frame_visual_histories.get(frame)?;
-        let sources = history.cursor_sources_for(window_id)?;
-        if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites
-            || sources.ordinary_cursor_source_proof().is_none()
-            || (requirements.require_replayable_cursor_sources
-                && (!sources.can_replay() || !sources.unchanged()))
-            || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(buffer_id))
+        if (requirements.require_replayable_cursor_sources
+            && (!base.sources.can_replay() || !base.sources.unchanged()))
+            || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(base.buffer_id))
             || crate::neovm_bridge::resolve_single_layout_var(
                 buffer,
                 evaluator.variables(),
@@ -194,7 +274,7 @@ impl LayoutEngine {
             )
             .is_some_and(|value| !value.is_nil())
             || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
-                visible_display_value(evaluator, buffer_id, property.id())
+                visible_display_value(evaluator, base.buffer_id, property.id())
                     .is_some_and(|value| !value.is_nil())
                     || buffer.layout_text_prop_present_anywhere(Value::symbol(property))
             })
@@ -613,86 +693,77 @@ impl LayoutEngine {
         Some(WindowLayoutQuery::new(reached_end, Some(snapshot)))
     }
 
-    /// Answer `WindowLayoutQueryScope::Viewport` (`(pos-visible-in-window-p t nil t)`,
-    /// `window-end`) directly from the window's published `redisplay_snapshot`
-    /// when only `point` moved and the body rows remain fresh ignoring point.
+    /// Answer `WindowLayoutQueryScope::Viewport` or `WindowLayoutQueryScope::Position`
+    /// directly from the window's validated published `redisplay_snapshot` when
+    /// only `point` may have moved since publication.
     ///
-    /// Unlike `Position`, `Viewport` uses the accepted chrome partition without
-    /// re-evaluating mode-line / header-line Lisp (`query_chrome_remeasure_test`).
-    pub(super) fn query_published_viewport_snapshot(
+    /// Shares [`Self::validate_published_snapshot_base`] with `Rows` and
+    /// `TextExtentGeometry` so every published-snapshot consumer enforces
+    /// `MatrixValidity::Valid`, pointer equality with `retained.display_snapshot`,
+    /// `text_props_mutation_tick`, `DisplayWhenRecord::NoSites`, and
+    /// unconditional `OrdinaryCursorSourceProof` (including `CollectionReads`
+    /// over observed strings, face plists, and cons/vector `display` specs).
+    pub(super) fn query_published_motion_snapshot(
         &self,
         evaluator: &Context,
         frame: FrameId,
         window: WindowId,
+        scope: PublishedMotionSnapshotScope<'_>,
     ) -> Option<WindowLayoutQuery> {
-        let live_frame = evaluator.frame_manager().get(frame)?;
-        let leaf = live_frame.find_window(window)?;
-        let buffer_id = leaf.buffer_id()?;
-        let (snapshot, query_end) = fresh_published_redisplay_snapshot_for_point_move(
-            evaluator,
-            &self.frame_visual_histories,
+        let base = self.validate_published_snapshot_base(evaluator, frame, window)?;
+        if base.published.content_kind != SnapshotContentKind::FullPresentation
+            || base.published.line_number_cols != 0
+            || base.retained.key.display_line_numbers.enabled()
+            || base.leaf.window_end_valid() != Some(true)
+        {
+            return None;
+        }
+        let buffer_z = neovm_core::buffer::LispCharPos1::from_one_based_usize(
+            base.buffer.point_max_char_pos().get().saturating_add(1),
+        );
+        let query_end = base.leaf.window_end_charpos(buffer_z)?;
+        let current = evaluator.window_display_snapshot_freshness_at_live_point(
             frame,
             window,
-            buffer_id,
+            base.buffer_id,
         )?;
-        Some(WindowLayoutQuery::new(query_end, Some((*snapshot).clone())))
+        let recorded = base.published.layout_freshness.as_ref()?;
+        if base.retained.key.show_trailing_whitespace
+            && recorded.window.point != current.window.point
+        {
+            return None;
+        }
+        let fontification_span = match scope {
+            PublishedMotionSnapshotScope::Viewport => FontificationSpan::EntireSnapshot,
+            PublishedMotionSnapshotScope::Position {
+                target,
+                params,
+                layout,
+            } => {
+                if params.display_line_numbers != crate::types::DisplayLineNumbersMode::Off
+                    || params.hscroll != 0
+                    || current.window.hscroll != 0
+                    || super::WindowChromeMetrics::from_snapshot(&base.published) != layout.chrome()
+                    || base.published.regions != layout.regions()
+                {
+                    return None;
+                }
+                FontificationSpan::PrefixThrough(target)
+            }
+        };
+        let fresh = evaluator.fresh_published_redisplay_snapshot_for_motion_span(
+            frame,
+            window,
+            base.buffer_id,
+            &current,
+            fontification_span,
+        )?;
+        if !std::sync::Arc::ptr_eq(&base.published, &fresh) {
+            return None;
+        }
+        Some(WindowLayoutQuery::new(
+            query_end,
+            Some((*base.published).clone()),
+        ))
     }
-}
-
-/// Validate and return the window's own published `redisplay_snapshot` and its
-/// committed `window-end` char position when only `point` may have moved since
-/// publication.
-///
-/// Uses `fresh_viewport_or_scroll_carried_snapshot_for_motion` (which enforces
-/// `ViewportRowsIgnoringPoint`, `SnapshotDisplayWhenStatus::NoSites`,
-/// `SnapshotFontificationStatus::Satisfied`, and `!point_move_affects_body_geometry`),
-/// verifies pointer equality with the window's published `redisplay_snapshot`
-/// (with a real `layout_freshness` token and valid `window_end`), and when
-/// non-face overlays are present (`!current.overlays_face_only`) additionally
-/// requires `OrdinaryCursorSourceProof` so overlays carrying explicit string
-/// `cursor` properties fail closed.
-pub(super) fn fresh_published_redisplay_snapshot_for_point_move(
-    evaluator: &Context,
-    frame_visual_histories: &super::FrameVisualHistories,
-    frame: FrameId,
-    window: WindowId,
-    buffer_id: neovm_core::buffer::BufferId,
-) -> Option<(
-    std::sync::Arc<neovm_core::window::WindowDisplaySnapshot>,
-    neovm_core::buffer::LispCharPos1,
-)> {
-    let live_frame = evaluator.frame_manager().get(frame)?;
-    let leaf = live_frame.find_window(window)?;
-    if leaf.window_end_valid() != Some(true) {
-        return None;
-    }
-    let buffer = evaluator.edit.buffers.get(buffer_id)?;
-    let buffer_z = neovm_core::buffer::LispCharPos1::from_one_based_usize(
-        buffer.point_max_char_pos().get().saturating_add(1),
-    );
-    let query_end = leaf.window_end_charpos(buffer_z)?;
-    let published = live_frame.shared_redisplay_snapshot(window)?;
-    if published.layout_freshness.is_none()
-        || published.window_id != window
-        || !published.regions_materialized
-        || published.line_number_cols != 0
-    {
-        return None;
-    }
-    let current =
-        evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buffer_id)?;
-    let fresh = evaluator.fresh_viewport_or_scroll_carried_snapshot_for_motion(
-        frame, window, buffer_id, &current,
-    )?;
-    if !std::sync::Arc::ptr_eq(&published, &fresh) {
-        return None;
-    }
-    if !current.overlays_face_only {
-        let window_id = DisplayWindowId::new(window.0 as i64);
-        frame_visual_histories
-            .get(frame)
-            .and_then(|history| history.cursor_sources_for(window_id))
-            .and_then(|sources| sources.ordinary_cursor_source_proof())?;
-    }
-    Some((published, query_end))
 }

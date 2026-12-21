@@ -1471,3 +1471,360 @@ fn copy_mode_position_and_viewport_queries_reuse_published_snapshot_with_vscroll
         "cursor-property overlay Position query must match canonical"
     );
 }
+
+#[test]
+fn published_motion_reuse_fails_closed_on_show_trailing_whitespace_point_move() {
+    let text = "hello   \nworld   \nthird\n";
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(text, 640, 240);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'show-trailing-whitespace) t)
+           (goto-char 9))",
+    )
+    .expect("setup show-trailing-whitespace");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // Unmoved point with `show-trailing-whitespace = t` can still reuse.
+    let same_pos = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(9),
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position query at unmoved point");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "Position query at unmoved point may still reuse when show-trailing-whitespace is t"
+    );
+    assert!(same_pos.geometry().is_some());
+
+    // Move point off line 1 so line 1's trailing spaces change highlight state.
+    // Both Position and Viewport must fail closed (`Produced`).
+    eval.eval_str("(goto-char 18)")
+        .expect("move point off line 1");
+    let pos_target = neovm_edit::buffer::LispCharPos1::new(18);
+    let pos_query = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position { target: pos_target },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position query");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Position query must fail closed when show-trailing-whitespace is t and point moved"
+    );
+
+    let vp_query = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Viewport,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Viewport query");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Viewport query must fail closed when show-trailing-whitespace is t and point moved"
+    );
+    assert_eq!(
+        vp_query.geometry().expect("vp geom").rows[0].height,
+        pos_query.geometry().expect("pos geom").rows[0].height
+    );
+}
+
+#[test]
+fn published_motion_reuse_fails_closed_on_in_place_mutated_display_cons_spec() {
+    let text = "ab\ncd\nef\n";
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(text, 640, 240);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str(
+        "(progn
+           (setq test-mut-space-spec (list 'space :width 2))
+           (put-text-property 1 2 'display test-mut-space-spec)
+           (goto-char 1))",
+    )
+    .expect("install mutable display spec");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let before_end_x = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .redisplay_snapshot(win_id)
+        .expect("published snapshot")
+        .rows[0]
+        .end_x;
+
+    // Mutate the cons cell in place without touching buffer modification ticks.
+    eval.eval_str("(progn (setcar (cdr (cdr test-mut-space-spec)) 12) (goto-char 4))")
+        .expect("mutate cons display spec in place");
+
+    let pos_query = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(4),
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position query after cons mutation");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Position query must fail closed when a cons display spec was mutated in place"
+    );
+    let after_end_x = pos_query.geometry().expect("pos geom").rows[0].end_x;
+    assert!(
+        after_end_x > before_end_x,
+        "Position row 0 width ({after_end_x}) must reflect mutated :width 12 (was {before_end_x})"
+    );
+
+    let vp_query = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Viewport,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Viewport query after cons mutation");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Viewport query must fail closed when a cons display spec was mutated in place"
+    );
+    assert_eq!(
+        vp_query.geometry().expect("vp geom").rows[0].end_x,
+        after_end_x
+    );
+}
+
+#[test]
+fn published_motion_reuse_position_uses_prefix_fontification_and_rejects_nonzero_hscroll() {
+    let text = "line01-abcdefghij\nline02-abcdefghij\nline03-abcdefghij\nline04-abcdefghij\n";
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(text, 640, 240);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    // First two lines are fontified, lines 3-4 are not; fontification-functions is active.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'fontification-functions) (list (lambda (_pos) nil)))
+           (put-text-property 1 37 'fontified t)
+           (goto-char 1))",
+    )
+    .expect("setup partial fontification");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // Move point inside the fontified prefix (line 2).
+    // Position uses PrefixThrough(target) and reuses; Viewport uses EntireSnapshot and fails closed.
+    eval.eval_str("(goto-char 19)").expect("move to line 2");
+    let _pos = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(19),
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position in fontified prefix");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "Position query targeting fontified prefix must reuse under FontificationSpan::PrefixThrough"
+    );
+
+    let _vp = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Viewport,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Viewport with unfontified tail");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Viewport query must fail closed when tail rows remain unfontified"
+    );
+
+    // Non-zero hscroll must fail closed for Position published-snapshot reuse.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'fontification-functions) nil)
+           (set (make-local-variable 'truncate-lines) t)
+           (set-window-hscroll (selected-window) 4)
+           (goto-char 1))",
+    )
+    .expect("enable hscroll");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    eval.eval_str("(goto-char 19)").expect("move with hscroll");
+    let _hscroll_pos = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(19),
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position with nonzero hscroll");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Position query must fail closed when window hscroll is non-zero"
+    );
+}
+
+#[test]
+fn published_motion_reuse_fails_closed_on_nested_expr_prefix_face_and_line_spacing_mutations() {
+    // Regression tests covering nested expression cons cells in `(space :width EXPR)`
+    // and `(min-width EXPR)`, `line-prefix` cons `(space ...)`, buffer cons `face`
+    // plists, and cons `line-spacing` `(FACE . FACTOR)` mutated in place without
+    // bumping buffer ticks.
+    struct Case {
+        name: &'static str,
+        setup: &'static str,
+        mutate: &'static str,
+        check_height: bool,
+    }
+    let cases = [
+        Case {
+            name: "space-nested-expr",
+            setup: "(progn (setq test-expr (list 20)) (put-text-property 1 2 'display (list 'space :width test-expr)) (goto-char 1))",
+            mutate: "(progn (setcar test-expr 200) (goto-char 4))",
+            check_height: false,
+        },
+        Case {
+            name: "min-width-nested-expr",
+            setup: "(progn (setq test-mw (list 20)) (put-text-property 1 2 'display (list 'min-width test-mw)) (goto-char 1))",
+            mutate: "(progn (setcar test-mw 200) (goto-char 4))",
+            check_height: false,
+        },
+        Case {
+            name: "line-prefix-space-cons",
+            setup: "(progn (setq test-lp (list 'space :width 2)) (put-text-property 1 4 'line-prefix test-lp) (goto-char 1))",
+            mutate: "(progn (setcar (cdr (cdr test-lp)) 14) (goto-char 4))",
+            check_height: false,
+        },
+        Case {
+            name: "buffer-face-plist-cons",
+            setup: "(progn (setq test-face (list :box (list :line-width 1))) (put-text-property 1 3 'face test-face) (goto-char 1))",
+            mutate: "(progn (setcar (cdr (car (cdr test-face))) 12) (goto-char 4))",
+            check_height: true,
+        },
+        Case {
+            name: "line-spacing-cons",
+            setup: "(progn (setq test-ls (cons nil 0.0)) (put-text-property 1 4 'line-spacing test-ls) (goto-char 1))",
+            mutate: "(progn (setcdr test-ls 2.0) (goto-char 4))",
+            check_height: true,
+        },
+    ];
+
+    for case in cases {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame("ab\ncd\nef\n", 640, 240);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(case.setup).expect(case.name);
+
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let before = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .redisplay_snapshot(win_id)
+            .expect("published snapshot")
+            .rows[0]
+            .clone();
+
+        eval.eval_str(case.mutate).expect(case.name);
+
+        let pos_query = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::Position {
+                    target: neovm_edit::buffer::LispCharPos1::new(4),
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect(case.name);
+        assert_eq!(
+            engine.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "case {}: Position must fail closed after in-place cons mutation",
+            case.name
+        );
+        let after = &pos_query.geometry().expect(case.name).rows[0];
+        if case.check_height {
+            assert!(
+                after.height > before.height,
+                "case {}: row 0 height ({}) must increase over published ({})",
+                case.name,
+                after.height,
+                before.height
+            );
+        } else {
+            assert!(
+                after.end_x > before.end_x,
+                "case {}: row 0 end_x ({}) must increase over published ({})",
+                case.name,
+                after.end_x,
+                before.end_x
+            );
+        }
+
+        let vp_query = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::Viewport,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect(case.name);
+        assert_eq!(
+            engine.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "case {}: Viewport must fail closed after in-place cons mutation",
+            case.name
+        );
+        let vp_row0 = &vp_query.geometry().expect(case.name).rows[0];
+        assert_eq!(vp_row0.height, after.height, "case {}", case.name);
+        assert_eq!(vp_row0.end_x, after.end_x, "case {}", case.name);
+    }
+}
