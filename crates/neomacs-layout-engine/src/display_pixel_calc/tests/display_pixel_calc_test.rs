@@ -483,4 +483,22 @@ fn image_operand_presence_handles_cons_cycles_and_shared_subexpressions() {
         Value::fixnum(3),
         Value::NIL
     )));
+
+    // > INLINE_CAP (16) distinct structurally-equal cons cells overflowing into
+    // `FxHashSet<ConsIdentity>`, followed by an `(image ...)` operand at the tail,
+    // plus a cyclic graph of > 16 distinct nodes without an image.
+    let mut chain = image;
+    for _ in 0..24 {
+        let leaf = Value::cons(Value::fixnum(1), Value::fixnum(2));
+        chain = Value::cons(leaf, chain);
+    }
+    assert!(PixelCalcImageSizes::contains_image_operand(&chain));
+
+    let cycle_tail = Value::cons(Value::fixnum(0), Value::NIL);
+    let mut big_cycle = cycle_tail;
+    for _ in 0..24 {
+        big_cycle = Value::cons(Value::cons(Value::fixnum(1), Value::fixnum(2)), big_cycle);
+    }
+    cycle_tail.set_cdr(big_cycle);
+    assert!(!PixelCalcImageSizes::contains_image_operand(&big_cycle));
 }

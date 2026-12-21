@@ -502,20 +502,69 @@ pub(crate) fn classify_resolved_display_spec(
         DisplaySpecKind::When => return DisplayPropertyClassification::default(),
     };
 
-    let (modifiers, min_width) = if replacement.is_some() {
-        (DisplayTextPropertyModifiers::default(), None)
+    let (modifiers, min_width, image_slice) = if replacement.is_some() {
+        (DisplayTextPropertyModifiers::default(), None, None)
     } else {
-        (
-            DisplayTextPropertyModifiers {
-                raise: parse_display_raise_factor(value),
-                height: parse_display_height_factor(value),
-                space_width: parse_display_space_width_factor(value),
-                break_after_row: false,
-            },
-            matches!(kind, DisplaySpecKind::MinWidth)
-                .then(|| display_min_width_spec(value))
-                .flatten(),
-        )
+        match kind {
+            DisplaySpecKind::Raise => (
+                DisplayTextPropertyModifiers {
+                    raise: parse_display_head_number(value),
+                    ..DisplayTextPropertyModifiers::default()
+                },
+                None,
+                None,
+            ),
+            DisplaySpecKind::Height => (
+                DisplayTextPropertyModifiers {
+                    height: parse_display_head_number(value),
+                    ..DisplayTextPropertyModifiers::default()
+                },
+                None,
+                None,
+            ),
+            DisplaySpecKind::SpaceWidth => (
+                DisplayTextPropertyModifiers {
+                    space_width: parse_display_space_width_factor(value),
+                    ..DisplayTextPropertyModifiers::default()
+                },
+                None,
+                None,
+            ),
+            DisplaySpecKind::MinWidth => (
+                DisplayTextPropertyModifiers::default(),
+                display_min_width_spec(value),
+                None,
+            ),
+            DisplaySpecKind::Slice => (
+                DisplayTextPropertyModifiers::default(),
+                None,
+                parse_display_image_slice(value),
+            ),
+            DisplaySpecKind::KeywordPlist => {
+                let (raise, height) = parse_display_plist_modifiers(value);
+                (
+                    DisplayTextPropertyModifiers {
+                        raise,
+                        height,
+                        space_width: None,
+                        break_after_row: false,
+                    },
+                    None,
+                    None,
+                )
+            }
+            // Unrecognized specs and unparsed replacement heads have no text-modifier effect.
+            DisplaySpecKind::Other
+            | DisplaySpecKind::Text
+            | DisplaySpecKind::Space
+            | DisplaySpecKind::Image
+            | DisplaySpecKind::Media(_)
+            | DisplaySpecKind::Xwidget
+            | DisplaySpecKind::LeftFringe
+            | DisplaySpecKind::RightFringe
+            | DisplaySpecKind::Margin
+            | DisplaySpecKind::When => (DisplayTextPropertyModifiers::default(), None, None),
+        }
     };
 
     DisplayPropertyClassification {
@@ -523,9 +572,7 @@ pub(crate) fn classify_resolved_display_spec(
         replacement_spec: value,
         modifiers,
         min_width,
-        image_slice: matches!(kind, DisplaySpecKind::Slice)
-            .then(|| parse_display_image_slice(value))
-            .flatten(),
+        image_slice,
     }
 }
 
@@ -666,79 +713,73 @@ fn parse_display_length(value: Value) -> Option<DisplayLength> {
     Some(DisplayLength::Expr(value))
 }
 
-fn parse_display_raise_factor(value: Value) -> Option<f32> {
-    if value.is_cons() {
-        let car = value.cons_car();
-        let cdr = value.cons_cdr();
-        if car.is_bare_symbol_named("raise") {
-            if cdr.is_cons() {
-                return cdr.cons_car().as_number_f64().map(|factor| factor as f32);
-            }
-            return cdr.as_number_f64().map(|factor| factor as f32);
-        }
-    }
-
-    plist_number(value, ":raise")
-}
-
-fn parse_display_space_width_factor(value: Value) -> Option<f32> {
-    if value.is_cons() {
-        let car = value.cons_car();
-        let cdr = value.cons_cdr();
-        if car.is_bare_symbol_named("space-width") {
-            let factor = if cdr.is_cons() {
-                cdr.cons_car().as_number_f64()
-            } else {
-                cdr.as_number_f64()
-            }? as f32;
-            return (factor.is_finite() && factor > 0.0).then_some(factor);
-        }
-    }
-    None
-}
-
-fn parse_display_height_factor(value: Value) -> Option<f32> {
-    if value.is_cons() {
-        let car = value.cons_car();
-        let cdr = value.cons_cdr();
-        if car.is_bare_symbol_named("height") {
-            if cdr.is_cons() {
-                return cdr.cons_car().as_number_f64().map(|factor| factor as f32);
-            }
-            return cdr.as_number_f64().map(|factor| factor as f32);
-        }
-    }
-
-    plist_number(value, ":height")
-}
-
-fn plist_number(value: Value, key_name: &str) -> Option<f32> {
+fn parse_display_head_number(value: Value) -> Option<f32> {
     if !value.is_cons() {
         return None;
     }
-    let mut found: Option<Option<f32>> = None;
-    let mut cursor = value;
-    let mut slow = value;
-    let mut advance_slow = false;
-    while cursor.is_cons() {
-        let car = cursor.cons_car();
-        let cdr = cursor.cons_cdr();
-        if found.is_none() && cdr.is_cons() && car.is_bare_symbol_named(key_name) {
-            found = Some(cdr.cons_car().as_number_f64().map(|factor| factor as f32));
-        }
-        cursor = cdr;
-        if advance_slow {
-            slow = slow.cons_cdr();
-            if cursor.is_cons() && cursor == slow {
-                return None;
+    let cdr = value.cons_cdr();
+    if cdr.is_cons() {
+        cdr.cons_car().as_number_f64().map(|factor| factor as f32)
+    } else {
+        cdr.as_number_f64().map(|factor| factor as f32)
+    }
+}
+
+fn parse_display_space_width_factor(value: Value) -> Option<f32> {
+    let factor = parse_display_head_number(value)?;
+    (factor.is_finite() && factor > 0.0).then_some(factor)
+}
+
+#[derive(Clone, Copy)]
+enum PlistNumberState {
+    Searching,
+    ExpectingValue,
+    Resolved(Option<f32>),
+}
+
+impl PlistNumberState {
+    #[inline]
+    fn step(&mut self, elem: Value, key_name: &str) {
+        match *self {
+            Self::Searching => {
+                if elem.is_bare_symbol_named(key_name) {
+                    *self = Self::ExpectingValue;
+                }
             }
+            Self::ExpectingValue => {
+                *self = Self::Resolved(elem.as_number_f64().map(|factor| factor as f32));
+            }
+            Self::Resolved(_) => {}
         }
-        advance_slow = !advance_slow;
     }
-    if !cursor.is_nil() {
-        return None;
+
+    #[inline]
+    fn finish(self) -> Option<f32> {
+        match self {
+            Self::Resolved(val) => val,
+            Self::Searching | Self::ExpectingValue => None,
+        }
     }
-    found.flatten()
+}
+
+/// Extract `:raise` and `:height` numeric factors from a proper plist in a
+/// single zero-allocation pass using [`neovm_value::value::list_iter`] and
+/// pointer-identity cycle detection. Improper or cyclic lists yield `(None, None)`.
+fn parse_display_plist_modifiers(value: Value) -> (Option<f32>, Option<f32>) {
+    if !value.is_cons() {
+        return (None, None);
+    }
+    let mut raise = PlistNumberState::Searching;
+    let mut height = PlistNumberState::Searching;
+    let mut iter = neovm_value::value::list_iter(value);
+    for elem in iter.by_ref() {
+        raise.step(elem, ":raise");
+        height.step(elem, ":height");
+    }
+    if iter.finish_termination() != neovm_value::value::ListTermination::Proper {
+        return (None, None);
+    }
+    (raise.finish(), height.finish())
 }
 
 fn lisp_number(value: Value) -> Option<f32> {
