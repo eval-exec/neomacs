@@ -2183,11 +2183,7 @@ pub(super) fn log_image_diagnostics(eval: &mut Context, diagnostics: Vec<String>
     if diagnostics.is_empty() {
         return;
     }
-    let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
-        eval.symbol_mode(),
-    );
+    let quoting = eval.effective_text_quoting_style();
     for diagnostic in diagnostics {
         let message = neovm_text::emacs_core::coding::requote_c_error_message(&diagnostic, quoting);
         eval.add_to_log(&message);

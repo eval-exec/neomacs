@@ -859,11 +859,7 @@ pub fn define_coding_system_internal(
     let mode = eval.symbol_mode();
     // GNU routes `error()` templates through doprnt, which follows the
     // current text-quoting-style (doprnt.c:493-499).
-    let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
-        mode,
-    );
+    let quoting_style = eval.effective_text_quoting_style();
     let result =
         neovm_text::emacs_core::coding::builtin_define_coding_system_internal_with_quoting_style(
             &mut eval.coding_systems,

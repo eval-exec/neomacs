@@ -2923,16 +2923,7 @@ pub fn fontset_arg_for_set_fontset_font(
         // GNU reaches this through `error()`, which formats the message
         // with `format-message`, so the literal apostrophe is requoted by
         // the effective `text-quoting-style` before it becomes signal data.
-        let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
-            eval.variables(),
-            eval.edit.buffers.current_buffer(),
-            eval.symbol_mode(),
-        );
-        let message = neovm_text::emacs_core::coding::requote_c_error_message(
-            "Can't use fontsets in non-GUI frames",
-            quoting,
-        );
-        return Err(signal("error", vec![Value::string(message)]));
+        return Err(eval.signal_c_error("Can't use fontsets in non-GUI frames"));
     }
     Ok(match ensure_frame_fontset(eval, frame_id) {
         Some(name) => Value::string(name),

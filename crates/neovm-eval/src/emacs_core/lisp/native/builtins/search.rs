@@ -4644,11 +4644,7 @@ pub fn builtin_replace_match(eval: &mut super::eval::Context, args: &[Value]) ->
             let missing_subexp_error = super::regex::REPLACE_MATCH_SUBEXP_MISSING;
             // C-level `error()' messages are requoted via
             // `text-quoting-style' by GNU's doprnt.
-            let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(
-                eval.variables(),
-                eval.edit.buffers.current_buffer(),
-                eval.symbol_mode(),
-            );
+            let quoting_style = eval.effective_text_quoting_style();
             let change =
                 {
                     let buf =

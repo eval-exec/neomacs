@@ -458,11 +458,7 @@ fn expect_characterp_from_int(value: &Value) -> Result<char, Flow> {
 pub(crate) fn builtin_fontset_font(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("fontset-font", &args, 2, 3)?;
     let ch = expect_characterp_from_int(&args[1])?;
-    let quoting = crate::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
-        eval.symbol_mode(),
-    );
+    let quoting = eval.effective_text_quoting_style();
     crate::emacs_core::fontset::fontset_font(
         &args[0],
         ch,
@@ -803,11 +799,7 @@ pub(crate) fn builtin_set_fontset_font(
     let script_representative_chars = eval.builtin_var_value_by_name("script-representative-chars");
     let fontset =
         crate::emacs_core::fontset::fontset_arg_for_set_fontset_font(eval, &args[0], args.get(3))?;
-    let quoting = crate::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
-        eval.symbol_mode(),
-    );
+    let quoting = eval.effective_text_quoting_style();
     let ascii_change = crate::emacs_core::fontset::set_fontset_font_quoted_with_scripts(
         &fontset,
         &args[1],
