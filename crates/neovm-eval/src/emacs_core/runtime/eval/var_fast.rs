@@ -110,7 +110,6 @@ pub(crate) fn parse_var_cache_knob(value: Option<&str>) -> u8 {
     }
 }
 
-
 /// Whether a forwarded variable's `let` is GNU's plain `SPECPDL_LET`, whose
 /// unbind is a typed store of the saved value into the one cell the
 /// forwarder names, so the cached bind and unbind arms may do it.

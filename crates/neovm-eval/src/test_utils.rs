@@ -2501,8 +2501,10 @@ mod unit_runtime {
                 .is_none_or(|value| value.is_nil())
         );
         let context = &mut context;
-        let detached = actual_fn(context, Value::NIL, Value::NIL).expect("registered no-argument marker copy");
-        let second = actual_fn(context, Value::NIL, Value::NIL).expect("registered nil marker copy");
+        let detached =
+            actual_fn(context, Value::NIL, Value::NIL).expect("registered no-argument marker copy");
+        let second =
+            actual_fn(context, Value::NIL, Value::NIL).expect("registered nil marker copy");
         assert!(detached.is_marker() && second.is_marker());
         assert_ne!(
             detached.bits(),
@@ -2572,8 +2574,12 @@ mod unit_runtime {
 
         assert_eq!(context.edit.buffers.current_buffer_id(), Some(current));
         let full_end = context.edit.buffers.get(current).unwrap().z_lisp_char_pos();
-        let numeric = actual_fn(context, Value::fixnum(Value::MOST_POSITIVE_FIXNUM), Value::NIL)
-            .expect("registered numeric copy in the current buffer");
+        let numeric = actual_fn(
+            context,
+            Value::fixnum(Value::MOST_POSITIVE_FIXNUM),
+            Value::NIL,
+        )
+        .expect("registered numeric copy in the current buffer");
         assert_eq!(
             marker_logical_fields(&numeric),
             Some((Some(current), Some(full_end), false))
@@ -2980,7 +2986,13 @@ mod unit_runtime {
         assert!(expected.leaf_spec().is_none());
         assert!(selected.leaf_spec().is_none());
         assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
-        let result = actual_fn(&mut context, Value::string("abc"), Value::fixnum(1), Value::NIL).unwrap();
+        let result = actual_fn(
+            &mut context,
+            Value::string("abc"),
+            Value::fixnum(1),
+            Value::NIL,
+        )
+        .unwrap();
         assert_eq!(result.as_lisp_string().unwrap().as_bytes(), b"bc");
     }
 

@@ -246,9 +246,7 @@ fn every_context_offset_is_mains() {
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
-        40328
-            + COMMAND_LOOP_GROWTH
-            - AUTOMATIC_EPHEMERONS_REDUCTION
+        40328 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
@@ -262,9 +260,7 @@ fn every_context_offset_is_mains() {
     #[cfg(not(debug_assertions))]
     assert_eq!(
         size_of::<Context>(),
-        40320
-            + COMMAND_LOOP_GROWTH
-            - AUTOMATIC_EPHEMERONS_REDUCTION
+        40320 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
