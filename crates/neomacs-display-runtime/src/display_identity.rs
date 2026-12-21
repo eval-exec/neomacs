@@ -293,50 +293,82 @@ pub unsafe fn apply_explicit_display_before_threads(
     Some(request)
 }
 
-/// Whether an interactive daemon should retain a native graphical host.
+/// How an interactive daemon hosts native graphical frames.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DaemonGuiHostingPlan {
+    /// Retain a native graphical host on the OS main thread at startup.
+    ///
+    /// Used on platforms without late graphical connections when a startup
+    /// display is configured, and on Linux when an inherited `WAYLAND_SOCKET`
+    /// descriptor is valid and must be consumed on startup.
+    OpenAtStartup,
+    /// Start unhosted and open a graphical connection lazily when the first
+    /// graphical frame is requested.
+    ///
+    /// Used on Linux daemons without an inherited `WAYLAND_SOCKET` so the
+    /// process's single winit event loop is not committed before a frame asks
+    /// for a display.
+    OpenOnFirstGraphicalFrame,
+    /// Do not host native graphical frames for this daemon.
+    ///
+    /// Used on non-Linux platforms without a startup display, or on Linux when
+    /// an inherited `WAYLAND_SOCKET` is not a valid open socket descriptor
+    /// (refused for the life of the daemon without consuming it).
+    HeadlessOnly,
+}
+
+/// Pure planning function for Linux interactive daemon graphical hosting.
 ///
-/// On Linux, an inherited Wayland descriptor must be a socket before winit
-/// can consume it. This check only borrows the descriptor; refusal leaves it
-/// and its environment entry available to the daemon and its children.
-pub fn should_open_daemon_gui_host() -> bool {
+/// An inherited `WAYLAND_SOCKET` is decided once at startup: a valid descriptor
+/// opens a host at startup, and an invalid one is refused for the life of the
+/// daemon. Without `WAYLAND_SOCKET`, a Linux daemon defers opening any display
+/// until a frame asks for one.
+pub fn plan_linux_daemon_gui_hosting(
+    env: &LinuxDisplayEnv,
+    wayland_socket_valid: bool,
+) -> DaemonGuiHostingPlan {
+    if env.wayland_socket.is_some() {
+        if wayland_socket_valid {
+            DaemonGuiHostingPlan::OpenAtStartup
+        } else {
+            DaemonGuiHostingPlan::HeadlessOnly
+        }
+    } else {
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    }
+}
+
+/// Decide how an interactive daemon should host native graphical frames based
+/// on the current process environment.
+///
+/// On Linux, an inherited `WAYLAND_SOCKET` descriptor is borrowed via `fstat`
+/// before winit can consume it; refusal leaves it and its environment entry
+/// available to the daemon and its children.
+pub fn plan_daemon_gui_hosting() -> DaemonGuiHostingPlan {
     #[cfg(not(target_os = "linux"))]
     {
-        ["WAYLAND_DISPLAY", "DISPLAY"]
+        if ["WAYLAND_DISPLAY", "DISPLAY"]
             .iter()
             .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+        {
+            DaemonGuiHostingPlan::OpenAtStartup
+        } else {
+            DaemonGuiHostingPlan::HeadlessOnly
+        }
     }
     #[cfg(target_os = "linux")]
     {
         let environment = LinuxDisplayEnv::capture();
-        if let Some(socket) = &environment.wayland_socket {
-            if !is_valid_wayland_socket_fd(socket) {
+        let wayland_socket_valid = environment.wayland_socket.as_deref().is_some_and(|socket| {
+            let valid = is_valid_wayland_socket_fd(socket);
+            if !valid {
                 tracing::warn!(
                     "daemon continuing without graphical hosting: invalid WAYLAND_SOCKET; expected an open socket descriptor"
                 );
-                return false;
             }
-            return true;
-        }
-        // A Wayland name with no listening socket behind it is not a display
-        // yet, and probing it through winit costs more than it looks: building
-        // the connection consumes the process's single winit event loop, so a
-        // daemon that probed a display which had not started yet (or a stale
-        // socket left by a dead compositor) could never host graphics later.
-        // A compositor hosted in the same process is exactly that case. Such a
-        // name still leaves an X11 display to host on, as at startup.
-        if environment
-            .wayland_display
-            .as_deref()
-            .is_some_and(|display| {
-                wayland_display_socket_reachable(
-                    display,
-                    std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
-                )
-            })
-        {
-            return true;
-        }
-        environment.x11_display.is_some()
+            valid
+        });
+        plan_linux_daemon_gui_hosting(&environment, wayland_socket_valid)
     }
 }
 
@@ -476,23 +508,6 @@ pub fn plan_late_daemon_display_from_env(requested: Option<&str>) -> LateDaemonD
             )
         });
         plan_late_daemon_display(requested, &env, wayland_reachable)
-    }
-}
-
-/// Whether an interactive daemon that started without a graphical host may
-/// open one later, when its first graphical frame is asked for.
-///
-/// An inherited WAYLAND_SOCKET is decided once, at startup: a valid one opened
-/// a host, and an invalid one is refused for the life of the daemon, as
-/// [`should_open_daemon_gui_host`] says. Only Linux opens a late connection.
-pub fn daemon_may_open_gui_host_later() -> bool {
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
-    #[cfg(target_os = "linux")]
-    {
-        LinuxDisplayEnv::capture().wayland_socket.is_none()
     }
 }
 

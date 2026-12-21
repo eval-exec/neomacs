@@ -892,9 +892,46 @@ fn run_render_loop_with_startup(
     result
 }
 
-/// Run the render loop on the current OS thread. Product GUI startup uses
-/// this path so winit/AppKit/Windows ownership stays on the process main
-/// thread; evaluator-to-render traffic must wake it via EventLoopProxy.
+/// Opaque terminal registry shared between the GUI display host and the render
+/// loop.
+///
+/// Always a distinct `Clone` (non-`Copy`) type whether or not `neo-term` is
+/// enabled, so callers cannot pass arbitrary unit values and host/render-loop
+/// cloning works identically across feature configurations.
+#[derive(Clone)]
+pub struct RenderLoopTerminals {
+    #[cfg(feature = "neo-term")]
+    inner: crate::terminal::SharedTerminals,
+}
+
+impl RenderLoopTerminals {
+    /// Create a fresh terminal registry to share between the evaluator host
+    /// and the render loop.
+    pub fn new() -> Self {
+        Self {
+            #[cfg(feature = "neo-term")]
+            inner: crate::terminal::new_shared_terminals(),
+        }
+    }
+
+    /// Extract the underlying [`SharedTerminals`](crate::terminal::SharedTerminals)
+    /// handle when `neo-term` is enabled.
+    #[cfg(feature = "neo-term")]
+    pub fn into_shared(self) -> crate::terminal::SharedTerminals {
+        self.inner
+    }
+}
+
+impl Default for RenderLoopTerminals {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Run the render loop on the current OS thread. Product GUI startup and late
+/// daemon GUI hosting both use this path; the caller supplies
+/// `shared_terminals` from the same connection state handed to the evaluator so
+/// host and renderer cannot diverge onto separate terminal registries.
 pub fn run_render_loop_current_thread(
     event_loop: super::RenderEventLoop,
     comms: RenderComms,
@@ -902,20 +939,10 @@ pub fn run_render_loop_current_thread(
     title: String,
     image_metadata: SharedImageRenderState,
     shared_monitors: SharedMonitorInfo,
+    shared_terminals: RenderLoopTerminals,
 ) -> Result<super::RenderLoopExit, RenderLoopError> {
-    #[cfg(feature = "neo-term")]
-    let shared_terminals = crate::terminal::new_shared_terminals();
-    #[cfg(feature = "neo-term")]
-    return run_render_loop_current_thread_with_terminals(
-        event_loop,
-        comms,
-        initial,
-        title,
-        image_metadata,
-        shared_monitors,
-        shared_terminals,
-    );
     #[cfg(not(feature = "neo-term"))]
+    let _ = shared_terminals;
     run_render_loop_with_startup(
         event_loop.0,
         comms,
@@ -925,32 +952,7 @@ pub fn run_render_loop_current_thread(
         shared_monitors,
         false,
         #[cfg(feature = "neo-term")]
-        shared_terminals,
-    )
-}
-
-/// Run the product render loop with a caller-owned terminal registry so the
-/// evaluator can synchronously inspect terminal text while the renderer owns
-/// PTYs and VT state.
-#[cfg(feature = "neo-term")]
-pub fn run_render_loop_current_thread_with_terminals(
-    event_loop: super::RenderEventLoop,
-    comms: RenderComms,
-    initial: InitialWindowReceiver,
-    title: String,
-    image_metadata: SharedImageRenderState,
-    shared_monitors: SharedMonitorInfo,
-    shared_terminals: crate::terminal::SharedTerminals,
-) -> Result<super::RenderLoopExit, RenderLoopError> {
-    run_render_loop_with_startup(
-        event_loop.0,
-        comms,
-        InitialWindow::Waiting(initial),
-        title,
-        image_metadata,
-        shared_monitors,
-        false,
-        shared_terminals,
+        shared_terminals.into_shared(),
     )
 }
 
