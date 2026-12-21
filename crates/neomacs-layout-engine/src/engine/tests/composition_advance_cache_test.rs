@@ -925,7 +925,7 @@ fn cursor_only_replay_skips_category_composition_and_no_sites_display_when_scans
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay"
         );
     }
@@ -998,7 +998,7 @@ fn cursor_only_replay_reuses_cached_body_font_realization_bit_for_bit() {
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay"
         );
     }
@@ -1081,7 +1081,7 @@ fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay"
         );
     }
@@ -1119,7 +1119,7 @@ fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay in compact bar mode"
         );
     }

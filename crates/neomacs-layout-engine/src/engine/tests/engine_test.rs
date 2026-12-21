@@ -5447,7 +5447,7 @@ fn laying_out_one_frame_keeps_another_frames_retained_matrices() {
     // one row, which the probe-pass exclusion never retains.)
     engine.layout_frame_rust(&mut eval, frame_a);
     assert!(
-        engine.cursor_only_window_ids.contains(&key_a),
+        engine.verbatim_body_replays.contains_key(&key_a),
         "frame A's window must still take a fast path after an unrelated frame \
          was laid out (stats {:?})",
         engine.layout_stats
@@ -33305,7 +33305,9 @@ fn minibuffer_relayout_discards_fast_path_classification_from_rejected_attempt()
 fn resetting_speculative_frame_output_discards_fast_path_classification() {
     let mut engine = LayoutEngine::new_without_font_metrics();
     let window = neomacs_display_protocol::DisplayWindowId::new(7);
-    engine.cursor_only_window_ids.insert(window);
+    engine
+        .verbatim_body_replays
+        .insert(window, VerbatimBodyReplayKind::CursorOnly);
     engine.scroll_window_ids.insert(
         window,
         (
@@ -33320,7 +33322,7 @@ fn resetting_speculative_frame_output_discards_fast_path_classification() {
 
     engine.reset_frame_attempt_state();
 
-    assert!(engine.cursor_only_window_ids.is_empty());
+    assert!(engine.verbatim_body_replays.is_empty());
     assert!(engine.scroll_window_ids.is_empty());
     assert!(engine.edit_window_ids.is_empty());
 }
@@ -41937,8 +41939,8 @@ fn display_when_cursor_motion_reuses_rows_without_evaluating_like_gnu() {
     engine.layout_frame_rust(&mut eval, frame_id);
     assert!(
         engine
-            .cursor_only_window_ids
-            .contains(&DisplayWindowId::new(
+            .verbatim_body_replays
+            .contains_key(&DisplayWindowId::new(
                 eval.frame_manager()
                     .get(frame_id)
                     .unwrap()

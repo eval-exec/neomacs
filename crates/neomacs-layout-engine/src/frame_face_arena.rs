@@ -768,6 +768,10 @@ impl FrameFaceArena {
         self.generation
     }
 
+    pub(crate) fn committed_face(&self, face_id: FaceId) -> Option<&Face> {
+        self.faces.get(&face_id)
+    }
+
     /// GNU `face_change_count` the committed table was realized under. The
     /// layout engine replaces the arena when this differs from the evaluator's
     /// current count, which is exactly GNU's `face_change` retirement
