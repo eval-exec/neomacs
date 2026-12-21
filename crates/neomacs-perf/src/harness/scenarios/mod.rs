@@ -6,15 +6,105 @@ pub(crate) mod builtin_call;
 pub(crate) mod bytecode;
 pub(crate) mod editor_workload;
 pub(crate) mod elisp_benchmarks;
-pub(crate) mod green_ping_pong;
+pub(crate) mod green_thread;
 pub(crate) mod image_preview;
 pub(crate) mod mx_tab;
-pub(crate) mod org_journal_open;
+pub(crate) mod org_journal;
 pub(crate) mod rust_lsp;
 pub(crate) mod scrolling;
 pub(crate) mod search_shape;
 pub(crate) mod sustained_native_video;
 pub(crate) mod vm_loop;
+
+use serde::Deserialize;
+use strum::Display;
+
+use crate::CorrectnessMismatch;
+
+/// The per-keystroke latency budget behind
+/// [`crate::MetricName::InputLatencyOverBudgetCount`]: one millisecond, the
+/// point at which a keystroke stops feeling immediate and past which every GNU
+/// sample in this scenario but a handful lies.
+pub(super) const INPUT_LATENCY_BUDGET_US: u64 = 1_000;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ScenarioStatus {
+    Ok,
+    Error,
+}
+
+#[derive(Debug, Display, Eq, PartialEq)]
+pub(super) enum ScenarioOutcome {
+    #[strum(to_string = "ok")]
+    Ok,
+    #[strum(to_string = "error: {0}")]
+    Error(String),
+}
+
+pub(super) fn scenario_outcome(
+    status: ScenarioStatus,
+    error: Option<String>,
+) -> Result<ScenarioOutcome, String> {
+    match (status, error) {
+        (ScenarioStatus::Ok, None) => Ok(ScenarioOutcome::Ok),
+        (ScenarioStatus::Ok, Some(_)) => Err("status `ok` requires a null error".to_string()),
+        (ScenarioStatus::Error, Some(message)) if !message.trim().is_empty() => {
+            Ok(ScenarioOutcome::Error(message))
+        }
+        (ScenarioStatus::Error, Some(_)) => {
+            Err("status `error` requires a non-empty error".to_string())
+        }
+        (ScenarioStatus::Error, None) => {
+            Err("status `error` requires a non-null error".to_string())
+        }
+    }
+}
+
+pub(super) fn deserialize_optional_error<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer)
+}
+
+pub(super) fn require_positive_phase(
+    mismatches: &mut Vec<CorrectnessMismatch>,
+    invariant: &str,
+    actual: u64,
+) {
+    if actual == 0 {
+        mismatches.push(CorrectnessMismatch {
+            invariant: invariant.to_string(),
+            expected: "positive".to_string(),
+            actual: actual.to_string(),
+        });
+    }
+}
+
+pub(super) fn mismatch<T>(
+    mismatches: &mut Vec<CorrectnessMismatch>,
+    invariant: &str,
+    expected: T,
+    actual: T,
+) where
+    T: PartialEq + std::fmt::Display,
+{
+    if expected != actual {
+        mismatches.push(CorrectnessMismatch {
+            invariant: invariant.to_string(),
+            expected: expected.to_string(),
+            actual: actual.to_string(),
+        });
+    }
+}
+
+pub(super) fn nearest_rank(sorted_samples: &[u64], percentile: f64) -> u64 {
+    let rank = (percentile * sorted_samples.len() as f64).ceil() as usize;
+    sorted_samples[rank.saturating_sub(1).min(sorted_samples.len() - 1)]
+}
 
 /// Omitted fields are legacy; a present field must be an unsigned integer.
 /// In particular, six explicit nulls must not look like a legacy record.

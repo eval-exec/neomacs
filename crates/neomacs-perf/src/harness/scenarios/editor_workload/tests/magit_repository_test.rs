@@ -42,7 +42,7 @@ fn magit_log_commit_count_matches_the_five_doublings() {
 #[test]
 fn prepare_magit_log_doubling_repository_produces_full_history_and_disables_gc() {
     let run_dir = tempfile::tempdir().expect("run directory");
-    let repo = prepare_magit_repository(run_dir.path(), ScenarioId::MagitLogDoubling)
+    let repo = prepare_magit_repository(run_dir.path(), MagitScenario::LogDoubling)
         .expect("prepare magit-log-doubling fixture");
     assert_eq!(
         git_stdout(&repo, &["rev-list", "--count", "main"]).trim(),

@@ -45,9 +45,7 @@ use capture::PerfCapture;
 #[cfg(test)]
 use dispatch::ScenarioResult;
 use dispatch::{
-    INPUT_LATENCY_BUDGET_US, PreparedScenario, PreparedWorkload, ScenarioOutcome, ScenarioStatus,
-    deserialize_optional_error, mismatch, nearest_rank, parse_scenario_result, prepare_scenario,
-    require_positive_phase, result_verdict, scenario_outcome,
+    PreparedScenario, PreparedWorkload, parse_scenario_result, prepare_scenario, result_verdict,
 };
 #[cfg(test)]
 pub(crate) use launcher::configure_benchmark_environment;
@@ -71,6 +69,10 @@ pub(crate) use provenance::{
 };
 #[cfg(test)]
 pub(crate) use provenance::{validate_harness_build, validate_harness_revision};
+use scenarios::{
+    INPUT_LATENCY_BUDGET_US, ScenarioOutcome, ScenarioStatus, deserialize_optional_error, mismatch,
+    nearest_rank, require_positive_phase, scenario_outcome,
+};
 #[cfg(test)]
 pub(crate) use verdict::perf_data_sample_count;
 pub(crate) use verdict::profile_verdict;
@@ -260,28 +262,17 @@ impl RunRequest {
                 path.display()
             )),
         }?;
-        match (self.scenario, self.journal_file.as_ref()) {
-            (
-                ScenarioId::OrgJournalOpen
-                | ScenarioId::OrgJournalOpenCompiled
-                | ScenarioId::OrgJournalTyping,
-                Some(path),
-            ) if path.is_file() => Ok(()),
-            (
-                ScenarioId::OrgJournalOpen
-                | ScenarioId::OrgJournalOpenCompiled
-                | ScenarioId::OrgJournalTyping,
-                Some(path),
-            ) => Err(format!(
+        match (self.scenario.target(), self.journal_file.as_ref()) {
+            (crate::catalog::ScenarioTarget::OrgJournal(_), Some(path)) if path.is_file() => Ok(()),
+            (crate::catalog::ScenarioTarget::OrgJournal(_), Some(path)) => Err(format!(
                 "{} requires an existing readable journal file at {}",
                 self.scenario,
                 path.display()
             )),
-            (ScenarioId::OrgJournalOpen | ScenarioId::OrgJournalOpenCompiled, None) | (_, None) => {
-                Ok(())
-            }
-            (scenario, Some(path)) => Err(format!(
-                "scenario {scenario} does not accept journal input {}",
+            (_, None) => Ok(()),
+            (_, Some(path)) => Err(format!(
+                "scenario {} does not accept journal input {}",
+                self.scenario,
                 path.display()
             )),
         }

@@ -3,11 +3,13 @@ use crate::{MetricName, PerfHarness, RunVerdict};
 use serde_json::{Value, json};
 use std::num::NonZeroU32;
 
-fn valid_result(scenario: ScenarioId) -> Value {
+use strum::VariantArray;
+
+fn valid_result(scenario: BoundedSearchScenario) -> Value {
     let config = settings(scenario);
     let checksum = expected_checksum(config.buffer_size);
     json!({
-        "schema_version": 1, "scenario": scenario, "status": "ok", "error": null,
+        "schema_version": 1, "scenario": scenario.scenario_id(), "status": "ok", "error": null,
         "iterations": 10, "elapsed_us": 20, "elapsed_wall_us": 25,
         "buffer_size": config.buffer_size, "buffer_bytes": config.buffer_size + 2,
         "multibyte": true, "edit": config.edit, "search": config.search,
@@ -30,18 +32,14 @@ fn workspace() -> tempfile::TempDir {
 fn bounded_search_accepts_all_four_valid_scenarios() {
     let workspace = workspace();
     let harness = PerfHarness::new(workspace.path());
-    for scenario in [
-        ScenarioId::BoundedSearchEditSmall,
-        ScenarioId::BoundedSearchEditLarge,
-        ScenarioId::BoundedSearchEditOnly,
-        ScenarioId::BoundedSearchNoEdit,
-    ] {
-        let request = RunRequest::new(scenario, "/unused/editor", NonZeroU32::new(10).unwrap());
+    for &scenario in BoundedSearchScenario::VARIANTS {
+        let id = scenario.scenario_id();
+        let request = RunRequest::new(id, "/unused/editor", NonZeroU32::new(10).unwrap());
         let report = harness
             .record_fixture_result(&request, &valid_result(scenario).to_string())
             .unwrap();
         let RunVerdict::Valid { measurements } = report.artifact.verdict else {
-            panic!("valid {scenario} rejected")
+            panic!("valid {id} rejected")
         };
         let metric = measurements
             .iter()
@@ -59,8 +57,12 @@ fn bounded_search_accepts_all_four_valid_scenarios() {
 fn bounded_search_rejects_incomplete_or_changed_work_before_publishing_timings() {
     let workspace = workspace();
     let harness = PerfHarness::new(workspace.path());
-    let scenario = ScenarioId::BoundedSearchEditSmall;
-    let request = RunRequest::new(scenario, "/unused/editor", NonZeroU32::new(10).unwrap());
+    let scenario = BoundedSearchScenario::EditSmall;
+    let request = RunRequest::new(
+        scenario.scenario_id(),
+        "/unused/editor",
+        NonZeroU32::new(10).unwrap(),
+    );
     for (key, wrong) in [
         ("iterations", json!(9)),
         ("completed_operations", json!(9)),
@@ -110,8 +112,12 @@ fn bounded_search_rejects_incomplete_or_changed_work_before_publishing_timings()
 fn bounded_search_requires_every_result_field_and_rejects_contradictory_status() {
     let workspace = workspace();
     let harness = PerfHarness::new(workspace.path());
-    let scenario = ScenarioId::BoundedSearchEditSmall;
-    let request = RunRequest::new(scenario, "/unused/editor", NonZeroU32::new(10).unwrap());
+    let scenario = BoundedSearchScenario::EditSmall;
+    let request = RunRequest::new(
+        scenario.scenario_id(),
+        "/unused/editor",
+        NonZeroU32::new(10).unwrap(),
+    );
     let valid = valid_result(scenario);
     for key in valid.as_object().unwrap().keys() {
         let mut incomplete = valid.clone();

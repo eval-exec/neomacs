@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::RustLspScale;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName, MetricUnit,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -20,37 +21,25 @@ use crate::harness::{GrammarProvenance, PackageProvenance};
 use neomacs_melpa_test_support::extra_tree_sitter_grammar_pin;
 use neomacs_melpa_test_support::{EmacsRuntime, PreparedPackageSet, locked_melpa_sources};
 
-/// The workload identity behind a row.
-///
-/// `rust-lsp-typing-heavy` runs the same committed `rust-lsp-typing.el`, which
-/// reports its own name. The `scenario-id` invariant exists to prove the
-/// harness ran the fixture it believes it ran, so it is checked against this
-/// rather than against the row.
-const fn workload_scenario(scenario: ScenarioId) -> ScenarioId {
-    match scenario {
-        ScenarioId::RustLspTypingHeavy => ScenarioId::RustLspTyping,
-        other => other,
-    }
-}
-
 /// The committed replay payload and the diagnostic count it must produce, per
-/// scenario.
+/// scale.
 ///
 /// `rust-lsp-typing` replays four diagnostics on lines 20-24. That is not what a
 /// language-server session looks like, and it hides work: raising the payload to
 /// a whole-file set turned `next_newline_emacs_byte` from 13,985 calls into
 /// 25,860,294 and made it 16.8% of the workload. `rust-lsp-typing-heavy` is that
 /// load as its own row, so the original keeps its baseline.
-const fn replay_fixture(scenario: ScenarioId) -> (&'static str, u64) {
-    match scenario {
-        ScenarioId::RustLspTypingHeavy => ("rust-lsp-diagnostics-heavy.json", 150),
-        _ => ("rust-lsp-diagnostics.json", 4),
+const fn replay_fixture(scale: RustLspScale) -> (&'static str, u64) {
+    match scale {
+        RustLspScale::Standard => ("rust-lsp-diagnostics.json", 4),
+        RustLspScale::Heavy => ("rust-lsp-diagnostics-heavy.json", 150),
     }
 }
 
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
+    scale: RustLspScale,
     run_directory: &Path,
 ) -> Result<PreparedScenario, String> {
     let lsp_mode_source = locked_melpa_sources()?
@@ -71,7 +60,7 @@ pub(crate) fn prepare(
     let fixture_root = workspace_root.join("crates/neomacs-perf/fixtures");
     let fixture_source = fixture_root.join("rust-lsp-typing.el");
     let source_source = fixture_root.join("rust-lsp-typing.rs");
-    let (replay_name, _) = replay_fixture(request.scenario);
+    let (replay_name, _) = replay_fixture(scale);
     let replay_source = fixture_root.join(replay_name);
     for required in [&fixture_source, &source_source, &replay_source] {
         if !required.is_file() {
@@ -260,6 +249,7 @@ struct RustLspInputProvenanceManifest<'a> {
 
 pub(crate) fn validate_rust_lsp_typing_result(
     request: &RunRequest,
+    scale: RustLspScale,
     result: &RustLspTypingResult,
 ) -> Vec<CorrectnessMismatch> {
     let mut mismatches = Vec::new();
@@ -269,10 +259,12 @@ pub(crate) fn validate_rust_lsp_typing_result(
         SCENARIO_RESULT_SCHEMA_VERSION,
         result.schema_version,
     );
+    // Both scales run the same committed `rust-lsp-typing.el`, which reports
+    // `rust-lsp-typing`.
     mismatch(
         &mut mismatches,
         "scenario-id",
-        workload_scenario(request.scenario),
+        ScenarioId::RustLspTyping,
         result.scenario,
     );
     mismatch(
@@ -312,16 +304,17 @@ pub(crate) fn validate_rust_lsp_typing_result(
         result.text_unchanged,
     );
     mismatch(&mut mismatches, "final-point", true, result.point_unchanged);
+    let (_, expected_diagnostics) = replay_fixture(scale);
     mismatch(
         &mut mismatches,
         "overlay-count",
-        replay_fixture(request.scenario).1,
+        expected_diagnostics,
         result.overlay_count,
     );
     mismatch(
         &mut mismatches,
         "lsp-diagnostic-count",
-        replay_fixture(request.scenario).1,
+        expected_diagnostics,
         result.lsp_diagnostic_count,
     );
     mismatches
