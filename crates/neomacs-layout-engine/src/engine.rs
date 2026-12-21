@@ -8049,6 +8049,7 @@ impl LayoutEngine {
                             display_snapshot,
                             presented_cursor: presented_cursors.get(&window_id).cloned(),
                             face_generation: sealed_face_arena.generation(),
+                            unchanged_modified_tick: None,
                             // A window that SKIPPED its chrome this frame has
                             // no generation record, and its retained chrome is
                             // the same chrome as last frame — so carry the
@@ -8311,6 +8312,16 @@ impl LayoutEngine {
             {
                 buffer.reset_unchanged_region();
             }
+        }
+        // Stamp each retained window with the post-reset damage baseline so
+        // damage-based replays (`build_offscreen_below_edit_replay`,
+        // `build_edit_replay`) can verify that no other frame reset the
+        // buffer's unchanged region in between.
+        for retained in self.retained_window_matrices.values_mut() {
+            retained.unchanged_modified_tick = evaluator
+                .buffer_manager()
+                .get(neovm_core::buffer::BufferId(retained.key.buffer_id))
+                .map(neovm_core::buffer::Buffer::unchanged_modified_tick);
         }
         neomacs_display_protocol::input_latency::sealed(frame_id.0, sealed.presentation(), || {
             evaluator.input_latency_viewport(frame_id.0)
@@ -9527,6 +9538,9 @@ impl LayoutEngine {
         let buffer = evaluator
             .buffer_manager()
             .get(neovm_core::buffer::BufferId(params.buffer_id))?;
+        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick()) {
+            return None;
+        }
         let Some((pre_start, _pre_end)) = *self
             .pre_fontify_dirty_spans
             .get(&params.buffer_id)
@@ -9888,6 +9902,9 @@ impl LayoutEngine {
         // damage. The fontification pass has already run by now and widened
         // the live accumulator to the whole jit-lock chunk; using the live
         // range would relay every chunk row for identical faces.
+        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick()) {
+            return None;
+        }
         let Some((dirty_start, dirty_end)) = *self
             .pre_fontify_dirty_spans
             .get(&params.buffer_id)

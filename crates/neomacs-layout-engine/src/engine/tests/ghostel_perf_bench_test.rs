@@ -799,3 +799,73 @@ fn offscreen_edit_strictly_below_viewport_reuses_all_rows_with_exact_parity() {
         "off-screen edit strictly below viewport must match fresh full layout exactly (including window_end_pos and mode-line)"
     );
 }
+
+#[test]
+fn offscreen_below_edit_declines_when_damage_baseline_was_reset_by_other_frame() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start_pos = line_starts[1000];
+    let point_pos = line_starts[1010];
+    let visible_edit_pos = line_starts[1005];
+
+    let (inc_trace, stats) = {
+        let (mut eval, frame_id, buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos}))"
+        ))
+        .expect("position in scrollback");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        // 1. Edit visible text inside frame A's viewport.
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char {visible_edit_pos}) (insert \"VISIBLE_EDIT \"))"
+        ))
+        .expect("visible edit");
+        // 2. Simulate another frame rendering the same buffer and resetting
+        //    its buffer-global unchanged-region accumulator.
+        eval.buffer_manager()
+            .get(buf_id)
+            .expect("buffer")
+            .reset_unchanged_region();
+        // 3. Subsequent edit strictly below frame A's viewport.
+        eval.eval_str("(save-excursion (goto-char (point-max)) (insert \"below viewport\\n\"))")
+            .expect("below edit");
+
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let stats = engine.last_layout_stats().clone();
+        (
+            selected_window_layout_trace(&eval, &engine, frame_id),
+            stats,
+        )
+    };
+    let ref_trace = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos})
+                    (save-excursion (goto-char {visible_edit_pos}) (insert \"VISIBLE_EDIT \"))
+                    (save-excursion (goto-char (point-max)) (insert \"below viewport\\n\")))"
+        ))
+        .expect("fresh state");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        selected_window_layout_trace(&eval, &fresh, frame_id)
+    };
+    assert!(
+        stats.relaid_body_rows > 0,
+        "stale damage baseline after another frame's reset must decline off-screen reuse, got stats: {stats:?}"
+    );
+    assert_eq!(
+        inc_trace, ref_trace,
+        "declining stale damage baseline must render the intervening visible edit with exact parity"
+    );
+}

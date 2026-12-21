@@ -811,6 +811,11 @@ pub struct RetainedWindowMatrix {
     pub presented_cursor: Option<PhysCursor>,
     /// Sealed frame-face generation that owns every ID referenced by `matrix`.
     pub(crate) face_generation: FrameFaceGeneration,
+    /// `buffer.unchanged_modified_tick()` snapped right after this frame
+    /// acknowledged and reset the buffer's damage accumulator. If another frame
+    /// renders the same buffer and resets the accumulator in between, this tick
+    /// advances and damage-based replays decline safely.
+    pub(crate) unchanged_modified_tick: Option<i64>,
     /// Whether the chrome this matrix carries displayed `%c` / `%C`. GNU's
     /// `w->column_number_displayed`; a column is the one point-dependent
     /// construct the same-row precondition does not pin, so chrome that shows

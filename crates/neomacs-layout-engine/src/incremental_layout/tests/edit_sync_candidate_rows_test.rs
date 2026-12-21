@@ -543,6 +543,7 @@ fn fixture_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
         }),
         presented_cursor: None,
         face_generation: FrameFaceGeneration::default(),
+        unchanged_modified_tick: None,
         chrome_uses_column: false,
         chrome_modified_flag: false,
         chrome_fingerprints: None,
