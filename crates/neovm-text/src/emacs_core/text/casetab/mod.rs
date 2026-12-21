@@ -389,6 +389,17 @@ impl CaseTableOverride {
         matches!(self, Self::Installed(_))
     }
 
+    /// Object identity for per-lookup caches (the active standard or installed
+    /// downcase char-table's tagged bits, or `0` when no table is cached yet).
+    pub(crate) fn cache_identity(&self) -> usize {
+        match *self {
+            Self::Standard(_) => {
+                STANDARD_CASE_TABLE_OBJECT.with(|slot| slot.borrow().map_or(0, |v| v.bits()))
+            }
+            Self::Installed(tables) => tables.down.bits(),
+        }
+    }
+
     /// Read-only counterpart of [`Self::for_current_buffer`]: resolve the
     /// override straight from a buffer's installed case table (subsidiary tables
     /// already exist once `set-case-table` ran). Used where only an immutable

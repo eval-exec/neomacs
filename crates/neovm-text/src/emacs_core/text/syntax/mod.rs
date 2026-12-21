@@ -5836,6 +5836,18 @@ pub(crate) fn builtin_syntax_after_in_buffers_with_symbols<'a, V: EditVariableRe
     Ok(syntax_entry_to_value(&entry))
 }
 
+/// GNU `CHECK_FIXNUM` (`src/lisp.h:390-393`): signals
+/// `(wrong-type-argument fixnump VALUE)` on non-fixnums.
+fn expect_syntax_fixnum(value: Value) -> Result<i64, Flow> {
+    match value.kind() {
+        ValueKind::Fixnum(n) => Ok(n),
+        _ => Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("fixnump"), value],
+        )),
+    }
+}
+
 #[doc(hidden)]
 pub fn expect_forward_comment_count(args: &[Value]) -> Result<i64, Flow> {
     if args.len() != 1 {
@@ -5848,16 +5860,7 @@ pub fn expect_forward_comment_count(args: &[Value]) -> Result<i64, Flow> {
         ));
     }
 
-    let count = match args[0].kind() {
-        ValueKind::Fixnum(n) => n,
-        _ => {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("integerp"), args[0]],
-            ));
-        }
-    };
-    Ok(count)
+    expect_syntax_fixnum(args[0])
 }
 
 #[doc(hidden)]
@@ -7202,33 +7205,9 @@ pub fn builtin_scan_lists_3<H: TextHost>(
         ));
     }
 
-    let from = match args[0].kind() {
-        ValueKind::Fixnum(n) => n,
-        _other => {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("integer-or-marker-p"), args[0]],
-            ));
-        }
-    };
-    let count = match args[1].kind() {
-        ValueKind::Fixnum(n) => n,
-        _other => {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("integerp"), args[1]],
-            ));
-        }
-    };
-    let depth = match args[2].kind() {
-        ValueKind::Fixnum(n) => n,
-        _other => {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("integerp"), args[2]],
-            ));
-        }
-    };
+    let from = expect_syntax_fixnum(args[0])?;
+    let count = expect_syntax_fixnum(args[1])?;
+    let depth = expect_syntax_fixnum(args[2])?;
 
     let honor = parse_sexp_lookup_properties_enabled(ctx);
 
@@ -7335,24 +7314,8 @@ pub fn builtin_scan_sexps_2<H: TextHost>(ctx: &mut H, from: Value, count: Value)
         ));
     }
 
-    let from = match args[0].kind() {
-        ValueKind::Fixnum(n) => n,
-        _other => {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("number-or-marker-p"), args[0]],
-            ));
-        }
-    };
-    let count = match args[1].kind() {
-        ValueKind::Fixnum(n) => n,
-        _other => {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("integerp"), args[1]],
-            ));
-        }
-    };
+    let from = expect_syntax_fixnum(args[0])?;
+    let count = expect_syntax_fixnum(args[1])?;
 
     let honor = parse_sexp_lookup_properties_enabled(ctx);
 
@@ -8152,15 +8115,7 @@ pub fn builtin_parse_partial_sexp_6<H: TextHost>(
         SyntaxTable::for_buffer(buf)
     };
     let target_depth = match args.get(2) {
-        Some(v) if !v.is_nil() => match v.kind() {
-            ValueKind::Fixnum(n) => Some(n),
-            _ => {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("integerp"), *v],
-                ));
-            }
-        },
+        Some(v) if !v.is_nil() => Some(expect_syntax_fixnum(*v)?),
         _ => None,
     };
     let stop_before = args.get(3).is_some_and(|v| v.is_truthy());
@@ -8315,7 +8270,8 @@ pub fn builtin_skip_syntax_forward_2<H: TextHost>(
     lim: Value,
 ) -> EvalResult {
     let args: [Value; 2] = [syntax, lim];
-    let (syntax_chars, limit) = expect_skip_syntax_args("skip-syntax-forward", &args)?;
+    let (syntax_chars, limit) =
+        expect_skip_syntax_args("skip-syntax-forward", eval.buffers(), &args)?;
     let honor = parse_sexp_lookup_properties_enabled(eval);
 
     let (old_pt, limit_byte) = {
@@ -8442,7 +8398,8 @@ pub fn builtin_skip_syntax_backward_2<H: TextHost>(
     lim: Value,
 ) -> EvalResult {
     let args: [Value; 2] = [syntax, lim];
-    let (syntax_chars, limit) = expect_skip_syntax_args("skip-syntax-backward", &args)?;
+    let (syntax_chars, limit) =
+        expect_skip_syntax_args("skip-syntax-backward", eval.buffers(), &args)?;
     let honor = parse_sexp_lookup_properties_enabled(eval);
     if honor {
         let target = eval
@@ -8499,6 +8456,7 @@ pub fn builtin_skip_syntax_backward_2<H: TextHost>(
 
 fn expect_skip_syntax_args(
     caller: &'static str,
+    buffers: &neovm_edit::buffer::BufferManager,
     args: &[Value],
 ) -> Result<(SkipSyntaxClasses, Option<i64>), Flow> {
     if !(1..=2).contains(&args.len()) {
@@ -8518,15 +8476,9 @@ fn expect_skip_syntax_args(
     let limit = match args.get(1) {
         None => None,
         Some(value) if value.is_nil() => None,
-        Some(value) => match value.kind() {
-            ValueKind::Fixnum(n) => Some(n),
-            _ => {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("integerp"), *value],
-                ));
-            }
-        },
+        Some(value) => Some(neovm_edit::emacs_core::position::fix_position_with_buffers(
+            buffers, value,
+        )?),
     };
     Ok((syntax_chars, limit))
 }

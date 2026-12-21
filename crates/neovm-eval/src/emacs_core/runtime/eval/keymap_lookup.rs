@@ -4618,9 +4618,10 @@ pub fn lookup_keymap_with_partial(
     list_keymap_lookup_seq(keymap, emacs_events, symbol_mode)
 }
 
-/// Create a full list keymap: `(keymap CHAR-TABLE)`
+/// Create a full list keymap: `(keymap CHAR-TABLE)` with subtype `keymap`,
+/// matching GNU `Fmake_keymap` (`src/keymap.c:93-107`, `Fmake_char_table (Qkeymap, Qnil)`).
 pub fn make_list_keymap() -> Value {
-    let char_table = make_char_table_value(Value::NIL, Value::NIL);
+    let char_table = make_char_table_value(KeymapMarker::Keymap.symbol_value(), Value::NIL);
     Value::list(vec![KeymapMarker::Keymap.symbol_value(), char_table])
 }
 

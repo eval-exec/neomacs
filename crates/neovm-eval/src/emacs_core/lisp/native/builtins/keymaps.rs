@@ -291,9 +291,10 @@ pub(crate) fn builtin_make_keymap_pure(args: &[Value]) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_make_sparse_keymap(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("make-sparse-keymap", &args, 1)?;
-    // GNU keymap.c: (make-sparse-keymap "prompt") → (keymap "prompt")
+    // GNU `Fmake_sparse_keymap` (`src/keymap.c:110-125`): any non-nil STRING
+    // argument is stored in the keymap's cdr, not only strings.
     if let Some(prompt) = args.first()
-        && prompt.is_string()
+        && !prompt.is_nil()
     {
         return Ok(Value::cons(
             KeymapMarker::Keymap.symbol_value(),
