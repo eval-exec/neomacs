@@ -58,6 +58,7 @@ pub(super) enum PreparedWorkload {
     VmLoop,
     BuiltinCall,
     SearchShape,
+    AuditHotPath,
     BoundedSearch(scenarios::bounded_search::Settings),
     ElispBenchmarks {
         package_dir: PathBuf,
@@ -367,6 +368,9 @@ pub(super) fn prepare_scenario(
         ScenarioFamily::Scrolling => {
             scenarios::scrolling::prepare(workspace_root, request, run_directory)
         }
+        ScenarioFamily::AuditHotPath => {
+            scenarios::audit_hot_path::prepare(workspace_root, request, run_directory)
+        }
         ScenarioFamily::BoundedSearch => {
             scenarios::bounded_search::prepare(workspace_root, request, run_directory)
         }
@@ -414,6 +418,7 @@ pub(super) enum ScenarioResult {
     BuiltinCall(scenarios::builtin_call::BuiltinCallResult),
     SearchShape(scenarios::search_shape::SearchShapeResult),
     FirstHotLoop(scenarios::vm_loop::first_entry::FirstHotLoopResult),
+    AuditHotPath(scenarios::audit_hot_path::AuditHotPathResult),
     BoundedSearch(scenarios::bounded_search::BoundedSearchResult),
     ElispBenchmarks(scenarios::elisp_benchmarks::ElispBenchmarksResult),
     EditorWorkload(scenarios::editor_workload::EditorWorkloadResult),
@@ -444,6 +449,7 @@ pub(super) fn parse_scenario_result(
             _ => serde_json::from_str(raw).map(ScenarioResult::MxTabCompletion),
         },
         ScenarioFamily::Scrolling => serde_json::from_str(raw).map(ScenarioResult::Scrolling),
+        ScenarioFamily::AuditHotPath => serde_json::from_str(raw).map(ScenarioResult::AuditHotPath),
         ScenarioFamily::BoundedSearch => {
             serde_json::from_str(raw).map(ScenarioResult::BoundedSearch)
         }
@@ -550,6 +556,9 @@ pub(super) fn result_verdict(
         ScenarioResult::VmLoop(result) => {
             scenarios::vm_loop::validate_vm_loop_result(request, result)
         }
+        ScenarioResult::AuditHotPath(result) => {
+            scenarios::audit_hot_path::validate(request, result)
+        }
         ScenarioResult::BoundedSearch(result) => {
             scenarios::bounded_search::validate_bounded_search_result(request, result)
         }
@@ -631,6 +640,9 @@ pub(super) fn valid_measurements(
         }
         ScenarioResult::VmLoop(result) => {
             scenarios::vm_loop::valid_vm_loop_measurements(result, wall_elapsed_us)
+        }
+        ScenarioResult::AuditHotPath(result) => {
+            scenarios::audit_hot_path::measurements(result, wall_elapsed_us)
         }
         ScenarioResult::BoundedSearch(result) => {
             scenarios::bounded_search::valid_bounded_search_measurements(result, wall_elapsed_us)

@@ -1,6 +1,7 @@
 //! Scenario implementations: each module owns one workload family's
 //! preparation, result schema, invariants, and measurements.
 
+pub(crate) mod audit_hot_path;
 pub(crate) mod bounded_search;
 pub(crate) mod builtin_call;
 pub(crate) mod bytecode;

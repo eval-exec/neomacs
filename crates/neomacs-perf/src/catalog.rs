@@ -305,6 +305,21 @@ pub enum ScenarioId {
     GreenThreadYieldPingPong,
     /// The same per-worker turn count, using one mutex and condition variable.
     GreenThreadMutexHandoffPingPong,
+    /// Repeated `get-file-buffer` over 800 visiting buffers.
+    ///
+    /// Each lookup currently walks every live buffer and canonicalizes that
+    /// buffer's file name. Deliberately absent from `STANDARD_SCENARIOS`.
+    GetFileBufferManyBuffers,
+    /// Repeated buffer `find-composition` on a displayed 3,200-byte ASCII line
+    /// with `auto-composition-mode` enabled.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS`.
+    FindCompositionLongAsciiLine,
+    /// Repeated string `find-composition` of one combining sequence.
+    ///
+    /// The row records GC deltas and how often the returned gstring is `eq` to
+    /// the previous result. Deliberately absent from `STANDARD_SCENARIOS`.
+    FindCompositionCombiningRepeat,
 }
 
 /// Scenario implementation family under `harness::scenarios`.
@@ -328,6 +343,7 @@ pub enum ScenarioId {
 )]
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum ScenarioFamily {
+    AuditHotPath,
     BoundedSearch,
     BuiltinCall,
     Bytecode,
@@ -356,6 +372,9 @@ impl ScenarioId {
     /// evaluation.
     pub(crate) const fn family(self) -> ScenarioFamily {
         match self {
+            Self::GetFileBufferManyBuffers
+            | Self::FindCompositionLongAsciiLine
+            | Self::FindCompositionCombiningRepeat => ScenarioFamily::AuditHotPath,
             Self::BoundedSearchEditSmall
             | Self::BoundedSearchEditLarge
             | Self::BoundedSearchEditOnly
@@ -1385,6 +1404,39 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     Frontend::Batch,
                     200_000,
                     MetricName::ProcessWallTime,
+                )
+            }
+        }
+        ScenarioId::GetFileBufferManyBuffers => {
+            &const {
+                spec(
+                    ScenarioId::GetFileBufferManyBuffers,
+                    "Repeated get-file-buffer lookups across 800 visiting buffers",
+                    Frontend::Batch,
+                    200,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FindCompositionLongAsciiLine => {
+            &const {
+                spec(
+                    ScenarioId::FindCompositionLongAsciiLine,
+                    "Repeated buffer find-composition on a displayed 3200-byte ASCII line",
+                    Frontend::Batch,
+                    2_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::FindCompositionCombiningRepeat => {
+            &const {
+                spec(
+                    ScenarioId::FindCompositionCombiningRepeat,
+                    "Repeated find-composition of one combining-character string",
+                    Frontend::Batch,
+                    5_000,
+                    MetricName::PerOperationWallTime,
                 )
             }
         }

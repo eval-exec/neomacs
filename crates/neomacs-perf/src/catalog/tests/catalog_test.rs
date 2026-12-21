@@ -453,6 +453,28 @@ fn the_byte_code_rows_mirror_the_source_rows_they_correct() {
 }
 
 #[test]
+fn audit_hot_path_diagnostics_are_portable_and_stay_out_of_the_editor_score() {
+    for (id, iterations) in [
+        (ScenarioId::GetFileBufferManyBuffers, 200),
+        (ScenarioId::FindCompositionLongAsciiLine, 2_000),
+        (ScenarioId::FindCompositionCombiningRepeat, 5_000),
+    ] {
+        assert_eq!(ScenarioId::from_str(id.as_str()), Ok(id));
+        let spec = scenario(id);
+        assert_eq!(spec.id, id);
+        assert_eq!(spec.default_frontend, Frontend::Batch);
+        assert_eq!(spec.default_iterations.get(), iterations);
+        assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+        assert!(
+            !crate::suite::SuiteId::Standard
+                .scenarios()
+                .iter()
+                .any(|entry| entry.scenario == id)
+        );
+    }
+}
+
+#[test]
 fn bounded_search_diagnostics_are_portable_and_stay_out_of_the_editor_score() {
     for id in [
         ScenarioId::BoundedSearchEditSmall,

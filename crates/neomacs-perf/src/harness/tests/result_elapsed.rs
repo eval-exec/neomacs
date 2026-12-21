@@ -14,6 +14,7 @@ impl ScenarioResult {
             Self::BuiltinCall(result) => result.elapsed_us(),
             Self::SearchShape(result) => result.elapsed_us(),
             Self::FirstHotLoop(result) => result.elapsed_us(),
+            Self::AuditHotPath(result) => result.elapsed_us(),
             Self::BoundedSearch(result) => result.elapsed_us(),
             Self::ElispBenchmarks(result) => result.elapsed_us,
             Self::EditorWorkload(result) => result.elapsed_us,

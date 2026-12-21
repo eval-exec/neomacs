@@ -78,6 +78,9 @@ cargo xtask perf run magit-log-doubling
 cargo xtask perf run large-file-editing
 cargo xtask perf run indentation
 cargo xtask perf run regex-search
+cargo xtask perf run get-file-buffer-many-buffers
+cargo xtask perf run find-composition-long-ascii-line
+cargo xtask perf run find-composition-combining-repeat
 cargo xtask perf run sustained-native-video \
   --video-file target/perf-inputs/4k60.mp4
 # The sustained-native-video scenario additionally needs GStreamer discovery

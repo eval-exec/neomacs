@@ -612,6 +612,9 @@ pub(crate) fn validate_editor_workload_result(
         | ScenarioId::BytecodeCallLoop
         | ScenarioId::GreenThreadYieldPingPong
         | ScenarioId::GreenThreadMutexHandoffPingPong
+        | ScenarioId::GetFileBufferManyBuffers
+        | ScenarioId::FindCompositionLongAsciiLine
+        | ScenarioId::FindCompositionCombiningRepeat
         | ScenarioId::LexicalLoop
         | ScenarioId::DynamicBindingLoop
         | ScenarioId::DynamicVariableReadLoop
