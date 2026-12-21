@@ -92,7 +92,11 @@ pub(crate) struct BootstrapConsumerWork {
     pub(crate) gen_lisp_needed: bool,
     pub(crate) custom_finder_needed: bool,
     pub(crate) loaddefs_plan: LoaddefsScanPlan,
-    pub(crate) preloaded_compile_needed: bool,
+    /// Snapshot of `preloaded_lisp_needs_compile` taken before generators run.
+    /// Kept private so post-generator phases must call
+    /// [`Self::preloaded_compile_needed_after_generators`] instead of reading a
+    /// stale pre-loaddefs boolean.
+    preloaded_compile_initial: bool,
 }
 
 impl BootstrapConsumerWork {
@@ -151,7 +155,8 @@ impl BootstrapConsumerWork {
                 generators_will_run,
             )?
         };
-        let preloaded_compile_needed = preloaded_lisp_needs_compile(options, paths, bytecode_plan)?;
+        let preloaded_compile_initial =
+            preloaded_lisp_needs_compile(options, paths, bytecode_plan)?;
 
         Ok(Self {
             compile_first,
@@ -159,7 +164,7 @@ impl BootstrapConsumerWork {
             gen_lisp_needed,
             custom_finder_needed,
             loaddefs_plan,
-            preloaded_compile_needed,
+            preloaded_compile_initial,
         })
     }
 
@@ -167,21 +172,48 @@ impl BootstrapConsumerWork {
     /// `bootstrap-neomacs` (and therefore requires `bootstrap-neomacs.pdump`).
     pub(crate) fn needs_bootstrap_emacs(&self) -> bool {
         !self.compile_first.is_empty()
-            || self.unidata_needed
+            || self.any_generator_needed()
+            || self.preloaded_compile_initial
+    }
+
+    /// True when any generator stage (`unidata`, `gen_lisp`, `custom_finder`,
+    /// or `loaddefs`) runs in this pipeline invocation. All four stages invoke
+    /// `bootstrap-neomacs` and may rewrite generated `.el` files.
+    fn any_generator_needed(&self) -> bool {
+        self.unidata_needed
             || self.gen_lisp_needed
             || self.custom_finder_needed
             || self.loaddefs_plan.needs_scan()
-            || self.preloaded_compile_needed
+    }
+
+    /// Whether `run_preloaded_lisp_byte_compile` must run before dumping the
+    /// final `neomacs.pdump`.
+    ///
+    /// Re-checks preloaded `.el` freshness whenever a generator stage ran so
+    /// newly regenerated `lisp/loaddefs.el` (or Unicode tables) are compiled
+    /// into `.elc` before `loadup.el` loads them into the final dump.
+    pub(crate) fn preloaded_compile_needed_after_generators(
+        &self,
+        options: &FreshBuildOptions,
+        paths: &PipelinePaths,
+        bytecode_plan: &BytecodePlan,
+    ) -> Result<bool> {
+        if options.no_byte_compile {
+            return Ok(false);
+        }
+        if self.preloaded_compile_initial {
+            return Ok(true);
+        }
+        if self.any_generator_needed() {
+            return preloaded_lisp_needs_compile(options, paths, bytecode_plan);
+        }
+        Ok(false)
     }
 
     /// True when any generator or clean sweep may rewrite generated `.el`
     /// files, requiring the `UnchangedSourceMtimes` capture/restore guard.
     pub(crate) fn needs_unchanged_mtime_guard(&self, bytecode_plan: &BytecodePlan) -> bool {
-        self.unidata_needed
-            || self.gen_lisp_needed
-            || self.custom_finder_needed
-            || self.loaddefs_plan.needs_scan()
-            || !bytecode_plan.invalidated_domains().is_empty()
+        self.any_generator_needed() || !bytecode_plan.invalidated_domains().is_empty()
     }
 }
 
