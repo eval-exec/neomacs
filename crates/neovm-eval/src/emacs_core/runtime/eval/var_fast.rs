@@ -110,6 +110,24 @@ pub(crate) fn parse_var_cache_knob(value: Option<&str>) -> u8 {
     }
 }
 
+
+/// Whether a forwarded variable's `let` is GNU's plain `SPECPDL_LET`, whose
+/// unbind is a typed store of the saved value into the one cell the
+/// forwarder names, so the cached bind and unbind arms may do it.
+///
+/// A per-buffer slot binds `LetLocal`/`LetDefault` by its local flag.  A
+/// keyboard variable's binding records the keyboard it was made on and
+/// unbinds into that keyboard, whichever is current by then (GNU
+/// `specbind`'s `let.where.kbd = kboard_for_bindings ()`,
+/// `src/eval.c:3701-3704`, and `do_one_unbind`'s `kbdwhere`, `:3864`);
+/// Neomacs records it as a `KeyboardBinding`.
+const fn binds_as_plain_let(ty: LispFwdType) -> bool {
+    match ty {
+        LispFwdType::Int | LispFwdType::Bool | LispFwdType::Obj => true,
+        LispFwdType::BufferObj | LispFwdType::KboardObj => false,
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     static TIERS_TEST_OVERRIDE: Cell<Option<u8>> = const { Cell::new(None) };
@@ -719,9 +737,7 @@ impl Context {
     #[inline(always)]
     #[doc(hidden)]
     pub fn specbind_forwarded_cached(&mut self, id: SymId, fwd: FwdRef, value: Value) -> bool {
-        // A per-buffer slot binds `LetLocal`/`LetDefault` by its local flag;
-        // a keyboard variable is GNU's `where.kbd` binding.
-        if matches!(fwd.ty(), LispFwdType::BufferObj | LispFwdType::KboardObj) {
+        if !binds_as_plain_let(fwd.ty()) {
             return false;
         }
         let Some(old) = fwd.load().filter(|old| !old.is_unbound()) else {
@@ -760,7 +776,7 @@ impl Context {
     }
 
     /// GNU `do_one_unbind`'s `SPECPDL_LET` arm for a forwarder that holds
-    /// its own value (Obj/Bool/Int/Kboard): the cache-hit prefix of
+    /// its own value (Obj/Bool/Int; see [`binds_as_plain_let`]): the cache-hit prefix of
     /// `unbind_to_result`'s `Let` arm, which restores a non-plain cell through
     /// `restore_default_binding_by_id` -> `set_default_internal (UNBIND)` ->
     /// `store_default_internal`: the descriptor's typed store of the saved
@@ -788,8 +804,7 @@ impl Context {
         }
         let popped = match (sym.forwarded_descriptor(), old.get()) {
             (Some(fwd), Some(old))
-                if fwd.ty() != LispFwdType::BufferObj
-                    && !self.runtime_binding_has_projection(id) =>
+                if binds_as_plain_let(fwd.ty()) && !self.runtime_binding_has_projection(id) =>
             {
                 match fwd.store(old) {
                     Ok(store) => {

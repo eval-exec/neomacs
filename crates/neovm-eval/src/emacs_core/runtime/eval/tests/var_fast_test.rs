@@ -1297,7 +1297,6 @@ fn unbind_tier_restores_what_the_general_unwinder_restores() {
         ("vft-obj", stay),          // Let, forwarded Obj
         ("vft-bool", stay),         // Let, forwarded Bool
         ("vft-int", stay),          // Let, forwarded Int
-        ("vft-kbd", stay),          // Let, keyboard variable (bound by the general path)
         // The default is restored whatever buffer is current.
         ("vft-locd", "(set-buffer vft-other)"),
     ];
@@ -1327,6 +1326,10 @@ fn unbind_tier_restores_what_the_general_unwinder_restores() {
         ("gc-cons-threshold", stay),
         // The binding was made while plain and the body localized it.
         ("vft-plain", "(make-local-variable 'vft-plain)"),
+        // A keyboard variable unbinds into the keyboard it was bound on
+        // (GNU `specbind`'s `where.kbd`, src/eval.c:3701-3704, and
+        // `do_one_unbind`'s `kbdwhere`, :3864), not as a plain `Let`.
+        ("vft-kbd", stay),
     ];
     for &(var, body) in refused {
         let value = if var == "gc-cons-threshold" {
