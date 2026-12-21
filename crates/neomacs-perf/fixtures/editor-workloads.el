@@ -560,6 +560,26 @@ redisplay that does not show the CJK line is an error."
     (setq neomacs-perf-workload--lsp-payload
           (neomacs-perf-workload--lsp-message 120))
     (fundamental-mode))
+   ((equal scenario "copy-mode-position-queries")
+    (rename-buffer "copy-mode-position-queries" t)
+    (let ((inhibit-modification-hooks t))
+      (dotimes (i 1500)
+        (let ((start (point)))
+          (insert (format "[%04d] status=ok module=terminal-copy-mode payload=0x%08x\n"
+                          i (* i 2654435761)))
+          (put-text-property start (+ start 6) 'face 'font-lock-keyword-face)
+          (put-text-property (+ start 7) (+ start 16) 'face 'font-lock-string-face))))
+    (fundamental-mode)
+    (setq-local mode-line-format
+                '(:eval (format "[Copy L%d]" (line-number-at-pos))))
+    (let ((ov (make-overlay (point-max) (point-max))))
+      (overlay-put ov 'after-string (propertize " " 'face '(:inverse-video t))))
+    (pop-to-buffer (current-buffer))
+    (goto-char (point-min))
+    (forward-line 1400)
+    (set-window-start (selected-window) (point) t)
+    (forward-line 5)
+    (set-window-vscroll (selected-window) 7 t t))
    ((equal scenario "cjk-font-lock-pulse")
     ;; `with-temp-buffer' names this buffer " *temp*". font-core turns
     ;; font-lock off for a space-prefixed name. A visible name keeps it on
@@ -832,6 +852,19 @@ redisplay that does not show the CJK line is an error."
           ("regex-search"
            (setq regex-us (+ regex-us (neomacs-perf-workload--time
                                        #'neomacs-perf-workload--regex-phase))))
+          ("copy-mode-position-queries"
+           (setq motion-us
+                 (+ motion-us
+                    (neomacs-perf-workload--time
+                     (lambda ()
+                       (dotimes (_ 20)
+                         (unless (pos-visible-in-window-p (point) nil t)
+                           (error "copy-mode-position-queries: point not visible"))
+                         (unless (pos-visible-in-window-p t nil t)
+                           (error "copy-mode-position-queries: viewport end not visible"))
+                         (unless (posn-at-point)
+                           (error "copy-mode-position-queries: posn-at-point returned nil"))
+                         (forward-line 1)))))))
           ("cjk-font-lock-pulse"
            (setq distinct-cjk (neomacs-perf-workload--cjk-distinct-count))
            (setq fontify-us

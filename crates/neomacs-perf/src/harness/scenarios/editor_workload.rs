@@ -551,6 +551,13 @@ pub(crate) fn validate_editor_workload_result(
         ScenarioId::LspJsonRpc => {
             require_positive_phase(&mut mismatches, "regex-phase-time", result.regex_phase_us);
         }
+        ScenarioId::CopyModePositionQueries => {
+            require_positive_phase(
+                &mut mismatches,
+                "motion-phase-time",
+                result.motion_phase_us,
+            );
+        }
         ScenarioId::CjkFontLockPulse => {
             require_positive_phase(
                 &mut mismatches,
