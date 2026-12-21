@@ -11,7 +11,9 @@ fn desktop_style_font_name_applies_family_style_and_point_size_to_default_face()
     eval.eval_str("(internal-set-lisp-face-attribute 'default :font \"Ubuntu Mono Bold 13\" nil)")
         .unwrap();
     let font = eval
-        .eval_str("(frame-parameter nil 'font-parameter)")
+        // The opened font is the default face's :font (GNU font_load_for_lface);
+        // `font-parameter' records only a user frame-parameter request.
+        .eval_str("(internal-get-lisp-face-attribute 'default :font nil)")
         .unwrap();
     assert_eq!(
         font_get(&[font, Value::keyword("family")])
