@@ -9048,6 +9048,7 @@ impl LayoutEngine {
                 && let Some(query) =
                     self.query_published_viewport_snapshot(evaluator, frame_id, window_id)
             {
+                self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(query);
             }
         }
