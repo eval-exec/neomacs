@@ -621,8 +621,10 @@ fn copy_mode_position_queries_stays_out_of_the_mean_and_exercises_queries() {
         std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/editor-workloads.el"))
             .expect("editor workload fixture");
     let prepare = elisp_form_at(&fixture, "((equal scenario \"copy-mode-position-queries\")");
-    assert!(prepare.contains("mode-line-format"));
-    assert!(prepare.contains("after-string"));
+    assert!(prepare.contains("(require 'ghostel)"));
+    assert!(prepare.contains("(ghostel-mode)"));
+    assert!(prepare.contains("(ghostel-copy-mode)"));
+    assert!(prepare.contains("ghostel--fake-cursor-overlay"));
     assert!(prepare.contains("set-window-vscroll"));
 
     let branch = elisp_form_at(&fixture, "(\"copy-mode-position-queries\"");

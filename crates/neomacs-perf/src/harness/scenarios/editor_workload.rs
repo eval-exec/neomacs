@@ -144,6 +144,28 @@ pub(crate) fn prepare(
         });
         packages = Some(Box::new(prepared));
         Some(prepare_magit_repository(run_directory, request.scenario)?)
+    } else if request.scenario == ScenarioId::CopyModePositionQueries {
+        let ghostel_source = locked_melpa_sources()?
+            .into_iter()
+            .find(|source| source.package().0 == "ghostel")
+            .ok_or_else(|| "the MELPA source lock does not contain ghostel".to_string())?;
+        let package = ghostel_source.package();
+        let prepared = PreparedPackageSet::from_locked_melpa(
+            &EmacsRuntime::gnu_emacs(),
+            package,
+            "ghostel.el",
+        )?;
+        startup = Some(prepared.write_startup_file(run_directory)?);
+        package_provenance = Some(PackageProvenance {
+            name: package.0,
+            version: package.1,
+            repository: ghostel_source.repository(),
+            revision: ghostel_source.revision(),
+            upstream_repository: ghostel_source.upstream_repository(),
+            upstream_revision: ghostel_source.upstream_revision(),
+        });
+        packages = Some(Box::new(prepared));
+        None
     } else {
         None
     };
@@ -856,5 +878,38 @@ mod editor_arguments_tests {
             assert_eq!(encoded["environment_policy"], "closed-v1");
             assert_eq!(encoded["passthrough_environment"], serde_json::json!({}));
         }
+    }
+
+    #[test]
+    fn copy_mode_position_queries_resolves_locked_ghostel_package_provenance() {
+        let ghostel_source = locked_melpa_sources()
+            .expect("locked MELPA sources")
+            .into_iter()
+            .find(|source| source.package().0 == "ghostel")
+            .expect("ghostel must exist in melpa-package-lock.tsv");
+        let package = ghostel_source.package();
+        let manifest = EditorWorkloadInputProvenanceManifest {
+            editor: test_editor(),
+            host: test_host(),
+            scenario: ScenarioId::CopyModePositionQueries,
+            workload_fixture_sha256: "fixture-sha".to_owned(),
+            source_fixture_sha256: "source-sha".to_owned(),
+            package: Some(PackageProvenance {
+                name: package.0,
+                version: package.1,
+                repository: ghostel_source.repository(),
+                revision: ghostel_source.revision(),
+                upstream_repository: ghostel_source.upstream_repository(),
+                upstream_revision: ghostel_source.upstream_revision(),
+            }),
+            environment_policy: "closed-v1",
+            editor_arguments: &[],
+            passthrough_environment: BTreeMap::new(),
+        };
+        let encoded = serde_json::to_value(manifest).expect("serialize ghostel input manifest");
+        assert_eq!(encoded["scenario"], "copy-mode-position-queries");
+        assert_eq!(encoded["package"]["name"], "ghostel");
+        assert_eq!(encoded["package"]["version"], package.1);
+        assert_eq!(encoded["package"]["revision"], ghostel_source.revision());
     }
 }
