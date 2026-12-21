@@ -24,14 +24,14 @@ fn jit_fn_epoch_bumps_are_attributed_per_writer() {
     crate::emacs_core::builtins::builtin_fset_2(&mut ev, sym, def_a).expect("fset");
     assert_eq!(delta(&base).bumps_for(FunctionEpochBump::Fset), 1);
 
-    crate::emacs_core::builtins::misc_eval::builtin_defalias(&mut ev, vec![sym, def_b])
+    crate::emacs_core::builtins::misc_eval::builtin_defalias(&mut ev, &[sym, def_b])
         .expect("defalias");
     assert_eq!(delta(&base).bumps_for(FunctionEpochBump::Defalias), 1);
 
     ev.defalias_value(sym, def_a).expect("defalias_value");
     assert_eq!(delta(&base).bumps_for(FunctionEpochBump::Defalias), 2);
 
-    crate::emacs_core::builtins::builtin_fmakunbound(&mut ev, vec![sym]).expect("fmakunbound");
+    crate::emacs_core::builtins::builtin_fmakunbound(&mut ev, &[sym]).expect("fmakunbound");
     assert_eq!(delta(&base).bumps_for(FunctionEpochBump::Fmakunbound), 1);
 
     // A cell write to the value already there bumps nothing.

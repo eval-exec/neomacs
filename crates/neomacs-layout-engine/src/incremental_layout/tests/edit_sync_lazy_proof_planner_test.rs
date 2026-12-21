@@ -121,7 +121,7 @@ fn impossible_tail_width_and_common_admission_do_not_read_source_proof() {
         if invalid {
             key.buffer_id += 1;
         } else {
-            key.vscroll = 1;
+            key.vscroll = crate::incremental_layout::VscrollMode::ShrinkViewport { raw: 1 };
         }
         let lazy = matrix.edit_replay_sync_lazy(&key, EditReplayPositions::new(15, 21, 1), || {
             panic!("common admission rejected before proof")

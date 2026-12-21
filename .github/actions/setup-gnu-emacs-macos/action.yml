@@ -11,7 +11,7 @@ description: >-
   identity, so the smoke step asserts the configured features, the NS/image
   surface and the configure line (scripts/ci/check-gnu-oracle.sh), and the
   tests resolve the same binary through the attested resolver
-  (NEOVM_FORCE_ORACLE_PATH, attested against parity-reference.toml by
+  (GNU_EMACS_ORACLE_BIN, attested against parity-reference.toml by
   neomacs-test-oracle).
 
   This is the macOS sibling of .github/actions/setup-gnu-emacs.  It differs
@@ -182,7 +182,7 @@ runs:
         set -euo pipefail
         manifest=/opt/gnu-emacs-oracle/share/gnu-emacs-oracle/build-manifest
         echo "/opt/gnu-emacs-oracle/bin" >> "$GITHUB_PATH"
-        echo "NEOVM_FORCE_ORACLE_PATH=/opt/gnu-emacs-oracle/bin/emacs" >> "$GITHUB_ENV"
+        echo "GNU_EMACS_ORACLE_BIN=/opt/gnu-emacs-oracle/bin/emacs" >> "$GITHUB_ENV"
         echo "emacs=/opt/gnu-emacs-oracle/bin/emacs" >> "$GITHUB_OUTPUT"
         echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
         "$GITHUB_WORKSPACE/scripts/ci/check-gnu-oracle.sh" \

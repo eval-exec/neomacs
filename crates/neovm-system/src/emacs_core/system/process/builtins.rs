@@ -301,19 +301,9 @@ pub(super) fn insert_default_process_buffer_payload(
 /// When no custom filter is set, insert output into the process's associated
 /// buffer at the process mark position (or end of buffer when mark is None).
 /// This matches GNU Emacs's `internal-default-process-filter` behavior.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_internal_default_process_filter(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_default_process_filter_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_internal_default_process_filter_slice(
+pub(crate) fn builtin_internal_default_process_filter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -345,19 +335,9 @@ pub(crate) fn builtin_internal_default_process_filter_slice(
 }
 
 /// (internal-default-process-sentinel PROCESS STRING) -> nil
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_internal_default_process_sentinel(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_default_process_sentinel_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_internal_default_process_sentinel_slice(
+pub(crate) fn builtin_internal_default_process_sentinel(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -518,19 +498,9 @@ pub(crate) fn builtin_gnutls_asynchronous_parameters(
     Ok(Value::NIL)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_gnutls_bye(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_gnutls_bye_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_gnutls_bye_slice(
+pub(crate) fn builtin_gnutls_bye(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -637,24 +607,14 @@ pub(crate) fn builtin_gnutls_peer_status(
 /// Open a TCP network process and immediately upgrade it through Neomacs'
 /// native TLS backend. This is intentionally separate from GNU's `gnutls-*`
 /// API: rustls provides TLS transport, not libgnutls semantics.
-#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-#[inline]
 pub(crate) fn builtin_neomacs_open_tls_stream(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_open_tls_stream_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub(crate) fn builtin_neomacs_open_tls_stream_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     expect_args("neomacs-open-tls-stream", &args, 4)?;
     let host = expect_string_strict(&args[2])?;
-    let process = builtin_make_network_process_slice(
+    let process = builtin_make_network_process(
         eval,
         &[
             Value::keyword(":name"),
@@ -818,7 +778,7 @@ pub(super) fn signal_neomacs_tls_error(err: TlsBackendError) -> Flow {
 }
 
 #[doc(hidden)]
-pub use neovm_eval::emacs_core::print::{builtin_print_preprocess, builtin_print_preprocess_slice};
+pub use neovm_eval::emacs_core::print::builtin_print_preprocess;
 
 /// (syntax-propertize--in-process-p) -> nil
 /// (window--adjust-process-windows) -> nil
@@ -827,19 +787,9 @@ pub use neovm_eval::emacs_core::print::{builtin_print_preprocess, builtin_print_
 /// (window-adjust-process-window-size-largest PROCESS WINDOW) -> nil
 /// (window-adjust-process-window-size-smallest PROCESS WINDOW) -> nil
 /// (format-network-address ADDRESS &optional OMIT-PORT) -> string-or-nil
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_format_network_address(
-    _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_format_network_address_slice(_eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_format_network_address_slice(
+pub(crate) fn builtin_format_network_address(
     _eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2780,19 +2730,9 @@ pub(super) fn connect_local_socket_process(
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_make_network_process(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_make_network_process_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_make_network_process_slice(
+pub(crate) fn builtin_make_network_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3765,23 +3705,13 @@ pub(crate) fn builtin_set_network_process_option_impl(
 ///
 /// Runs the command synchronously using `std::process::Command`, captures
 /// output.  Returns the exit code as an integer.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_call_process(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_call_process_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_call_process_slice(
+pub(crate) fn builtin_call_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    super::super::callproc::builtin_call_process_slice(eval, args)
+    super::super::callproc::builtin_call_process(eval, args)
 }
 
 /// (call-process-shell-command COMMAND &optional INFILE DESTINATION DISPLAY &rest ARGS)
@@ -3789,7 +3719,7 @@ pub(crate) fn builtin_call_process_slice(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_call_process_shell_command(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     super::super::callproc::builtin_call_process_shell_command(eval, args)
 }
@@ -3798,7 +3728,7 @@ pub(crate) fn builtin_call_process_shell_command(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_process_file(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     super::super::callproc::builtin_process_file(eval, args)
 }
@@ -3808,7 +3738,7 @@ pub(crate) fn builtin_process_file(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_process_file_shell_command(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     super::super::callproc::builtin_process_file_shell_command(eval, args)
 }
@@ -3816,39 +3746,19 @@ pub(crate) fn builtin_process_file_shell_command(
 /// (call-process-region START END PROGRAM &optional DELETE DESTINATION DISPLAY &rest ARGS)
 ///
 /// Pipes buffer region from START to END through PROGRAM.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_call_process_region(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_call_process_region_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_call_process_region_slice(
+pub(crate) fn builtin_call_process_region(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    super::super::callproc::builtin_call_process_region_slice(eval, args)
+    super::super::callproc::builtin_call_process_region(eval, args)
 }
 
 /// (delete-process PROCESS) -> nil
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_delete_process(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_delete_process_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_delete_process_slice(
+pub(crate) fn builtin_delete_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3895,7 +3805,7 @@ pub(crate) fn builtin_delete_process_slice(
 pub(crate) fn builtin_delete_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
@@ -3921,16 +3831,7 @@ pub(crate) fn builtin_delete_process_impl(
 
 /// (continue-process &optional PROCESS CURRENT-GROUP) -> process-or-nil
 #[doc(hidden)]
-#[inline]
 pub fn builtin_continue_process(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_continue_process_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_continue_process_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4116,7 +4017,7 @@ pub(crate) fn builtin_signal_process(
 pub(crate) fn builtin_signal_process_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("signal-process", &args, 2)?;
     if args.len() > 3 {
@@ -4511,19 +4412,9 @@ pub(super) fn process_id_max() -> i64 {
 }
 
 /// (make-process &rest ARGS) -> process-or-nil
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_make_process(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_make_process_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_make_process_slice(
+pub(crate) fn builtin_make_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4644,7 +4535,7 @@ pub(super) fn make_process_coding_environment(
     }
     let result = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(
         eval,
-        operation_args,
+        &operation_args,
     );
     eval.restore_specpdl_roots(roots);
     env.operation_coding_system = result?;
@@ -4671,7 +4562,7 @@ pub(crate) fn builtin_make_process_impl(
     processes: &mut ProcessManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     threads: &ThreadManager,
-    args: Vec<Value>,
+    args: &[Value],
     default_use_pty: bool,
     mode: SymbolMode,
 ) -> EvalResult {
@@ -5192,7 +5083,7 @@ pub(crate) fn builtin_process_send_string(
 pub(crate) fn builtin_process_send_string_impl(
     processes: &mut ProcessManager,
     buffers: &BufferManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-send-string", &args, 2)?;
     let input = args[1]
@@ -5548,16 +5439,8 @@ pub(crate) fn builtin_set_process_coding_system_impl(
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
     let decoding = args.get(1).cloned().unwrap_or(Value::NIL);
     let encoding = args.get(2).cloned().unwrap_or(Value::NIL);
-    neovm_text::emacs_core::coding::builtin_check_coding_system(
-        coding_systems,
-        vec![decoding],
-        mode,
-    )?;
-    neovm_text::emacs_core::coding::builtin_check_coding_system(
-        coding_systems,
-        vec![encoding],
-        mode,
-    )?;
+    neovm_text::emacs_core::coding::builtin_check_coding_system(coding_systems, &[decoding], mode)?;
+    neovm_text::emacs_core::coding::builtin_check_coding_system(coding_systems, &[encoding], mode)?;
     let encoding = neovm_text::emacs_core::coding::coding_inherit_eol_type_unix(
         coding_systems,
         encoding,
@@ -5964,7 +5847,7 @@ pub(crate) fn builtin_process_send_region(
 pub(crate) fn builtin_process_send_region_impl(
     processes: &mut ProcessManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-send-region", &args, 3)?;
 
@@ -6279,19 +6162,9 @@ pub(crate) fn builtin_process_running_child_p_impl(
 }
 
 /// (accept-process-output &optional PROCESS SECONDS MILLISECS JUST-THIS-ONE) -> bool
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_accept_process_output(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_accept_process_output_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_accept_process_output_slice(
+pub(crate) fn builtin_accept_process_output(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6416,7 +6289,7 @@ pub(crate) fn builtin_processp_impl(_processes: &ProcessManager, args: &[Value])
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_process_live_p_impl(
     processes: &mut ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("process-live-p", &args, 1)?;
     let Some(id) = process_value_to_id(&args[0]).and_then(|id| processes.get(id).map(|_| id))
@@ -6540,19 +6413,9 @@ pub(crate) fn builtin_process_command_impl(
 }
 
 /// (process-contact PROCESS &optional KEY NO-BLOCK) -> value
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_process_contact(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_process_contact_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_process_contact_slice(
+pub(crate) fn builtin_process_contact(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6640,19 +6503,9 @@ pub(crate) fn builtin_process_contact_impl(
 }
 
 /// (process-filter PROCESS) -> function
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_process_filter(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_process_filter_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_process_filter_slice(
+pub(crate) fn builtin_process_filter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6675,19 +6528,9 @@ pub(crate) fn builtin_process_filter_impl(
 }
 
 /// (set-process-filter PROCESS FILTER) -> FILTER
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_set_process_filter(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_set_process_filter_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_set_process_filter_slice(
+pub(crate) fn builtin_set_process_filter(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6762,19 +6605,9 @@ pub(crate) fn builtin_process_sentinel_impl(
 }
 
 /// (set-process-sentinel PROCESS SENTINEL) -> SENTINEL
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_set_process_sentinel(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_set_process_sentinel_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_set_process_sentinel_slice(
+pub(crate) fn builtin_set_process_sentinel(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6864,19 +6697,9 @@ pub(crate) fn builtin_set_process_plist_impl(
 // ---------------------------------------------------------------------------
 
 /// (getenv-internal VARIABLE &optional ENV) -> string or nil
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_getenv_internal(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_getenv_internal_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_getenv_internal_slice(
+pub(crate) fn builtin_getenv_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

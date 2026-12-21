@@ -17,8 +17,6 @@
 use super::cons_block_trailer::{CONS_BLOCK_BYTES, ConsBlockTrailer};
 use crate::tagged::header::{ConsCell, GcHeader, StringObj};
 use crate::tagged::value::{TAG_CONS, TAG_FLOAT, TAG_MASK, TAG_STRING, TAG_VECLIKE, TaggedValue};
-use std::cell::Cell;
-use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 #[path = "observation_radix.rs"]
@@ -57,45 +55,6 @@ pub(crate) struct ExposedPlistMutationEpoch(u64);
 static EXPOSED_PLIST_MUTATION_EPOCH: AtomicU64 = AtomicU64::new(0);
 static EXPOSED_PLIST_SPAN_LO: AtomicUsize = AtomicUsize::new(usize::MAX);
 static EXPOSED_PLIST_SPAN_HI: AtomicUsize = AtomicUsize::new(0);
-
-thread_local! {
-    /// Nesting depth of internal `TextPropertyTable` typed plist mutations
-    /// (`put-text-property`, `remove-text-properties`, etc.). Internal writes
-    /// already update `property_names`, `props_modified_tick`, and family
-    /// `PlistRevisions::writes`, so they must not trigger the external
-    /// exposed-plist mutation epoch.
-    static INTERNAL_TEXT_PROP_WRITE_DEPTH: Cell<u32> = const { Cell::new(0) };
-}
-
-/// RAII scope guard marking cons mutations on the current thread as internal
-/// typed `TextPropertyTable` writes rather than external Lisp `setcar`/`setcdr`.
-#[must_use = "hold InternalTextPropWriteGuard across the internal plist mutation"]
-pub(crate) struct InternalTextPropWriteGuard {
-    _not_send_sync: PhantomData<*const ()>,
-}
-
-static_assertions::assert_not_impl_any!(InternalTextPropWriteGuard: Send, Sync);
-
-impl InternalTextPropWriteGuard {
-    #[inline(always)]
-    pub(crate) fn enter() -> Self {
-        INTERNAL_TEXT_PROP_WRITE_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
-        Self {
-            _not_send_sync: PhantomData,
-        }
-    }
-}
-
-impl Drop for InternalTextPropWriteGuard {
-    #[inline(always)]
-    fn drop(&mut self) {
-        INTERNAL_TEXT_PROP_WRITE_DEPTH.with(|depth| {
-            let current = depth.get();
-            debug_assert!(current > 0);
-            depth.set(current.saturating_sub(1));
-        });
-    }
-}
 
 #[inline(always)]
 pub(crate) fn current_exposed_plist_mutation_epoch() -> ExposedPlistMutationEpoch {
@@ -250,9 +209,6 @@ pub(crate) fn external_cons_write_touches_exposed_plist(cell: TaggedValue) -> bo
 #[cold]
 #[inline(never)]
 fn external_cons_write_touches_exposed_plist_slow(cell: TaggedValue) -> bool {
-    if INTERNAL_TEXT_PROP_WRITE_DEPTH.with(Cell::get) != 0 {
-        return false;
-    }
     cons_exposed_plist(cell.bits() & !TAG_MASK)
 }
 

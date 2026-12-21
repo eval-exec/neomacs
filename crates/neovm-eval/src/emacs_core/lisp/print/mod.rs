@@ -2,7 +2,7 @@
 
 mod preprocess_entry;
 #[doc(hidden)]
-pub use preprocess_entry::{builtin_print_preprocess, builtin_print_preprocess_slice};
+pub use preprocess_entry::builtin_print_preprocess;
 
 mod float_output;
 #[cfg(any(test, feature = "test-support"))]
@@ -34,8 +34,8 @@ pub use diagnostic::{
 mod error_format;
 #[doc(hidden)]
 pub use error_format::{
-    PrintShorthandSymbol, builtin_error_message_string, builtin_error_message_string_slice,
-    format_flow_with_eval, format_opaque_handle_in_state, format_signal_data_with_eval,
+    PrintShorthandSymbol, builtin_error_message_string, format_flow_with_eval,
+    format_opaque_handle_in_state, format_signal_data_with_eval,
     format_value_bytes_in_state_with_options, format_window_handle_in_state,
     install_eval_error_format_hook, print_options_from_state, print_value_bytes_in_state,
     print_value_bytes_in_state_with_options, print_value_in_state,

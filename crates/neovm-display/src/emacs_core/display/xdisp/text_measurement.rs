@@ -442,34 +442,58 @@ impl TextMeasurement {
         } else {
             0
         };
-        let query = eval.query_window_layout_scope(
-            frame,
-            window,
+        let height_limit = y_limit.and_then(|limit| {
+            std::num::NonZeroUsize::new(
+                (limit.ceil().max(1.0) as usize).saturating_add(prefix_height as usize),
+            )
+        });
+        // When measuring from the walk's own start with no overlays that could
+        // push `from` onto a later row via a multi-line `before-string`, we
+        // need only row geometry (`height`, `end_x`, `start_buffer_pos`) —
+        // matching GNU `window_text_pixel_size`'s `it.glyph_row = NULL`.
+        let rows_only_extent = from == start
+            && end > from
+            && eval
+                .edit
+                .buffers
+                .get(buffer)
+                .is_some_and(|buf| buf.overlays().is_empty());
+        let query_scope = if rows_only_extent {
+            WindowLayoutQueryScope::TextExtentGeometry {
+                buffer,
+                start,
+                end,
+                width: measure_width,
+                height: height_limit,
+            }
+        } else {
             WindowLayoutQueryScope::TextExtent {
                 buffer,
                 start,
                 end,
                 width: measure_width,
-                height: y_limit.and_then(|limit| {
-                    std::num::NonZeroUsize::new(
-                        (limit.ceil().max(1.0) as usize).saturating_add(prefix_height as usize),
-                    )
-                }),
-            },
-        )?;
+                height: height_limit,
+            }
+        };
+        let query = eval.query_window_layout_scope(frame, window, query_scope)?;
         let Some(snapshot) = query_geometry(query)? else {
             return self.fallback(eval);
         };
-        let origin = snapshot.point_for_buffer_pos(from);
-        let origin_row = origin.as_ref().map_or(0, |point| point.row);
-        // When `FROM` is at the walk start (BOL), GNU's `window_text_pixel_size`
-        // starts at `x = 0` BEFORE any `before-string` overlay or `line-prefix`
-        // at `FROM`, so those leading glyphs are included in the measured width
-        // (while `point_for_buffer_pos(from).x` sits after them).
-        let origin_x = if from == start && end > from {
-            0
+        let (origin_row, origin_x) = if rows_only_extent {
+            (0, 0)
         } else {
-            origin.as_ref().map_or(0, |point| point.x)
+            let origin = snapshot.point_for_buffer_pos(from);
+            let origin_row = origin.as_ref().map_or(0, |point| point.row);
+            // When `FROM` is at the walk start (BOL), GNU's `window_text_pixel_size`
+            // starts at `x = 0` BEFORE any `before-string` overlay or `line-prefix`
+            // at `FROM`, so those leading glyphs are included in the measured width
+            // (while `point_for_buffer_pos(from).x` sits after them).
+            let origin_x = if from == start && end > from {
+                0
+            } else {
+                origin.as_ref().map_or(0, |point| point.x)
+            };
+            (origin_row, origin_x)
         };
         let source = eval.edit.buffers.get(buffer).ok_or_else(|| {
             signal(

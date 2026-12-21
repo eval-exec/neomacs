@@ -767,7 +767,7 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
     latin_args[5] = Value::fixnum(65);
     latin_args[7] = Value::fixnum(129);
     latin_args[11] = Value::fixnum(160);
-    neovm_text::emacs_core::charset::builtin_define_charset_internal(latin_args)
+    neovm_text::emacs_core::charset::builtin_define_charset_internal(&latin_args)
         .expect("define Latin charset for bare-context coding fixture");
     let base = intern("pdump-shared-coding");
     let alias = intern("pdump-shared-old-alias");
@@ -801,7 +801,7 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
         assert_eq!(
             builtin_define_coding_system_internal(
                 &mut eval.coding_systems,
-                args,
+                &args,
                 SymbolMode::Bare,
             )
             .expect("define the fixture with its actual public property tail"),
@@ -813,7 +813,7 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
         .add_alias("pdump-shared-old-alias", "pdump-shared-coding");
     let held = builtin_coding_system_aliases(
         &mut eval.coding_systems,
-        vec![Value::from_sym_id(alias)],
+        &[Value::from_sym_id(alias)],
         SymbolMode::Bare,
     )
     .expect("materialize old spec's aliases");
@@ -822,7 +822,7 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
     define(&mut eval, "new attrs", 2);
     builtin_coding_system_put(
         &mut eval.coding_systems,
-        vec![
+        &[
             Value::from_sym_id(alias),
             Value::from_sym_id(marker),
             Value::fixnum(3),
@@ -846,13 +846,13 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
     let restored = loaded.visible_variable_value_or_nil("pdump-held-coding-aliases");
     let old_aliases = builtin_coding_system_aliases(
         &mut loaded.coding_systems,
-        vec![Value::from_sym_id(alias)],
+        &[Value::from_sym_id(alias)],
         SymbolMode::Bare,
     )
     .expect("restored old aliases");
     let new_aliases = builtin_coding_system_aliases(
         &mut loaded.coding_systems,
-        vec![Value::from_sym_id(base)],
+        &[Value::from_sym_id(base)],
         SymbolMode::Bare,
     )
     .expect("fresh definition has its own aliases");
@@ -865,7 +865,7 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
     for (name, expected_marker, expected_doc) in [(base, 2, "new attrs"), (alias, 3, "old attrs")] {
         let plist = builtin_coding_system_plist(
             &mut loaded.coding_systems,
-            vec![Value::from_sym_id(name)],
+            &[Value::from_sym_id(name)],
             SymbolMode::Bare,
         )
         .expect("read the restored public plist");

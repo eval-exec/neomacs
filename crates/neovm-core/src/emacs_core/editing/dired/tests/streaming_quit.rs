@@ -26,7 +26,7 @@ fn directory_scans_poll_pending_quit_on_each_entry() {
         let result = match operation {
             Operation::Names => builtin_directory_files(
                 &mut ctx,
-                vec![
+                &[
                     filename,
                     Value::NIL,
                     Value::NIL,
@@ -34,14 +34,12 @@ fn directory_scans_poll_pending_quit_on_each_entry() {
                     Value::fixnum(1),
                 ],
             ),
-            Operation::Attributes => {
-                builtin_directory_files_and_attributes(&mut ctx, vec![filename])
-            }
+            Operation::Attributes => builtin_directory_files_and_attributes(&mut ctx, &[filename]),
             Operation::Completion => {
-                builtin_file_name_completion(&mut ctx, vec![Value::string(""), filename])
+                builtin_file_name_completion(&mut ctx, &[Value::string(""), filename])
             }
             Operation::AllCompletions => {
-                builtin_file_name_all_completions(&mut ctx, vec![Value::string(""), filename])
+                builtin_file_name_all_completions(&mut ctx, &[Value::string(""), filename])
             }
         };
         match result.unwrap_err().into_kind() {

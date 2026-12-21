@@ -51,9 +51,7 @@ fn thin_only_family_metrics_and_vertico_completion_match_gnu() {
         ),
     )
     .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
         Ok("wayland" | "linux-wayland") => GuiBackend::LinuxWayland,
         Ok("x11" | "linux-x11") | Err(_) => GuiBackend::LinuxX11,

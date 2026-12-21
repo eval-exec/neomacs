@@ -146,10 +146,12 @@ impl<'a> DisplaySourceContext<'a> {
         base: RenderFaceRef,
         sources: &OrderedFaceSources,
     ) -> RenderFaceRef {
-        self.face_resolver
-            .as_mut()
-            .map(|resolver| resolver.resolve_face_sources(base, sources))
-            .unwrap_or(base)
+        crate::cursor_source_dependencies::observe_heap_projections(sources.values(), || {
+            self.face_resolver
+                .as_mut()
+                .map(|resolver| resolver.resolve_face_sources(base, sources))
+                .unwrap_or(base)
+        })
     }
 
     pub(crate) fn resolve_preferred_charset_ref(
@@ -2598,7 +2600,9 @@ impl DisplaySpaceGeometry {
         } else {
             default_height
         };
-        let Some(items) = list_to_vec(spec) else {
+        let Some(items) =
+            crate::cursor_source_dependencies::observe_heap_projection(*spec, || list_to_vec(spec))
+        else {
             return Self {
                 width: default_width,
                 height: default_height,
@@ -3179,6 +3183,7 @@ impl LispStringPrefixPosition {
 pub(crate) struct LispStringSourceCursor {
     stack: LispStringSourceStack,
     last_row_break_source: Option<(u64, u32)>,
+    min_width_scope: crate::display_min_width::MinWidthSourceScope,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3315,6 +3320,7 @@ impl LispStringSourceCursor {
         Some(Self {
             stack: LispStringSourceStack::with_root(source_id, value, base_face, origin, scope)?,
             last_row_break_source: None,
+            min_width_scope: crate::display_min_width::MinWidthSourceScope::LispString,
         })
     }
 
@@ -3336,6 +3342,7 @@ impl LispStringSourceCursor {
                 scope,
             )?,
             last_row_break_source: None,
+            min_width_scope: crate::display_min_width::MinWidthSourceScope::LispString,
         })
     }
 
@@ -3360,6 +3367,16 @@ impl LispStringSourceCursor {
     /// `(when FORM . SPEC)` results.
     pub(crate) fn with_display_when(mut self, display_when: DisplayWhenConditions) -> Self {
         self.stack = self.stack.with_display_when(display_when);
+        self
+    }
+
+    /// Declare who pads this string's `min-width` runs; see
+    /// [`crate::display_origin::DisplayOrigin::lisp_string_min_width_scope`].
+    pub(crate) fn with_min_width_scope(
+        mut self,
+        scope: crate::display_min_width::MinWidthSourceScope,
+    ) -> Self {
+        self.min_width_scope = scope;
         self
     }
 
@@ -3404,7 +3421,7 @@ impl DisplayItemSource for LispStringSourceCursor {
     }
 
     fn min_width_scope(&self) -> crate::display_min_width::MinWidthSourceScope {
-        crate::display_min_width::MinWidthSourceScope::LispString
+        self.min_width_scope
     }
 }
 

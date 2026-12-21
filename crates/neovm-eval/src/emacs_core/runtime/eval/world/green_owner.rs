@@ -878,10 +878,7 @@ impl Context {
         // census and only adds mark roots (as admission's collector-closed
         // phase does).
         let exclusion = unsafe {
-            (*heap)
-                .drain_to_quiescent(|heap| {
-                    self.seed_registered_mutator_roots_world_stopped(heap);
-                })?
+            self.drain_heap_to_quiescent(heap)?
                 .exclude_concurrent_mark()?
         };
         let retention = exclusion.retain()?;

@@ -2,7 +2,7 @@
 
 use neovm_value::forward::{KeyboardSlotInit, KeyboardVariable};
 
-use neovm_value::display_vocab::FrameId;
+use neovm_value::display_vocab::{DisplayTerminalId, FrameId};
 use neovm_value::error::{Flow, LispCondition};
 
 use super::data::command_loop::{KboardInputLock, StackedKboard};
@@ -19,12 +19,18 @@ use super::{Context, NativeUnwindAction, Value, list_keymap_set_parent, make_spa
 /// keyboard (`kboard_for_bindings`, `src/data.c:1314-1330`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Kboard {
-    terminal: u64,
+    terminal: DisplayTerminalId,
 }
 
 impl Kboard {
+    fn of(terminal: u64) -> Self {
+        Self {
+            terminal: DisplayTerminalId::new(terminal),
+        }
+    }
+
     /// The terminal whose keyboard this is.
-    pub fn terminal(self) -> u64 {
+    pub fn terminal(self) -> DisplayTerminalId {
         self.terminal
     }
 }
@@ -109,7 +115,7 @@ impl Context {
         let terminal_id = self
             .frames
             .selected_frame()
-            .map(|frame| frame.terminal_id)
+            .map(|frame| frame.terminal_id())
             .unwrap_or(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID);
         let window_system = self
             .frames
@@ -210,34 +216,32 @@ impl Context {
     /// selected frame's (`kboard_for_bindings`, `src/data.c:1314-1330`, which
     /// Lisp reads and stores use).
     pub fn current_kboard(&self) -> Kboard {
-        Kboard {
-            terminal: self.command_loop.keyboard.active_terminal_id(),
-        }
+        Kboard::of(self.command_loop.keyboard.active_terminal_id())
     }
 
     /// GNU `FRAME_KBOARD (f)`: the keyboard of the frame's terminal.
     pub fn frame_kboard(&self, frame: neovm_value::display_vocab::FrameId) -> Option<Kboard> {
-        self.frames.get(frame).map(|frame| Kboard {
-            terminal: frame.terminal_id,
-        })
+        self.frames
+            .get(frame)
+            .map(|frame| Kboard::of(frame.terminal_id()))
     }
 
     /// GNU `terminal->kboard`.
     pub fn terminal_kboard(&self, terminal: u64) -> Kboard {
-        Kboard { terminal }
+        Kboard::of(terminal)
     }
 
     /// GNU `KVAR (kb, ...)`.  A keyboard with no slot yet gets its
     /// `init_kboard` value.
     pub fn kvar(&self, kb: Kboard, variable: KeyboardVariable) -> Option<Value> {
         let forwarder = self.keyboard_forwarder(variable)?;
-        Some(forwarder.value_for_keyboard_with(kb.terminal, || {
+        Some(forwarder.value_for_keyboard_with(kb.terminal.get(), || {
             let window_system = self
                 .frames
                 .frame_list()
                 .into_iter()
                 .filter_map(|frame| self.frames.get(frame))
-                .find(|frame| frame.terminal_id == kb.terminal)
+                .find(|frame| frame.terminal_id() == kb.terminal.get())
                 .and_then(|frame| frame.effective_window_system())
                 .unwrap_or(Value::NIL);
             self.initial_keyboard_value(variable.init(), window_system)
@@ -248,7 +252,7 @@ impl Context {
     /// and no other keyboard's slot changes.
     pub fn kset(&self, kb: Kboard, variable: KeyboardVariable, value: Value) {
         if let Some(forwarder) = self.keyboard_forwarder(variable) {
-            forwarder.store_for_keyboard(kb.terminal, value);
+            forwarder.store_for_keyboard(kb.terminal.get(), value);
         }
     }
 
@@ -259,7 +263,9 @@ impl Context {
     /// (`temporarily_switch_to_single_kboard`), when `init_tty` leaves the
     /// initial keyboard, and when the current keyboard is deleted.
     pub fn set_current_kboard(&mut self, kb: Kboard) {
-        self.command_loop.keyboard.select_terminal(kb.terminal);
+        self.command_loop
+            .keyboard
+            .select_terminal(kb.terminal.get());
         self.fill_current_kboard_translation_maps();
     }
 
@@ -345,35 +351,21 @@ impl Context {
     }
 
     /// Tell the input producers whose typed quit character interrupts the
-    /// running command, GNU's store-time check (`src/keyboard.c:3790-3812`):
+    /// running command, GNU's store-time check (`src/keyboard.c:3786-3811`):
     /// in the single-kboard state only the current keyboard's.  Called on
-    /// every change of the input lock or of the keyboard it is locked to.
-    /// A lock no other terminal's frame can type into is published as the
-    /// any-kboard state, which producers check with one load.
+    /// every change of the input lock or of the keyboard it is locked to;
+    /// the frame manager keeps the frames' terminals current itself.
     fn publish_keyboard_quit_owner(&self) {
         use neovm_value::quit::KeyboardQuitOwner;
 
         let owner = match self.command_loop.keyboard.input_lock() {
             KboardInputLock::AnyKboard => KeyboardQuitOwner::AnyKeyboard,
             KboardInputLock::SingleKboard => {
-                let terminal = self.current_kboard().terminal;
-                let live = &self.frames.frames;
-                // Every command locks input, so the single-terminal case
-                // must stay free of allocation.
-                if live.values().all(|frame| frame.terminal_id == terminal) {
-                    KeyboardQuitOwner::AnyKeyboard
-                } else {
-                    KeyboardQuitOwner::Keyboard {
-                        terminal,
-                        frames: live
-                            .iter()
-                            .map(|(id, frame)| (id.0, frame.terminal_id))
-                            .collect(),
-                    }
-                }
+                KeyboardQuitOwner::Keyboard(self.current_kboard().terminal)
             }
         };
-        self.quit_requested.publish_keyboard_quit_owner(owner);
+        self.quit_requested
+            .publish_keyboard_quit_owner(owner, self.frames.frame_terminals());
     }
 
     /// Whether input from `kb` may be read now: always in the any-kboard
@@ -395,9 +387,9 @@ impl Context {
     }
 
     fn selected_frame_kboard(&self) -> Option<Kboard> {
-        self.frames.selected_frame().map(|frame| Kboard {
-            terminal: frame.terminal_id,
-        })
+        self.frames
+            .selected_frame()
+            .map(|frame| Kboard::of(frame.terminal_id()))
     }
 
     /// GNU `delete_kboard` (`src/keyboard.c:13164-13190`): every keyboard
@@ -407,17 +399,17 @@ impl Context {
     pub fn delete_kboard(&mut self, kb: Kboard) {
         for &variable in KeyboardVariable::VARIANTS {
             if let Some(forwarder) = self.keyboard_forwarder(variable) {
-                forwarder.forget_keyboard(kb.terminal);
+                forwarder.forget_keyboard(kb.terminal.get());
             }
         }
         let successor = self
             .frames
             .selected_frame()
-            .map(|frame| frame.terminal_id)
+            .map(|frame| frame.terminal_id())
             .unwrap_or(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID);
         self.command_loop
             .keyboard
-            .delete_terminal_kboard(kb.terminal, successor);
+            .delete_terminal_kboard(kb.terminal.get(), successor);
         self.publish_keyboard_quit_owner();
     }
 }

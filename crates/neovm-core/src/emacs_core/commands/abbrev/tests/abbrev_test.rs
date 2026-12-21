@@ -381,23 +381,23 @@ fn test_make_abbrev_table_and_predicate() {
     let mut eval = crate::test_utils::new_context();
 
     // make-abbrev-table creates an abbrev table
-    let table = builtin_make_abbrev_table(&mut eval, vec![]).unwrap();
+    let table = builtin_make_abbrev_table(&mut eval, &[]).unwrap();
     assert!(table.is_obarray());
 
     // abbrev-table-p returns true for it
-    let result = builtin_abbrev_table_p(&mut eval, vec![table]).unwrap();
+    let result = builtin_abbrev_table_p(&mut eval, &[table]).unwrap();
     assert!(result.is_truthy());
 
     // Non-tables return nil
-    let result = builtin_abbrev_table_p(&mut eval, vec![Value::NIL]).unwrap();
+    let result = builtin_abbrev_table_p(&mut eval, &[Value::NIL]).unwrap();
     assert!(result.is_nil());
 
-    let result = builtin_abbrev_table_p(&mut eval, vec![Value::fixnum(42)]).unwrap();
+    let result = builtin_abbrev_table_p(&mut eval, &[Value::fixnum(42)]).unwrap();
     assert!(result.is_nil());
 
     // A plain vector is not an abbrev table
     let plain_vec = Value::vector(vec![Value::fixnum(0); 10]);
-    let result = builtin_abbrev_table_p(&mut eval, vec![plain_vec]).unwrap();
+    let result = builtin_abbrev_table_p(&mut eval, &[plain_vec]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -407,27 +407,27 @@ fn test_define_abbrev_and_lookup() {
 
     let mut eval = crate::test_utils::new_context();
 
-    let table = builtin_make_abbrev_table(&mut eval, vec![]).unwrap();
+    let table = builtin_make_abbrev_table(&mut eval, &[]).unwrap();
 
     // Define an abbreviation
     let defined = builtin_define_abbrev(
         &mut eval,
-        vec![table, Value::string("btw"), Value::string("by the way")],
+        &[table, Value::string("btw"), Value::string("by the way")],
     )
     .unwrap();
     assert_eq!(defined.as_utf8_str(), Some("btw"));
 
     // Look up via abbrev-expansion
-    let result = builtin_abbrev_expansion(&mut eval, vec![Value::string("btw"), table]).unwrap();
+    let result = builtin_abbrev_expansion(&mut eval, &[Value::string("btw"), table]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("by the way"));
 
     // Look up via abbrev-symbol
-    let sym = builtin_abbrev_symbol(&mut eval, vec![Value::string("btw"), table]).unwrap();
+    let sym = builtin_abbrev_symbol(&mut eval, &[Value::string("btw"), table]).unwrap();
     assert!(sym.is_truthy());
     assert_eq!(sym.as_bare_symbol_name(), Some("btw"));
 
     // Non-existent
-    let result = builtin_abbrev_expansion(&mut eval, vec![Value::string("xyz"), table]).unwrap();
+    let result = builtin_abbrev_expansion(&mut eval, &[Value::string("xyz"), table]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -471,11 +471,11 @@ fn define_abbrev_system_force_matches_gnu_overwrite_and_storage() {
     crate::test_utils::init_test_tracing();
 
     let mut eval = crate::test_utils::new_context();
-    let table = builtin_make_abbrev_table(&mut eval, vec![]).unwrap();
+    let table = builtin_make_abbrev_table(&mut eval, &[]).unwrap();
 
     builtin_define_abbrev(
         &mut eval,
-        vec![table, Value::string("x"), Value::string("user")],
+        &[table, Value::string("x"), Value::string("user")],
     )
     .unwrap();
     eval.obarray_mut()
@@ -483,7 +483,7 @@ fn define_abbrev_system_force_matches_gnu_overwrite_and_storage() {
 
     builtin_define_abbrev(
         &mut eval,
-        vec![
+        &[
             table,
             Value::string("x"),
             Value::string("system"),
@@ -494,9 +494,9 @@ fn define_abbrev_system_force_matches_gnu_overwrite_and_storage() {
     )
     .unwrap();
 
-    let expansion = builtin_abbrev_expansion(&mut eval, vec![Value::string("x"), table]).unwrap();
+    let expansion = builtin_abbrev_expansion(&mut eval, &[Value::string("x"), table]).unwrap();
     assert_eq!(expansion.as_utf8_str(), Some("user"));
-    let sym = builtin_abbrev_symbol(&mut eval, vec![Value::string("x"), table]).unwrap();
+    let sym = builtin_abbrev_symbol(&mut eval, &[Value::string("x"), table]).unwrap();
     let sym_id = symbol_id(sym, crate::tagged::value::SymbolMode::Bare).expect("abbrev symbol");
     assert!(
         eval.obarray()
@@ -507,7 +507,7 @@ fn define_abbrev_system_force_matches_gnu_overwrite_and_storage() {
 
     builtin_define_abbrev(
         &mut eval,
-        vec![
+        &[
             table,
             Value::string("x"),
             Value::string("forced"),
@@ -518,7 +518,7 @@ fn define_abbrev_system_force_matches_gnu_overwrite_and_storage() {
     )
     .unwrap();
 
-    let expansion = builtin_abbrev_expansion(&mut eval, vec![Value::string("x"), table]).unwrap();
+    let expansion = builtin_abbrev_expansion(&mut eval, &[Value::string("x"), table]).unwrap();
     assert_eq!(expansion.as_utf8_str(), Some("forced"));
     assert_eq!(
         eval.obarray()
@@ -540,33 +540,33 @@ fn test_clear_abbrev_table() {
 
     let mut eval = crate::test_utils::new_context();
 
-    let table = builtin_make_abbrev_table(&mut eval, vec![]).unwrap();
+    let table = builtin_make_abbrev_table(&mut eval, &[]).unwrap();
 
     // Define some abbrevs
     builtin_define_abbrev(
         &mut eval,
-        vec![table, Value::string("a"), Value::string("alpha")],
+        &[table, Value::string("a"), Value::string("alpha")],
     )
     .unwrap();
     builtin_define_abbrev(
         &mut eval,
-        vec![table, Value::string("b"), Value::string("beta")],
+        &[table, Value::string("b"), Value::string("beta")],
     )
     .unwrap();
 
     // Verify they exist
-    let result = builtin_abbrev_expansion(&mut eval, vec![Value::string("a"), table]).unwrap();
+    let result = builtin_abbrev_expansion(&mut eval, &[Value::string("a"), table]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("alpha"));
 
     // Clear
-    builtin_clear_abbrev_table(&mut eval, vec![table]).unwrap();
+    builtin_clear_abbrev_table(&mut eval, &[table]).unwrap();
 
     // Verify gone
-    let result = builtin_abbrev_expansion(&mut eval, vec![Value::string("a"), table]).unwrap();
+    let result = builtin_abbrev_expansion(&mut eval, &[Value::string("a"), table]).unwrap();
     assert!(result.is_nil());
 
     // Table is still an abbrev table
-    let result = builtin_abbrev_table_p(&mut eval, vec![table]).unwrap();
+    let result = builtin_abbrev_table_p(&mut eval, &[table]).unwrap();
     assert!(result.is_truthy());
 }
 
@@ -576,15 +576,15 @@ fn test_abbrev_get_put() {
 
     let mut eval = crate::test_utils::new_context();
 
-    let table = builtin_make_abbrev_table(&mut eval, vec![]).unwrap();
+    let table = builtin_make_abbrev_table(&mut eval, &[]).unwrap();
 
     // Define an abbreviation
     builtin_define_abbrev(
         &mut eval,
-        vec![table, Value::string("hw"), Value::string("hello world")],
+        &[table, Value::string("hw"), Value::string("hello world")],
     )
     .unwrap();
-    let _sym = builtin_abbrev_symbol(&mut eval, vec![Value::string("hw"), table]).unwrap();
+    let _sym = builtin_abbrev_symbol(&mut eval, &[Value::string("hw"), table]).unwrap();
 }
 
 #[test]
@@ -594,11 +594,11 @@ fn test_define_abbrev_table_and_lookup() {
     let mut eval = crate::test_utils::new_context();
 
     // define-abbrev-table creates a named table
-    builtin_define_abbrev_table(&mut eval, vec![Value::symbol("test-table"), Value::NIL]).unwrap();
+    builtin_define_abbrev_table(&mut eval, &[Value::symbol("test-table"), Value::NIL]).unwrap();
 
     // The symbol value should be an abbrev table
     let table = eval.obarray().symbol_value_copied("test-table").unwrap();
-    let result = builtin_abbrev_table_p(&mut eval, vec![table]).unwrap();
+    let result = builtin_abbrev_table_p(&mut eval, &[table]).unwrap();
     assert!(result.is_truthy());
 }
 
@@ -607,7 +607,7 @@ fn test_insert_abbrev_table_description_writes_buffer_text() {
     crate::test_utils::init_test_tracing();
 
     let mut eval = crate::test_utils::new_context();
-    builtin_define_abbrev_table(&mut eval, vec![Value::symbol("test-table"), Value::NIL]).unwrap();
+    builtin_define_abbrev_table(&mut eval, &[Value::symbol("test-table"), Value::NIL]).unwrap();
 
     let table = eval
         .obarray()
@@ -615,7 +615,7 @@ fn test_insert_abbrev_table_description_writes_buffer_text() {
         .expect("test-table value");
     builtin_define_abbrev(
         &mut eval,
-        vec![
+        &[
             table,
             Value::string("btw"),
             Value::string("by the way"),
@@ -625,7 +625,7 @@ fn test_insert_abbrev_table_description_writes_buffer_text() {
     )
     .unwrap();
 
-    builtin_insert_abbrev_table_description(&mut eval, vec![Value::symbol("test-table")]).unwrap();
+    builtin_insert_abbrev_table_description(&mut eval, &[Value::symbol("test-table")]).unwrap();
 
     let rendered = eval
         .edit
@@ -644,22 +644,22 @@ fn test_abbrev_tables_do_not_share_symbol_cells() {
     crate::test_utils::init_test_tracing();
 
     let mut eval = crate::test_utils::new_context();
-    let table_a = builtin_make_abbrev_table(&mut eval, vec![]).unwrap();
-    let table_b = builtin_make_abbrev_table(&mut eval, vec![]).unwrap();
+    let table_a = builtin_make_abbrev_table(&mut eval, &[]).unwrap();
+    let table_b = builtin_make_abbrev_table(&mut eval, &[]).unwrap();
 
     builtin_define_abbrev(
         &mut eval,
-        vec![table_a, Value::string("dup"), Value::string("first table")],
+        &[table_a, Value::string("dup"), Value::string("first table")],
     )
     .unwrap();
     builtin_define_abbrev(
         &mut eval,
-        vec![table_b, Value::string("dup"), Value::string("second table")],
+        &[table_b, Value::string("dup"), Value::string("second table")],
     )
     .unwrap();
 
-    let a = builtin_abbrev_expansion(&mut eval, vec![Value::string("dup"), table_a]).unwrap();
-    let b = builtin_abbrev_expansion(&mut eval, vec![Value::string("dup"), table_b]).unwrap();
+    let a = builtin_abbrev_expansion(&mut eval, &[Value::string("dup"), table_a]).unwrap();
+    let b = builtin_abbrev_expansion(&mut eval, &[Value::string("dup"), table_b]).unwrap();
     assert_eq!(a.as_utf8_str(), Some("first table"));
     assert_eq!(b.as_utf8_str(), Some("second table"));
 }
@@ -669,12 +669,12 @@ fn test_define_abbrev_preserves_raw_unibyte_expansion() {
     crate::test_utils::init_test_tracing();
 
     let mut eval = crate::test_utils::new_context();
-    let table = builtin_make_abbrev_table(&mut eval, vec![]).unwrap();
+    let table = builtin_make_abbrev_table(&mut eval, &[]).unwrap();
     let raw = Value::heap_string(LispString::from_unibyte(vec![0xFF]));
 
-    builtin_define_abbrev(&mut eval, vec![table, Value::string("raw"), raw]).unwrap();
+    builtin_define_abbrev(&mut eval, &[table, Value::string("raw"), raw]).unwrap();
 
-    let result = builtin_abbrev_expansion(&mut eval, vec![Value::string("raw"), table]).unwrap();
+    let result = builtin_abbrev_expansion(&mut eval, &[Value::string("raw"), table]).unwrap();
     let text = result.as_lisp_string().expect("abbrev expansion string");
     assert!(!text.is_multibyte());
     assert_eq!(text.as_bytes(), &[0xFF]);
@@ -687,15 +687,13 @@ fn test_abbrev_table_properties_are_table_local() {
     let mut eval = crate::test_utils::new_context();
     let table_a = builtin_make_abbrev_table(
         &mut eval,
-        vec![Value::list(vec![Value::keyword(":case-fixed"), Value::T])],
+        &[Value::list(vec![Value::keyword(":case-fixed"), Value::T])],
     )
     .unwrap();
-    let table_b = builtin_make_abbrev_table(&mut eval, vec![]).unwrap();
+    let table_b = builtin_make_abbrev_table(&mut eval, &[]).unwrap();
 
-    let a =
-        builtin_abbrev_table_get(&mut eval, vec![table_a, Value::keyword(":case-fixed")]).unwrap();
-    let b =
-        builtin_abbrev_table_get(&mut eval, vec![table_b, Value::keyword(":case-fixed")]).unwrap();
+    let a = builtin_abbrev_table_get(&mut eval, &[table_a, Value::keyword(":case-fixed")]).unwrap();
+    let b = builtin_abbrev_table_get(&mut eval, &[table_b, Value::keyword(":case-fixed")]).unwrap();
     assert!(a.is_truthy());
     assert!(b.is_nil());
 }
@@ -707,9 +705,9 @@ fn test_wrong_arg_count() {
     let mut eval = crate::test_utils::new_context();
 
     // expand-abbrev needs exactly 0 args
-    let result = builtin_expand_abbrev(&mut eval, vec![Value::string("t")]);
+    let result = builtin_expand_abbrev(&mut eval, &[Value::string("t")]);
     assert!(result.is_err());
-    let result = builtin_expand_abbrev(&mut eval, vec![]);
+    let result = builtin_expand_abbrev(&mut eval, &[]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }

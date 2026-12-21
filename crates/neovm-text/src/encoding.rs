@@ -271,7 +271,7 @@ pub fn default_char_width_table() -> Value {
         );
         // This bootstrap-only constructor has no Lisp input. The fresh table,
         // fixed arity and compile-time range bounds prove validation succeeds.
-        builtin_set_char_table_range(vec![table, range, Value::fixnum(width)], None)
+        builtin_set_char_table_range(&[table, range, Value::fixnum(width)], None)
             .expect("fresh char table and static GNU width ranges are valid");
     };
     // Same assignment order as characters.el: zero-width first, wide second.
@@ -2263,7 +2263,7 @@ fn transformed_region_string_in_context<H: TextHost>(
     run.mule_destination = destination.map(MuleDestination::Requested);
     let result = builtin_coding_string_in_context(
         ctx,
-        vec![
+        &[
             Value::heap_string(source),
             Value::from_sym_id(coding.symbol()),
             Value::NIL,
@@ -7427,19 +7427,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
 
 /// `if (eol_seen != EOL_SEEN_NONE)` (src/coding.c:6805), which is why
 /// `(decode-coding-string "abc" 'undecided)` still reports plain `undecided'.
-#[inline]
 fn builtin_coding_string_in_context<H: TextHost>(
-    ctx: &mut H,
-    args: Vec<Value>,
-    direction: CodingDirection,
-    encoding_boundary: EncodingBoundary,
-    entry: CodingEntry,
-    run: &mut CodingRun<'_>,
-) -> EvalResult {
-    builtin_coding_string_in_context_slice(ctx, &args, direction, encoding_boundary, entry, run)
-}
-
-fn builtin_coding_string_in_context_slice<H: TextHost>(
     ctx: &mut H,
     args: &[Value],
     direction: CodingDirection,
@@ -7626,7 +7614,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         args[1] = Value::symbol(latest.symbol());
         let roots = ctx.save_specpdl_roots();
         ctx.push_specpdl_root(transformed);
-        let result = builtin_coding_string_in_context_slice(
+        let result = builtin_coding_string_in_context(
             ctx,
             args,
             direction,
@@ -8086,20 +8074,11 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_encode_coding_string_in_context<H: TextHost>(
-    ctx: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_encode_coding_string_in_context_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_encode_coding_string_in_context_slice<H: TextHost>(
     ctx: &mut H,
     args: &[Value],
 ) -> EvalResult {
-    builtin_coding_string_in_context_slice(
+    builtin_coding_string_in_context(
         ctx,
         args,
         CodingDirection::Encode,
@@ -8130,7 +8109,7 @@ pub fn decode_system_message_in_context<H: TextHost>(ctx: &mut H, bytes: &[u8]) 
     };
     builtin_coding_string_in_context(
         ctx,
-        vec![source, coding],
+        &[source, coding],
         CodingDirection::Decode,
         EncodingBoundary::CompleteText,
         CodingEntry::CodeConvertStringNoRecord,
@@ -8175,7 +8154,7 @@ pub fn encode_file_name_in_context<H: TextHost>(ctx: &mut H, filename: Value) ->
         } else {
             builtin_coding_string_in_context(
                 ctx,
-                vec![filename, coding, Value::T],
+                &[filename, coding, Value::T],
                 CodingDirection::Encode,
                 EncodingBoundary::CompleteText,
                 CodingEntry::CodeConvertStringNoRecord,
@@ -8199,20 +8178,11 @@ pub fn encode_file_name_in_context<H: TextHost>(ctx: &mut H, filename: Value) ->
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_decode_coding_string_in_context<H: TextHost>(
-    ctx: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_decode_coding_string_in_context_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_decode_coding_string_in_context_slice<H: TextHost>(
     ctx: &mut H,
     args: &[Value],
 ) -> EvalResult {
-    builtin_coding_string_in_context_slice(
+    builtin_coding_string_in_context(
         ctx,
         args,
         CodingDirection::Decode,
@@ -8379,10 +8349,9 @@ fn encode_external_text_with_boundary<H: TextHost>(
 ) -> Result<EncodedTextBytes, neovm_value::error::Flow> {
     let encoded = builtin_coding_string_in_context(
         ctx,
-        vec![Value::heap_string(text), Value::symbol(coding.0)],
+        &[Value::heap_string(text), Value::symbol(coding.0)],
         CodingDirection::Encode,
-        boundary.encoding_boundary(),
-        // Both external writes reach encode_coding_object without the
+        boundary.encoding_boundary(), // Both external writes reach encode_coding_object without the
         // code_convert_string identity shortcut.
         CodingEntry::FileGap,
         &mut CodingRun::complete_source(),
@@ -8423,7 +8392,7 @@ pub fn encode_process_text_in_context<H: TextHost>(
 ) -> Result<Vec<u8>, neovm_value::error::Flow> {
     let encoded = builtin_coding_string_in_context(
         ctx,
-        vec![Value::heap_string(text), Value::symbol(coding.0)],
+        &[Value::heap_string(text), Value::symbol(coding.0)],
         CodingDirection::Encode,
         EncodingBoundary::ProcessChunk { process },
         CodingEntry::ProcessSend(ProcessPreWriteStage::Pending),
@@ -8616,7 +8585,7 @@ fn decode_raw_bytes_in_context_body<H: TextHost>(
         ));
         let decoded = builtin_coding_string_in_context(
             ctx,
-            vec![source, Value::from_sym_id(coding.symbol())],
+            &[source, Value::from_sym_id(coding.symbol())],
             CodingDirection::Decode,
             EncodingBoundary::CompleteText,
             entry,
@@ -8859,16 +8828,7 @@ fn coding_result_for_buffer_multibyte(
     converted
 }
 
-#[inline]
 fn builtin_coding_region<H: TextHost>(
-    ctx: &mut H,
-    args: Vec<Value>,
-    direction: CodingDirection,
-) -> EvalResult {
-    builtin_coding_region_slice(ctx, &args, direction)
-}
-
-fn builtin_coding_region_slice<H: TextHost>(
     ctx: &mut H,
     args: &[Value],
     direction: CodingDirection,
@@ -9234,43 +9194,25 @@ fn builtin_coding_region_slice<H: TextHost>(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_encode_coding_region<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_encode_coding_region_slice(ctx, &args)
+pub fn builtin_encode_coding_region<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+    builtin_coding_region(ctx, args, CodingDirection::Encode)
 }
 
 #[doc(hidden)]
-pub fn builtin_encode_coding_region_slice<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
-    builtin_coding_region_slice(ctx, args, CodingDirection::Encode)
-}
-
-#[doc(hidden)]
-#[inline]
-pub fn builtin_decode_coding_region<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> EvalResult {
-    builtin_decode_coding_region_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_decode_coding_region_slice<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
-    builtin_coding_region_slice(ctx, args, CodingDirection::Decode)
+pub fn builtin_decode_coding_region<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
+    builtin_coding_region(ctx, args, CodingDirection::Decode)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// `(char-width CHAR)` -> integer without a current display table.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_char_width(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_char_width(args: &[Value]) -> EvalResult {
     builtin_char_width_with_display_table(None, args)
 }
 
 /// `(char-width CHAR)` -> integer in the current buffer.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_char_width_in_context<H: TextHost>(ctx: &H, args: Vec<Value>) -> EvalResult {
-    builtin_char_width_in_context_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_char_width_in_context_slice<H: TextHost>(ctx: &H, args: &[Value]) -> EvalResult {
+pub fn builtin_char_width_in_context<H: TextHost>(ctx: &H, args: &[Value]) -> EvalResult {
     expect_args("char-width", &args, 1)?;
     let code = args[0]
         .as_fixnum()
@@ -9287,7 +9229,7 @@ pub fn builtin_char_width_in_context_slice<H: TextHost>(ctx: &H, args: &[Value])
 
 fn builtin_char_width_with_display_table(
     display_table: Option<Value>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("char-width", &args, 1)?;
     let code = match args[0].kind() {
@@ -9333,7 +9275,7 @@ pub fn builtin_multibyte_string_p_1<H: TextHost>(_ctx: &mut H, arg: Value) -> Ev
 /// `(unibyte-string-p STRING)` -> t or nil
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_unibyte_string_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_unibyte_string_p(args: &[Value]) -> EvalResult {
     expect_args("unibyte-string-p", &args, 1)?;
     match args[0].kind() {
         ValueKind::String => Ok(Value::bool_val(!args[0].string_is_multibyte())),
@@ -9351,7 +9293,7 @@ pub(crate) fn builtin_unibyte_string_p(args: Vec<Value>) -> EvalResult {
 /// cannot be called without saying.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_encode_coding_string(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_encode_coding_string(args: &[Value]) -> EvalResult {
     builtin_encode_coding_string_with_known(
         args,
         known_coding_system,
@@ -9363,7 +9305,7 @@ pub(crate) fn builtin_encode_coding_string(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_encode_coding_string_with_known(
-    args: Vec<Value>,
+    args: &[Value],
     known: impl FnOnce(&str) -> bool,
     eol_conversion: crate::emacs_core::coding::EolConversion,
     mode: neovm_value::tagged::SymbolMode,
@@ -9373,7 +9315,7 @@ pub(crate) fn builtin_encode_coding_string_with_known(
 
 #[cfg(any(test, feature = "test-support"))]
 fn builtin_encode_coding_string_with_known_and_default(
-    args: Vec<Value>,
+    args: &[Value],
     known: impl FnOnce(&str) -> bool,
     eol_conversion: crate::emacs_core::coding::EolConversion,
     mode: neovm_value::tagged::SymbolMode,
@@ -9428,7 +9370,7 @@ fn builtin_encode_coding_string_with_known_and_default(
 /// [`builtin_encode_coding_string`] for why it is `#[cfg(test)]`.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_decode_coding_string(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_decode_coding_string(args: &[Value]) -> EvalResult {
     builtin_decode_coding_string_with_known(
         args,
         known_coding_system,
@@ -9440,7 +9382,7 @@ pub(crate) fn builtin_decode_coding_string(args: Vec<Value>) -> EvalResult {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_decode_coding_string_with_known(
-    args: Vec<Value>,
+    args: &[Value],
     known: impl FnOnce(&str) -> bool,
     eol_conversion: crate::emacs_core::coding::EolConversion,
     mode: neovm_value::tagged::SymbolMode,
@@ -9544,7 +9486,7 @@ pub fn builtin_char_or_string_p_1<H: TextHost>(_ctx: &mut H, arg: Value) -> Eval
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// `(char-displayable-p CHAR)` -> t, nil, or `unicode`
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_char_displayable_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_char_displayable_p(args: &[Value]) -> EvalResult {
     expect_args("char-displayable-p", &args, 1)?;
     let code = match args[0].kind() {
         ValueKind::Fixnum(c) => c,
@@ -9572,13 +9514,7 @@ pub(crate) fn builtin_char_displayable_p(args: Vec<Value>) -> EvalResult {
 
 /// `(max-char)` -> integer
 #[doc(hidden)]
-#[inline]
-pub fn builtin_max_char(args: Vec<Value>) -> EvalResult {
-    builtin_max_char_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_max_char_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_max_char(args: &[Value]) -> EvalResult {
     if args.len() > 1 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,

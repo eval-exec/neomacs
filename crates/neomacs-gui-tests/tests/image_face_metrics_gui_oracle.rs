@@ -281,9 +281,7 @@ fn intrinsic_svg_dimensions_follow_displaying_face_on_x11() {
         oracle.is_attested(),
         "requires the pinned checked GNU oracle"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let reference_scratch = neomacs_test_env::TestScratchDir::new("gui-image-face-gnu").unwrap();
     let gnu_session =
         neomacs_infra::display::start_xvfb_with_dpi(&artifacts.join("gnu-session"), 1000, 800, 96)

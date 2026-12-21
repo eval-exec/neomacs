@@ -12,7 +12,7 @@ use neomacs_gui_tests::{
     CommandSpec, DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions,
     ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, process::Command, time::Duration};
+use std::{fs, process::Command, time::Duration};
 
 #[test]
 fn window_end_fontification_message_matches_gnu() {
@@ -38,9 +38,7 @@ fn window_end_fontification_message_matches_gnu() {
         attestation.status.success(),
         "GNU oracle attestation failed: {attestation:?}"
     );
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)
         .expect("the paired mini-query row requires an X11 display");

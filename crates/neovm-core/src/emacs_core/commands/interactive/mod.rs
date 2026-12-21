@@ -121,7 +121,7 @@ pub(crate) fn builtin_call_interactively(eval: &mut Context, args: &[Value]) -> 
 
 /// `(interactive-p)` -> t if the calling function was called interactively.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_interactive_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_interactive_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("interactive-p", &args, 0)?;
     let _ = eval;
     // Emacs 30 keeps `interactive-p` obsolete; it effectively returns nil.
@@ -132,7 +132,7 @@ pub(crate) fn builtin_interactive_p(eval: &mut Context, args: Vec<Value>) -> Eva
 /// Return t if the calling function was called interactively.
 /// KIND can be 'interactive or 'any.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_called_interactively_p(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_called_interactively_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     // Accept 0 or 1 args
     if args.len() > 1 {
@@ -576,7 +576,7 @@ fn interactive_capture_up_event_in_eval(
     if interactive_last_key_sequence_event(sequence)
         .is_some_and(|event| interactive_event_is_down_event(&event, symbol_mode))
     {
-        let up_event = super::keyboard::builtin_read_event(eval, vec![])?;
+        let up_event = super::keyboard::builtin_read_event(eval, &[])?;
         if !up_event.is_nil() {
             context.set_pending_up_event(Some(up_event));
         }
@@ -779,7 +779,7 @@ fn interactive_current_buffer_default(buffers: &crate::buffer::BufferManager) ->
 
 fn interactive_other_buffer_default(buffers: &mut crate::buffer::BufferManagerMut<'_>) -> Value {
     let avoid = interactive_current_buffer_default(buffers);
-    super::builtins::other_buffer_impl(buffers, vec![avoid]).unwrap_or(Value::NIL)
+    super::builtins::other_buffer_impl(buffers, &[avoid]).unwrap_or(Value::NIL)
 }
 
 fn interactive_last_input_event_with_parameters_in_state(
@@ -1179,7 +1179,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                 InteractiveControlLetter::CodingSystem => {
                     args.push(super::minibuffer::builtin_read_coding_system(
                         shared,
-                        vec![Value::heap_string(prompt.clone())],
+                        &[Value::heap_string(prompt.clone())],
                     )?)
                 }
                 InteractiveControlLetter::CodingSystemWithPrefix => {
@@ -1210,8 +1210,8 @@ fn interactive_read_expression_arg(
     prompt: crate::heap_types::LispString,
 ) -> Result<Value, Flow> {
     let input =
-        super::minibuffer::builtin_read_from_minibuffer(eval, vec![Value::heap_string(prompt)])?;
-    super::minibuffer::builtin_read(eval, vec![input])
+        super::minibuffer::builtin_read_from_minibuffer(eval, &[Value::heap_string(prompt)])?;
+    super::minibuffer::builtin_read(eval, &[input])
 }
 
 fn interactive_read_expression_arg_in_vm_runtime(
@@ -1222,7 +1222,7 @@ fn interactive_read_expression_arg_in_vm_runtime(
         shared,
         &[Value::heap_string(prompt)],
     )?;
-    super::minibuffer::builtin_read(shared, vec![input])
+    super::minibuffer::builtin_read(shared, &[input])
 }
 
 fn interactive_eval_expression_arg_in_vm_runtime(
@@ -1237,7 +1237,7 @@ fn interactive_read_coding_system_optional_arg(
     eval: &mut super::eval::Context,
     prompt: crate::heap_types::LispString,
 ) -> Result<Value, Flow> {
-    match super::minibuffer::builtin_read_coding_system(eval, vec![Value::heap_string(prompt)])
+    match super::minibuffer::builtin_read_coding_system(eval, &[Value::heap_string(prompt)])
         .kinded()
     {
         Ok(value) => Ok(value),
@@ -1386,7 +1386,7 @@ fn interactive_select_window_from_prefix_context(
     }
 
     eval.run_hook_if_bound("mouse-leave-buffer-hook")?;
-    crate::emacs_core::window_cmds::builtin_select_window(eval, vec![window_value, Value::NIL])?;
+    crate::emacs_core::window_cmds::builtin_select_window(eval, &[window_value, Value::NIL])?;
     Ok(())
 }
 
@@ -1508,11 +1508,7 @@ fn root_new_interactive_args(
 /// the letter itself is inserted as it is, and the octal code takes 3 digits (`%03o`).
 fn invalid_interactive_control_letter_error(eval: &Context, letter: char) -> Flow {
     let codepoint = letter as u32;
-    let style = crate::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
-        eval.symbol_mode(),
-    );
+    let style = eval.effective_text_quoting_style();
     let open = crate::emacs_core::coding::requote_c_error_message("`", style);
     let close = crate::emacs_core::coding::requote_c_error_message("'", style);
     signal(
@@ -1559,16 +1555,13 @@ fn interactive_args_from_string_code(
             let control = InteractiveControlLetter::from_char(letter)
                 .ok_or_else(|| invalid_interactive_control_letter_error(eval, letter))?;
             match control {
-                InteractiveControlLetter::FunctionName => {
-                    args.push(super::minibuffer::builtin_read_command(
-                        eval,
-                        vec![Value::heap_string(prompt)],
-                    )?)
-                }
+                InteractiveControlLetter::FunctionName => args.push(
+                    super::minibuffer::builtin_read_command(eval, &[Value::heap_string(prompt)])?,
+                ),
                 InteractiveControlLetter::ExistingBuffer => {
                     args.push(super::minibuffer::builtin_read_buffer(
                         eval,
-                        vec![
+                        &[
                             Value::heap_string(prompt),
                             interactive_current_buffer_default(&eval.edit.buffers),
                             Value::T,
@@ -1580,18 +1573,15 @@ fn interactive_args_from_string_code(
                         interactive_other_buffer_default(&mut eval.buffer_manager_view_mut());
                     args.push(super::minibuffer::builtin_read_buffer(
                         eval,
-                        vec![Value::heap_string(prompt), default, Value::NIL],
+                        &[Value::heap_string(prompt), default, Value::NIL],
                     )?)
                 }
                 InteractiveControlLetter::Character => args.push(
-                    super::keyboard::builtin_read_char(eval, vec![Value::heap_string(prompt)])?,
+                    super::keyboard::builtin_read_char(eval, &[Value::heap_string(prompt)])?,
                 ),
-                InteractiveControlLetter::Command => {
-                    args.push(super::minibuffer::builtin_read_command(
-                        eval,
-                        vec![Value::heap_string(prompt)],
-                    )?)
-                }
+                InteractiveControlLetter::Command => args.push(
+                    super::minibuffer::builtin_read_command(eval, &[Value::heap_string(prompt)])?,
+                ),
                 InteractiveControlLetter::Point => args.push(interactive_point_arg(eval)?),
                 control @ (InteractiveControlLetter::DirectoryName
                 | InteractiveControlLetter::ExistingFile
@@ -1617,7 +1607,7 @@ fn interactive_args_from_string_code(
                 InteractiveControlLetter::KeySequence => {
                     let arg = super::keyboard::builtin_read_key_sequence(
                         eval,
-                        vec![Value::heap_string(prompt)],
+                        &[Value::heap_string(prompt)],
                     )?;
                     interactive_capture_up_event_in_eval(eval, &arg, context)?;
                     args.push(arg);
@@ -1625,13 +1615,13 @@ fn interactive_args_from_string_code(
                 InteractiveControlLetter::KeySequenceVector => {
                     let arg = super::keyboard::builtin_read_key_sequence_vector(
                         eval,
-                        vec![Value::heap_string(prompt)],
+                        &[Value::heap_string(prompt)],
                     )?;
                     interactive_capture_up_event_in_eval(eval, &arg, context)?;
                     args.push(arg);
                 }
                 InteractiveControlLetter::StringWithInputMethod => args.push(
-                    super::minibuffer::builtin_read_string(eval, vec![Value::heap_string(prompt)])?,
+                    super::minibuffer::builtin_read_string(eval, &[Value::heap_string(prompt)])?,
                 ),
                 InteractiveControlLetter::Mark => args.push(interactive_mark_arg(eval)?),
                 InteractiveControlLetter::NumberOrPrefix => {
@@ -1668,7 +1658,7 @@ fn interactive_args_from_string_code(
                 InteractiveControlLetter::Symbol => {
                     let sym_name = super::minibuffer::builtin_read_string(
                         eval,
-                        vec![Value::heap_string(prompt)],
+                        &[Value::heap_string(prompt)],
                     )?;
                     if let Some(name) = sym_name.as_utf8_str() {
                         args.push(Value::symbol(name));
@@ -1677,7 +1667,7 @@ fn interactive_args_from_string_code(
                     }
                 }
                 InteractiveControlLetter::String => args.push(
-                    super::minibuffer::builtin_read_string(eval, vec![Value::heap_string(prompt)])?,
+                    super::minibuffer::builtin_read_string(eval, &[Value::heap_string(prompt)])?,
                 ),
                 InteractiveControlLetter::Number => args.push(
                     read_number_through_the_function_cell(eval, Value::heap_string(prompt))?,
@@ -1690,16 +1680,13 @@ fn interactive_args_from_string_code(
                     args.push(eval.eval_value(&expr_value)?);
                 }
                 InteractiveControlLetter::UpEvent => args.push(interactive_u_arg(context)),
-                InteractiveControlLetter::Variable => {
-                    args.push(super::minibuffer::builtin_read_variable(
-                        eval,
-                        vec![Value::heap_string(prompt)],
-                    )?)
-                }
+                InteractiveControlLetter::Variable => args.push(
+                    super::minibuffer::builtin_read_variable(eval, &[Value::heap_string(prompt)])?,
+                ),
                 InteractiveControlLetter::CodingSystem => {
                     args.push(super::minibuffer::builtin_read_coding_system(
                         eval,
-                        vec![Value::heap_string(prompt)],
+                        &[Value::heap_string(prompt)],
                     )?)
                 }
                 InteractiveControlLetter::CodingSystemWithPrefix => {
@@ -2010,7 +1997,7 @@ pub(crate) fn canonical_call_interactively_hooks()
 ///   - arg 2 (C): character to insert (optional; nil → use `last-command-event`)
 ///     When C is provided and non-nil, `last-command-event` is also set to C.
 #[cfg(test)]
-pub(crate) fn builtin_self_insert_command(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_self_insert_command(eval: &mut Context, args: &[Value]) -> EvalResult {
     if args.is_empty() || args.len() > 2 {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
@@ -2168,9 +2155,10 @@ pub(crate) fn builtin_self_insert_command_2(
                 // C (but not the trailing padding spaces).  neomacs `insert' instead
                 // advances point past the whole inserted string, so set point
                 // explicitly to start + n to match GNU.
-                super::editfns::builtin_delete_region(
+                super::editfns::builtin_delete_region_2(
                     eval,
-                    vec![Value::fixnum(start_char), Value::fixnum(end_char)],
+                    Value::fixnum(start_char),
+                    Value::fixnum(end_char),
                 )?;
                 // GNU `internal_self_insert' uses `replace_range (..., inherit=t)'
                 // in overwrite mode (cmds.c), so the replacement inherits text
@@ -2534,12 +2522,7 @@ fn self_insert_should_auto_fill(eval: &Context, ch: char) -> bool {
 /// `(keyboard-quit)` -- cancel the current command sequence.
 /// `(key-binding KEY &optional ACCEPT-DEFAULTS NO-REMAP POSITION)`
 /// Return the binding for KEY in the current keymaps.
-#[inline]
-pub fn builtin_key_binding(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_key_binding_slice(eval, &args)
-}
-
-pub fn builtin_key_binding_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_key_binding(eval: &mut Context, args: &[Value]) -> EvalResult {
     builtin_key_binding_impl(eval, args)
 }
 
@@ -2604,16 +2587,7 @@ pub(crate) fn builtin_key_binding_impl(
 
 /// `(minor-mode-key-binding KEY &optional ACCEPT-DEFAULTS)`
 /// Look up KEY in active minor mode keymaps.
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_minor_mode_key_binding(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_minor_mode_key_binding_slice(eval, &args)
-}
-
-pub(crate) fn builtin_minor_mode_key_binding_slice(
-    eval: &mut Context,
-    args: &[Value],
-) -> EvalResult {
+pub(crate) fn builtin_minor_mode_key_binding(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_min_args("minor-mode-key-binding", &args, 1)?;
     expect_max_args("minor-mode-key-binding", &args, 2)?;
     let accept_default = args.get(1).is_some_and(|v| v.is_truthy());
@@ -2725,12 +2699,7 @@ fn where_is_sequence_is_non_key_event(
 
 /// `(where-is-internal DEFINITION &optional KEYMAP FIRSTONLY NOINDIRECT NO-REMAP)`
 /// Return list of key sequences that invoke DEFINITION.
-#[inline]
-pub fn builtin_where_is_internal(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_where_is_internal_slice(eval, &args)
-}
-
-pub fn builtin_where_is_internal_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("where-is-internal", &args, 1)?;
     expect_max_args("where-is-internal", &args, 5)?;
@@ -3095,13 +3064,7 @@ fn where_is_remap_pseudo_key_command(sequence: &[Value], symbol_mode: SymbolMode
 }
 
 /// `(this-command-keys)` -> string of keys that invoked current command.
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_this_command_keys(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_this_command_keys_slice(eval, &args)
-}
-
-pub(crate) fn builtin_this_command_keys_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_this_command_keys(eval: &mut Context, args: &[Value]) -> EvalResult {
     builtin_this_command_keys_impl(eval.read_command_keys(), args)
 }
 
@@ -3117,16 +3080,7 @@ pub(crate) fn builtin_this_command_keys_impl(
 }
 
 /// `(this-command-keys-vector)` -> vector of keys that invoked current command.
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_this_command_keys_vector(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_this_command_keys_vector_slice(eval, &args)
-}
-
-pub(crate) fn builtin_this_command_keys_vector_slice(
-    eval: &mut Context,
-    args: &[Value],
-) -> EvalResult {
+pub(crate) fn builtin_this_command_keys_vector(eval: &mut Context, args: &[Value]) -> EvalResult {
     builtin_this_command_keys_vector_impl(eval.read_command_keys(), args)
 }
 
@@ -3141,11 +3095,9 @@ pub(crate) fn builtin_this_command_keys_vector_impl(
     Ok(Value::vector(Vec::<Value>::new()))
 }
 
-#[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::builtins::builtin_this_single_command_keys;
 #[allow(unused_imports)] // preserve the historical in-crate helper path
 pub(crate) use neovm_eval::emacs_core::builtins::builtin_this_single_command_keys_impl;
-pub(crate) use neovm_eval::emacs_core::builtins::builtin_this_single_command_keys_slice;
 use neovm_eval::emacs_core::builtins::single_command_key_vector_in_state;
 
 pub(crate) fn builtin_this_single_command_raw_keys_impl(
@@ -3157,16 +3109,7 @@ pub(crate) fn builtin_this_single_command_raw_keys_impl(
 }
 
 /// `(this-single-command-raw-keys)` -> vector of raw keys for current command.
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_this_single_command_raw_keys(
-    eval: &mut Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_this_single_command_raw_keys_slice(eval, &args)
-}
-
-pub(crate) fn builtin_this_single_command_raw_keys_slice(
     eval: &mut Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3178,16 +3121,7 @@ pub(crate) fn builtin_this_single_command_raw_keys_slice(
 /// Clears current command-key context used by `this-command-keys*`.
 /// When KEEP-RECORD is nil or omitted, also clears recent input history used
 /// by `recent-keys`.
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_clear_this_command_keys(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_clear_this_command_keys_slice(eval, &args)
-}
-
-pub(crate) fn builtin_clear_this_command_keys_slice(
-    eval: &mut Context,
-    args: &[Value],
-) -> EvalResult {
+pub(crate) fn builtin_clear_this_command_keys(eval: &mut Context, args: &[Value]) -> EvalResult {
     builtin_clear_this_command_keys_in_runtime(eval, args)
 }
 

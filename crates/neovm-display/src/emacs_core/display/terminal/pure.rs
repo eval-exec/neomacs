@@ -904,7 +904,7 @@ fn live_terminal_id_by_handle(value: &Value) -> Option<u64> {
 fn selected_terminal_id(eval: &neovm_eval::emacs_core::eval::Context) -> Option<u64> {
     eval.frame_manager()
         .selected_frame()
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .or_else(|| {
             with_terminal_manager(|slot| {
                 slot.borrow()
@@ -932,7 +932,7 @@ pub(crate) fn decode_terminal_id_eval(
             .and_then(|frame| {
                 with_terminal_manager(|slot| {
                     slot.borrow()
-                        .get(frame.terminal_id)
+                        .get(frame.terminal_id())
                         .filter(|terminal| terminal.is_live())
                         .map(|terminal| terminal.id)
                 })
@@ -1457,7 +1457,7 @@ pub fn retire_unattached_initial_terminal(
     if eval.frame_manager().frame_list().into_iter().any(|id| {
         eval.frame_manager()
             .get(id)
-            .is_some_and(|frame| frame.terminal_id == TERMINAL_ID)
+            .is_some_and(|frame| frame.terminal_id() == TERMINAL_ID)
     }) {
         return Err("reserved graphical terminal still owns a frame".to_owned());
     }
@@ -1496,16 +1496,7 @@ pub(crate) fn make_alist(pairs: Vec<(Value, Value)>) -> Value {
 ///
 /// Accepts live frame designators in addition to terminal designators.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_terminal_name(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_terminal_name_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_terminal_name_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1540,16 +1531,7 @@ pub fn builtin_terminal_name_slice(
 /// for a non-designator and for a deleted terminal, and `FRAME_LIVE_P` covers a
 /// dead frame, so every unusable argument answers nil.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_frame_initial_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_frame_initial_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_frame_initial_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1572,13 +1554,7 @@ pub fn builtin_frame_initial_p_slice(
 
 /// (terminal-list) -> list of live terminal handles.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_terminal_list(args: Vec<Value>) -> EvalResult {
-    builtin_terminal_list_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_terminal_list_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_terminal_list(args: &[Value]) -> EvalResult {
     expect_max_args("terminal-list", &args, 0)?;
     let terminals = with_terminal_manager(|slot| {
         slot.borrow()
@@ -1591,7 +1567,7 @@ pub fn builtin_terminal_list_slice(args: &[Value]) -> EvalResult {
 
 /// (selected-terminal) -> currently selected terminal handle.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn builtin_selected_terminal(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_selected_terminal(args: &[Value]) -> EvalResult {
     expect_args("selected-terminal", &args, 0)?;
     Ok(terminal_handle_value())
 }
@@ -1600,16 +1576,7 @@ pub(crate) fn builtin_selected_terminal(args: Vec<Value>) -> EvalResult {
 ///
 /// Accepts live frame designators in addition to nil.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_frame_terminal(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_frame_terminal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_frame_terminal_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1622,7 +1589,7 @@ pub fn builtin_frame_terminal_slice(
                 ValueKind::Veclike(VecLikeType::Frame) => eval
                     .frame_manager()
                     .get(crate::window::FrameId(frame.as_frame_id().unwrap()))
-                    .map(|frame| frame.terminal_id),
+                    .map(|frame| frame.terminal_id()),
                 _ => None,
             }
         }
@@ -1662,7 +1629,7 @@ pub fn builtin_terminal_live_p(
         .frame_list()
         .into_iter()
         .filter_map(|frame_id| eval.frame_manager().get(frame_id))
-        .filter(|frame| frame.terminal_id == terminal_id)
+        .filter(|frame| frame.terminal_id() == terminal_id)
         .find_map(|frame| {
             terminal_has_frame = true;
             frame.effective_window_system()
@@ -1695,16 +1662,7 @@ pub fn builtin_terminal_live_p(
 ///
 /// Accepts live frame designators in addition to terminal designators.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_terminal_parameter(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_terminal_parameter_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_terminal_parameter_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1726,16 +1684,7 @@ pub fn builtin_terminal_parameter_slice(
 ///
 /// Accepts live frame designators in addition to terminal designators.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_terminal_parameters(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_terminal_parameters_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_terminal_parameters_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1755,16 +1704,7 @@ pub fn builtin_terminal_parameters_slice(
 ///
 /// Accepts live frame designators in addition to terminal designators.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_set_terminal_parameter(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_set_terminal_parameter_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_set_terminal_parameter_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1788,16 +1728,7 @@ pub fn builtin_set_terminal_parameter_slice(
 
 /// (tty-type &optional TERMINAL) -> nil
 #[doc(hidden)]
-#[inline]
 pub fn builtin_tty_type(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_tty_type_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_tty_type_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1818,16 +1749,7 @@ pub fn builtin_tty_type_slice(
 
 /// (tty-top-frame &optional TERMINAL) -> nil
 #[doc(hidden)]
-#[inline]
 pub fn builtin_tty_top_frame(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_tty_top_frame_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_tty_top_frame_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1853,16 +1775,7 @@ pub fn builtin_tty_top_frame_slice(
 
 /// (tty-display-color-p &optional TERMINAL) -> nil
 #[doc(hidden)]
-#[inline]
 pub fn builtin_tty_display_color_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_tty_display_color_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_tty_display_color_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1882,16 +1795,7 @@ pub fn builtin_tty_display_color_p_slice(
 
 /// (tty-display-color-cells &optional TERMINAL) -> 0
 #[doc(hidden)]
-#[inline]
 pub fn builtin_tty_display_color_cells(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_tty_display_color_cells_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_tty_display_color_cells_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1929,16 +1833,7 @@ pub fn builtin_tty_no_underline(
 
 /// (controlling-tty-p &optional TERMINAL) -> nil
 #[doc(hidden)]
-#[inline]
 pub fn builtin_controlling_tty_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_controlling_tty_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_controlling_tty_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1958,16 +1853,7 @@ pub fn builtin_controlling_tty_p_slice(
 
 /// (suspend-tty &optional TTY) -> error in GUI/non-text terminal context.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_suspend_tty(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_suspend_tty_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_suspend_tty_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2011,16 +1897,7 @@ pub fn builtin_suspend_tty_slice(
 
 /// (resume-tty &optional TTY) -> error in GUI/non-text terminal context.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_resume_tty(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_resume_tty_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_resume_tty_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2081,16 +1958,7 @@ pub fn builtin_resume_tty_slice(
 /// tests), hooks still run and OS suspend/subshell is skipped rather than
 /// aborting on a null `CURTTY()` as GNU does in `--batch`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_suspend_emacs(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_suspend_emacs_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_suspend_emacs_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2249,7 +2117,7 @@ pub(crate) fn delete_terminal_owned(
         .filter(|frame_id| {
             eval.frame_manager()
                 .get(*frame_id)
-                .is_some_and(|frame| frame.terminal_id == terminal_id)
+                .is_some_and(|frame| frame.terminal_id() == terminal_id)
         })
         .collect::<Vec<_>>();
     for frame_id in frames_to_delete {
@@ -2330,16 +2198,7 @@ pub(crate) fn rollback_opened_tty_for_frame(
 
 /// (delete-terminal &optional TERMINAL FORCE) -> nil or error
 #[doc(hidden)]
-#[inline]
 pub fn builtin_delete_terminal(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_delete_terminal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_delete_terminal_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

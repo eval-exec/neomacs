@@ -574,7 +574,9 @@ impl DisplayRowPrefixValue {
     fn classify(value: Value) -> Option<Self> {
         if value.as_lisp_string().is_some() {
             Some(Self::LispString(value))
-        } else if is_display_space_spec(&value) {
+        } else if crate::cursor_source_dependencies::observe_heap_projection(value, || {
+            is_display_space_spec(&value)
+        }) {
             Some(Self::Stretch(value))
         } else {
             None

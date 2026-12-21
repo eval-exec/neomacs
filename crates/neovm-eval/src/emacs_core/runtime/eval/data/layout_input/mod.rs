@@ -31,6 +31,13 @@ pub struct LayoutPrefixInputs {
     pub wrap: LayoutPrefixInput,
 }
 
+impl LayoutPrefixInputs {
+    /// Whether either `line-prefix` or `wrap-prefix` holds a non-nil value.
+    pub fn is_any_active(&self) -> bool {
+        self.line.is_active() || self.wrap.is_active()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum LayoutPrefixInput {
@@ -44,6 +51,16 @@ pub enum LayoutPrefixInput {
     // Unsupported display specs retain the existing identity contract. This
     // snapshot does not claim to detect mutations inside arbitrary Lisp graphs.
     Other(usize),
+}
+
+impl LayoutPrefixInput {
+    pub fn is_active(&self) -> bool {
+        match self {
+            Self::Missing => false,
+            Self::Other(bits) => *bits != neovm_value::tagged::value::TaggedValue::NIL.bits(),
+            Self::String { .. } | Self::Space(_) => true,
+        }
+    }
 }
 
 /// Buffer inputs that can change display-row positions or geometry.

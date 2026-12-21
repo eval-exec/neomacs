@@ -196,7 +196,7 @@ fn file_pdump_round_trips_marker_positions_insertion_types_and_mark() {
         .buffers
         .set_buffer_mark_emacs_byte_pos(buffer_id, neovm_edit::buffer::EmacsBytePos::new(4))
         .expect("set mark");
-    let mark = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers, vec![])
+    let mark = neovm_edit::emacs_core::marker::builtin_mark_marker(&mut eval.edit.buffers)
         .expect("mark-marker");
     eval.obarray_mut().set_symbol_value("test-pdump-mark", mark);
 

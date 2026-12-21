@@ -247,7 +247,7 @@ fn legacy_undecided_null_policy_recovers_definition_not_public_overrides() {
             let mut manager = restored_null_policy_manager(Some(definition), None);
             builtin_coding_system_put(
                 &mut manager,
-                vec![
+                &[
                     Value::symbol("legacy-null-alias"),
                     Value::symbol(":inhibit-null-byte-detection"),
                     public,
@@ -310,7 +310,7 @@ fn compiled_null_policy_precedes_original_definition_and_subsidiary_fallback() {
             let mut manager = restored_null_policy_manager(Some(definition), Some(compiled));
             builtin_coding_system_put(
                 &mut manager,
-                vec![
+                &[
                     Value::symbol("legacy-null-policy"),
                     Value::symbol(":inhibit-null-byte-detection"),
                     if definition.is_nil() {
@@ -433,12 +433,8 @@ fn before_lisp_loadup_defers_binary_without_deduplicating_lisp_aliases() {
     let mut manager = CodingSystemManager::new_before_lisp_loadup();
     assert!(!manager.is_known("binary"));
     let aliases = |manager: &mut CodingSystemManager| {
-        builtin_coding_system_aliases(
-            manager,
-            vec![Value::symbol("no-conversion")],
-            SymbolMode::Bare,
-        )
-        .expect("native no-conversion aliases")
+        builtin_coding_system_aliases(manager, &[Value::symbol("no-conversion")], SymbolMode::Bare)
+            .expect("native no-conversion aliases")
     };
     assert_eq!(
         list_to_vec(&aliases(&mut manager)).unwrap(),
@@ -447,7 +443,7 @@ fn before_lisp_loadup_defers_binary_without_deduplicating_lisp_aliases() {
     let define_binary = |manager: &mut CodingSystemManager| {
         builtin_define_coding_system_alias(
             manager,
-            vec![Value::symbol("binary"), Value::symbol("no-conversion")],
+            &[Value::symbol("binary"), Value::symbol("no-conversion")],
             SymbolMode::Bare,
         )
         .expect("Lisp binary alias declaration");
@@ -627,7 +623,7 @@ fn base_name_strips_suffix() {
 fn coding_system_list_all() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let result = builtin_coding_system_list(&m, vec![]).unwrap();
+    let result = builtin_coding_system_list(&m, &[]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert!(items.len() >= 11); // at least the 11 pre-registered systems
 }
@@ -636,7 +632,7 @@ fn coding_system_list_all() {
 fn coding_system_list_base_only() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let result = builtin_coding_system_list(&m, vec![Value::T]).unwrap();
+    let result = builtin_coding_system_list(&m, &[Value::T]).unwrap();
     let items = list_to_vec(&result).unwrap();
     // Should not contain utf-8-unix, utf-8-dos, utf-8-mac
     for item in &items {
@@ -655,7 +651,7 @@ fn coding_system_list_base_only() {
 fn coding_system_list_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let result = builtin_coding_system_list(&m, vec![Value::NIL, Value::NIL]);
+    let result = builtin_coding_system_list(&m, &[Value::NIL, Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -665,7 +661,7 @@ fn coding_system_aliases_found() {
     let mut m = mgr();
     let result = builtin_coding_system_aliases(
         &mut m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -682,7 +678,7 @@ fn coding_system_aliases_derive_eol_suffixes() {
     let mut m = mgr();
     let result = builtin_coding_system_aliases(
         &mut m,
-        vec![Value::symbol("latin-1-unix")],
+        &[Value::symbol("latin-1-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -702,7 +698,7 @@ fn coding_system_aliases_unknown() {
     let mut m = mgr();
     let result = builtin_coding_system_aliases(
         &mut m,
-        vec![Value::symbol("nonexistent")],
+        &[Value::symbol("nonexistent")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(result.is_err());
@@ -714,7 +710,7 @@ fn coding_system_aliases_nil_maps_to_no_conversion_family() {
     let mut m = mgr();
     let result = builtin_coding_system_aliases(
         &mut m,
-        vec![Value::NIL],
+        &[Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -743,7 +739,7 @@ fn nil_coding_queries_keep_operation_specific_rules_after_no_conversion_rebind()
     manager.register(info);
     let held = builtin_coding_system_aliases(
         &mut manager,
-        vec![Value::from_sym_id(target)],
+        &[Value::from_sym_id(target)],
         SymbolMode::Bare,
     )
     .expect("materialize target alias head before rebinding");
@@ -751,23 +747,22 @@ fn nil_coding_queries_keep_operation_specific_rules_after_no_conversion_rebind()
 
     // Pinned GNU coding.c:11620-11697: base(NIL) returns Qno_conversion
     // directly; plist/aliases/EOL instead query its current bound spec.
-    let nil_base = builtin_coding_system_base(&manager, vec![Value::NIL], SymbolMode::Bare)
+    let nil_base = builtin_coding_system_base(&manager, &[Value::NIL], SymbolMode::Bare)
         .expect("NIL base query");
     let rebound_base = builtin_coding_system_base(
         &manager,
-        vec![Value::from_sym_id(no_conversion)],
+        &[Value::from_sym_id(no_conversion)],
         SymbolMode::Bare,
     )
     .expect("symbol base follows rebound attrs");
     assert_eq!(nil_base, Value::from_sym_id(no_conversion));
     assert_eq!(rebound_base, Value::from_sym_id(target));
 
-    let nil_aliases =
-        builtin_coding_system_aliases(&mut manager, vec![Value::NIL], SymbolMode::Bare)
-            .expect("NIL aliases use current no-conversion spec");
+    let nil_aliases = builtin_coding_system_aliases(&mut manager, &[Value::NIL], SymbolMode::Bare)
+        .expect("NIL aliases use current no-conversion spec");
     let symbol_aliases = builtin_coding_system_aliases(
         &mut manager,
-        vec![Value::from_sym_id(no_conversion)],
+        &[Value::from_sym_id(no_conversion)],
         SymbolMode::Bare,
     )
     .expect("symbol aliases use the same current spec");
@@ -781,11 +776,11 @@ fn nil_coding_queries_keep_operation_specific_rules_after_no_conversion_rebind()
         ]
     );
 
-    let nil_plist = builtin_coding_system_plist(&mut manager, vec![Value::NIL], SymbolMode::Bare)
+    let nil_plist = builtin_coding_system_plist(&mut manager, &[Value::NIL], SymbolMode::Bare)
         .expect("NIL plist follows current attrs");
     let symbol_plist = builtin_coding_system_plist(
         &mut manager,
-        vec![Value::from_sym_id(no_conversion)],
+        &[Value::from_sym_id(no_conversion)],
         SymbolMode::Bare,
     )
     .expect("symbol plist follows current attrs");
@@ -837,7 +832,7 @@ fn coding_system_aliases_string_is_type_error() {
     let mut m = mgr();
     let result = builtin_coding_system_aliases(
         &mut m,
-        vec![Value::string("utf-8")],
+        &[Value::string("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(result.is_err());
@@ -849,7 +844,7 @@ fn coding_system_get_name() {
     let mut m = mgr();
     let result = builtin_coding_system_get(
         &mut m,
-        vec![Value::symbol("utf-8"), Value::symbol(":name")],
+        &[Value::symbol("utf-8"), Value::symbol(":name")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -862,7 +857,7 @@ fn coding_system_get_type() {
     let mut m = mgr();
     let result = builtin_coding_system_get(
         &mut m,
-        vec![Value::symbol("latin-1"), Value::symbol(":coding-type")],
+        &[Value::symbol("latin-1"), Value::symbol(":coding-type")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -875,7 +870,7 @@ fn coding_system_get_mnemonic() {
     let mut m = mgr();
     let result = builtin_coding_system_get(
         &mut m,
-        vec![Value::symbol("utf-8"), Value::symbol(":mnemonic")],
+        &[Value::symbol("utf-8"), Value::symbol(":mnemonic")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -888,7 +883,7 @@ fn coding_system_get_eol_type() {
     let mut m = mgr();
     let result = builtin_coding_system_get(
         &mut m,
-        vec![Value::symbol("utf-8-unix"), Value::symbol(":eol-type")],
+        &[Value::symbol("utf-8-unix"), Value::symbol(":eol-type")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -901,7 +896,7 @@ fn coding_system_get_unknown_prop() {
     let mut m = mgr();
     let result = builtin_coding_system_get(
         &mut m,
-        vec![Value::symbol("utf-8"), Value::symbol(":nonexistent")],
+        &[Value::symbol("utf-8"), Value::symbol(":nonexistent")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -914,7 +909,7 @@ fn coding_system_get_unknown_system() {
     let mut m = mgr();
     let result = builtin_coding_system_get(
         &mut m,
-        vec![Value::symbol("bogus"), Value::symbol(":name")],
+        &[Value::symbol("bogus"), Value::symbol(":name")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(result.is_err());
@@ -926,7 +921,7 @@ fn coding_system_plist_utf8_core_fields() {
     let mut m = mgr();
     let plist = builtin_coding_system_plist(
         &mut m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -947,7 +942,7 @@ fn coding_system_plist_normalizes_alias_and_eol_variant_name() {
     let mut m = mgr();
     let latin = builtin_coding_system_plist(
         &mut m,
-        vec![Value::symbol("latin-1")],
+        &[Value::symbol("latin-1")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -958,7 +953,7 @@ fn coding_system_plist_normalizes_alias_and_eol_variant_name() {
 
     let utf8_unix = builtin_coding_system_plist(
         &mut m,
-        vec![Value::symbol("utf-8-unix")],
+        &[Value::symbol("utf-8-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -971,7 +966,7 @@ fn coding_system_plist_nil_maps_to_no_conversion() {
     let mut m = mgr();
     let plist = builtin_coding_system_plist(
         &mut m,
-        vec![Value::NIL],
+        &[Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -991,14 +986,14 @@ fn coding_system_plist_type_and_unknown_errors() {
     let mut m = mgr();
     let type_err = builtin_coding_system_plist(
         &mut m,
-        vec![Value::string("utf-8")],
+        &[Value::string("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(type_err.is_err());
 
     let unknown = builtin_coding_system_plist(
         &mut m,
-        vec![Value::symbol("bogus")],
+        &[Value::symbol("bogus")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(unknown.is_err());
@@ -1010,7 +1005,7 @@ fn coding_system_plist_includes_custom_properties_from_put() {
     let mut m = mgr();
     builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("utf-8"),
             Value::symbol(":foo"),
             Value::fixnum(42),
@@ -1021,7 +1016,7 @@ fn coding_system_plist_includes_custom_properties_from_put() {
 
     let plist = builtin_coding_system_plist(
         &mut m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -1034,7 +1029,7 @@ fn coding_system_put_custom_prop() {
     let mut m = mgr();
     let result = builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("utf-8"),
             Value::symbol(":charset-list"),
             Value::list(vec![Value::symbol("unicode")]),
@@ -1045,7 +1040,7 @@ fn coding_system_put_custom_prop() {
     assert_eq!(result, Value::list(vec![Value::symbol("unicode")]));
 
     // The actual Lisp plist is authoritative for user properties.
-    let plist = builtin_coding_system_plist(&mut m, vec![Value::symbol("utf-8")], SymbolMode::Bare)
+    let plist = builtin_coding_system_plist(&mut m, &[Value::symbol("utf-8")], SymbolMode::Bare)
         .expect("public charset-list property");
     let charsets = plist_get(&plist, ":charset-list").expect("stored charset-list");
     assert_eq!(
@@ -1056,7 +1051,7 @@ fn coding_system_put_custom_prop() {
     // Verify it was stored
     let get_result = builtin_coding_system_get(
         &mut m,
-        vec![Value::symbol("utf-8"), Value::symbol(":charset-list")],
+        &[Value::symbol("utf-8"), Value::symbol(":charset-list")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -1069,7 +1064,7 @@ fn coding_system_put_mnemonic() {
     let mut m = mgr();
     builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("utf-8"),
             Value::symbol(":mnemonic"),
             Value::char('X'),
@@ -1080,7 +1075,7 @@ fn coding_system_put_mnemonic() {
 
     let result = builtin_coding_system_get(
         &mut m,
-        vec![Value::symbol("utf-8"), Value::symbol(":mnemonic")],
+        &[Value::symbol("utf-8"), Value::symbol(":mnemonic")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -1093,7 +1088,7 @@ fn coding_system_put_unknown_system_errors() {
     let mut m = mgr();
     let result = builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("bogus"),
             Value::symbol(":foo"),
             Value::fixnum(1),
@@ -1109,7 +1104,7 @@ fn define_coding_system_internal_keeps_symbol_metadata() {
     let mut m = mgr();
     builtin_define_coding_system_internal(
         &mut m,
-        vec![
+        &[
             Value::symbol("vm-charset-coding"),
             Value::char('V'),
             Value::symbol("charset"),
@@ -1151,7 +1146,7 @@ fn define_coding_system_internal_keeps_symbol_metadata() {
     // native metadata. Inspect the public list rather than a duplicate map.
     let plist = builtin_coding_system_plist(
         &mut m,
-        vec![Value::symbol("vm-charset-coding")],
+        &[Value::symbol("vm-charset-coding")],
         SymbolMode::Bare,
     )
     .expect("defined public plist");
@@ -1164,7 +1159,7 @@ fn define_coding_system_internal_nil_conversion_slots_match_gnu() {
     let mut m = mgr();
     builtin_define_coding_system_internal(
         &mut m,
-        vec![
+        &[
             Value::symbol("vm-nil-conversion-coding"),
             Value::char('N'),
             Value::symbol("charset"),
@@ -1191,7 +1186,7 @@ fn define_coding_system_internal_nil_conversion_slots_match_gnu() {
     assert_eq!(
         builtin_coding_system_get(
             &mut m,
-            vec![
+            &[
                 Value::symbol("vm-nil-conversion-coding"),
                 Value::keyword(":post-read-conversion"),
             ],
@@ -1203,7 +1198,7 @@ fn define_coding_system_internal_nil_conversion_slots_match_gnu() {
     assert_eq!(
         builtin_coding_system_get(
             &mut m,
-            vec![
+            &[
                 Value::symbol("vm-nil-conversion-coding"),
                 Value::keyword(":pre-write-conversion"),
             ],
@@ -1221,7 +1216,7 @@ fn coding_system_put_updates_typed_conversion_hooks_through_alias_and_subsidiary
     let mode = neovm_value::tagged::value::SymbolMode::Bare;
     builtin_define_coding_system_alias(
         &mut m,
-        vec![
+        &[
             Value::symbol("my-raw-hook-alias"),
             Value::symbol("raw-text"),
         ],
@@ -1233,7 +1228,7 @@ fn coding_system_put_updates_typed_conversion_hooks_through_alias_and_subsidiary
     // typed field (GNU Fcoding_system_put, src/coding.c:11560-11564).
     builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("my-raw-hook-alias"),
             Value::keyword(":post-read-conversion"),
             Value::symbol("my-post-read-fn"),
@@ -1250,7 +1245,7 @@ fn coding_system_put_updates_typed_conversion_hooks_through_alias_and_subsidiary
     // shared base info.
     builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("my-raw-hook-alias-unix"),
             Value::keyword(":pre-write-conversion"),
             Value::symbol("my-pre-write-fn"),
@@ -1266,7 +1261,7 @@ fn coding_system_put_updates_typed_conversion_hooks_through_alias_and_subsidiary
     // Bare symbol `post-read-conversion` is an ordinary plist key (no CHECK_SYMBOL).
     let bare = builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("my-raw-hook-alias"),
             Value::symbol("post-read-conversion"),
             Value::fixnum(123),
@@ -1280,12 +1275,12 @@ fn coding_system_put_updates_typed_conversion_hooks_through_alias_and_subsidiary
     assert!(
         builtin_coding_system_put(
             &mut m,
-            vec![
+            &[
                 Value::symbol("my-raw-hook-alias"),
                 Value::keyword(":post-read-conversion"),
                 Value::fixnum(123),
             ],
-            mode,
+            mode
         )
         .is_err()
     );
@@ -1293,7 +1288,7 @@ fn coding_system_put_updates_typed_conversion_hooks_through_alias_and_subsidiary
     // Clearing to nil resets the typed fields back to None.
     builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("raw-text"),
             Value::keyword(":post-read-conversion"),
             Value::NIL,
@@ -1303,7 +1298,7 @@ fn coding_system_put_updates_typed_conversion_hooks_through_alias_and_subsidiary
     .unwrap();
     builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("raw-text"),
             Value::keyword(":pre-write-conversion"),
             Value::NIL,
@@ -1335,7 +1330,7 @@ fn charset_coding_ascii_compat_is_fixed_at_define_time() {
             Value::fixnum(0),
             Value::fixnum(0),
         ]);
-        crate::emacs_core::charset::builtin_define_charset_internal(vec![
+        crate::emacs_core::charset::builtin_define_charset_internal(&[
             Value::symbol("f2-unit-ch"),
             Value::fixnum(1),
             code_space,
@@ -1363,7 +1358,7 @@ fn charset_coding_ascii_compat_is_fixed_at_define_time() {
     let define_coding = |m: &mut CodingSystemManager| {
         builtin_define_coding_system_internal(
             m,
-            vec![
+            &[
                 Value::symbol("f2-unit-cs"),
                 Value::char('x'),
                 Value::symbol("charset"),
@@ -1402,7 +1397,7 @@ fn charset_coding_ascii_compat_is_fixed_at_define_time() {
     // (src/coding.c:11570-11572), so it also survives a later charset edit.
     builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             Value::symbol("f2-unit-cs"),
             Value::keyword(":ascii-compatible-p"),
             Value::NIL,
@@ -1444,7 +1439,7 @@ fn big5_shift_jis_and_iso2022_ascii_compat_are_fixed_at_define_time() {
                 .map(|&value| Value::fixnum(value))
                 .collect(),
         );
-        crate::emacs_core::charset::builtin_define_charset_internal(vec![
+        crate::emacs_core::charset::builtin_define_charset_internal(&[
             Value::symbol(name),
             Value::fixnum(dimension),
             code_space,
@@ -1499,7 +1494,7 @@ fn big5_shift_jis_and_iso2022_ascii_compat_are_fixed_at_define_time() {
             args.push(Value::NIL);
             args.push(Value::fixnum(flags));
         }
-        builtin_define_coding_system_internal(m, args, mode).expect("define coding system");
+        builtin_define_coding_system_internal(m, &args, mode).expect("define coding system");
     };
 
     define_charset("f2r2-ch1", 1, [33, 126, 0, 0, 0, 0, 0, 0], true);
@@ -1583,7 +1578,7 @@ fn shift_jis_and_big5_charset_list_shape_errors_match_gnu() {
                 .map(|&value| Value::fixnum(value))
                 .collect(),
         );
-        crate::emacs_core::charset::builtin_define_charset_internal(vec![
+        crate::emacs_core::charset::builtin_define_charset_internal(&[
             Value::symbol(name),
             Value::fixnum(dimension),
             code_space,
@@ -1633,7 +1628,7 @@ fn shift_jis_and_big5_charset_list_shape_errors_match_gnu() {
             ]),
             Value::NIL,
         ];
-        match builtin_define_coding_system_internal(m, args, mode).kinded() {
+        match builtin_define_coding_system_internal(m, &args, mode).kinded() {
             Err(FlowKind::Signal(signal)) => (signal.symbol_name().to_string(), signal.data),
             Ok(_) => panic!("{coding_type} {name} should have been rejected"),
             Err(other) => panic!("unexpected flow: {other:?}"),
@@ -1722,7 +1717,7 @@ fn shift_jis_and_big5_charset_list_shape_errors_match_gnu() {
             ]),
             Value::NIL,
         ];
-        builtin_define_coding_system_internal(m, args, mode).expect("valid charset list");
+        builtin_define_coding_system_internal(m, &args, mode).expect("valid charset list");
     };
     define(&mut m, "f3-sj-ok", "shift-jis", vec![ch1(), ch1(), ch2()]);
     define(&mut m, "f3-big5-ok", "big5", vec![ch1(), ch2()]);
@@ -1734,7 +1729,7 @@ fn coding_system_base_with_suffix() {
     let m = mgr();
     let result = builtin_coding_system_base(
         &m,
-        vec![Value::symbol("utf-8-unix")],
+        &[Value::symbol("utf-8-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -1747,7 +1742,7 @@ fn coding_system_base_without_suffix() {
     let m = mgr();
     let result = builtin_coding_system_base(
         &m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -1760,7 +1755,7 @@ fn coding_system_base_unknown_still_strips() {
     let m = mgr();
     let result = builtin_coding_system_base(
         &m,
-        vec![Value::symbol("foo-bar-unix")],
+        &[Value::symbol("foo-bar-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(result.is_err());
@@ -1945,7 +1940,7 @@ fn coding_system_type_utf8() {
     let m = mgr();
     let result = builtin_coding_system_type(
         &m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -1958,7 +1953,7 @@ fn coding_system_type_raw_text() {
     let m = mgr();
     let result = builtin_coding_system_type(
         &m,
-        vec![Value::symbol("raw-text")],
+        &[Value::symbol("raw-text")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -1971,7 +1966,7 @@ fn coding_system_type_unknown() {
     let m = mgr();
     let result = builtin_coding_system_type(
         &m,
-        vec![Value::symbol("bogus")],
+        &[Value::symbol("bogus")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(result.is_err());
@@ -1983,7 +1978,7 @@ fn change_eol_by_int() {
     let m = mgr();
     let result = builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("utf-8"), Value::fixnum(1)],
+        &[Value::symbol("utf-8"), Value::fixnum(1)],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -1996,7 +1991,7 @@ fn change_eol_by_symbol() {
     let m = mgr();
     let result = builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("utf-8-unix"), Value::symbol("mac")],
+        &[Value::symbol("utf-8-unix"), Value::symbol("mac")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2009,7 +2004,7 @@ fn change_eol_strips_existing_suffix() {
     let m = mgr();
     let result = builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("utf-8-dos"), Value::fixnum(0)],
+        &[Value::symbol("utf-8-dos"), Value::fixnum(0)],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2022,7 +2017,7 @@ fn change_eol_gbk_alias_returns_canonical_chinese_gbk_variant() {
     let m = mgr();
     let result = builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("gbk"), Value::symbol("unix")],
+        &[Value::symbol("gbk"), Value::symbol("unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2035,7 +2030,7 @@ fn change_eol_gbk_alias_variant_to_nil_returns_canonical_base() {
     let m = mgr();
     let result = builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("gbk-unix"), Value::NIL],
+        &[Value::symbol("gbk-unix"), Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2048,7 +2043,7 @@ fn change_eol_same_fixed_eol_returns_original_designator_like_gnu() {
     let m = mgr();
     let result = builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("latin-1-unix"), Value::fixnum(0)],
+        &[Value::symbol("latin-1-unix"), Value::fixnum(0)],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2061,7 +2056,7 @@ fn change_eol_fixed_eol_accepts_equal_float_like_gnu() {
     let m = mgr();
     let result = builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("utf-8-unix"), Value::make_float(0.0)],
+        &[Value::symbol("utf-8-unix"), Value::make_float(0.0)],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2069,7 +2064,7 @@ fn change_eol_fixed_eol_accepts_equal_float_like_gnu() {
 
     let result = builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("utf-8-dos"), Value::make_float(1.0)],
+        &[Value::symbol("utf-8-dos"), Value::make_float(1.0)],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2082,7 +2077,7 @@ fn change_eol_nonmatching_float_uses_gnu_aref_error() {
     let m = mgr();
     match builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("utf-8-unix"), Value::make_float(1.0)],
+        &[Value::symbol("utf-8-unix"), Value::make_float(1.0)],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .kinded()
@@ -2104,7 +2099,7 @@ fn change_eol_out_of_range_uses_gnu_aref_error() {
     let m = mgr();
     match builtin_coding_system_change_eol_conversion(
         &m,
-        vec![Value::symbol("utf-8"), Value::fixnum(3)],
+        &[Value::symbol("utf-8"), Value::fixnum(3)],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .kinded()
@@ -2124,7 +2119,7 @@ fn change_text_conversion_preserves_eol() {
     let m = mgr();
     let result = builtin_coding_system_change_text_conversion(
         &m,
-        vec![Value::symbol("utf-8-unix"), Value::symbol("latin-1")],
+        &[Value::symbol("utf-8-unix"), Value::symbol("latin-1")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2137,7 +2132,7 @@ fn change_text_conversion_undecided_eol() {
     let m = mgr();
     let result = builtin_coding_system_change_text_conversion(
         &m,
-        vec![Value::symbol("utf-8"), Value::symbol("latin-1")],
+        &[Value::symbol("utf-8"), Value::symbol("latin-1")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2151,7 +2146,7 @@ fn detect_coding_string_highest() {
     let m = mgr();
     let result = builtin_detect_coding_string(
         &m,
-        vec![Value::string("hello"), Value::T],
+        &[Value::string("hello"), Value::T],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2164,7 +2159,7 @@ fn detect_coding_string_list() {
     let m = mgr();
     let result = builtin_detect_coding_string(
         &m,
-        vec![Value::string("hello")],
+        &[Value::string("hello")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2179,7 +2174,7 @@ fn detect_coding_string_wrong_type() {
     let m = mgr();
     let result = builtin_detect_coding_string(
         &m,
-        vec![Value::fixnum(42)],
+        &[Value::fixnum(42)],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(result.is_err());
@@ -2191,7 +2186,7 @@ fn detect_coding_string_rejects_too_many_args() {
     let m = mgr();
     let result = builtin_detect_coding_string(
         &m,
-        vec![Value::string("x"), Value::NIL, Value::NIL],
+        &[Value::string("x"), Value::NIL, Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(result.is_err());
@@ -2201,7 +2196,7 @@ fn detect_coding_string_rejects_too_many_args() {
 fn keyboard_coding_system_default() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let result = builtin_keyboard_coding_system(&m, vec![]).unwrap();
+    let result = builtin_keyboard_coding_system(&m, &[]).unwrap();
     assert!(result.is_bare_symbol_named("no-conversion"));
 }
 
@@ -2209,7 +2204,7 @@ fn keyboard_coding_system_default() {
 fn terminal_coding_system_default() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let result = builtin_terminal_coding_system(&m, vec![]).unwrap();
+    let result = builtin_terminal_coding_system(&m, &[]).unwrap();
     assert!(result.is_bare_symbol_named("undecided"));
 }
 
@@ -2217,10 +2212,10 @@ fn terminal_coding_system_default() {
 fn coding_system_getters_validate_max_arity() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    assert!(builtin_keyboard_coding_system(&m, vec![Value::NIL]).is_ok());
-    assert!(builtin_terminal_coding_system(&m, vec![Value::NIL]).is_ok());
-    assert!(builtin_keyboard_coding_system(&m, vec![Value::NIL, Value::NIL]).is_err());
-    assert!(builtin_terminal_coding_system(&m, vec![Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_keyboard_coding_system(&m, &[Value::NIL]).is_ok());
+    assert!(builtin_terminal_coding_system(&m, &[Value::NIL]).is_ok());
+    assert!(builtin_keyboard_coding_system(&m, &[Value::NIL, Value::NIL]).is_err());
+    assert!(builtin_terminal_coding_system(&m, &[Value::NIL, Value::NIL]).is_err());
 }
 
 #[test]
@@ -2229,12 +2224,12 @@ fn set_keyboard_coding_system() {
     let mut m = mgr();
     let set = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("latin-1")],
+        &[Value::symbol("latin-1")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
     assert!(set.is_bare_symbol_named("iso-latin-1-unix"));
-    let get = builtin_keyboard_coding_system(&m, vec![]).unwrap();
+    let get = builtin_keyboard_coding_system(&m, &[]).unwrap();
     assert!(get.is_bare_symbol_named("iso-latin-1-unix"));
 }
 
@@ -2245,7 +2240,7 @@ fn set_keyboard_coding_system_canonicalizes_non_unix_alias_suffixes() {
 
     let latin_dos = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("latin-1-dos")],
+        &[Value::symbol("latin-1-dos")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2253,7 +2248,7 @@ fn set_keyboard_coding_system_canonicalizes_non_unix_alias_suffixes() {
 
     let latin_mac = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("latin-1-mac")],
+        &[Value::symbol("latin-1-mac")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2261,7 +2256,7 @@ fn set_keyboard_coding_system_canonicalizes_non_unix_alias_suffixes() {
 
     let iso_dos = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("iso-8859-1-dos")],
+        &[Value::symbol("iso-8859-1-dos")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2269,7 +2264,7 @@ fn set_keyboard_coding_system_canonicalizes_non_unix_alias_suffixes() {
 
     let ascii_dos = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("ascii-dos")],
+        &[Value::symbol("ascii-dos")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2277,7 +2272,7 @@ fn set_keyboard_coding_system_canonicalizes_non_unix_alias_suffixes() {
 
     let ascii_mac = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("ascii-mac")],
+        &[Value::symbol("ascii-mac")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2291,7 +2286,7 @@ fn set_keyboard_coding_system_preserves_explicit_unix_spelling() {
 
     let latin_unix = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("latin-1-unix")],
+        &[Value::symbol("latin-1-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2299,7 +2294,7 @@ fn set_keyboard_coding_system_preserves_explicit_unix_spelling() {
 
     let iso_unix = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("iso-8859-1-unix")],
+        &[Value::symbol("iso-8859-1-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2307,7 +2302,7 @@ fn set_keyboard_coding_system_preserves_explicit_unix_spelling() {
 
     let ascii_unix = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("ascii-unix")],
+        &[Value::symbol("ascii-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2322,7 +2317,7 @@ fn coding_system_change_eol_conversion_canonicalizes_alias_families() {
     assert_eq!(
         builtin_coding_system_change_eol_conversion(
             &m,
-            vec![Value::symbol("latin-1"), Value::fixnum(0)],
+            &[Value::symbol("latin-1"), Value::fixnum(0)],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2331,7 +2326,7 @@ fn coding_system_change_eol_conversion_canonicalizes_alias_families() {
     assert_eq!(
         builtin_coding_system_change_eol_conversion(
             &m,
-            vec![Value::symbol("latin-1-unix"), Value::NIL],
+            &[Value::symbol("latin-1-unix"), Value::NIL],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2340,7 +2335,7 @@ fn coding_system_change_eol_conversion_canonicalizes_alias_families() {
     assert_eq!(
         builtin_coding_system_change_eol_conversion(
             &m,
-            vec![Value::symbol("latin-1-unix"), Value::fixnum(1)],
+            &[Value::symbol("latin-1-unix"), Value::fixnum(1)],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2356,7 +2351,7 @@ fn coding_system_change_eol_conversion_canonicalizes_latin9_alias_family() {
     assert_eq!(
         builtin_coding_system_change_eol_conversion(
             &m,
-            vec![Value::symbol("iso-8859-15"), Value::fixnum(0)],
+            &[Value::symbol("iso-8859-15"), Value::fixnum(0)],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2365,7 +2360,7 @@ fn coding_system_change_eol_conversion_canonicalizes_latin9_alias_family() {
     assert_eq!(
         builtin_coding_system_change_eol_conversion(
             &m,
-            vec![Value::symbol("iso-8859-15-unix"), Value::NIL],
+            &[Value::symbol("iso-8859-15-unix"), Value::NIL],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2374,7 +2369,7 @@ fn coding_system_change_eol_conversion_canonicalizes_latin9_alias_family() {
     assert_eq!(
         builtin_coding_system_base(
             &m,
-            vec![Value::symbol("iso-8859-15-unix")],
+            &[Value::symbol("iso-8859-15-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2389,13 +2384,13 @@ fn set_keyboard_coding_system_normalizes_latin9_alias_family() {
 
     let set = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("iso-8859-15")],
+        &[Value::symbol("iso-8859-15")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
     assert_eq!(set, Value::symbol("iso-latin-9-unix"));
 
-    let get = builtin_keyboard_coding_system(&m, vec![]).unwrap();
+    let get = builtin_keyboard_coding_system(&m, &[]).unwrap();
     assert_eq!(get, Value::symbol("iso-latin-9-unix"));
 }
 
@@ -2406,7 +2401,7 @@ fn set_keyboard_coding_system_accepts_alias_derived_variants() {
 
     let latin_unix = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("latin-1-unix")],
+        &[Value::symbol("latin-1-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2414,7 +2409,7 @@ fn set_keyboard_coding_system_accepts_alias_derived_variants() {
 
     let latin_dos = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("latin-1-dos")],
+        &[Value::symbol("latin-1-dos")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2429,13 +2424,13 @@ fn set_terminal_coding_system_accepts_alias_derived_variants() {
     assert!(
         builtin_set_terminal_coding_system(
             &mut m,
-            vec![Value::symbol("latin-1-unix")],
+            &[Value::symbol("latin-1-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_ok()
     );
     assert_eq!(
-        builtin_terminal_coding_system(&m, vec![]).unwrap(),
+        builtin_terminal_coding_system(&m, &[]).unwrap(),
         Value::symbol("latin-1-unix")
     );
 }
@@ -2446,12 +2441,12 @@ fn set_terminal_coding_system() {
     let mut m = mgr();
     let set = builtin_set_terminal_coding_system(
         &mut m,
-        vec![Value::symbol("ascii")],
+        &[Value::symbol("ascii")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
     assert!(set.is_nil());
-    let get = builtin_terminal_coding_system(&m, vec![]).unwrap();
+    let get = builtin_terminal_coding_system(&m, &[]).unwrap();
     assert!(get.is_bare_symbol_named("ascii"));
 }
 
@@ -2461,17 +2456,17 @@ fn set_keyboard_coding_nil_resets_to_no_conversion() {
     let mut m = mgr();
     builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("latin-1")],
+        &[Value::symbol("latin-1")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
     builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::NIL],
+        &[Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
-    let result = builtin_keyboard_coding_system(&m, vec![]).unwrap();
+    let result = builtin_keyboard_coding_system(&m, &[]).unwrap();
     assert!(result.is_bare_symbol_named("no-conversion"));
 }
 
@@ -2481,17 +2476,17 @@ fn set_terminal_coding_nil_sets_nil_symbol() {
     let mut m = mgr();
     builtin_set_terminal_coding_system(
         &mut m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
     builtin_set_terminal_coding_system(
         &mut m,
-        vec![Value::NIL],
+        &[Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
-    let result = builtin_terminal_coding_system(&m, vec![]).unwrap();
+    let result = builtin_terminal_coding_system(&m, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -2502,7 +2497,7 @@ fn coding_system_setters_validate_symbol_and_known_names() {
     assert!(
         builtin_set_keyboard_coding_system(
             &mut m,
-            vec![Value::string("utf-8")],
+            &[Value::string("utf-8")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -2510,7 +2505,7 @@ fn coding_system_setters_validate_symbol_and_known_names() {
     assert!(
         builtin_set_terminal_coding_system(
             &mut m,
-            vec![Value::string("utf-8")],
+            &[Value::string("utf-8")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -2518,7 +2513,7 @@ fn coding_system_setters_validate_symbol_and_known_names() {
     assert!(
         builtin_set_keyboard_coding_system(
             &mut m,
-            vec![Value::symbol("no-such-coding")],
+            &[Value::symbol("no-such-coding")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -2526,7 +2521,7 @@ fn coding_system_setters_validate_symbol_and_known_names() {
     assert!(
         builtin_set_terminal_coding_system(
             &mut m,
-            vec![Value::symbol("no-such-coding")],
+            &[Value::symbol("no-such-coding")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -2540,12 +2535,12 @@ fn coding_system_setters_treat_keywords_as_symbol_designators() {
     let keyword = Value::keyword(":utf-8");
     let kb = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![keyword],
+        &[keyword],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     let term = builtin_set_terminal_coding_system(
         &mut m,
-        vec![keyword],
+        &[keyword],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
 
@@ -2566,7 +2561,7 @@ fn coding_system_setters_validate_arity_edges() {
     assert!(
         builtin_set_keyboard_coding_system(
             &mut m,
-            vec![Value::NIL, Value::NIL],
+            &[Value::NIL, Value::NIL],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_ok()
@@ -2574,7 +2569,7 @@ fn coding_system_setters_validate_arity_edges() {
     assert!(
         builtin_set_keyboard_coding_system(
             &mut m,
-            vec![Value::NIL, Value::NIL, Value::NIL],
+            &[Value::NIL, Value::NIL, Value::NIL],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -2583,7 +2578,7 @@ fn coding_system_setters_validate_arity_edges() {
     assert!(
         builtin_set_terminal_coding_system(
             &mut m,
-            vec![Value::NIL, Value::NIL],
+            &[Value::NIL, Value::NIL],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_ok()
@@ -2591,7 +2586,7 @@ fn coding_system_setters_validate_arity_edges() {
     assert!(
         builtin_set_terminal_coding_system(
             &mut m,
-            vec![Value::NIL, Value::NIL, Value::NIL],
+            &[Value::NIL, Value::NIL, Value::NIL],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_ok()
@@ -2599,7 +2594,7 @@ fn coding_system_setters_validate_arity_edges() {
     assert!(
         builtin_set_terminal_coding_system(
             &mut m,
-            vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL],
+            &[Value::NIL, Value::NIL, Value::NIL, Value::NIL],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -2610,7 +2605,7 @@ fn coding_system_setters_validate_arity_edges() {
 fn priority_list_full() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let result = builtin_coding_system_priority_list(&m, vec![]).unwrap();
+    let result = builtin_coding_system_priority_list(&m, &[]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert!(!items.is_empty());
     // First should be utf-8
@@ -2623,7 +2618,7 @@ fn priority_list_highest() {
     let m = mgr();
     // GNU `(coding-system-priority-list t)` returns a BARE symbol (the base name
     // of the highest-priority category), not a one-element list.
-    let result = builtin_coding_system_priority_list(&m, vec![Value::T]).unwrap();
+    let result = builtin_coding_system_priority_list(&m, &[Value::T]).unwrap();
     assert!(result.is_bare_symbol_named("utf-8"));
     assert!(
         list_to_vec(&result).is_none(),
@@ -2635,7 +2630,7 @@ fn priority_list_highest() {
 fn priority_list_rejects_too_many_args() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let result = builtin_coding_system_priority_list(&m, vec![Value::NIL, Value::NIL]);
+    let result = builtin_coding_system_priority_list(&m, &[Value::NIL, Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -2673,7 +2668,7 @@ fn coding_system_get_wrong_arg_count() {
     let mut m = mgr();
     let result = builtin_coding_system_get(
         &mut m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(result.is_err());
@@ -2683,8 +2678,7 @@ fn coding_system_get_wrong_arg_count() {
 fn coding_system_base_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let result =
-        builtin_coding_system_base(&m, vec![], neovm_value::tagged::value::SymbolMode::Bare);
+    let result = builtin_coding_system_base(&m, &[], neovm_value::tagged::value::SymbolMode::Bare);
     assert!(result.is_err());
 }
 
@@ -2693,7 +2687,7 @@ fn coding_system_aliases_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
     let mut m = mgr();
     let result =
-        builtin_coding_system_aliases(&mut m, vec![], neovm_value::tagged::value::SymbolMode::Bare);
+        builtin_coding_system_aliases(&mut m, &[], neovm_value::tagged::value::SymbolMode::Bare);
     assert!(result.is_err());
 }
 
@@ -2703,7 +2697,7 @@ fn coding_system_p_reads_runtime_aliases() {
     let mut m = mgr();
     let before = builtin_coding_system_p(
         &m,
-        vec![Value::symbol("vm-utf8")],
+        &[Value::symbol("vm-utf8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2711,13 +2705,13 @@ fn coding_system_p_reads_runtime_aliases() {
 
     builtin_define_coding_system_alias(
         &mut m,
-        vec![Value::symbol("vm-utf8"), Value::symbol("utf-8")],
+        &[Value::symbol("vm-utf8"), Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
     let after = builtin_coding_system_p(
         &m,
-        vec![Value::symbol("vm-utf8")],
+        &[Value::symbol("vm-utf8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -2731,7 +2725,7 @@ fn coding_system_p_accepts_nil_and_supported_derived_variants() {
     assert!(
         builtin_coding_system_p(
             &m,
-            vec![Value::NIL],
+            &[Value::NIL],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap()
@@ -2740,7 +2734,7 @@ fn coding_system_p_accepts_nil_and_supported_derived_variants() {
     assert!(
         builtin_coding_system_p(
             &m,
-            vec![Value::symbol("ascii-dos")],
+            &[Value::symbol("ascii-dos")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap()
@@ -2754,7 +2748,7 @@ fn check_coding_system_signals_unknown_symbols() {
     let m = mgr();
     let result = builtin_check_coding_system(
         &m,
-        vec![Value::symbol("vm-no-such")],
+        &[Value::symbol("vm-no-such")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     match result.kinded() {
@@ -2773,7 +2767,7 @@ fn check_coding_system_accepts_supported_derived_variants() {
     assert_eq!(
         builtin_check_coding_system(
             &m,
-            vec![Value::symbol("latin-1-unix")],
+            &[Value::symbol("latin-1-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2782,7 +2776,7 @@ fn check_coding_system_accepts_supported_derived_variants() {
     assert_eq!(
         builtin_check_coding_system(
             &m,
-            vec![Value::symbol("ascii-unix")],
+            &[Value::symbol("ascii-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2791,7 +2785,7 @@ fn check_coding_system_accepts_supported_derived_variants() {
     assert_eq!(
         builtin_check_coding_system(
             &m,
-            vec![Value::symbol("undecided-unix")],
+            &[Value::symbol("undecided-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2800,7 +2794,7 @@ fn check_coding_system_accepts_supported_derived_variants() {
     assert_eq!(
         builtin_check_coding_system(
             &m,
-            vec![Value::symbol("utf-8-auto-unix")],
+            &[Value::symbol("utf-8-auto-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2809,7 +2803,7 @@ fn check_coding_system_accepts_supported_derived_variants() {
     assert_eq!(
         builtin_check_coding_system(
             &m,
-            vec![Value::symbol("prefer-utf-8-unix")],
+            &[Value::symbol("prefer-utf-8-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2818,7 +2812,7 @@ fn check_coding_system_accepts_supported_derived_variants() {
     assert_eq!(
         builtin_check_coding_system(
             &m,
-            vec![Value::symbol("gbk-unix")],
+            &[Value::symbol("gbk-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -2833,7 +2827,7 @@ fn check_coding_system_rejects_unsupported_derived_variants() {
     assert!(
         builtin_check_coding_system(
             &m,
-            vec![Value::symbol("no-conversion-unix")],
+            &[Value::symbol("no-conversion-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -2841,7 +2835,7 @@ fn check_coding_system_rejects_unsupported_derived_variants() {
     assert!(
         builtin_check_coding_system(
             &m,
-            vec![Value::symbol("binary-unix")],
+            &[Value::symbol("binary-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -2858,32 +2852,32 @@ fn set_keyboard_coding_system_rejects_unsuitable_variants() {
     let mut m = mgr();
     let auto = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("utf-8-auto")],
+        &[Value::symbol("utf-8-auto")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     let auto_derived = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("utf-8-auto-unix")],
+        &[Value::symbol("utf-8-auto-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     let prefer = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("prefer-utf-8")],
+        &[Value::symbol("prefer-utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     let prefer_derived = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("prefer-utf-8-unix")],
+        &[Value::symbol("prefer-utf-8-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     let undecided = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("undecided")],
+        &[Value::symbol("undecided")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     let undecided_derived = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("undecided-unix")],
+        &[Value::symbol("undecided-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
 
@@ -2901,13 +2895,13 @@ fn set_keyboard_coding_system_preserves_emacs_internal() {
     let mut m = mgr();
     let set = builtin_set_keyboard_coding_system(
         &mut m,
-        vec![Value::symbol("emacs-internal")],
+        &[Value::symbol("emacs-internal")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
     assert_eq!(set, Value::symbol("emacs-internal"));
 
-    let get = builtin_keyboard_coding_system(&m, vec![]).unwrap();
+    let get = builtin_keyboard_coding_system(&m, &[]).unwrap();
     assert_eq!(get, Value::symbol("emacs-internal"));
 }
 
@@ -2915,10 +2909,10 @@ fn set_keyboard_coding_system_preserves_emacs_internal() {
 fn find_coding_system_known_and_unknown() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let known = builtin_find_coding_system(&m, vec![Value::symbol("utf-8")]).unwrap();
+    let known = builtin_find_coding_system(&m, &[Value::symbol("utf-8")]).unwrap();
     assert_eq!(known, Value::symbol("utf-8"));
 
-    let unknown = builtin_find_coding_system(&m, vec![Value::symbol("vm-no-such-coding")]).unwrap();
+    let unknown = builtin_find_coding_system(&m, &[Value::symbol("vm-no-such-coding")]).unwrap();
     assert_eq!(unknown, Value::NIL);
 }
 
@@ -2928,12 +2922,12 @@ fn set_coding_system_priority_reorders_front_in_arg_order() {
     let mut m = mgr();
     builtin_set_coding_system_priority(
         &mut m,
-        vec![Value::symbol("raw-text"), Value::symbol("utf-8")],
+        &[Value::symbol("raw-text"), Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
 
-    let list = builtin_coding_system_priority_list(&m, vec![]).unwrap();
+    let list = builtin_coding_system_priority_list(&m, &[]).unwrap();
     let items = list_to_vec(&list).unwrap();
     assert!(items[0].is_bare_symbol_named("raw-text"));
     assert!(items[1].is_bare_symbol_named("utf-8"));
@@ -2945,7 +2939,7 @@ fn set_coding_system_priority_rejects_nil_payload() {
     let mut m = mgr();
     let result = builtin_set_coding_system_priority(
         &mut m,
-        vec![Value::NIL],
+        &[Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     match result.kinded() {
@@ -2963,7 +2957,7 @@ fn set_coding_system_priority_keyword_signals_coding_system_error() {
     let mut m = mgr();
     let result = builtin_set_coding_system_priority(
         &mut m,
-        vec![Value::keyword(":utf-8")],
+        &[Value::keyword(":utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     match result.kinded() {
@@ -2978,7 +2972,7 @@ fn set_coding_system_priority_string_is_type_error() {
     let mut m = mgr();
     let result = builtin_set_coding_system_priority(
         &mut m,
-        vec![Value::string("utf-8")],
+        &[Value::string("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     match result.kinded() {
@@ -2994,7 +2988,7 @@ fn internal_coding_system_setters_match_surface_validation() {
     assert_eq!(
         builtin_set_keyboard_coding_system_internal(
             &mut m,
-            vec![Value::symbol("utf-8")],
+            &[Value::symbol("utf-8")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -3003,7 +2997,7 @@ fn internal_coding_system_setters_match_surface_validation() {
     assert_eq!(
         builtin_set_terminal_coding_system_internal(
             &mut m,
-            vec![Value::symbol("utf-8")],
+            &[Value::symbol("utf-8")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -3012,7 +3006,7 @@ fn internal_coding_system_setters_match_surface_validation() {
     assert_eq!(
         builtin_set_safe_terminal_coding_system_internal(
             &mut m,
-            vec![Value::symbol("utf-8")],
+            &[Value::symbol("utf-8")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .unwrap(),
@@ -3021,7 +3015,7 @@ fn internal_coding_system_setters_match_surface_validation() {
     assert!(
         builtin_set_keyboard_coding_system_internal(
             &mut m,
-            vec![Value::symbol("foo")],
+            &[Value::symbol("foo")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -3029,7 +3023,7 @@ fn internal_coding_system_setters_match_surface_validation() {
     assert!(
         builtin_set_terminal_coding_system_internal(
             &mut m,
-            vec![Value::symbol("foo")],
+            &[Value::symbol("foo")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -3037,7 +3031,7 @@ fn internal_coding_system_setters_match_surface_validation() {
     assert!(
         builtin_set_safe_terminal_coding_system_internal(
             &mut m,
-            vec![Value::symbol("foo")],
+            &[Value::symbol("foo")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -3263,7 +3257,7 @@ fn detect_matches_gnu_mb_utf16_chars_with_null() {
 fn priority_list_has_twenty_entries_like_gnu() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
-    let v = builtin_coding_system_priority_list(&m, vec![]).unwrap();
+    let v = builtin_coding_system_priority_list(&m, &[]).unwrap();
     assert_eq!(list_to_vec(&v).unwrap().len(), 20);
 }
 
@@ -3280,18 +3274,18 @@ fn set_priority_is_idempotent_across_repeated_calls() {
     let mut m = mgr();
     builtin_set_coding_system_priority(
         &mut m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
-    let once = list_to_vec(&builtin_coding_system_priority_list(&m, vec![]).unwrap()).unwrap();
+    let once = list_to_vec(&builtin_coding_system_priority_list(&m, &[]).unwrap()).unwrap();
     builtin_set_coding_system_priority(
         &mut m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
-    let twice = list_to_vec(&builtin_coding_system_priority_list(&m, vec![]).unwrap()).unwrap();
+    let twice = list_to_vec(&builtin_coding_system_priority_list(&m, &[]).unwrap()).unwrap();
     assert_eq!(
         once.len(),
         twice.len(),
@@ -3311,29 +3305,28 @@ fn set_priority_moves_charset_category_to_front() {
     // iso-latin-1 is registered in the bare manager (charset category); fronting
     // it then fronting utf-8 must keep utf-8 first and not grow the list.
     let mut m = mgr();
-    let base = list_to_vec(&builtin_coding_system_priority_list(&m, vec![]).unwrap())
+    let base = list_to_vec(&builtin_coding_system_priority_list(&m, &[]).unwrap())
         .unwrap()
         .len();
     builtin_set_coding_system_priority(
         &mut m,
-        vec![Value::symbol("iso-latin-1")],
+        &[Value::symbol("iso-latin-1")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
     // HIGHESTP returns a bare symbol (GNU `CODING_ATTR_BASE_NAME`).
-    let after_latin = builtin_coding_system_priority_list(&m, vec![Value::T]).unwrap();
+    let after_latin = builtin_coding_system_priority_list(&m, &[Value::T]).unwrap();
     assert_eq!(
         resolve_sym(after_latin.as_bare_symbol_id().unwrap()),
         "iso-latin-1"
     );
     builtin_set_coding_system_priority(
         &mut m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
-    let after_utf8 =
-        list_to_vec(&builtin_coding_system_priority_list(&m, vec![]).unwrap()).unwrap();
+    let after_utf8 = list_to_vec(&builtin_coding_system_priority_list(&m, &[]).unwrap()).unwrap();
     assert_eq!(
         resolve_sym(after_utf8[0].as_bare_symbol_id().unwrap()),
         "utf-8"
@@ -3399,7 +3392,7 @@ fn priority_list_keeps_chinese_iso_8bit_and_big5_after_charset_front() {
     // `iso-latin-1`) must not evict the distinct-category Chinese systems.
     builtin_set_coding_system_priority(
         &mut m,
-        vec![Value::symbol("iso-latin-1")],
+        &[Value::symbol("iso-latin-1")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -3561,13 +3554,13 @@ fn accessor_memo_follows_every_registry_change() {
     let utf8 = Value::symbol("utf-8");
     let first = builtin_coding_system_plist(
         &mut m,
-        vec![utf8],
+        &[utf8],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("plist");
     let second = builtin_coding_system_plist(
         &mut m,
-        vec![utf8],
+        &[utf8],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("plist");
@@ -3575,7 +3568,7 @@ fn accessor_memo_follows_every_registry_change() {
     assert_eq!(
         builtin_coding_system_base(
             &m,
-            vec![Value::symbol("utf-8-unix")],
+            &[Value::symbol("utf-8-unix")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .expect("base")
@@ -3586,24 +3579,16 @@ fn accessor_memo_follows_every_registry_change() {
     m.add_alias("memo-test-alias", "utf-8");
     let alias = Value::symbol("memo-test-alias");
     assert_eq!(
-        builtin_coding_system_base(
-            &m,
-            vec![alias],
-            neovm_value::tagged::value::SymbolMode::Bare
-        )
-        .expect("base")
-        .as_bare_symbol_name(),
+        builtin_coding_system_base(&m, &[alias], neovm_value::tagged::value::SymbolMode::Bare)
+            .expect("base")
+            .as_bare_symbol_name(),
         Some("utf-8")
     );
     m.add_alias("memo-test-alias", "iso-latin-1");
     assert_eq!(
-        builtin_coding_system_base(
-            &m,
-            vec![alias],
-            neovm_value::tagged::value::SymbolMode::Bare
-        )
-        .expect("base")
-        .as_bare_symbol_name(),
+        builtin_coding_system_base(&m, &[alias], neovm_value::tagged::value::SymbolMode::Bare)
+            .expect("base")
+            .as_bare_symbol_name(),
         Some("iso-latin-1"),
         "re-pointed alias: the memo was dropped"
     );
@@ -3613,7 +3598,7 @@ fn accessor_memo_follows_every_registry_change() {
     let key = intern(":memo-test-prop");
     builtin_coding_system_put(
         &mut m,
-        vec![
+        &[
             utf8,
             Value::from_sym_id(key),
             Value::symbol("memo-test-value"),
@@ -3623,7 +3608,7 @@ fn accessor_memo_follows_every_registry_change() {
     .expect("put");
     let third = builtin_coding_system_plist(
         &mut m,
-        vec![utf8],
+        &[utf8],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("plist");
@@ -4023,20 +4008,16 @@ fn sjis_and_big5_char_unencodable_and_range_errors() {
     crate::test_utils::init_test_tracing();
     // Unencodable non-ASCII chars must signal a Lisp error cleanly (never crash).
     assert!(
-        crate::emacs_core::charset::builtin_encode_sjis_char(vec![Value::fixnum(0x1f600)]).is_err()
+        crate::emacs_core::charset::builtin_encode_sjis_char(&[Value::fixnum(0x1f600)]).is_err()
     );
     assert!(
-        crate::emacs_core::charset::builtin_encode_big5_char(vec![Value::fixnum(0x1f600)]).is_err()
+        crate::emacs_core::charset::builtin_encode_big5_char(&[Value::fixnum(0x1f600)]).is_err()
     );
     // Out-of-range SJIS/Big5 codes signal `error`.
+    assert!(crate::emacs_core::charset::builtin_decode_sjis_char(&[Value::fixnum(0x80)]).is_err());
+    assert!(crate::emacs_core::charset::builtin_decode_sjis_char(&[Value::fixnum(0xdf)]).is_err());
     assert!(
-        crate::emacs_core::charset::builtin_decode_sjis_char(vec![Value::fixnum(0x80)]).is_err()
-    );
-    assert!(
-        crate::emacs_core::charset::builtin_decode_sjis_char(vec![Value::fixnum(0xdf)]).is_err()
-    );
-    assert!(
-        crate::emacs_core::charset::builtin_decode_big5_char(vec![Value::fixnum(0xa4a1)]).is_err()
+        crate::emacs_core::charset::builtin_decode_big5_char(&[Value::fixnum(0xa4a1)]).is_err()
     );
     // Active SJIS/Big5 specs survive graph snapshot restoration.
     let mut manager = mgr();
@@ -4061,7 +4042,7 @@ fn sjis_and_big5_char_unencodable_and_range_errors() {
             .map(Value::fixnum)
             .collect(),
         );
-        crate::emacs_core::charset::builtin_define_charset_internal(args)
+        crate::emacs_core::charset::builtin_define_charset_internal(&args)
             .expect("define SJIS charset fixture");
     }
     let mut args = vec![Value::NIL; 13];
@@ -4074,7 +4055,7 @@ fn sjis_and_big5_char_unencodable_and_range_errors() {
         Value::symbol("japanese-jisx0213.2004-1"),
         Value::symbol("japanese-jisx0213-2"),
     ]);
-    builtin_define_coding_system_internal(&mut manager, args, SymbolMode::Bare)
+    builtin_define_coding_system_internal(&mut manager, &args, SymbolMode::Bare)
         .expect("select active SJIS coding through its public definition");
     assert_eq!(manager.sjis_coding, Some(intern("japanese-shift-jis-2004")));
     let restored = CodingSystemManager::from_registry_snapshot(manager.registry_snapshot())
@@ -4098,7 +4079,7 @@ fn coding_system_put_default_char_coerces_nil_validates_and_shares_bucket() {
     // `nil` coerces to space (32) and returns 32.
     let res = builtin_coding_system_put(
         &mut manager,
-        vec![
+        &[
             Value::symbol("dc-l1-alias"),
             Value::symbol(":default-char"),
             Value::NIL,
@@ -4112,7 +4093,7 @@ fn coding_system_put_default_char_coerces_nil_validates_and_shares_bucket() {
     // Valid char updates shared bucket for alias, base, and subsidiaries.
     let res = builtin_coding_system_put(
         &mut manager,
-        vec![
+        &[
             Value::symbol("iso-latin-1-unix"),
             Value::symbol(":default-char"),
             Value::fixnum(b'*' as i64),
@@ -4134,7 +4115,7 @@ fn coding_system_put_default_char_coerces_nil_validates_and_shares_bucket() {
     ] {
         let err = builtin_coding_system_put(
             &mut manager,
-            vec![
+            &[
                 Value::symbol("dc-l1-alias"),
                 Value::symbol(":default-char"),
                 bad,
@@ -4154,7 +4135,7 @@ fn translation_table_attrs_survive_nil_plist_and_alias_put() {
     let new_dec = Value::symbol("unit-tt-dec-new");
     builtin_define_coding_system_internal(
         &mut manager,
-        vec![
+        &[
             Value::symbol("unit-tt-base"),
             Value::fixnum(i64::from(b'T')),
             Value::symbol("utf-8"),
@@ -4175,7 +4156,7 @@ fn translation_table_attrs_survive_nil_plist_and_alias_put() {
     .expect("define-coding-system-internal");
     builtin_define_coding_system_alias(
         &mut manager,
-        vec![
+        &[
             Value::symbol("unit-tt-alias"),
             Value::symbol("unit-tt-base"),
         ],
@@ -4198,7 +4179,7 @@ fn translation_table_attrs_survive_nil_plist_and_alias_put() {
 
     builtin_coding_system_put(
         &mut manager,
-        vec![
+        &[
             Value::symbol("unit-tt-alias"),
             Value::symbol(":decode-translation-table"),
             new_dec,
@@ -4217,7 +4198,7 @@ fn translation_table_attrs_survive_nil_plist_and_alias_put() {
 
     builtin_define_coding_system_internal(
         &mut manager,
-        vec![
+        &[
             Value::symbol("unit-tt-utf16"),
             Value::fixnum(i64::from(b'U')),
             Value::symbol("utf-16"),
@@ -4247,7 +4228,7 @@ fn translation_table_attrs_survive_nil_plist_and_alias_put() {
 #[test]
 fn coding_metadata_cache_hits_validate_arity_before_returning() {
     crate::test_utils::init_test_tracing();
-    type Query = fn(&mut CodingSystemManager, Vec<Value>, SymbolMode) -> EvalResult;
+    type Query = fn(&mut CodingSystemManager, &[Value], SymbolMode) -> EvalResult;
     let queries: [(&str, Query); 4] = [
         ("coding-system-plist", builtin_coding_system_plist),
         ("coding-system-base", |manager, args, mode| {
@@ -4257,7 +4238,7 @@ fn coding_metadata_cache_hits_validate_arity_before_returning() {
             builtin_coding_system_type(manager, args, mode)
         }),
         ("coding-system-eol-type", |manager, args, mode| {
-            builtin_coding_system_eol_type(manager, &args, mode)
+            builtin_coding_system_eol_type(manager, args, mode)
         }),
     ];
     let mut manager = mgr();
@@ -4267,9 +4248,9 @@ fn coding_metadata_cache_hits_validate_arity_before_returning() {
             for warm in [false, true] {
                 manager.invalidate_lookup_cache();
                 if warm {
-                    query(&mut manager, vec![operand], mode).expect("warm valid coding query");
+                    query(&mut manager, &[operand], mode).expect("warm valid coding query");
                 }
-                let failure = query(&mut manager, vec![operand, Value::NIL], mode)
+                let failure = query(&mut manager, &[operand, Value::NIL], mode)
                     .expect_err("extra arguments must fail even after warming the cache");
                 match failure.into_kind() {
                     FlowKind::Signal(signal) => {
@@ -4287,7 +4268,7 @@ fn define_plist_identity_fixture(manager: &mut CodingSystemManager, name: &str, 
     assert_eq!(
         builtin_define_coding_system_internal(
             manager,
-            vec![
+            &[
                 Value::from_sym_id(intern(name)),
                 Value::char('P'),
                 Value::symbol("utf-8"),
@@ -4303,7 +4284,7 @@ fn define_plist_identity_fixture(manager: &mut CodingSystemManager, name: &str, 
                 Value::NIL,
                 Value::NIL,
             ],
-            SymbolMode::Bare,
+            SymbolMode::Bare
         )
         .expect("define live-plist fixture"),
         Value::NIL,
@@ -4331,7 +4312,7 @@ fn coding_public_plist_preserves_original_args11_tail() {
     define_plist_identity_fixture(&mut manager, "unit-plist-original-tail", tail);
     let held = builtin_coding_system_plist(
         &mut manager,
-        vec![Value::symbol("unit-plist-original-tail")],
+        &[Value::symbol("unit-plist-original-tail")],
         SymbolMode::Bare,
     )
     .expect("defined plist");
@@ -4360,13 +4341,13 @@ fn coding_public_plist_alias_and_eol_queries_share_actual_head() {
     define_plist_identity_fixture(&mut manager, "unit-plist-shared-head", tail);
     let held = builtin_coding_system_plist(
         &mut manager,
-        vec![Value::symbol("unit-plist-shared-head")],
+        &[Value::symbol("unit-plist-shared-head")],
         SymbolMode::Bare,
     )
     .expect("base public plist");
     builtin_define_coding_system_alias(
         &mut manager,
-        vec![
+        &[
             Value::symbol("unit-plist-shared-alias"),
             Value::symbol("unit-plist-shared-head"),
         ],
@@ -4384,7 +4365,7 @@ fn coding_public_plist_alias_and_eol_queries_share_actual_head() {
         "unit-plist-shared-alias-mac",
     ] {
         let observed =
-            builtin_coding_system_plist(&mut manager, vec![Value::symbol(name)], SymbolMode::Bare)
+            builtin_coding_system_plist(&mut manager, &[Value::symbol(name)], SymbolMode::Bare)
                 .expect("shared attrs plist");
         assert_eq!(
             observed.bits(),
@@ -4403,7 +4384,7 @@ fn coding_public_plist_survives_gc_from_manager_roots_after_cache_invalidation()
     define_plist_identity_fixture(&mut manager, "unit-plist-manager-root", Value::NIL);
     let held = builtin_coding_system_plist(
         &mut manager,
-        vec![Value::symbol("unit-plist-manager-root")],
+        &[Value::symbol("unit-plist-manager-root")],
         SymbolMode::Bare,
     )
     .expect("public plist to mutate");
@@ -4436,7 +4417,7 @@ fn coding_public_plist_survives_gc_from_manager_roots_after_cache_invalidation()
     assert!(heap.owns_heap_value_for_test(payload));
     let after = builtin_coding_system_plist(
         &mut manager,
-        vec![Value::symbol("unit-plist-manager-root")],
+        &[Value::symbol("unit-plist-manager-root")],
         SymbolMode::Bare,
     )
     .expect("public plist after collection");

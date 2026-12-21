@@ -386,7 +386,7 @@ fn a_display_connection_does_not_depend_on_the_selected_frame() {
     assert!(
         builtin_x_get_resource(
             &mut eval,
-            vec![Value::string("geometry"), Value::string("Geometry")]
+            &[Value::string("geometry"), Value::string("Geometry")]
         )
         .is_ok(),
         "a -nw frame of a GUI-connected process may read X resources"
@@ -445,7 +445,7 @@ fn deleting_the_last_gui_terminal_closes_the_startup_display_connection() {
         DisplayConnection::require(&eval).map(|_| Value::NIL),
         builtin_x_get_resource(
             &mut eval,
-            vec![Value::string("geometry"), Value::string("Geometry")],
+            &[Value::string("geometry"), Value::string("Geometry")],
         ),
     ] {
         match result.kinded() {
@@ -470,21 +470,20 @@ fn terminal_parameter_exposes_oracle_defaults() {
     // and a fabricated 0 vetoed that decision (DIVERGENCES.md entry 67).
     let normal = builtin_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("normal-erase-is-backspace")],
+        &[Value::NIL, Value::symbol("normal-erase-is-backspace")],
     )
     .unwrap();
     assert!(normal.is_nil());
 
     let keyboard = builtin_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("keyboard-coding-saved-meta-mode")],
+        &[Value::NIL, Value::symbol("keyboard-coding-saved-meta-mode")],
     )
     .unwrap();
     assert_eq!(keyboard, Value::list(vec![Value::T]));
 
     let missing =
-        builtin_terminal_parameter(&mut eval, vec![Value::NIL, Value::symbol("neovm-param")])
-            .unwrap();
+        builtin_terminal_parameter(&mut eval, &[Value::NIL, Value::symbol("neovm-param")]).unwrap();
     assert!(missing.is_nil());
 }
 
@@ -495,14 +494,13 @@ fn terminal_parameter_round_trips() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let set_result = builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("neovm-param"), Value::fixnum(42)],
+        &[Value::NIL, Value::symbol("neovm-param"), Value::fixnum(42)],
     )
     .unwrap();
     assert!(set_result.is_nil());
 
     let get_result =
-        builtin_terminal_parameter(&mut eval, vec![Value::NIL, Value::symbol("neovm-param")])
-            .unwrap();
+        builtin_terminal_parameter(&mut eval, &[Value::NIL, Value::symbol("neovm-param")]).unwrap();
     assert_eq!(get_result, Value::fixnum(42));
 }
 
@@ -515,7 +513,7 @@ fn set_terminal_parameter_returns_previous_default_values() {
     // value of a never-set parameter is nil, as in GNU (entry 67).
     let previous_normal = builtin_set_terminal_parameter(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::symbol("normal-erase-is-backspace"),
             Value::fixnum(9),
@@ -526,7 +524,7 @@ fn set_terminal_parameter_returns_previous_default_values() {
 
     let previous_keyboard = builtin_set_terminal_parameter(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::symbol("keyboard-coding-saved-meta-mode"),
             Value::NIL,
@@ -543,19 +541,17 @@ fn terminal_parameter_distinct_keys_do_not_alias() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("k1"), Value::fixnum(1)],
+        &[Value::NIL, Value::symbol("k1"), Value::fixnum(1)],
     )
     .unwrap();
     builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("k2"), Value::fixnum(2)],
+        &[Value::NIL, Value::symbol("k2"), Value::fixnum(2)],
     )
     .unwrap();
 
-    let first =
-        builtin_terminal_parameter(&mut eval, vec![Value::NIL, Value::symbol("k1")]).unwrap();
-    let second =
-        builtin_terminal_parameter(&mut eval, vec![Value::NIL, Value::symbol("k2")]).unwrap();
+    let first = builtin_terminal_parameter(&mut eval, &[Value::NIL, Value::symbol("k1")]).unwrap();
+    let second = builtin_terminal_parameter(&mut eval, &[Value::NIL, Value::symbol("k2")]).unwrap();
     assert_eq!(first, Value::fixnum(1));
     assert_eq!(second, Value::fixnum(2));
 }
@@ -565,7 +561,7 @@ fn terminal_parameter_rejects_non_symbol_key() {
     crate::test_utils::init_test_tracing();
     clear_terminal_parameters();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_terminal_parameter(&mut eval, vec![Value::NIL, Value::string("k")]);
+    let result = builtin_terminal_parameter(&mut eval, &[Value::NIL, Value::string("k")]);
     assert!(result.is_err());
 }
 
@@ -576,20 +572,20 @@ fn set_terminal_parameter_ignores_non_symbol_key() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let set_result = builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::string("k"), Value::fixnum(9)],
+        &[Value::NIL, Value::string("k"), Value::fixnum(9)],
     )
     .unwrap();
     assert!(set_result.is_nil());
 
     let second_result = builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::string("k"), Value::fixnum(1)],
+        &[Value::NIL, Value::string("k"), Value::fixnum(1)],
     )
     .unwrap();
     assert!(second_result.is_nil());
 
     let get_result =
-        builtin_terminal_parameter(&mut eval, vec![Value::NIL, Value::symbol("k")]).unwrap();
+        builtin_terminal_parameter(&mut eval, &[Value::NIL, Value::symbol("k")]).unwrap();
     assert!(get_result.is_nil());
 }
 
@@ -600,14 +596,14 @@ fn set_terminal_parameter_returns_previous_for_repeat_non_symbol_key() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let first = builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::fixnum(1), Value::fixnum(9)],
+        &[Value::NIL, Value::fixnum(1), Value::fixnum(9)],
     )
     .unwrap();
     assert!(first.is_nil());
 
     let second = builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::fixnum(1), Value::fixnum(1)],
+        &[Value::NIL, Value::fixnum(1), Value::fixnum(1)],
     )
     .unwrap();
     assert_eq!(second, Value::fixnum(9));
@@ -618,7 +614,7 @@ fn terminal_parameter_rejects_non_terminal_designator() {
     crate::test_utils::init_test_tracing();
     clear_terminal_parameters();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_terminal_parameter(&mut eval, vec![Value::fixnum(1), Value::symbol("k")]);
+    let result = builtin_terminal_parameter(&mut eval, &[Value::fixnum(1), Value::symbol("k")]);
     assert!(result.is_err());
 }
 
@@ -629,16 +625,16 @@ fn terminal_parameters_lists_mutated_symbol_entries() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let _ = builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("k1"), Value::fixnum(1)],
+        &[Value::NIL, Value::symbol("k1"), Value::fixnum(1)],
     )
     .unwrap();
     let _ = builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("k2"), Value::fixnum(2)],
+        &[Value::NIL, Value::symbol("k2"), Value::fixnum(2)],
     )
     .unwrap();
 
-    let params = builtin_terminal_parameters(&mut eval, vec![Value::NIL]).unwrap();
+    let params = builtin_terminal_parameters(&mut eval, &[Value::NIL]).unwrap();
     let entries = list_to_vec(&params).expect("parameter alist");
     assert!(entries.len() >= 3);
     // normal-erase-is-backspace must NOT be listed until Lisp stores it
@@ -659,7 +655,7 @@ fn terminal_parameters_lists_mutated_symbol_entries() {
     }));
 
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
-    let via_frame = builtin_terminal_parameters(&mut eval, vec![Value::make_frame(frame_id)])
+    let via_frame = builtin_terminal_parameters(&mut eval, &[Value::make_frame(frame_id)])
         .expect("eval terminal-parameters");
     let eval_entries = list_to_vec(&via_frame).expect("parameter alist");
     assert!(eval_entries.len() >= 3);
@@ -672,7 +668,7 @@ fn set_terminal_parameter_rejects_non_terminal_designator() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let result = builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::fixnum(1), Value::symbol("k"), Value::fixnum(1)],
+        &[Value::fixnum(1), Value::symbol("k"), Value::fixnum(1)],
     );
     assert!(result.is_err());
 }
@@ -685,7 +681,7 @@ fn eval_terminal_parameter_accepts_live_frame_designator() {
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
     builtin_set_terminal_parameter(
         &mut eval,
-        vec![
+        &[
             Value::make_frame(frame_id),
             Value::symbol("neovm-frame-param"),
             Value::fixnum(7),
@@ -694,7 +690,7 @@ fn eval_terminal_parameter_accepts_live_frame_designator() {
     .unwrap();
     let value = builtin_terminal_parameter(
         &mut eval,
-        vec![
+        &[
             Value::make_frame(frame_id),
             Value::symbol("neovm-frame-param"),
         ],
@@ -734,7 +730,7 @@ fn eval_terminal_live_p_accepts_live_frame_designator() {
 fn terminal_name_rejects_invalid_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_terminal_name(&mut eval, vec![Value::fixnum(1)]);
+    let result = builtin_terminal_name(&mut eval, &[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -743,7 +739,7 @@ fn eval_terminal_name_accepts_live_frame_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
-    let result = builtin_terminal_name(&mut eval, vec![Value::make_frame(frame_id)]).unwrap();
+    let result = builtin_terminal_name(&mut eval, &[Value::make_frame(frame_id)]).unwrap();
     assert_eq!(result, Value::string("initial_terminal"));
 }
 
@@ -751,7 +747,7 @@ fn eval_terminal_name_accepts_live_frame_designator() {
 fn frame_terminal_rejects_non_frame_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_frame_terminal(&mut eval, vec![Value::string("not-a-frame")]);
+    let result = builtin_frame_terminal(&mut eval, &[Value::string("not-a-frame")]);
     assert!(result.is_err());
 }
 
@@ -761,7 +757,7 @@ fn frame_terminal_rejects_non_frame_arg_like_gnu() {
     // GNU `frame-terminal` only accepts nil or a live frame; integer
     // arguments signal `wrong-type-argument frame-live-p`. Mirror that.
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_frame_terminal(&mut eval, vec![Value::fixnum(1)]);
+    let result = builtin_frame_terminal(&mut eval, &[Value::fixnum(1)]);
     match result.kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -775,7 +771,7 @@ fn frame_terminal_rejects_non_frame_arg_like_gnu() {
 fn frame_terminal_returns_live_terminal_handle() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let handle = builtin_frame_terminal(&mut eval, vec![Value::NIL]).unwrap();
+    let handle = builtin_frame_terminal(&mut eval, &[Value::NIL]).unwrap();
     let live = builtin_terminal_live_p(&mut eval, &vec![handle]).unwrap();
     assert_eq!(live, Value::T);
     assert_eq!(handle.type_name(), "terminal");
@@ -785,7 +781,7 @@ fn frame_terminal_returns_live_terminal_handle() {
 fn selected_terminal_returns_live_terminal_handle() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let handle = builtin_selected_terminal(vec![]).unwrap();
+    let handle = builtin_selected_terminal(&[]).unwrap();
     let live = builtin_terminal_live_p(&mut eval, &vec![handle]).unwrap();
     assert_eq!(live, Value::T);
 }
@@ -796,8 +792,8 @@ fn frame_terminal_and_terminal_list_are_terminal_objects() {
     crate::emacs_core::terminal::pure::reset_terminal_thread_locals();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
 
-    let terminal = builtin_frame_terminal(&mut eval, vec![Value::NIL]).unwrap();
-    let terminals = builtin_terminal_list(vec![]).unwrap();
+    let terminal = builtin_frame_terminal(&mut eval, &[Value::NIL]).unwrap();
+    let terminals = builtin_terminal_list(&[]).unwrap();
     let listed = neovm_value::value::list_to_vec(&terminals).unwrap();
 
     assert_eq!(terminal.type_name(), "terminal");
@@ -809,7 +805,7 @@ fn frame_terminal_and_terminal_list_are_terminal_objects() {
 #[test]
 fn selected_terminal_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_selected_terminal(vec![Value::NIL]).is_err());
+    assert!(builtin_selected_terminal(&[Value::NIL]).is_err());
 }
 
 #[test]
@@ -817,7 +813,7 @@ fn eval_frame_terminal_accepts_live_frame_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
-    let handle = builtin_frame_terminal(&mut eval, vec![Value::make_frame(frame_id)]).unwrap();
+    let handle = builtin_frame_terminal(&mut eval, &[Value::make_frame(frame_id)]).unwrap();
     let live = builtin_terminal_live_p(&mut eval, &vec![handle]).unwrap();
     assert_eq!(live, Value::T);
 }
@@ -826,7 +822,7 @@ fn eval_frame_terminal_accepts_live_frame_designator() {
 fn redraw_frame_rejects_non_frame_designator() {
     crate::test_utils::init_test_tracing();
     let mut ctx = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_redraw_frame(&mut ctx, vec![Value::string("not-a-frame")]);
+    let result = builtin_redraw_frame(&mut ctx, &[Value::string("not-a-frame")]);
     assert!(result.is_err());
 }
 
@@ -835,7 +831,7 @@ fn eval_redraw_frame_accepts_live_frame_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
-    let result = builtin_redraw_frame(&mut eval, vec![Value::make_frame(frame_id)]).unwrap();
+    let result = builtin_redraw_frame(&mut eval, &[Value::make_frame(frame_id)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -843,7 +839,7 @@ fn eval_redraw_frame_accepts_live_frame_designator() {
 fn frame_edges_string_designator_uses_unquoted_live_frame_error_message() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_frame_edges(&mut eval, vec![Value::string("x")]);
+    let result = builtin_frame_edges(&mut eval, &[Value::string("x")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -857,7 +853,7 @@ fn frame_edges_string_designator_uses_unquoted_live_frame_error_message() {
 fn eval_frame_edges_numeric_designator_reports_numeric_message() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_frame_edges(&mut eval, vec![Value::fixnum(999_999)]);
+    let result = builtin_frame_edges(&mut eval, &[Value::fixnum(999_999)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -874,7 +870,7 @@ fn eval_frame_edges_live_window_designator_includes_buffer_context() {
     let _ = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
     let window =
         crate::emacs_core::window_cmds::builtin_selected_window(&mut eval, &vec![]).unwrap();
-    let result = builtin_frame_edges(&mut eval, vec![window]);
+    let result = builtin_frame_edges(&mut eval, &[window]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -896,7 +892,7 @@ fn eval_frame_edges_live_window_designator_includes_buffer_context() {
 #[test]
 fn open_termscript_uses_batch_tty_error_payload() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_open_termscript(vec![Value::NIL]);
+    let result = builtin_open_termscript(&[Value::NIL]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -913,8 +909,7 @@ fn open_termscript_uses_batch_tty_error_payload() {
 fn send_string_to_terminal_rejects_invalid_terminal_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result =
-        builtin_send_string_to_terminal(&mut eval, vec![Value::string(""), Value::fixnum(1)]);
+    let result = builtin_send_string_to_terminal(&mut eval, &[Value::string(""), Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -923,8 +918,7 @@ fn send_string_to_terminal_accepts_live_terminal_handle() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let handle = terminal_handle_value();
-    let result =
-        builtin_send_string_to_terminal(&mut eval, vec![Value::string(""), handle]).unwrap();
+    let result = builtin_send_string_to_terminal(&mut eval, &[Value::string(""), handle]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -935,7 +929,7 @@ fn eval_send_string_to_terminal_accepts_live_frame_designator() {
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
     let result = builtin_send_string_to_terminal(
         &mut eval,
-        vec![Value::string(""), Value::make_frame(frame_id)],
+        &[Value::string(""), Value::make_frame(frame_id)],
     )
     .unwrap();
     assert!(result.is_nil());
@@ -945,15 +939,15 @@ fn eval_send_string_to_terminal_accepts_live_frame_designator() {
 fn internal_show_cursor_tracks_visibility_state() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let default_visible = builtin_internal_show_cursor_p(&mut eval, vec![]).unwrap();
+    let default_visible = builtin_internal_show_cursor_p(&mut eval, &[]).unwrap();
     assert_eq!(default_visible, Value::T);
 
-    builtin_internal_show_cursor(&mut eval, vec![Value::NIL, Value::NIL]).unwrap();
-    let hidden = builtin_internal_show_cursor_p(&mut eval, vec![]).unwrap();
+    builtin_internal_show_cursor(&mut eval, &[Value::NIL, Value::NIL]).unwrap();
+    let hidden = builtin_internal_show_cursor_p(&mut eval, &[]).unwrap();
     assert!(hidden.is_nil());
 
-    builtin_internal_show_cursor(&mut eval, vec![Value::NIL, Value::T]).unwrap();
-    let visible = builtin_internal_show_cursor_p(&mut eval, vec![]).unwrap();
+    builtin_internal_show_cursor(&mut eval, &[Value::NIL, Value::T]).unwrap();
+    let visible = builtin_internal_show_cursor_p(&mut eval, &[]).unwrap();
     assert_eq!(visible, Value::T);
 }
 
@@ -961,7 +955,7 @@ fn internal_show_cursor_tracks_visibility_state() {
 fn internal_show_cursor_rejects_non_window_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_internal_show_cursor(&mut eval, vec![Value::fixnum(1), Value::NIL]);
+    let result = builtin_internal_show_cursor(&mut eval, &[Value::fixnum(1), Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -972,7 +966,7 @@ fn eval_internal_show_cursor_accepts_live_window_designator() {
     let _ = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
     let window =
         crate::emacs_core::window_cmds::builtin_selected_window(&mut eval, &vec![]).unwrap();
-    let result = builtin_internal_show_cursor(&mut eval, vec![window, Value::T]).unwrap();
+    let result = builtin_internal_show_cursor(&mut eval, &[window, Value::T]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -983,7 +977,7 @@ fn eval_internal_show_cursor_p_accepts_live_window_designator() {
     let _ = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
     let window =
         crate::emacs_core::window_cmds::builtin_selected_window(&mut eval, &vec![]).unwrap();
-    let result = builtin_internal_show_cursor_p(&mut eval, vec![window]).unwrap();
+    let result = builtin_internal_show_cursor_p(&mut eval, &[window]).unwrap();
     assert!((result.is_t() || result.is_nil()));
 }
 
@@ -1008,42 +1002,42 @@ fn eval_internal_show_cursor_tracks_per_window_state() {
     .unwrap();
 
     assert_eq!(
-        builtin_internal_show_cursor_p(&mut eval, vec![selected]).unwrap(),
+        builtin_internal_show_cursor_p(&mut eval, &[selected]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_internal_show_cursor_p(&mut eval, vec![other]).unwrap(),
+        builtin_internal_show_cursor_p(&mut eval, &[other]).unwrap(),
         Value::T
     );
 
-    builtin_internal_show_cursor(&mut eval, vec![Value::NIL, Value::NIL]).unwrap();
+    builtin_internal_show_cursor(&mut eval, &[Value::NIL, Value::NIL]).unwrap();
     assert!(
-        builtin_internal_show_cursor_p(&mut eval, vec![selected])
+        builtin_internal_show_cursor_p(&mut eval, &[selected])
             .unwrap()
             .is_nil()
     );
     assert_eq!(
-        builtin_internal_show_cursor_p(&mut eval, vec![other]).unwrap(),
+        builtin_internal_show_cursor_p(&mut eval, &[other]).unwrap(),
         Value::T
     );
     assert!(
-        builtin_internal_show_cursor_p(&mut eval, vec![])
+        builtin_internal_show_cursor_p(&mut eval, &[])
             .unwrap()
             .is_nil()
     );
 
-    builtin_internal_show_cursor(&mut eval, vec![other, Value::T]).unwrap();
+    builtin_internal_show_cursor(&mut eval, &[other, Value::T]).unwrap();
     assert!(
-        builtin_internal_show_cursor_p(&mut eval, vec![selected])
+        builtin_internal_show_cursor_p(&mut eval, &[selected])
             .unwrap()
             .is_nil()
     );
     assert_eq!(
-        builtin_internal_show_cursor_p(&mut eval, vec![other]).unwrap(),
+        builtin_internal_show_cursor_p(&mut eval, &[other]).unwrap(),
         Value::T
     );
     assert!(
-        builtin_internal_show_cursor_p(&mut eval, vec![])
+        builtin_internal_show_cursor_p(&mut eval, &[])
             .unwrap()
             .is_nil()
     );
@@ -1053,9 +1047,9 @@ fn eval_internal_show_cursor_tracks_per_window_state() {
 fn tty_queries_reject_invalid_terminal_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let tty_type = builtin_tty_type(&mut eval, vec![Value::fixnum(1)]);
-    let tty_top_frame = builtin_tty_top_frame(&mut eval, vec![Value::fixnum(1)]);
-    let controlling = builtin_controlling_tty_p(&mut eval, vec![Value::fixnum(1)]);
+    let tty_type = builtin_tty_type(&mut eval, &[Value::fixnum(1)]);
+    let tty_top_frame = builtin_tty_top_frame(&mut eval, &[Value::fixnum(1)]);
+    let controlling = builtin_controlling_tty_p(&mut eval, &[Value::fixnum(1)]);
     assert!(tty_type.is_err());
     assert!(tty_top_frame.is_err());
     assert!(controlling.is_err());
@@ -1067,17 +1061,17 @@ fn eval_tty_queries_accept_live_frame_designator() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
     assert!(
-        builtin_tty_type(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_tty_type(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_tty_top_frame(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_tty_top_frame(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_controlling_tty_p(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_controlling_tty_p(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
@@ -1088,7 +1082,7 @@ fn suspend_tty_signals_non_text_terminal_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     for args in [vec![], vec![Value::NIL], vec![terminal_handle_value()]] {
-        let result = builtin_suspend_tty(&mut eval, args);
+        let result = builtin_suspend_tty(&mut eval, &args);
         match result.kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
@@ -1109,8 +1103,8 @@ fn eval_suspend_resume_accept_live_frame_and_signal_non_text_terminal_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
-    let suspend = builtin_suspend_tty(&mut eval, vec![Value::make_frame(frame_id)]);
-    let resume = builtin_resume_tty(&mut eval, vec![Value::make_frame(frame_id)]);
+    let suspend = builtin_suspend_tty(&mut eval, &[Value::make_frame(frame_id)]);
+    let resume = builtin_resume_tty(&mut eval, &[Value::make_frame(frame_id)]);
     assert!(suspend.is_err());
     assert!(resume.is_err());
 }
@@ -1120,7 +1114,7 @@ fn resume_tty_signals_non_text_terminal_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     for args in [vec![], vec![Value::NIL], vec![terminal_handle_value()]] {
-        let result = builtin_resume_tty(&mut eval, args);
+        let result = builtin_resume_tty(&mut eval, &args);
         match result.kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
@@ -1291,7 +1285,7 @@ fn install_late_connection_establisher(
 fn x_open_connection_registry_counts(
     eval: &neovm_eval::emacs_core::eval::Context,
 ) -> (usize, usize) {
-    let terminals = builtin_terminal_list(vec![]).unwrap();
+    let terminals = builtin_terminal_list(&[]).unwrap();
     (
         neovm_value::value::list_to_vec(&terminals).unwrap().len(),
         eval.frame_manager().frame_list().len(),
@@ -1303,7 +1297,7 @@ fn assert_x_open_connection_error(
     args: Vec<Value>,
     expected: &str,
 ) {
-    match builtin_x_open_connection(eval, args).kinded() {
+    match builtin_x_open_connection(eval, &args).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             // Exact data also rejects leaking the host's private refusal reason
@@ -1323,7 +1317,7 @@ fn assert_x_open_connection_stringp(
     args: Vec<Value>,
     invalid: Value,
 ) {
-    match builtin_x_open_connection(eval, args).kinded() {
+    match builtin_x_open_connection(eval, &args).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("stringp"), invalid]);
@@ -1385,7 +1379,11 @@ fn x_open_connection_reuses_owned_x11_and_wayland_connections_before_setting_res
                     args.push(resources.map(Value::string).unwrap_or(Value::NIL));
                     args.push(must_succeed);
                 }
-                assert!(builtin_x_open_connection(&mut eval, args).unwrap().is_nil());
+                assert!(
+                    builtin_x_open_connection(&mut eval, &args)
+                        .unwrap()
+                        .is_nil()
+                );
                 assert_eq!(x_open_connection_registry_counts(&eval), before);
                 let state = state.lock().unwrap();
                 assert_eq!(state.resources, resources.unwrap_or("original resources"));
@@ -1570,7 +1568,11 @@ fn x_open_connection_accepts_nil_display_for_the_neo_frontend() {
                         args.push(resources.map(Value::string).unwrap_or(Value::NIL));
                         args.push(must_succeed);
                     }
-                    assert!(builtin_x_open_connection(&mut eval, args).unwrap().is_nil());
+                    assert!(
+                        builtin_x_open_connection(&mut eval, &args)
+                            .unwrap()
+                            .is_nil()
+                    );
                     assert_eq!(x_open_connection_registry_counts(&eval), before);
                     let state = state.lock().unwrap();
                     assert_eq!(state.resources, resources.unwrap_or("original resources"));
@@ -1695,10 +1697,10 @@ fn x_open_connection_daemon_terminal_state(
     eval: &mut Context,
 ) -> XOpenConnectionDaemonTerminalState {
     XOpenConnectionDaemonTerminalState {
-        terminals: builtin_terminal_list(vec![]).unwrap(),
-        selected_terminal: builtin_selected_terminal(vec![]).unwrap(),
-        name: builtin_terminal_name(eval, vec![terminal_handle_value()]).unwrap(),
-        parameters: builtin_terminal_parameters(eval, vec![terminal_handle_value()]).unwrap(),
+        terminals: builtin_terminal_list(&[]).unwrap(),
+        selected_terminal: builtin_selected_terminal(&[]).unwrap(),
+        name: builtin_terminal_name(eval, &[terminal_handle_value()]).unwrap(),
+        parameters: builtin_terminal_parameters(eval, &[terminal_handle_value()]).unwrap(),
         output_method: live_terminal_output_method_for_id(TERMINAL_ID),
         frames: eval
             .frame_manager()
@@ -1803,7 +1805,7 @@ fn x_open_connection_daemon_masks_foreign_reason_without_mutating_live_terminal(
         // Establish a model-owned graphical terminal before refusing another
         // name, so this also detects accidental reinitialization of a live one.
         assert!(
-            builtin_x_open_connection(&mut eval, vec![Value::string(":42")])
+            builtin_x_open_connection(&mut eval, &[Value::string(":42")])
                 .unwrap()
                 .is_nil()
         );
@@ -1814,7 +1816,7 @@ fn x_open_connection_daemon_masks_foreign_reason_without_mutating_live_terminal(
         eval.set_variable("baud-rate", Value::fixnum(73));
         builtin_set_terminal_parameter(
             &mut eval,
-            vec![
+            &[
                 terminal_handle_value(),
                 Value::symbol("x-open-daemon-sentinel"),
                 Value::fixnum(91),
@@ -1888,14 +1890,18 @@ fn x_open_connection_daemon_admits_owner_before_resources_and_preserves_reopen_s
                     args.push(resources.map(Value::string).unwrap_or(Value::NIL));
                     args.push(must_succeed);
                 }
-                assert!(builtin_x_open_connection(&mut eval, args).unwrap().is_nil());
+                assert!(
+                    builtin_x_open_connection(&mut eval, &args)
+                        .unwrap()
+                        .is_nil()
+                );
                 assert_eq!(x_open_connection_registry_counts(&eval), before_counts);
                 assert_eq!(
                     live_terminal_output_method_for_id(TERMINAL_ID),
                     Some(TerminalOutputMethod::WindowSystem)
                 );
                 assert_eq!(
-                    builtin_terminal_name(&mut eval, vec![terminal_handle_value()]).unwrap(),
+                    builtin_terminal_name(&mut eval, &[terminal_handle_value()]).unwrap(),
                     Value::string(&display)
                 );
                 {
@@ -1911,7 +1917,7 @@ fn x_open_connection_daemon_admits_owner_before_resources_and_preserves_reopen_s
                 eval.set_variable("baud-rate", Value::fixnum(73));
                 builtin_set_terminal_parameter(
                     &mut eval,
-                    vec![
+                    &[
                         terminal_handle_value(),
                         Value::symbol("x-open-daemon-sentinel"),
                         Value::fixnum(91),
@@ -1923,7 +1929,7 @@ fn x_open_connection_daemon_admits_owner_before_resources_and_preserves_reopen_s
                 assert!(
                     builtin_x_open_connection(
                         &mut eval,
-                        vec![Value::string(&display), Value::NIL, must_succeed],
+                        &[Value::string(&display), Value::NIL, must_succeed],
                     )
                     .unwrap()
                     .is_nil()
@@ -2154,7 +2160,7 @@ fn x_list_fonts_validates_query_arguments_on_x_display() {
             Value::symbol("invalid-width"),
         ),
     ] {
-        match builtin_x_list_fonts(&mut eval, args).kinded() {
+        match builtin_x_list_fonts(&mut eval, &args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
                 assert_eq!(sig.data, vec![Value::symbol(predicate), invalid]);
@@ -2173,13 +2179,13 @@ fn x_window_system_resource_queries_return_nil() {
     assert!(
         builtin_x_get_resource(
             &mut eval,
-            vec![Value::string("geometry"), Value::string("Geometry")]
+            &[Value::string("geometry"), Value::string("Geometry")]
         )
         .unwrap()
         .is_nil()
     );
     assert!(
-        builtin_x_list_fonts(&mut eval, vec![Value::string("*")])
+        builtin_x_list_fonts(&mut eval, &[Value::string("*")])
             .unwrap()
             .is_nil()
     );
@@ -2189,10 +2195,10 @@ fn x_window_system_resource_queries_return_nil() {
 fn x_open_connection_arity_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let x_open_none = builtin_x_open_connection(&mut eval, vec![]);
+    let x_open_none = builtin_x_open_connection(&mut eval, &[]);
     let x_open_four = builtin_x_open_connection(
         &mut eval,
-        vec![
+        &[
             Value::string("foo"),
             Value::string("xrm"),
             Value::T,
@@ -2272,7 +2278,7 @@ fn x_open_connection_publishes_gnu_window_identity_for_x11_and_wayland() {
             recorded: Arc::clone(&recorded),
         }));
         assert!(
-            builtin_x_open_connection(&mut eval, vec![Value::string(":42")])
+            builtin_x_open_connection(&mut eval, &[Value::string(":42")])
                 .unwrap()
                 .is_nil()
         );
@@ -2299,7 +2305,7 @@ fn x_open_connection_publishes_gnu_window_identity_for_x11_and_wayland() {
             recorded: Arc::clone(&recorded),
         }));
         assert!(
-            builtin_x_open_connection(&mut eval, vec![Value::string("wayland-7")])
+            builtin_x_open_connection(&mut eval, &[Value::string("wayland-7")])
                 .unwrap()
                 .is_nil()
         );
@@ -2392,7 +2398,7 @@ fn x_open_connection_windows_strips_exe_from_invocation_and_resource_name() {
             recorded: Arc::clone(&recorded),
         }));
         assert!(
-            builtin_x_open_connection(&mut eval, vec![Value::string("w32")])
+            builtin_x_open_connection(&mut eval, &[Value::string("w32")])
                 .unwrap()
                 .is_nil()
         );
@@ -2421,18 +2427,18 @@ fn x_open_connection_windows_strips_exe_from_invocation_and_resource_name() {
 fn x_close_connection_argument_shape_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let x_nil = builtin_x_close_connection(&mut eval, vec![Value::NIL]);
-    let x_int = builtin_x_close_connection(&mut eval, vec![Value::fixnum(1)]);
-    let x_str = builtin_x_close_connection(&mut eval, vec![Value::string("")]);
+    let x_nil = builtin_x_close_connection(&mut eval, &[Value::NIL]);
+    let x_int = builtin_x_close_connection(&mut eval, &[Value::fixnum(1)]);
+    let x_str = builtin_x_close_connection(&mut eval, &[Value::string("")]);
     let x_raw = builtin_x_close_connection(
         &mut eval,
-        vec![Value::heap_string(
+        &[Value::heap_string(
             neovm_value::heap_types::LispString::from_unibyte(vec![0xFF]),
         )],
     );
-    let x_term = builtin_x_close_connection(&mut eval, vec![terminal_handle_value()]);
-    let x_close_none = builtin_x_close_connection(&mut eval, vec![]);
-    let x_close_two = builtin_x_close_connection(&mut eval, vec![Value::string("foo"), Value::NIL]);
+    let x_term = builtin_x_close_connection(&mut eval, &[terminal_handle_value()]);
+    let x_close_none = builtin_x_close_connection(&mut eval, &[]);
+    let x_close_two = builtin_x_close_connection(&mut eval, &[Value::string("foo"), Value::NIL]);
     assert!(x_nil.is_err());
     assert!(x_int.is_err());
     assert!(x_str.is_err());
@@ -2469,7 +2475,7 @@ fn eval_x_close_connection_live_frame_uses_window_system_error() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
 
-    let result = builtin_x_close_connection(&mut eval, vec![Value::make_frame(frame_id)]);
+    let result = builtin_x_close_connection(&mut eval, &[Value::make_frame(frame_id)]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -2573,14 +2579,14 @@ fn window_system_kind_domain_matches_gnu_and_neomacs_symbols() {
 fn x_display_pixel_size_errors_match_batch_shapes() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let width_none = builtin_x_display_pixel_width(&mut eval, vec![]);
-    let width_int = builtin_x_display_pixel_width(&mut eval, vec![Value::fixnum(1)]);
-    let width_str = builtin_x_display_pixel_width(&mut eval, vec![Value::string("")]);
-    let width_term = builtin_x_display_pixel_width(&mut eval, vec![terminal_handle_value()]);
-    let height_none = builtin_x_display_pixel_height(&mut eval, vec![]);
-    let height_int = builtin_x_display_pixel_height(&mut eval, vec![Value::fixnum(1)]);
-    let height_str = builtin_x_display_pixel_height(&mut eval, vec![Value::string("")]);
-    let height_term = builtin_x_display_pixel_height(&mut eval, vec![terminal_handle_value()]);
+    let width_none = builtin_x_display_pixel_width(&mut eval, &[]);
+    let width_int = builtin_x_display_pixel_width(&mut eval, &[Value::fixnum(1)]);
+    let width_str = builtin_x_display_pixel_width(&mut eval, &[Value::string("")]);
+    let width_term = builtin_x_display_pixel_width(&mut eval, &[terminal_handle_value()]);
+    let height_none = builtin_x_display_pixel_height(&mut eval, &[]);
+    let height_int = builtin_x_display_pixel_height(&mut eval, &[Value::fixnum(1)]);
+    let height_str = builtin_x_display_pixel_height(&mut eval, &[Value::string("")]);
+    let height_term = builtin_x_display_pixel_height(&mut eval, &[terminal_handle_value()]);
     assert!(width_none.is_err());
     assert!(width_int.is_err());
     assert!(width_str.is_err());
@@ -2629,7 +2635,7 @@ fn x_backspace_delete_keys_p_accepts_a_live_x11_frame() {
     // The synthetic display has no server, so the auxiliary query falls back
     // to the standard keyboard instead of failing startup.
     assert_eq!(
-        builtin_x_backspace_delete_keys_p_eval(&mut eval, vec![Value::make_frame(frame_id.0)],)
+        builtin_x_backspace_delete_keys_p_eval(&mut eval, &[Value::make_frame(frame_id.0)],)
             .unwrap(),
         Value::T
     );
@@ -2642,7 +2648,7 @@ fn x_missing_optional_display_queries_match_batch_no_x_shapes() {
     let term = terminal_handle_value();
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
 
-    type EvalXQuery = fn(&mut neovm_eval::emacs_core::eval::Context, Vec<Value>) -> EvalResult;
+    type EvalXQuery = fn(&mut neovm_eval::emacs_core::eval::Context, &[Value]) -> EvalResult;
     for eval_query in [
         builtin_x_display_backing_store as EvalXQuery,
         builtin_x_display_color_cells,
@@ -2656,7 +2662,7 @@ fn x_missing_optional_display_queries_match_batch_no_x_shapes() {
         builtin_x_server_input_extension_version,
         builtin_x_server_vendor,
     ] {
-        match eval_query(&mut eval, vec![]).kinded() {
+        match eval_query(&mut eval, &[]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(
@@ -2667,7 +2673,7 @@ fn x_missing_optional_display_queries_match_batch_no_x_shapes() {
             other => panic!("expected error signal, got {other:?}"),
         }
 
-        match eval_query(&mut eval, vec![term]).kinded() {
+        match eval_query(&mut eval, &[term]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 // Terminal ID may vary; just check the message pattern.
@@ -2680,7 +2686,7 @@ fn x_missing_optional_display_queries_match_batch_no_x_shapes() {
             other => panic!("expected error signal, got {other:?}"),
         }
 
-        match eval_query(&mut eval, vec![Value::string("x")]).kinded() {
+        match eval_query(&mut eval, &[Value::string("x")]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 let actual_msg = sig.data[0].as_utf8_str().map(String::from);
@@ -2694,7 +2700,7 @@ fn x_missing_optional_display_queries_match_batch_no_x_shapes() {
             other => panic!("expected error signal, got {other:?}"),
         }
 
-        match eval_query(&mut eval, vec![Value::fixnum(1)]).kinded() {
+        match eval_query(&mut eval, &[Value::fixnum(1)]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
                 assert_eq!(
@@ -2705,7 +2711,7 @@ fn x_missing_optional_display_queries_match_batch_no_x_shapes() {
             other => panic!("expected wrong-type-argument signal, got {other:?}"),
         }
 
-        match eval_query(&mut eval, vec![Value::make_frame(frame_id)]).kinded() {
+        match eval_query(&mut eval, &[Value::make_frame(frame_id)]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(
@@ -2732,35 +2738,35 @@ fn x_gui_display_queries_accept_nil_and_live_frames_when_x_is_active() {
         .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
 
     assert_eq!(
-        builtin_x_display_grayscale_p(&mut eval, vec![]).unwrap(),
+        builtin_x_display_grayscale_p(&mut eval, &[]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_x_display_grayscale_p(&mut eval, vec![frame]).unwrap(),
+        builtin_x_display_grayscale_p(&mut eval, &[frame]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_x_display_color_cells(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_x_display_color_cells(&mut eval, &[Value::NIL]).unwrap(),
         Value::fixnum(16_777_216)
     );
     assert_eq!(
-        builtin_x_display_color_cells(&mut eval, vec![frame]).unwrap(),
+        builtin_x_display_color_cells(&mut eval, &[frame]).unwrap(),
         Value::fixnum(16_777_216)
     );
     assert_eq!(
-        builtin_x_display_planes(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_x_display_planes(&mut eval, &[Value::NIL]).unwrap(),
         Value::fixnum(24)
     );
     assert_eq!(
-        builtin_x_display_planes(&mut eval, vec![frame]).unwrap(),
+        builtin_x_display_planes(&mut eval, &[frame]).unwrap(),
         Value::fixnum(24)
     );
     assert_eq!(
-        builtin_x_display_visual_class(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_x_display_visual_class(&mut eval, &[Value::NIL]).unwrap(),
         Value::symbol("true-color")
     );
     assert_eq!(
-        builtin_x_display_visual_class(&mut eval, vec![frame]).unwrap(),
+        builtin_x_display_visual_class(&mut eval, &[frame]).unwrap(),
         Value::symbol("true-color")
     );
 }
@@ -2770,7 +2776,7 @@ fn x_display_set_last_user_time_batch_semantics() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
 
-    match builtin_x_display_set_last_user_time(&mut eval, vec![Value::NIL]).kinded() {
+    match builtin_x_display_set_last_user_time(&mut eval, &[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -2781,7 +2787,7 @@ fn x_display_set_last_user_time_batch_semantics() {
         other => panic!("expected error signal, got {other:?}"),
     }
 
-    match builtin_x_display_set_last_user_time(&mut eval, vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_display_set_last_user_time(&mut eval, &[Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -2792,7 +2798,7 @@ fn x_display_set_last_user_time_batch_semantics() {
         other => panic!("expected error signal, got {other:?}"),
     }
 
-    match builtin_x_display_set_last_user_time(&mut eval, vec![Value::string("x"), Value::NIL])
+    match builtin_x_display_set_last_user_time(&mut eval, &[Value::string("x"), Value::NIL])
         .kinded()
     {
         Err(FlowKind::Signal(sig)) => {
@@ -2805,7 +2811,7 @@ fn x_display_set_last_user_time_batch_semantics() {
         other => panic!("expected error signal, got {other:?}"),
     }
 
-    match builtin_x_display_set_last_user_time(&mut eval, vec![Value::NIL, Value::string("x")])
+    match builtin_x_display_set_last_user_time(&mut eval, &[Value::NIL, Value::string("x")])
         .kinded()
     {
         Err(FlowKind::Signal(sig)) => {
@@ -2815,7 +2821,7 @@ fn x_display_set_last_user_time_batch_semantics() {
         other => panic!("expected error signal, got {other:?}"),
     }
 
-    match builtin_x_display_set_last_user_time(&mut eval, vec![Value::NIL, terminal_handle_value()])
+    match builtin_x_display_set_last_user_time(&mut eval, &[Value::NIL, terminal_handle_value()])
         .kinded()
     {
         Err(FlowKind::Signal(sig)) => {
@@ -2828,8 +2834,7 @@ fn x_display_set_last_user_time_batch_semantics() {
         other => panic!("expected error signal, got {other:?}"),
     }
 
-    match builtin_x_display_set_last_user_time(&mut eval, vec![Value::NIL, Value::fixnum(1)])
-        .kinded()
+    match builtin_x_display_set_last_user_time(&mut eval, &[Value::NIL, Value::fixnum(1)]).kinded()
     {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -2841,14 +2846,14 @@ fn x_display_set_last_user_time_batch_semantics() {
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
 
-    match builtin_x_display_set_last_user_time(&mut eval, vec![]).kinded() {
+    match builtin_x_display_set_last_user_time(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
     match builtin_x_display_set_last_user_time(
         &mut eval,
-        vec![Value::NIL, Value::fixnum(1), Value::NIL],
+        &[Value::NIL, Value::fixnum(1), Value::NIL],
     )
     .kinded()
     {
@@ -2872,7 +2877,7 @@ fn x_display_set_last_user_time_eval_uses_user_time_designator_payloads() {
         Value::make_frame(frame_id),
         term,
     ] {
-        match builtin_x_display_set_last_user_time(&mut eval, vec![display, Value::string("x")])
+        match builtin_x_display_set_last_user_time(&mut eval, &[display, Value::string("x")])
             .kinded()
         {
             Err(FlowKind::Signal(sig)) => {
@@ -2884,7 +2889,7 @@ fn x_display_set_last_user_time_eval_uses_user_time_designator_payloads() {
 
         match builtin_x_display_set_last_user_time(
             &mut eval,
-            vec![display, Value::make_frame(frame_id)],
+            &[display, Value::make_frame(frame_id)],
         )
         .kinded()
         {
@@ -2898,7 +2903,7 @@ fn x_display_set_last_user_time_eval_uses_user_time_designator_payloads() {
             other => panic!("expected error signal, got {other:?}"),
         }
 
-        match builtin_x_display_set_last_user_time(&mut eval, vec![display, term]).kinded() {
+        match builtin_x_display_set_last_user_time(&mut eval, &[display, term]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(
@@ -2914,26 +2919,26 @@ fn x_display_set_last_user_time_eval_uses_user_time_designator_payloads() {
 #[test]
 fn x_selection_queries_and_old_gtk_dialog_batch_semantics() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_x_selection_exists_p(vec![]).unwrap().is_nil());
-    assert!(builtin_x_selection_owner_p(vec![]).unwrap().is_nil());
+    assert!(builtin_x_selection_exists_p(&[]).unwrap().is_nil());
+    assert!(builtin_x_selection_owner_p(&[]).unwrap().is_nil());
     assert!(
-        builtin_x_selection_exists_p(vec![Value::symbol("PRIMARY"), Value::symbol("STRING")])
+        builtin_x_selection_exists_p(&[Value::symbol("PRIMARY"), Value::symbol("STRING")])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_x_selection_owner_p(vec![Value::symbol("PRIMARY"), Value::fixnum(1)])
+        builtin_x_selection_owner_p(&[Value::symbol("PRIMARY"), Value::fixnum(1)])
             .unwrap()
             .is_nil()
     );
-    match builtin_x_selection_exists_p(vec![Value::fixnum(1)]).kinded() {
+    match builtin_x_selection_exists_p(&[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("symbolp"), Value::fixnum(1)]);
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_selection_owner_p(vec![Value::fixnum(1)]).kinded() {
+    match builtin_x_selection_owner_p(&[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("symbolp"), Value::fixnum(1)]);
@@ -2941,8 +2946,8 @@ fn x_selection_queries_and_old_gtk_dialog_batch_semantics() {
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
 
-    assert!(builtin_x_uses_old_gtk_dialog(vec![]).unwrap().is_nil());
-    match builtin_x_uses_old_gtk_dialog(vec![Value::NIL]).kinded() {
+    assert!(builtin_x_uses_old_gtk_dialog(&[]).unwrap().is_nil());
+    match builtin_x_uses_old_gtk_dialog(&[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
@@ -2952,7 +2957,7 @@ fn x_selection_queries_and_old_gtk_dialog_batch_semantics() {
 fn x_geometry_fonts_and_resource_batch_semantics() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_x_parse_geometry(vec![Value::string("80x24+10+20")]).unwrap(),
+        builtin_x_parse_geometry(&[Value::string("80x24+10+20")]).unwrap(),
         Value::list(vec![
             Value::cons(Value::symbol("height"), Value::fixnum(24)),
             Value::cons(Value::symbol("width"), Value::fixnum(80)),
@@ -2961,18 +2966,18 @@ fn x_geometry_fonts_and_resource_batch_semantics() {
         ])
     );
     assert_eq!(
-        builtin_x_parse_geometry(vec![Value::string("80x24")]).unwrap(),
+        builtin_x_parse_geometry(&[Value::string("80x24")]).unwrap(),
         Value::list(vec![
             Value::cons(Value::symbol("height"), Value::fixnum(24)),
             Value::cons(Value::symbol("width"), Value::fixnum(80)),
         ])
     );
     assert!(
-        builtin_x_parse_geometry(vec![Value::string("x")])
+        builtin_x_parse_geometry(&[Value::string("x")])
             .unwrap()
             .is_nil()
     );
-    match builtin_x_parse_geometry(vec![Value::fixnum(1)]).kinded() {
+    match builtin_x_parse_geometry(&[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("stringp"), Value::fixnum(1)]);
@@ -2980,13 +2985,13 @@ fn x_geometry_fonts_and_resource_batch_semantics() {
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
 
-    assert!(builtin_x_family_fonts(vec![]).unwrap().is_nil());
+    assert!(builtin_x_family_fonts(&[]).unwrap().is_nil());
     assert!(
-        builtin_x_family_fonts(vec![Value::string("abc"), Value::NIL])
+        builtin_x_family_fonts(&[Value::string("abc"), Value::NIL])
             .unwrap()
             .is_nil()
     );
-    match builtin_x_family_fonts(vec![Value::fixnum(1), Value::fixnum(1)]).kinded() {
+    match builtin_x_family_fonts(&[Value::fixnum(1), Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -2996,7 +3001,7 @@ fn x_geometry_fonts_and_resource_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_family_fonts(vec![Value::fixnum(1), Value::NIL]).kinded() {
+    match builtin_x_family_fonts(&[Value::fixnum(1), Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("stringp"), Value::fixnum(1)]);
@@ -3006,7 +3011,7 @@ fn x_geometry_fonts_and_resource_batch_semantics() {
 
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
 
-    match builtin_x_list_fonts(&mut eval, vec![Value::NIL]).kinded() {
+    match builtin_x_list_fonts(&mut eval, &[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3019,7 +3024,7 @@ fn x_geometry_fonts_and_resource_batch_semantics() {
         other => panic!("expected error signal, got {other:?}"),
     }
 
-    match builtin_x_get_resource(&mut eval, vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_get_resource(&mut eval, &[Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3031,7 +3036,7 @@ fn x_geometry_fonts_and_resource_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_get_resource(&mut eval, vec![Value::NIL]).kinded() {
+    match builtin_x_get_resource(&mut eval, &[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
@@ -3041,7 +3046,7 @@ fn x_geometry_fonts_and_resource_batch_semantics() {
 fn x_property_and_frame_arg_batch_semantics() {
     crate::test_utils::init_test_tracing();
     for args in [vec![], vec![Value::NIL], vec![Value::mint_frame(1)]] {
-        match builtin_x_backspace_delete_keys_p(args).kinded() {
+        match builtin_x_backspace_delete_keys_p(&args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(
@@ -3052,7 +3057,7 @@ fn x_property_and_frame_arg_batch_semantics() {
             other => panic!("expected error signal, got {other:?}"),
         }
     }
-    match builtin_x_backspace_delete_keys_p(vec![Value::fixnum(1)]).kinded() {
+    match builtin_x_backspace_delete_keys_p(&[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -3063,7 +3068,7 @@ fn x_property_and_frame_arg_batch_semantics() {
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
 
-    match builtin_x_get_atom_name(vec![Value::symbol("WM_CLASS")]).kinded() {
+    match builtin_x_get_atom_name(&[Value::symbol("WM_CLASS")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3073,7 +3078,7 @@ fn x_property_and_frame_arg_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_get_atom_name(vec![Value::symbol("WM_CLASS"), Value::fixnum(1)]).kinded() {
+    match builtin_x_get_atom_name(&[Value::symbol("WM_CLASS"), Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -3084,7 +3089,7 @@ fn x_property_and_frame_arg_batch_semantics() {
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
 
-    match builtin_x_window_property(vec![Value::string("WM_NAME")]).kinded() {
+    match builtin_x_window_property(&[Value::string("WM_NAME")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3094,7 +3099,7 @@ fn x_property_and_frame_arg_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_window_property(vec![Value::string("WM_NAME"), Value::fixnum(1)]).kinded() {
+    match builtin_x_window_property(&[Value::string("WM_NAME"), Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -3104,7 +3109,7 @@ fn x_property_and_frame_arg_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_window_property(vec![
+    match builtin_x_window_property(&[
         Value::string("WM_NAME"),
         Value::NIL,
         Value::NIL,
@@ -3119,7 +3124,7 @@ fn x_property_and_frame_arg_batch_semantics() {
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
-    match builtin_x_window_property_attributes(vec![Value::string("WM_NAME")]).kinded() {
+    match builtin_x_window_property_attributes(&[Value::string("WM_NAME")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3129,7 +3134,7 @@ fn x_property_and_frame_arg_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_window_property_attributes(vec![Value::string("WM_NAME"), Value::fixnum(1)])
+    match builtin_x_window_property_attributes(&[Value::string("WM_NAME"), Value::fixnum(1)])
         .kinded()
     {
         Err(FlowKind::Signal(sig)) => {
@@ -3141,7 +3146,7 @@ fn x_property_and_frame_arg_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_window_property_attributes(vec![
+    match builtin_x_window_property_attributes(&[
         Value::string("WM_NAME"),
         Value::NIL,
         Value::NIL,
@@ -3171,7 +3176,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         #[cfg(windows)]
         assert_eq!(builtin_x_synchronize(&mut eval, args).unwrap(), Value::NIL);
         #[cfg(not(windows))]
-        match builtin_x_synchronize(&mut eval, args).kinded() {
+        match builtin_x_synchronize(&mut eval, &args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(
@@ -3182,16 +3187,16 @@ fn x_coordinate_sync_and_message_batch_semantics() {
             other => panic!("expected error signal, got {other:?}"),
         }
     }
-    match builtin_x_synchronize(&mut eval, vec![]).kinded() {
+    match builtin_x_synchronize(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_synchronize(&mut eval, vec![Value::T, Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_synchronize(&mut eval, &[Value::T, Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
-    match builtin_x_translate_coordinates(vec![Value::NIL]).kinded() {
+    match builtin_x_translate_coordinates(&[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3201,7 +3206,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_translate_coordinates(vec![Value::mint_frame(1)]).kinded() {
+    match builtin_x_translate_coordinates(&[Value::mint_frame(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3211,7 +3216,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_translate_coordinates(vec![Value::fixnum(1)]).kinded() {
+    match builtin_x_translate_coordinates(&[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -3221,14 +3226,14 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_translate_coordinates(vec![Value::string("x")]).kinded() {
+    match builtin_x_translate_coordinates(&[Value::string("x")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(sig.data, vec![Value::string("Display x can’t be opened")]);
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_translate_coordinates(vec![term]).kinded() {
+    match builtin_x_translate_coordinates(&[term]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3238,11 +3243,11 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_translate_coordinates(vec![]).kinded() {
+    match builtin_x_translate_coordinates(&[]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_translate_coordinates(vec![
+    match builtin_x_translate_coordinates(&[
         Value::NIL,
         Value::NIL,
         Value::NIL,
@@ -3257,7 +3262,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
-    match builtin_x_frame_list_z_order(vec![]).kinded() {
+    match builtin_x_frame_list_z_order(&[]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3267,7 +3272,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_frame_list_z_order(vec![Value::mint_frame(1)]).kinded() {
+    match builtin_x_frame_list_z_order(&[Value::mint_frame(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3277,7 +3282,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_frame_list_z_order(vec![Value::fixnum(1)]).kinded() {
+    match builtin_x_frame_list_z_order(&[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -3287,14 +3292,14 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_frame_list_z_order(vec![Value::string("x")]).kinded() {
+    match builtin_x_frame_list_z_order(&[Value::string("x")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(sig.data, vec![Value::string("Display x can’t be opened")]);
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_frame_list_z_order(vec![term]).kinded() {
+    match builtin_x_frame_list_z_order(&[term]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -3304,12 +3309,12 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_frame_list_z_order(vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_frame_list_z_order(&[Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
-    match builtin_x_send_client_message(vec![
+    match builtin_x_send_client_message(&[
         Value::NIL,
         Value::NIL,
         Value::NIL,
@@ -3328,7 +3333,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_send_client_message(vec![
+    match builtin_x_send_client_message(&[
         Value::mint_frame(1),
         Value::NIL,
         Value::NIL,
@@ -3347,7 +3352,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_send_client_message(vec![
+    match builtin_x_send_client_message(&[
         Value::fixnum(1),
         Value::NIL,
         Value::NIL,
@@ -3366,7 +3371,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_send_client_message(vec![
+    match builtin_x_send_client_message(&[
         Value::string("x"),
         Value::NIL,
         Value::NIL,
@@ -3382,7 +3387,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_send_client_message(vec![
+    match builtin_x_send_client_message(&[
         term,
         Value::NIL,
         Value::NIL,
@@ -3401,7 +3406,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_send_client_message(vec![
+    match builtin_x_send_client_message(&[
         Value::NIL,
         Value::NIL,
         Value::NIL,
@@ -3423,14 +3428,14 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let term = terminal_handle_value();
 
-    match builtin_x_popup_dialog(&mut eval, vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_popup_dialog(&mut eval, &[Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("windowp"), Value::NIL]);
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_popup_dialog(&mut eval, vec![Value::mint_frame(1), Value::NIL]).kinded() {
+    match builtin_x_popup_dialog(&mut eval, &[Value::mint_frame(1), Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("stringp"), Value::NIL]);
@@ -3439,7 +3444,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     }
     match builtin_x_popup_dialog(
         &mut eval,
-        vec![Value::mint_frame(1), Value::list(vec![Value::string("A")])],
+        &[Value::mint_frame(1), Value::list(vec![Value::string("A")])],
     )
     .kinded()
     {
@@ -3452,7 +3457,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert!(
         builtin_x_popup_dialog(
             &mut eval,
-            vec![
+            &[
                 Value::mint_frame(1),
                 Value::list(vec![
                     Value::string("Title"),
@@ -3466,7 +3471,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert!(
         builtin_x_popup_dialog(
             &mut eval,
-            vec![
+            &[
                 Value::T,
                 Value::list(vec![
                     Value::string("Title"),
@@ -3480,7 +3485,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert!(
         builtin_x_popup_dialog(
             &mut eval,
-            vec![
+            &[
                 Value::mint_frame(1),
                 Value::list(vec![Value::string("A"), Value::fixnum(1)]),
             ],
@@ -3489,7 +3494,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
         .is_nil()
     );
     for arg in [Value::string("x"), Value::fixnum(1), term] {
-        match builtin_x_popup_dialog(&mut eval, vec![arg, Value::NIL]).kinded() {
+        match builtin_x_popup_dialog(&mut eval, &[arg, Value::NIL]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
                 assert_eq!(sig.data, vec![Value::symbol("windowp"), Value::NIL]);
@@ -3497,19 +3502,16 @@ fn x_popup_dialog_and_menu_batch_semantics() {
             other => panic!("expected wrong-type-argument signal, got {other:?}"),
         }
     }
-    match builtin_x_popup_dialog(&mut eval, vec![]).kinded() {
+    match builtin_x_popup_dialog(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_popup_dialog(&mut eval, vec![Value::NIL]).kinded() {
+    match builtin_x_popup_dialog(&mut eval, &[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_popup_dialog(
-        &mut eval,
-        vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL],
-    )
-    .kinded()
+    match builtin_x_popup_dialog(&mut eval, &[Value::NIL, Value::NIL, Value::NIL, Value::NIL])
+        .kinded()
     {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
@@ -3528,12 +3530,12 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     ]);
 
     assert!(
-        builtin_x_popup_menu(&mut eval, vec![Value::NIL, Value::NIL])
+        builtin_x_popup_menu(&mut eval, &[Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_x_popup_menu(&mut eval, vec![Value::NIL, basic_menu])
+        builtin_x_popup_menu(&mut eval, &[Value::NIL, basic_menu])
             .unwrap()
             .is_nil()
     );
@@ -3544,7 +3546,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
         term,
     ] {
         assert_wta(
-            builtin_x_popup_menu(&mut eval, vec![pos, Value::NIL]),
+            builtin_x_popup_menu(&mut eval, &[pos, Value::NIL]),
             "listp",
             pos,
         );
@@ -3553,7 +3555,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::fixnum(0), Value::fixnum(0)]),
                 Value::NIL,
             ],
@@ -3564,7 +3566,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::fixnum(0), Value::fixnum(0)]),
                 basic_menu,
             ],
@@ -3573,19 +3575,19 @@ fn x_popup_dialog_and_menu_batch_semantics() {
         Value::fixnum(0),
     );
     assert_wta(
-        builtin_x_popup_menu(&mut eval, vec![Value::list(vec![Value::NIL]), Value::NIL]),
+        builtin_x_popup_menu(&mut eval, &[Value::list(vec![Value::NIL]), Value::NIL]),
         "stringp",
         Value::NIL,
     );
     assert_wta(
-        builtin_x_popup_menu(&mut eval, vec![Value::list(vec![Value::NIL]), basic_menu]),
+        builtin_x_popup_menu(&mut eval, &[Value::list(vec![Value::NIL]), basic_menu]),
         "consp",
         Value::T,
     );
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![Value::list(vec![Value::symbol("menu-bar")]), Value::NIL],
+            &[Value::list(vec![Value::symbol("menu-bar")]), Value::NIL],
         ),
         "stringp",
         Value::NIL,
@@ -3593,7 +3595,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![Value::list(vec![Value::symbol("menu-bar")]), basic_menu],
+            &[Value::list(vec![Value::symbol("menu-bar")]), basic_menu],
         ),
         "consp",
         Value::T,
@@ -3601,7 +3603,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![Value::list(vec![Value::symbol("mouse-1")]), Value::NIL],
+            &[Value::list(vec![Value::symbol("mouse-1")]), Value::NIL],
         ),
         "stringp",
         Value::NIL,
@@ -3609,7 +3611,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![Value::list(vec![Value::symbol("mouse-1")]), basic_menu],
+            &[Value::list(vec![Value::symbol("mouse-1")]), basic_menu],
         ),
         "consp",
         Value::T,
@@ -3618,7 +3620,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![Value::list(vec![Value::NIL, Value::NIL]), Value::NIL],
+            &[Value::list(vec![Value::NIL, Value::NIL]), Value::NIL],
         ),
         "stringp",
         Value::NIL,
@@ -3626,7 +3628,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![Value::list(vec![Value::NIL, Value::NIL]), basic_menu],
+            &[Value::list(vec![Value::NIL, Value::NIL]), basic_menu],
         ),
         "consp",
         Value::T,
@@ -3634,7 +3636,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert!(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![Value::string("A")]),
             ]
@@ -3645,7 +3647,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![Value::string("A"), Value::fixnum(1)]),
             ],
@@ -3656,7 +3658,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![
                     Value::fixnum(1),
@@ -3670,7 +3672,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![Value::cons(Value::string("A"), Value::T)]),
             ],
@@ -3681,7 +3683,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![Value::list(vec![Value::NIL, Value::NIL]), Value::fixnum(1)],
+            &[Value::list(vec![Value::NIL, Value::NIL]), Value::fixnum(1)],
         ),
         "listp",
         Value::fixnum(1),
@@ -3689,7 +3691,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::string("x"),
             ],
@@ -3700,7 +3702,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![Value::string("A"), Value::NIL]),
             ],
@@ -3711,7 +3713,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![
                     Value::string("A"),
@@ -3725,7 +3727,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert!(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![
                     Value::string("A"),
@@ -3739,7 +3741,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert!(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![
                     Value::string("A"),
@@ -3756,7 +3758,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![
                     Value::string("A"),
@@ -3770,7 +3772,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::NIL, Value::NIL]),
                 Value::list(vec![
                     Value::string("A"),
@@ -3785,7 +3787,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::list(vec![Value::fixnum(0), Value::fixnum(0)])]),
                 Value::NIL,
             ],
@@ -3796,7 +3798,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![Value::list(vec![Value::fixnum(0), Value::fixnum(0)])]),
                 basic_menu,
             ],
@@ -3807,7 +3809,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![
                     Value::list(vec![Value::fixnum(0), Value::fixnum(0)]),
                     Value::fixnum(1),
@@ -3821,7 +3823,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::list(vec![
                     Value::list(vec![Value::fixnum(0), Value::fixnum(0)]),
                     Value::fixnum(1),
@@ -3835,7 +3837,7 @@ fn x_popup_dialog_and_menu_batch_semantics() {
     assert_wta(
         builtin_x_popup_menu(
             &mut eval,
-            vec![
+            &[
                 Value::cons(
                     Value::list(vec![Value::fixnum(0), Value::fixnum(0)]),
                     Value::fixnum(0),
@@ -3846,15 +3848,15 @@ fn x_popup_dialog_and_menu_batch_semantics() {
         "listp",
         Value::fixnum(0),
     );
-    match builtin_x_popup_menu(&mut eval, vec![]).kinded() {
+    match builtin_x_popup_menu(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_popup_menu(&mut eval, vec![Value::NIL]).kinded() {
+    match builtin_x_popup_menu(&mut eval, &[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_popup_menu(&mut eval, vec![Value::NIL, Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_popup_menu(&mut eval, &[Value::NIL, Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
@@ -4149,38 +4151,38 @@ fn x_clipboard_input_context_batch_semantics() {
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     };
 
-    assert!(builtin_x_get_clipboard(vec![]).unwrap().is_nil());
-    assert_wrong_number(builtin_x_get_clipboard(vec![Value::NIL]));
+    assert!(builtin_x_get_clipboard(&[]).unwrap().is_nil());
+    assert_wrong_number(builtin_x_get_clipboard(&[Value::NIL]));
 
     assert_error(
-        builtin_x_get_modifier_masks(vec![]),
+        builtin_x_get_modifier_masks(&[]),
         "X windows are not in use or not initialized",
     );
     assert_error(
-        builtin_x_get_modifier_masks(vec![Value::NIL]),
+        builtin_x_get_modifier_masks(&[Value::NIL]),
         "X windows are not in use or not initialized",
     );
     assert_error(
-        builtin_x_get_modifier_masks(vec![term]),
+        builtin_x_get_modifier_masks(&[term]),
         "Terminal 0 is not an X display",
     );
     assert_wrong_type(
-        builtin_x_get_modifier_masks(vec![Value::fixnum(1)]),
+        builtin_x_get_modifier_masks(&[Value::fixnum(1)]),
         "frame-live-p",
         Value::fixnum(1),
     );
     assert_error(
-        builtin_x_get_modifier_masks(vec![Value::string("x")]),
+        builtin_x_get_modifier_masks(&[Value::string("x")]),
         "Display x can’t be opened",
     );
     assert_error(
-        builtin_x_get_modifier_masks(vec![frame]),
+        builtin_x_get_modifier_masks(&[frame]),
         "Window system frame should be used",
     );
-    assert_wrong_number(builtin_x_get_modifier_masks(vec![Value::NIL, Value::NIL]));
+    assert_wrong_number(builtin_x_get_modifier_masks(&[Value::NIL, Value::NIL]));
 
-    assert!(builtin_x_hide_tip(vec![]).unwrap().is_nil());
-    assert_wrong_number(builtin_x_hide_tip(vec![Value::NIL]));
+    assert!(builtin_x_hide_tip(&[]).unwrap().is_nil());
+    assert_wrong_number(builtin_x_hide_tip(&[Value::NIL]));
 
     for arg in [
         Value::NIL,
@@ -4190,45 +4192,45 @@ fn x_clipboard_input_context_batch_semantics() {
         frame,
     ] {
         assert!(
-            builtin_x_internal_focus_input_context(vec![arg])
+            builtin_x_internal_focus_input_context(&[arg])
                 .unwrap()
                 .is_nil()
         );
     }
-    assert_wrong_number(builtin_x_internal_focus_input_context(vec![]));
-    assert_wrong_number(builtin_x_internal_focus_input_context(vec![
+    assert_wrong_number(builtin_x_internal_focus_input_context(&[]));
+    assert_wrong_number(builtin_x_internal_focus_input_context(&[
         Value::NIL,
         Value::NIL,
     ]));
 
     assert_error(
-        builtin_x_wm_set_size_hint(vec![]),
+        builtin_x_wm_set_size_hint(&[]),
         "Window system frame should be used",
     );
     assert_error(
-        builtin_x_wm_set_size_hint(vec![Value::NIL]),
+        builtin_x_wm_set_size_hint(&[Value::NIL]),
         "Window system frame should be used",
     );
     assert_wrong_type(
-        builtin_x_wm_set_size_hint(vec![term]),
+        builtin_x_wm_set_size_hint(&[term]),
         "frame-live-p",
         terminal_handle_value(),
     );
     assert_wrong_type(
-        builtin_x_wm_set_size_hint(vec![Value::fixnum(1)]),
+        builtin_x_wm_set_size_hint(&[Value::fixnum(1)]),
         "frame-live-p",
         Value::fixnum(1),
     );
     assert_wrong_type(
-        builtin_x_wm_set_size_hint(vec![Value::string("x")]),
+        builtin_x_wm_set_size_hint(&[Value::string("x")]),
         "frame-live-p",
         Value::string("x"),
     );
     assert_error(
-        builtin_x_wm_set_size_hint(vec![frame]),
+        builtin_x_wm_set_size_hint(&[frame]),
         "Window system frame should be used",
     );
-    assert_wrong_number(builtin_x_wm_set_size_hint(vec![Value::NIL, Value::NIL]));
+    assert_wrong_number(builtin_x_wm_set_size_hint(&[Value::NIL, Value::NIL]));
 }
 
 #[test]
@@ -4255,15 +4257,15 @@ fn x_selection_property_tip_batch_semantics() {
     };
 
     assert_error(
-        builtin_x_change_window_property(vec![Value::string("P"), Value::string("V")]),
+        builtin_x_change_window_property(&[Value::string("P"), Value::string("V")]),
         "Window system frame should be used",
     );
     assert_error(
-        builtin_x_change_window_property(vec![Value::string("P"), Value::string("V"), Value::NIL]),
+        builtin_x_change_window_property(&[Value::string("P"), Value::string("V"), Value::NIL]),
         "Window system frame should be used",
     );
     assert_error(
-        builtin_x_change_window_property(vec![
+        builtin_x_change_window_property(&[
             Value::string("P"),
             Value::string("V"),
             Value::NIL,
@@ -4274,7 +4276,7 @@ fn x_selection_property_tip_batch_semantics() {
         ]),
         "Window system frame should be used",
     );
-    assert_wrong_number(builtin_x_change_window_property(vec![
+    assert_wrong_number(builtin_x_change_window_property(&[
         Value::string("P"),
         Value::string("V"),
         Value::NIL,
@@ -4286,18 +4288,18 @@ fn x_selection_property_tip_batch_semantics() {
     ]));
 
     assert_error(
-        builtin_x_delete_window_property(vec![Value::string("P")]),
+        builtin_x_delete_window_property(&[Value::string("P")]),
         "Window system frame should be used",
     );
     assert_error(
-        builtin_x_delete_window_property(vec![Value::string("P"), Value::NIL]),
+        builtin_x_delete_window_property(&[Value::string("P"), Value::NIL]),
         "Window system frame should be used",
     );
     assert_error(
-        builtin_x_delete_window_property(vec![Value::string("P"), Value::NIL, Value::NIL]),
+        builtin_x_delete_window_property(&[Value::string("P"), Value::NIL, Value::NIL]),
         "Window system frame should be used",
     );
-    assert_wrong_number(builtin_x_delete_window_property(vec![
+    assert_wrong_number(builtin_x_delete_window_property(&[
         Value::string("P"),
         Value::NIL,
         Value::NIL,
@@ -4305,76 +4307,60 @@ fn x_selection_property_tip_batch_semantics() {
     ]));
 
     assert!(
-        builtin_x_disown_selection_internal(vec![Value::NIL])
+        builtin_x_disown_selection_internal(&[Value::NIL])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_x_disown_selection_internal(vec![Value::NIL, Value::NIL])
+        builtin_x_disown_selection_internal(&[Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_x_disown_selection_internal(vec![Value::NIL, Value::NIL, Value::NIL])
+        builtin_x_disown_selection_internal(&[Value::NIL, Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
-    assert_wrong_number(builtin_x_disown_selection_internal(vec![]));
-    assert_wrong_number(builtin_x_disown_selection_internal(vec![
+    assert_wrong_number(builtin_x_disown_selection_internal(&[]));
+    assert_wrong_number(builtin_x_disown_selection_internal(&[
         Value::NIL,
         Value::NIL,
         Value::NIL,
         Value::NIL,
     ]));
 
-    assert_wrong_type(builtin_x_get_local_selection(vec![]), "consp", Value::NIL);
+    assert_wrong_type(builtin_x_get_local_selection(&[]), "consp", Value::NIL);
     assert_wrong_type(
-        builtin_x_get_local_selection(vec![Value::NIL]),
+        builtin_x_get_local_selection(&[Value::NIL]),
         "consp",
         Value::NIL,
     );
     assert_wrong_type(
-        builtin_x_get_local_selection(vec![Value::NIL, Value::NIL]),
+        builtin_x_get_local_selection(&[Value::NIL, Value::NIL]),
         "consp",
         Value::NIL,
     );
-    assert_wrong_number(builtin_x_get_local_selection(vec![
+    assert_wrong_number(builtin_x_get_local_selection(&[
         Value::NIL,
         Value::NIL,
         Value::NIL,
     ]));
 
     assert_error(
-        builtin_x_get_selection_internal(vec![Value::NIL, Value::NIL]),
+        builtin_x_get_selection_internal(&[Value::NIL, Value::NIL]),
         "X selection unavailable for this frame",
     );
     assert_error(
-        builtin_x_get_selection_internal(vec![Value::NIL, Value::NIL, Value::NIL]),
+        builtin_x_get_selection_internal(&[Value::NIL, Value::NIL, Value::NIL]),
         "X selection unavailable for this frame",
     );
     assert_error(
-        builtin_x_get_selection_internal(vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL]),
+        builtin_x_get_selection_internal(&[Value::NIL, Value::NIL, Value::NIL, Value::NIL]),
         "X selection unavailable for this frame",
     );
-    assert_wrong_number(builtin_x_get_selection_internal(vec![]));
-    assert_wrong_number(builtin_x_get_selection_internal(vec![
+    assert_wrong_number(builtin_x_get_selection_internal(&[]));
+    assert_wrong_number(builtin_x_get_selection_internal(&[
         Value::NIL,
-        Value::NIL,
-        Value::NIL,
-        Value::NIL,
-        Value::NIL,
-    ]));
-
-    assert_error(
-        builtin_x_own_selection_internal(vec![Value::NIL, Value::NIL]),
-        "X selection unavailable for this frame",
-    );
-    assert_error(
-        builtin_x_own_selection_internal(vec![Value::NIL, Value::NIL, Value::NIL]),
-        "X selection unavailable for this frame",
-    );
-    assert_wrong_number(builtin_x_own_selection_internal(vec![Value::NIL]));
-    assert_wrong_number(builtin_x_own_selection_internal(vec![
         Value::NIL,
         Value::NIL,
         Value::NIL,
@@ -4382,16 +4368,32 @@ fn x_selection_property_tip_batch_semantics() {
     ]));
 
     assert_error(
-        builtin_x_show_tip(vec![Value::string("m")]),
+        builtin_x_own_selection_internal(&[Value::NIL, Value::NIL]),
+        "X selection unavailable for this frame",
+    );
+    assert_error(
+        builtin_x_own_selection_internal(&[Value::NIL, Value::NIL, Value::NIL]),
+        "X selection unavailable for this frame",
+    );
+    assert_wrong_number(builtin_x_own_selection_internal(&[Value::NIL]));
+    assert_wrong_number(builtin_x_own_selection_internal(&[
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    ]));
+
+    assert_error(
+        builtin_x_show_tip(&[Value::string("m")]),
         "Window system frame should be used",
     );
     assert_wrong_type(
-        builtin_x_show_tip(vec![Value::fixnum(1)]),
+        builtin_x_show_tip(&[Value::fixnum(1)]),
         "stringp",
         Value::fixnum(1),
     );
     assert_error(
-        builtin_x_show_tip(vec![
+        builtin_x_show_tip(&[
             Value::string("m"),
             Value::NIL,
             Value::NIL,
@@ -4401,8 +4403,8 @@ fn x_selection_property_tip_batch_semantics() {
         ]),
         "Window system frame should be used",
     );
-    assert_wrong_number(builtin_x_show_tip(vec![]));
-    assert_wrong_number(builtin_x_show_tip(vec![
+    assert_wrong_number(builtin_x_show_tip(&[]));
+    assert_wrong_number(builtin_x_show_tip(&[
         Value::string("m"),
         Value::NIL,
         Value::NIL,
@@ -4428,53 +4430,46 @@ fn gui_selection_batch_semantics() {
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     };
 
-    assert!(builtin_gui_get_selection(vec![]).unwrap().is_nil());
+    assert!(builtin_gui_get_selection(&[]).unwrap().is_nil());
+    assert!(builtin_gui_get_selection(&[Value::NIL]).unwrap().is_nil());
     assert!(
-        builtin_gui_get_selection(vec![Value::NIL])
+        builtin_gui_get_selection(&[Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
-    assert!(
-        builtin_gui_get_selection(vec![Value::NIL, Value::NIL])
-            .unwrap()
-            .is_nil()
-    );
-    assert_wrong_number(builtin_gui_get_selection(vec![
+    assert_wrong_number(builtin_gui_get_selection(&[
         Value::NIL,
         Value::NIL,
         Value::NIL,
     ]));
 
     assert_error(
-        builtin_gui_get_primary_selection(vec![]),
+        builtin_gui_get_primary_selection(&[]),
         "No selection is available",
     );
-    assert_wrong_number(builtin_gui_get_primary_selection(vec![Value::NIL]));
+    assert_wrong_number(builtin_gui_get_primary_selection(&[Value::NIL]));
 
     assert!(
-        builtin_gui_select_text(vec![Value::string("a")])
+        builtin_gui_select_text(&[Value::string("a")])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_gui_select_text(vec![Value::fixnum(1)])
+        builtin_gui_select_text(&[Value::fixnum(1)])
             .unwrap()
             .is_nil()
     );
-    assert_wrong_number(builtin_gui_select_text(vec![
-        Value::string("a"),
-        Value::NIL,
-    ]));
+    assert_wrong_number(builtin_gui_select_text(&[Value::string("a"), Value::NIL]));
 
-    assert!(builtin_gui_selection_value(vec![]).unwrap().is_nil());
-    assert_wrong_number(builtin_gui_selection_value(vec![Value::NIL]));
+    assert!(builtin_gui_selection_value(&[]).unwrap().is_nil());
+    assert_wrong_number(builtin_gui_selection_value(&[Value::NIL]));
 
     assert!(
-        builtin_gui_set_selection(vec![Value::NIL, Value::NIL])
+        builtin_gui_set_selection(&[Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
-    assert_wrong_number(builtin_gui_set_selection(vec![
+    assert_wrong_number(builtin_gui_set_selection(&[
         Value::NIL,
         Value::NIL,
         Value::NIL,
@@ -4484,7 +4479,7 @@ fn gui_selection_batch_semantics() {
 #[test]
 fn x_frame_restack_safe_arity_surface() {
     crate::test_utils::init_test_tracing();
-    match builtin_x_frame_restack(vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_frame_restack(&[Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -4494,7 +4489,7 @@ fn x_frame_restack_safe_arity_surface() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_frame_restack(vec![Value::NIL, Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_frame_restack(&[Value::NIL, Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -4504,15 +4499,15 @@ fn x_frame_restack_safe_arity_surface() {
         }
         other => panic!("expected error signal, got {other:?}"),
     }
-    match builtin_x_frame_restack(vec![]).kinded() {
+    match builtin_x_frame_restack(&[]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_frame_restack(vec![Value::NIL]).kinded() {
+    match builtin_x_frame_restack(&[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_frame_restack(vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_frame_restack(&[Value::NIL, Value::NIL, Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
@@ -4529,7 +4524,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         vec![Value::mint_frame(1)],
         vec![Value::NIL, Value::NIL],
     ] {
-        match builtin_x_export_frames(args).kinded() {
+        match builtin_x_export_frames(&args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(
@@ -4541,7 +4536,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         }
     }
     for arg in [Value::fixnum(1), Value::string("x"), term] {
-        match builtin_x_export_frames(vec![arg]).kinded() {
+        match builtin_x_export_frames(&[arg]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
                 assert_eq!(sig.data, vec![Value::symbol("frame-live-p"), arg]);
@@ -4549,7 +4544,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
             other => panic!("expected wrong-type-argument signal, got {other:?}"),
         }
     }
-    match builtin_x_export_frames(vec![Value::NIL, Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_export_frames(&[Value::NIL, Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
@@ -4562,7 +4557,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         vec![Value::make_frame(focus_frame_id.0)],
         vec![Value::NIL, Value::NIL],
     ] {
-        match builtin_x_focus_frame(&mut focus_eval, args).kinded() {
+        match builtin_x_focus_frame(&mut focus_eval, &args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(
@@ -4574,7 +4569,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         }
     }
     for arg in [Value::fixnum(999999), Value::string("x"), term] {
-        match builtin_x_focus_frame(&mut focus_eval, vec![arg]).kinded() {
+        match builtin_x_focus_frame(&mut focus_eval, &[arg]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "wrong-type-argument");
                 assert_eq!(sig.data, vec![Value::symbol("frame-live-p"), arg]);
@@ -4582,24 +4577,24 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
             other => panic!("expected wrong-type-argument signal, got {other:?}"),
         }
     }
-    match builtin_x_focus_frame(&mut focus_eval, vec![]).kinded() {
+    match builtin_x_focus_frame(&mut focus_eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
     // A terminal frame has no window-system rectangle; nil FRAME selects it.
     assert!(
-        builtin_x_frame_edges(&mut focus_eval, vec![])
+        builtin_x_frame_edges(&mut focus_eval, &[])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_x_frame_edges(&mut focus_eval, vec![Value::NIL])
+        builtin_x_frame_edges(&mut focus_eval, &[Value::NIL])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_x_frame_edges(&mut focus_eval, vec![Value::NIL, Value::NIL])
+        builtin_x_frame_edges(&mut focus_eval, &[Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
@@ -4607,7 +4602,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
     // (src/xfns.c:6783): a frame value whose id was never registered is dead,
     // so it signals instead of reporting no edges.  The pre-edges stub
     // answered nil here.
-    match builtin_x_frame_edges(&mut focus_eval, vec![Value::mint_frame(1)]).kinded() {
+    match builtin_x_frame_edges(&mut focus_eval, &[Value::mint_frame(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -4617,7 +4612,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_frame_edges(&mut focus_eval, vec![Value::fixnum(1)]).kinded() {
+    match builtin_x_frame_edges(&mut focus_eval, &[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -4627,7 +4622,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_frame_edges(&mut focus_eval, vec![Value::string("x")]).kinded() {
+    match builtin_x_frame_edges(&mut focus_eval, &[Value::string("x")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -4637,19 +4632,18 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_frame_edges(&mut focus_eval, vec![Value::NIL, Value::NIL, Value::NIL]).kinded()
-    {
+    match builtin_x_frame_edges(&mut focus_eval, &[Value::NIL, Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
     assert!(
-        builtin_x_frame_geometry(&mut focus_eval, vec![])
+        builtin_x_frame_geometry(&mut focus_eval, &[])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_x_frame_geometry(&mut focus_eval, vec![Value::NIL])
+        builtin_x_frame_geometry(&mut focus_eval, &[Value::NIL])
             .unwrap()
             .is_nil()
     );
@@ -4657,7 +4651,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
     // (src/xfns.c:6783): a frame value whose id was never registered is dead,
     // so it signals instead of reporting no geometry.  The pre-geometry stub
     // answered nil here.
-    match builtin_x_frame_geometry(&mut focus_eval, vec![Value::mint_frame(1)]).kinded() {
+    match builtin_x_frame_geometry(&mut focus_eval, &[Value::mint_frame(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -4667,7 +4661,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_frame_geometry(&mut focus_eval, vec![Value::fixnum(1)]).kinded() {
+    match builtin_x_frame_geometry(&mut focus_eval, &[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -4677,7 +4671,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_frame_geometry(&mut focus_eval, vec![Value::string("x")]).kinded() {
+    match builtin_x_frame_geometry(&mut focus_eval, &[Value::string("x")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -4687,41 +4681,41 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         }
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
-    match builtin_x_frame_geometry(&mut focus_eval, vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_frame_geometry(&mut focus_eval, &[Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
     assert!(
-        builtin_x_mouse_absolute_pixel_position(&mut focus_eval, vec![])
+        builtin_x_mouse_absolute_pixel_position(&mut focus_eval, &[])
             .unwrap()
             .is_nil()
     );
-    match builtin_x_mouse_absolute_pixel_position(&mut focus_eval, vec![Value::NIL]).kinded() {
+    match builtin_x_mouse_absolute_pixel_position(&mut focus_eval, &[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
     assert!(
-        builtin_x_set_mouse_absolute_pixel_position(&mut focus_eval, vec![Value::NIL, Value::NIL])
+        builtin_x_set_mouse_absolute_pixel_position(&mut focus_eval, &[Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
     assert!(
         builtin_x_set_mouse_absolute_pixel_position(
             &mut focus_eval,
-            vec![Value::fixnum(1), Value::fixnum(2)],
+            &[Value::fixnum(1), Value::fixnum(2)],
         )
         .unwrap()
         .is_nil()
     );
-    match builtin_x_set_mouse_absolute_pixel_position(&mut focus_eval, vec![Value::NIL]).kinded() {
+    match builtin_x_set_mouse_absolute_pixel_position(&mut focus_eval, &[Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
     match builtin_x_set_mouse_absolute_pixel_position(
         &mut focus_eval,
-        vec![Value::NIL, Value::NIL, Value::NIL],
+        &[Value::NIL, Value::NIL, Value::NIL],
     )
     .kinded()
     {
@@ -4736,7 +4730,7 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
         vec![terminal_handle_value()],
         vec![Value::NIL, Value::NIL],
     ] {
-        match builtin_x_register_dnd_atom(args).kinded() {
+        match builtin_x_register_dnd_atom(&args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(
@@ -4747,11 +4741,11 @@ fn x_frame_mouse_and_dnd_batch_semantics() {
             other => panic!("expected error signal, got {other:?}"),
         }
     }
-    match builtin_x_register_dnd_atom(vec![]).kinded() {
+    match builtin_x_register_dnd_atom(&[]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
-    match builtin_x_register_dnd_atom(vec![Value::NIL, Value::NIL, Value::NIL]).kinded() {
+    match builtin_x_register_dnd_atom(&[Value::NIL, Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
@@ -4763,8 +4757,8 @@ fn eval_x_display_queries_accept_live_frame_designator() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
 
-    let width = builtin_x_display_pixel_width(&mut eval, vec![Value::make_frame(frame_id)]);
-    let height = builtin_x_display_pixel_height(&mut eval, vec![Value::make_frame(frame_id)]);
+    let width = builtin_x_display_pixel_width(&mut eval, &[Value::make_frame(frame_id)]);
+    let height = builtin_x_display_pixel_height(&mut eval, &[Value::make_frame(frame_id)]);
     assert!(width.is_err());
     assert!(height.is_err());
 }
@@ -4796,11 +4790,11 @@ fn graphical_display_dimensions_use_monitor_extent() {
         (3024, 1964)
     };
     assert_eq!(
-        builtin_x_display_pixel_width(&mut eval, vec![]).unwrap(),
+        builtin_x_display_pixel_width(&mut eval, &[]).unwrap(),
         Value::fixnum(expected.0)
     );
     assert_eq!(
-        builtin_x_display_pixel_height(&mut eval, vec![Value::make_frame(fid.0)]).unwrap(),
+        builtin_x_display_pixel_height(&mut eval, &[Value::make_frame(fid.0)]).unwrap(),
         Value::fixnum(expected.1)
     );
     set_neomacs_monitor_info(vec![]);
@@ -4818,8 +4812,8 @@ fn graphical_display_without_monitor_snapshot_does_not_invent_dimensions() {
 
     neovm_eval::emacs_core::builtins::set_neomacs_monitor_info(vec![]);
     for designator in [vec![], vec![Value::make_frame(frame_id.0)]] {
-        assert!(builtin_x_display_pixel_width(&mut eval, designator.clone()).is_err());
-        assert!(builtin_x_display_pixel_height(&mut eval, designator).is_err());
+        assert!(builtin_x_display_pixel_width(&mut eval, &designator.clone()).is_err());
+        assert!(builtin_x_display_pixel_height(&mut eval, &designator).is_err());
     }
 }
 
@@ -4834,10 +4828,10 @@ fn eval_x_display_mm_queries_accept_selected_gui_display() {
         .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
 
     for result in [
-        builtin_x_display_mm_width(&mut eval, vec![]),
-        builtin_x_display_mm_height(&mut eval, vec![]),
-        builtin_x_display_mm_width(&mut eval, vec![Value::make_frame(frame_id.0)]),
-        builtin_x_display_mm_height(&mut eval, vec![Value::make_frame(frame_id.0)]),
+        builtin_x_display_mm_width(&mut eval, &[]),
+        builtin_x_display_mm_height(&mut eval, &[]),
+        builtin_x_display_mm_width(&mut eval, &[Value::make_frame(frame_id.0)]),
+        builtin_x_display_mm_height(&mut eval, &[Value::make_frame(frame_id.0)]),
     ] {
         let dimension = result.expect("a live GUI display is a valid millimeter query target");
         assert!(
@@ -4871,11 +4865,11 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
         name: Some("Single".into()),
     }]);
     assert_eq!(
-        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        builtin_x_display_mm_width(&mut eval, &[]).unwrap(),
         Value::fixnum(325)
     );
     assert_eq!(
-        builtin_x_display_mm_height(&mut eval, vec![Value::make_frame(fid.0)]).unwrap(),
+        builtin_x_display_mm_height(&mut eval, &[Value::make_frame(fid.0)]).unwrap(),
         Value::fixnum(203)
     );
 
@@ -4905,11 +4899,11 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
         },
     ]);
     assert_eq!(
-        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        builtin_x_display_mm_width(&mut eval, &[]).unwrap(),
         Value::fixnum(527 + 597)
     );
     assert_eq!(
-        builtin_x_display_mm_height(&mut eval, vec![]).unwrap(),
+        builtin_x_display_mm_height(&mut eval, &[]).unwrap(),
         Value::fixnum(336)
     );
 
@@ -4939,11 +4933,11 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
         },
     ]);
     assert_eq!(
-        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        builtin_x_display_mm_width(&mut eval, &[]).unwrap(),
         Value::fixnum(527)
     );
     assert_eq!(
-        builtin_x_display_mm_height(&mut eval, vec![]).unwrap(),
+        builtin_x_display_mm_height(&mut eval, &[]).unwrap(),
         Value::fixnum(296 + 215)
     );
 
@@ -4960,11 +4954,11 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
         name: Some("Unknown".into()),
     }]);
     assert_eq!(
-        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        builtin_x_display_mm_width(&mut eval, &[]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_x_display_mm_height(&mut eval, vec![]).unwrap(),
+        builtin_x_display_mm_height(&mut eval, &[]).unwrap(),
         Value::NIL
     );
     set_neomacs_monitor_info(vec![]);
@@ -4982,7 +4976,7 @@ fn graphical_display_screens_backing_store_and_save_under_accept_gui_frame() {
 
     for designator in [vec![], vec![Value::make_frame(fid.0)]] {
         assert_eq!(
-            builtin_x_display_screens(&mut eval, designator.clone()).unwrap(),
+            builtin_x_display_screens(&mut eval, &designator.clone()).unwrap(),
             Value::fixnum(1)
         );
         let expected_backing_store = if cfg!(target_os = "macos") {
@@ -4993,11 +4987,11 @@ fn graphical_display_screens_backing_store_and_save_under_accept_gui_frame() {
             Value::NIL
         };
         assert_eq!(
-            builtin_x_display_backing_store(&mut eval, designator.clone()).unwrap(),
+            builtin_x_display_backing_store(&mut eval, &designator.clone()).unwrap(),
             expected_backing_store
         );
         assert_eq!(
-            builtin_x_display_save_under(&mut eval, designator).unwrap(),
+            builtin_x_display_save_under(&mut eval, &designator).unwrap(),
             Value::NIL
         );
     }
@@ -5014,11 +5008,11 @@ fn x_focus_frame_accepts_live_neomacs_gui_frame() {
         .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
 
     assert_eq!(
-        builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap(),
+        builtin_x_focus_frame(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_x_focus_frame(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_x_focus_frame(&mut eval, &[Value::NIL]).unwrap(),
         Value::NIL
     );
 }
@@ -5074,8 +5068,8 @@ fn x_focus_frame_activates_the_host_window() {
         requests: Rc::clone(&requests),
     }));
 
-    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap();
-    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0), Value::T]).unwrap();
+    builtin_x_focus_frame(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap();
+    builtin_x_focus_frame(&mut eval, &[Value::make_frame(frame_id.0), Value::T]).unwrap();
 
     assert_eq!(
         &*requests.borrow(),
@@ -5114,10 +5108,10 @@ fn x_focus_frame_no_activate_skips_x11_host_activation() {
 
     // GNU NOACTIVATE on X11 only sets input focus; sending `_NET_ACTIVE_WINDOW`
     // would make EXWM's workspace handler call x-focus-frame NOACTIVATE again.
-    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0), Value::T]).unwrap();
+    builtin_x_focus_frame(&mut eval, &[Value::make_frame(frame_id.0), Value::T]).unwrap();
     assert!(requests.borrow().is_empty());
 
-    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap();
+    builtin_x_focus_frame(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap();
     assert_eq!(
         &*requests.borrow(),
         &[(
@@ -5166,8 +5160,8 @@ fn x_focus_frame_targets_child_and_grandchild_with_owning_root() {
         requests: Rc::clone(&requests),
     }));
 
-    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(child_id.0)]).unwrap();
-    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(grandchild_id.0)]).unwrap();
+    builtin_x_focus_frame(&mut eval, &[Value::make_frame(child_id.0)]).unwrap();
+    builtin_x_focus_frame(&mut eval, &[Value::make_frame(grandchild_id.0)]).unwrap();
 
     assert_eq!(
         &*requests.borrow(),
@@ -5226,8 +5220,8 @@ fn x_focus_frame_no_activate_on_x11_child_uses_logical_only() {
         requests: Rc::clone(&requests),
     }));
 
-    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(child_id.0), Value::T]).unwrap();
-    builtin_x_focus_frame(&mut eval, vec![Value::make_frame(root_id.0), Value::T]).unwrap();
+    builtin_x_focus_frame(&mut eval, &[Value::make_frame(child_id.0), Value::T]).unwrap();
+    builtin_x_focus_frame(&mut eval, &[Value::make_frame(root_id.0), Value::T]).unwrap();
 
     assert_eq!(
         &*requests.borrow(),
@@ -5257,7 +5251,7 @@ fn x_focus_frame_rejects_live_tty_frame() {
         .expect("selected frame")
         .set_window_system(None);
 
-    let err = builtin_x_focus_frame(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap_err();
+    let err = builtin_x_focus_frame(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "error");
@@ -5274,7 +5268,7 @@ fn x_focus_frame_rejects_live_tty_frame() {
 fn eval_monitor_attributes_include_bootstrapped_frame() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let list = builtin_display_monitor_attributes_list(&mut eval, vec![]).unwrap();
+    let list = builtin_display_monitor_attributes_list(&mut eval, &[]).unwrap();
     let monitors = list_to_vec(&list).expect("monitor list");
     let attrs = list_to_vec(monitors.first().expect("first monitor")).expect("monitor attrs");
 
@@ -5295,7 +5289,7 @@ fn eval_monitor_attributes_include_bootstrapped_frame() {
     assert!(frames.first().is_some_and(|v| v.is_frame()));
     assert!(!frames[0].is_integer());
     assert_eq!(
-        crate::emacs_core::frame::builtin_framep(&mut eval, vec![frames[0]]).unwrap(),
+        crate::emacs_core::frame::builtin_framep(&mut eval, &[frames[0]]).unwrap(),
         Value::T
     );
     assert_eq!(
@@ -5311,13 +5305,12 @@ fn eval_monitor_queries_accept_live_frame_designator() {
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
 
     let list =
-        builtin_display_monitor_attributes_list(&mut eval, vec![Value::make_frame(frame_id)])
-            .unwrap();
+        builtin_display_monitor_attributes_list(&mut eval, &[Value::make_frame(frame_id)]).unwrap();
     let monitors = list_to_vec(&list).expect("monitor list");
     assert_eq!(monitors.len(), 1);
 
     let attrs =
-        builtin_frame_monitor_attributes(&mut eval, vec![Value::make_frame(frame_id)]).unwrap();
+        builtin_frame_monitor_attributes(&mut eval, &[Value::make_frame(frame_id)]).unwrap();
     let attr_list = list_to_vec(&attrs).expect("monitor attrs");
     assert!(!attr_list.is_empty());
 }
@@ -5326,7 +5319,7 @@ fn eval_monitor_queries_accept_live_frame_designator() {
 fn eval_monitor_queries_accept_frame_handle_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let list = builtin_display_monitor_attributes_list(&mut eval, vec![]).unwrap();
+    let list = builtin_display_monitor_attributes_list(&mut eval, &[]).unwrap();
     let monitors = list_to_vec(&list).expect("monitor list");
     let attrs = list_to_vec(monitors.first().expect("first monitor")).expect("monitor attrs");
 
@@ -5344,11 +5337,11 @@ fn eval_monitor_queries_accept_frame_handle_designator() {
     }
     assert!(frame.is_frame());
 
-    let by_display = builtin_display_monitor_attributes_list(&mut eval, vec![frame]).unwrap();
+    let by_display = builtin_display_monitor_attributes_list(&mut eval, &[frame]).unwrap();
     let display_list = list_to_vec(&by_display).expect("monitor list");
     assert_eq!(display_list.len(), 1);
 
-    let by_frame = builtin_frame_monitor_attributes(&mut eval, vec![frame]).unwrap();
+    let by_frame = builtin_frame_monitor_attributes(&mut eval, &[frame]).unwrap();
     let frame_attrs = list_to_vec(&by_frame).expect("monitor attrs");
     assert!(!frame_attrs.is_empty());
 }
@@ -5360,30 +5353,30 @@ fn eval_display_queries_accept_live_frame_designator() {
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
 
     assert!(
-        builtin_display_graphic_p(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_display_graphic_p(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
     assert_eq!(
-        builtin_display_pixel_width(&mut eval, vec![Value::make_frame(frame_id)]).unwrap(),
+        builtin_display_pixel_width(&mut eval, &[Value::make_frame(frame_id)]).unwrap(),
         Value::fixnum(80)
     );
     assert_eq!(
-        builtin_display_pixel_height(&mut eval, vec![Value::make_frame(frame_id)]).unwrap(),
+        builtin_display_pixel_height(&mut eval, &[Value::make_frame(frame_id)]).unwrap(),
         Value::fixnum(25)
     );
     assert!(
-        builtin_display_mm_width(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_display_mm_width(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_display_mm_height(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_display_mm_height(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
     assert_eq!(
-        builtin_display_screens(&mut eval, vec![Value::make_frame(frame_id)]).unwrap(),
+        builtin_display_screens(&mut eval, &[Value::make_frame(frame_id)]).unwrap(),
         Value::fixnum(1)
     );
     // No window system, so `display-color-cells' (lisp/frame.el:2966) falls to
@@ -5393,36 +5386,36 @@ fn eval_display_queries_accept_live_frame_designator() {
     assert_eq!(
         crate::emacs_core::terminal::pure::builtin_tty_display_color_cells(
             &mut eval,
-            vec![Value::make_frame(frame_id)]
+            &[Value::make_frame(frame_id)]
         )
         .unwrap(),
         Value::fixnum(0)
     );
     assert_eq!(
-        builtin_display_planes(&mut eval, vec![Value::make_frame(frame_id)]).unwrap(),
+        builtin_display_planes(&mut eval, &[Value::make_frame(frame_id)]).unwrap(),
         Value::fixnum(3)
     );
     assert_eq!(
-        builtin_display_visual_class(&mut eval, vec![Value::make_frame(frame_id)]).unwrap(),
+        builtin_display_visual_class(&mut eval, &[Value::make_frame(frame_id)]).unwrap(),
         Value::symbol("static-gray")
     );
     assert_eq!(
-        builtin_display_backing_store(&mut eval, vec![Value::make_frame(frame_id)]).unwrap(),
+        builtin_display_backing_store(&mut eval, &[Value::make_frame(frame_id)]).unwrap(),
         Value::symbol("not-useful")
     );
     assert_eq!(
-        builtin_display_save_under(&mut eval, vec![Value::make_frame(frame_id)]).unwrap(),
+        builtin_display_save_under(&mut eval, &[Value::make_frame(frame_id)]).unwrap(),
         Value::symbol("not-useful")
     );
     assert!(
-        builtin_display_selections_p(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_display_selections_p(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
     assert!(
         builtin_display_supports_face_attributes_p(
             &mut eval,
-            vec![Value::list(vec![
+            &[Value::list(vec![
                 Value::symbol(":weight"),
                 Value::symbol("bold")
             ])]
@@ -5437,10 +5430,7 @@ fn window_system_prefers_selected_frame_then_global_fallback() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
 
-    assert_eq!(
-        builtin_window_system(&mut eval, vec![]).unwrap(),
-        Value::NIL
-    );
+    assert_eq!(builtin_window_system(&mut eval, &[]).unwrap(), Value::NIL);
     assert!(
         eval.frame_manager().frame_list().is_empty(),
         "window-system should not synthesize a frame when no frame exists"
@@ -5448,7 +5438,7 @@ fn window_system_prefers_selected_frame_then_global_fallback() {
 
     eval.set_variable("window-system", Value::symbol("tty"));
     assert_eq!(
-        builtin_window_system(&mut eval, vec![]).unwrap(),
+        builtin_window_system(&mut eval, &[]).unwrap(),
         Value::symbol("tty")
     );
     assert!(
@@ -5468,12 +5458,12 @@ fn window_system_prefers_selected_frame_then_global_fallback() {
         .expect("selected frame")
         .set_parameter(Value::symbol("window-system"), Value::symbol("x"));
     assert_eq!(
-        builtin_window_system(&mut eval, vec![]).unwrap(),
+        builtin_window_system(&mut eval, &[]).unwrap(),
         Value::NIL,
         "the Lisp window-system frame parameter must not become the output method"
     );
     assert_eq!(
-        builtin_window_system(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap(),
+        builtin_window_system(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap(),
         Value::NIL,
         "an explicit termcap frame stays nil after the parameter write"
     );
@@ -5486,11 +5476,11 @@ fn window_system_prefers_selected_frame_then_global_fallback() {
         .expect("selected frame")
         .install_backend_less_gui_kind(WindowSystemKind::X);
     assert_eq!(
-        builtin_window_system(&mut eval, vec![]).unwrap(),
+        builtin_window_system(&mut eval, &[]).unwrap(),
         Value::symbol("x")
     );
     assert_eq!(
-        builtin_window_system(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap(),
+        builtin_window_system(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap(),
         Value::symbol("x")
     );
     eval.frame_manager_mut()
@@ -5498,12 +5488,12 @@ fn window_system_prefers_selected_frame_then_global_fallback() {
         .expect("selected frame")
         .set_window_system(None);
     assert_eq!(
-        builtin_window_system(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap(),
+        builtin_window_system(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap(),
         Value::NIL,
         "an explicit non-window-system frame must not fall back to global window-system"
     );
 
-    let err = builtin_window_system(&mut eval, vec![Value::string("x")]).unwrap_err();
+    let err = builtin_window_system(&mut eval, &[Value::string("x")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -5535,12 +5525,12 @@ fn window_system_ignores_the_deprecated_variable_when_a_frame_is_selected() {
     for label in ["tty", "neo"] {
         eval.set_variable("window-system", Value::symbol(label));
         assert_eq!(
-            builtin_window_system(&mut eval, vec![]).unwrap(),
+            builtin_window_system(&mut eval, &[]).unwrap(),
             Value::NIL,
             "a selected termcap frame must answer nil; GNU ignores the window-system variable"
         );
         assert_eq!(
-            builtin_window_system(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap(),
+            builtin_window_system(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap(),
             Value::NIL,
             "an explicit termcap frame must answer nil like GNU"
         );
@@ -5570,17 +5560,17 @@ fn window_system_ignores_the_frame_parameter_like_gnu() {
         "the parameter write is stored, it just is not the output method"
     );
     assert_eq!(
-        builtin_window_system(&mut eval, vec![]).unwrap(),
+        builtin_window_system(&mut eval, &[]).unwrap(),
         Value::NIL,
         "the Lisp window-system frame parameter must not become the output method"
     );
     assert_eq!(
-        builtin_window_system(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap(),
+        builtin_window_system(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap(),
         Value::NIL,
         "an explicit termcap frame stays nil after the parameter write"
     );
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap(),
         Value::NIL,
         "display-graphic-p for the frame follows its output method, not the Lisp parameter"
     );
@@ -5609,19 +5599,19 @@ fn display_graphic_p_without_a_display_uses_the_selected_frames_output_method() 
     //   (:param-x nil nil nil x t)  ; the frame parameter does not change it
     //   (:pc nil)                   ; `pc is NOT in GNU's graphic list
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[]).unwrap(),
         Value::NIL,
         "a selected termcap frame is not a graphic display"
     );
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[Value::NIL]).unwrap(),
         Value::NIL,
         "an explicit nil DISPLAY means the same selected termcap frame"
     );
     eval.eval_str("(modify-frame-parameters nil '((window-system . x)))")
         .unwrap();
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[]).unwrap(),
         Value::NIL,
         "the Lisp window-system frame parameter must not make the display graphic"
     );
@@ -5633,12 +5623,12 @@ fn display_graphic_p_without_a_display_uses_the_selected_frames_output_method() 
         .expect("selected frame")
         .install_backend_less_gui_kind(WindowSystemKind::X);
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[]).unwrap(),
         Value::T,
         "a GUI output method is graphic"
     );
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![Value::make_frame(frame_id.0)]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[Value::make_frame(frame_id.0)]).unwrap(),
         Value::T,
         "an explicit GUI frame is graphic"
     );
@@ -5647,7 +5637,7 @@ fn display_graphic_p_without_a_display_uses_the_selected_frames_output_method() 
         .expect("selected frame")
         .install_backend_less_gui_kind(WindowSystemKind::Pc);
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[]).unwrap(),
         Value::NIL,
         "GNU's display-graphic-p list excludes the pc output method"
     );
@@ -5685,14 +5675,14 @@ fn display_graphic_p_reads_the_terminal_type_for_a_terminal_designator() {
         .get_mut(gui)
         .expect("gui frame")
         .install_backend_less_gui_kind(WindowSystemKind::X);
-    let gui_terminal = builtin_frame_terminal(&mut eval, vec![Value::make_frame(gui.0)]).unwrap();
+    let gui_terminal = builtin_frame_terminal(&mut eval, &[Value::make_frame(gui.0)]).unwrap();
     assert_eq!(
         builtin_terminal_live_p(&mut eval, &[gui_terminal]).unwrap(),
         Value::symbol("x"),
         "a live GUI terminal's type is its window-system symbol"
     );
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![gui_terminal]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[gui_terminal]).unwrap(),
         Value::T,
         "(display-graphic-p (frame-terminal gui-frame)) is t on a GUI terminal"
     );
@@ -5705,24 +5695,24 @@ fn display_graphic_p_reads_the_terminal_type_for_a_terminal_designator() {
         .expect("tty frame")
         .set_window_system(None);
     eval.frame_manager_mut().select_frame(tty);
-    let tty_terminal = builtin_frame_terminal(&mut eval, vec![Value::make_frame(tty.0)]).unwrap();
+    let tty_terminal = builtin_frame_terminal(&mut eval, &[Value::make_frame(tty.0)]).unwrap();
     assert_eq!(
         builtin_terminal_live_p(&mut eval, &[tty_terminal]).unwrap(),
         Value::T,
         "a live TTY terminal's type is t"
     );
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![tty_terminal]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[tty_terminal]).unwrap(),
         Value::NIL,
         "(display-graphic-p (frame-terminal tty-frame)) is nil on a TTY"
     );
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[]).unwrap(),
         Value::NIL,
         "the no-argument form on the selected TTY frame agrees"
     );
     assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_display_graphic_p(&mut eval, &[Value::NIL]).unwrap(),
         Value::NIL
     );
 }
@@ -5796,15 +5786,14 @@ fn display_queries_signal_for_a_deleted_terminal_like_gnu() {
     // FORCE: the public guard counts live active terminals; the unit runtime
     // has none, so the unforced call refuses. GNU's own forced deletion is the
     // state whose dead-handle behavior the oracle above records.
-    builtin_delete_terminal(&mut eval, vec![handle, Value::T])
-        .expect("delete the graphical terminal");
+    builtin_delete_terminal(&mut eval, &[handle, Value::T]).expect("delete the graphical terminal");
     for query in [
         builtin_display_graphic_p
-            as fn(&mut neovm_eval::emacs_core::eval::Context, Vec<Value>) -> EvalResult,
+            as fn(&mut neovm_eval::emacs_core::eval::Context, &[Value]) -> EvalResult,
         builtin_display_planes,
         builtin_display_selections_p,
     ] {
-        match query(&mut eval, vec![handle]).kinded() {
+        match query(&mut eval, &[handle]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 let message = sig
@@ -5829,10 +5818,7 @@ fn display_graphic_p_uses_global_window_system_without_live_frame() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     eval.set_variable("initial-window-system", Value::symbol("neo"));
 
-    assert_eq!(
-        builtin_display_graphic_p(&mut eval, vec![]).unwrap(),
-        Value::T
-    );
+    assert_eq!(builtin_display_graphic_p(&mut eval, &[]).unwrap(), Value::T);
     assert!(
         eval.frame_manager().frame_list().is_empty(),
         "display-graphic-p should not synthesize a frame when only the global backend is known"
@@ -5844,7 +5830,7 @@ fn eval_display_queries_reject_invalid_frame_designator() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let _ = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
-    let result = builtin_display_pixel_width(&mut eval, vec![Value::fixnum(999_999)]);
+    let result = builtin_display_pixel_width(&mut eval, &[Value::fixnum(999_999)]);
     assert!(result.is_err());
 }
 
@@ -5862,27 +5848,18 @@ fn eval_display_queries_string_designator_reports_missing_display() {
     }
 
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    assert_missing_display(builtin_display_graphic_p(
-        &mut eval,
-        vec![Value::string("x")],
-    ));
+    assert_missing_display(builtin_display_graphic_p(&mut eval, &[Value::string("x")]));
     assert_missing_display(builtin_display_pixel_width(
         &mut eval,
-        vec![Value::string("x")],
+        &[Value::string("x")],
     ));
     assert_missing_display(builtin_display_pixel_height(
         &mut eval,
-        vec![Value::string("x")],
+        &[Value::string("x")],
     ));
-    assert_missing_display(builtin_display_mm_width(
-        &mut eval,
-        vec![Value::string("x")],
-    ));
-    assert_missing_display(builtin_display_mm_height(
-        &mut eval,
-        vec![Value::string("x")],
-    ));
-    assert_missing_display(builtin_display_screens(&mut eval, vec![Value::string("x")]));
+    assert_missing_display(builtin_display_mm_width(&mut eval, &[Value::string("x")]));
+    assert_missing_display(builtin_display_mm_height(&mut eval, &[Value::string("x")]));
+    assert_missing_display(builtin_display_screens(&mut eval, &[Value::string("x")]));
     // No `display-color-cells' row: it is lisp/frame.el:2966 and has no Rust
     // subr any more (DIVERGENCES.md 157).  Nor does its C neighbour stand in
     // for it here -- the two answer DIFFERENT errors, measured on GNU 31.0.90
@@ -5895,22 +5872,19 @@ fn eval_display_queries_string_designator_reports_missing_display() {
     // Lisp its body opens with, not by the primitive its `memq' arm reaches --
     // so repointing this row at `x-display-color-cells' would assert the wrong
     // string.  Ours already answers GNU's second line.
-    assert_missing_display(builtin_display_planes(&mut eval, vec![Value::string("x")]));
+    assert_missing_display(builtin_display_planes(&mut eval, &[Value::string("x")]));
     assert_missing_display(builtin_display_visual_class(
         &mut eval,
-        vec![Value::string("x")],
+        &[Value::string("x")],
     ));
     assert_missing_display(builtin_display_backing_store(
         &mut eval,
-        vec![Value::string("x")],
+        &[Value::string("x")],
     ));
-    assert_missing_display(builtin_display_save_under(
-        &mut eval,
-        vec![Value::string("x")],
-    ));
+    assert_missing_display(builtin_display_save_under(&mut eval, &[Value::string("x")]));
     assert_missing_display(builtin_display_selections_p(
         &mut eval,
-        vec![Value::string("x")],
+        &[Value::string("x")],
     ));
 }
 
@@ -5922,9 +5896,9 @@ fn eval_display_monitor_errors_render_window_designators() {
     let window =
         crate::emacs_core::window_cmds::builtin_selected_window(&mut eval, &vec![]).unwrap();
 
-    let list_err = builtin_display_monitor_attributes_list(&mut eval, vec![window])
+    let list_err = builtin_display_monitor_attributes_list(&mut eval, &[window])
         .expect_err("window designator should be rejected");
-    let frame_err = builtin_frame_monitor_attributes(&mut eval, vec![window])
+    let frame_err = builtin_frame_monitor_attributes(&mut eval, &[window])
         .expect_err("window designator should be rejected");
 
     for err in [list_err, frame_err] {
@@ -5971,25 +5945,25 @@ fn display_save_under_and_display_selections_p_shapes_and_errors() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
 
     assert_eq!(
-        builtin_display_save_under(&mut eval, vec![]).unwrap(),
+        builtin_display_save_under(&mut eval, &[]).unwrap(),
         Value::symbol("not-useful")
     );
     assert_eq!(
-        builtin_display_save_under(&mut eval, vec![Value::NIL]).unwrap(),
+        builtin_display_save_under(&mut eval, &[Value::NIL]).unwrap(),
         Value::symbol("not-useful")
     );
     assert!(
-        builtin_display_selections_p(&mut eval, vec![])
+        builtin_display_selections_p(&mut eval, &[])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_display_selections_p(&mut eval, vec![Value::NIL])
+        builtin_display_selections_p(&mut eval, &[Value::NIL])
             .unwrap()
             .is_nil()
     );
 
-    match builtin_display_save_under(&mut eval, vec![Value::fixnum(1)]).kinded() {
+    match builtin_display_save_under(&mut eval, &[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -6000,7 +5974,7 @@ fn display_save_under_and_display_selections_p_shapes_and_errors() {
         other => panic!("expected error signal, got {other:?}"),
     }
 
-    match builtin_display_selections_p(&mut eval, vec![Value::fixnum(1)]).kinded() {
+    match builtin_display_selections_p(&mut eval, &[Value::fixnum(1)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -6011,12 +5985,12 @@ fn display_save_under_and_display_selections_p_shapes_and_errors() {
         other => panic!("expected error signal, got {other:?}"),
     }
 
-    match builtin_display_save_under(&mut eval, vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_display_save_under(&mut eval, &[Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments, got {other:?}"),
     }
 
-    match builtin_display_selections_p(&mut eval, vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_display_selections_p(&mut eval, &[Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments, got {other:?}"),
     }
@@ -6029,25 +6003,25 @@ fn display_optional_capability_queries_match_color_shapes() {
 
     for query in [
         builtin_display_grayscale_p
-            as fn(&mut neovm_eval::emacs_core::eval::Context, Vec<Value>) -> EvalResult,
+            as fn(&mut neovm_eval::emacs_core::eval::Context, &[Value]) -> EvalResult,
         builtin_display_mouse_p,
         builtin_display_popup_menus_p,
         builtin_display_symbol_keys_p,
     ] {
-        assert!(query(&mut eval, vec![]).unwrap().is_nil());
-        assert!(query(&mut eval, vec![Value::NIL]).unwrap().is_nil());
+        assert!(query(&mut eval, &[]).unwrap().is_nil());
+        assert!(query(&mut eval, &[Value::NIL]).unwrap().is_nil());
         assert!(
-            query(&mut eval, vec![terminal_handle_value()])
+            query(&mut eval, &[terminal_handle_value()])
                 .unwrap()
                 .is_nil()
         );
 
-        match query(&mut eval, vec![Value::fixnum(1)]).kinded() {
+        match query(&mut eval, &[Value::fixnum(1)]).kinded() {
             Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "error"),
             other => panic!("expected error signal, got {other:?}"),
         }
 
-        match query(&mut eval, vec![Value::string("x")]).kinded() {
+        match query(&mut eval, &[Value::string("x")]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(sig.data, vec![Value::string("Display x does not exist")]);
@@ -6058,22 +6032,22 @@ fn display_optional_capability_queries_match_color_shapes() {
 
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
     assert!(
-        builtin_display_grayscale_p(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_display_grayscale_p(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_display_mouse_p(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_display_mouse_p(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_display_popup_menus_p(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_display_popup_menus_p(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_display_symbol_keys_p(&mut eval, vec![Value::make_frame(frame_id)])
+        builtin_display_symbol_keys_p(&mut eval, &[Value::make_frame(frame_id)])
             .unwrap()
             .is_nil()
     );
@@ -6085,26 +6059,26 @@ fn display_supports_face_attributes_p_arity_and_nil_result() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let attrs = Value::list(vec![Value::symbol(":weight"), Value::symbol("bold")]);
     assert!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![attrs])
+        builtin_display_supports_face_attributes_p(&mut eval, &[attrs])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![attrs, Value::fixnum(999_999)])
+        builtin_display_supports_face_attributes_p(&mut eval, &[attrs, Value::fixnum(999_999)])
             .unwrap()
             .is_nil()
     );
     assert!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![Value::fixnum(1)])
+        builtin_display_supports_face_attributes_p(&mut eval, &[Value::fixnum(1)])
             .unwrap()
             .is_nil()
     );
 
-    match builtin_display_supports_face_attributes_p(&mut eval, vec![]).kinded() {
+    match builtin_display_supports_face_attributes_p(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments, got {other:?}"),
     }
-    match builtin_display_supports_face_attributes_p(&mut eval, vec![attrs, Value::NIL, Value::NIL])
+    match builtin_display_supports_face_attributes_p(&mut eval, &[attrs, Value::NIL, Value::NIL])
         .kinded()
     {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
@@ -6129,7 +6103,7 @@ fn display_supports_face_attributes_p_uses_live_gui_font_capabilities() {
 
     let attrs = Value::list(vec![Value::keyword("slant"), Value::symbol("italic")]);
     assert_eq!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![attrs]).unwrap(),
+        builtin_display_supports_face_attributes_p(&mut eval, &[attrs]).unwrap(),
         Value::T,
         "a GUI host that realizes the requested italic font must report the face spec as supported",
     );
@@ -6155,7 +6129,7 @@ fn display_supports_face_attributes_p_ignores_fresh_handles_for_the_same_font() 
         Value::string("Definitely Missing Font"),
     ]);
     assert_eq!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![attrs]).unwrap(),
+        builtin_display_supports_face_attributes_p(&mut eval, &[attrs]).unwrap(),
         Value::NIL,
         "fresh native handles for the same opened font must not make an unavailable font look supported",
     );
@@ -6181,7 +6155,7 @@ fn display_supports_face_attributes_p_reports_gui_wave_underline() {
         Value::list(vec![Value::keyword("style"), Value::symbol("wave")]),
     ]);
     assert_eq!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![attrs]).unwrap(),
+        builtin_display_supports_face_attributes_p(&mut eval, &[attrs]).unwrap(),
         Value::T,
         "the graphical renderer supports Flyspell's wave underline without changing fonts",
     );
@@ -6209,7 +6183,7 @@ fn display_supports_face_attributes_p_requires_every_gui_attribute_to_be_support
         Value::string("Definitely Missing Font"),
     ]);
     assert_eq!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![attrs]).unwrap(),
+        builtin_display_supports_face_attributes_p(&mut eval, &[attrs]).unwrap(),
         Value::NIL,
         "a supported decoration must not hide an unsupported font request",
     );
@@ -6239,7 +6213,7 @@ fn display_supports_face_attributes_p_rejects_gui_attribute_equal_to_default() {
 
     let attrs = Value::list(vec![Value::keyword("extend"), Value::T]);
     assert_eq!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![attrs]).unwrap(),
+        builtin_display_supports_face_attributes_p(&mut eval, &[attrs]).unwrap(),
         Value::NIL,
         "an explicitly requested decoration equal to the default is not a visible difference",
     );
@@ -6267,7 +6241,7 @@ fn display_supports_face_attributes_p_uses_graphical_host_capabilities() {
         Value::list(vec![Value::keyword("style"), Value::symbol("wave")]),
     ]);
     assert_eq!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![attrs]).unwrap(),
+        builtin_display_supports_face_attributes_p(&mut eval, &[attrs]).unwrap(),
         Value::NIL,
         "core must ask the concrete graphical host instead of assuming renderer capabilities",
     );
@@ -6301,7 +6275,7 @@ fn display_supports_face_attributes_p_accepts_disabling_nondefault_gui_decoratio
 
     let attrs = Value::list(vec![Value::keyword("underline"), Value::NIL]);
     assert_eq!(
-        builtin_display_supports_face_attributes_p(&mut eval, vec![attrs]).unwrap(),
+        builtin_display_supports_face_attributes_p(&mut eval, &[attrs]).unwrap(),
         Value::T,
         "explicitly removing a default decoration is a representable visible difference",
     );
@@ -6391,7 +6365,7 @@ fn tty_frame_uses_terminal_capabilities_even_with_a_frontend_host() {
     );
 
     let supported = |eval: &mut neovm_eval::emacs_core::eval::Context, attrs: Vec<Value>| -> bool {
-        builtin_display_supports_face_attributes_p(eval, vec![Value::list(attrs)])
+        builtin_display_supports_face_attributes_p(eval, &[Value::list(attrs)])
             .expect("predicate should not signal")
             .is_truthy()
     };
@@ -6626,7 +6600,7 @@ fn x_synchronize_matches_gnu_x11_and_batch_contract() {
             vec![Value::symbol("frame-live-p"), Value::fixnum(42)],
         ),
     ] {
-        match builtin_x_synchronize(&mut eval, args).kinded() {
+        match builtin_x_synchronize(&mut eval, &args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), expected_sym);
                 assert_eq!(sig.data, expected_data);
@@ -6663,10 +6637,10 @@ fn x_synchronize_matches_gnu_x11_and_batch_contract() {
         vec![Value::T, gui_term],
         vec![Value::T, Value::string(":245")],
     ] {
-        assert_eq!(builtin_x_synchronize(&mut eval, args).unwrap(), Value::NIL);
+        assert_eq!(builtin_x_synchronize(&mut eval, &args).unwrap(), Value::NIL);
     }
 
-    match builtin_x_synchronize(&mut eval, vec![Value::T, Value::string(":99999")]).kinded() {
+    match builtin_x_synchronize(&mut eval, &[Value::T, Value::string(":99999")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -6676,7 +6650,7 @@ fn x_synchronize_matches_gnu_x11_and_batch_contract() {
         }
         other => panic!("expected Display :99999 error, got {other:?}"),
     }
-    match builtin_x_synchronize(&mut eval, vec![Value::T, Value::fixnum(42)]).kinded() {
+    match builtin_x_synchronize(&mut eval, &[Value::T, Value::fixnum(42)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(
@@ -6882,7 +6856,7 @@ fn popup_menu_position_resolves_window_posn_spaces_to_frame_pixels() {
         Value::T,
     ] {
         assert!(
-            builtin_x_popup_dialog(&mut eval, vec![pos, dlg_contents])
+            builtin_x_popup_dialog(&mut eval, &[pos, dlg_contents])
                 .unwrap()
                 .is_nil()
         );
@@ -6901,7 +6875,7 @@ fn popup_menu_position_resolves_window_posn_spaces_to_frame_pixels() {
         }
         other => panic!("expected window-live-p for dead window, got {other:?}"),
     }
-    match builtin_x_popup_dialog(&mut eval, vec![win_val, dlg_contents]).kinded() {
+    match builtin_x_popup_dialog(&mut eval, &[win_val, dlg_contents]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("window-live-p"), win_val]);

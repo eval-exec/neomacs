@@ -475,6 +475,30 @@ fn collect_leaf_window_paths(
     }
 }
 
+fn find_leaf_window_path(
+    tree: &WindowTree,
+    window: WindowId,
+    target: WindowId,
+    generation: u64,
+    route: &mut Vec<usize>,
+) -> Option<WindowTreePath> {
+    if tree.find(window).is_some_and(Window::is_leaf) {
+        return (window == target).then(|| WindowTreePath {
+            generation,
+            target: window,
+            route: WindowTreeRoute::Root(route.clone()),
+        });
+    }
+    for (index, child) in tree.child_ids(window).iter().copied().enumerate() {
+        route.push(index);
+        if let Some(found) = find_leaf_window_path(tree, child, target, generation, route) {
+            return Some(found);
+        }
+        route.pop();
+    }
+    None
+}
+
 // ---------------------------------------------------------------------------
 // Last Display Snapshot
 // ---------------------------------------------------------------------------

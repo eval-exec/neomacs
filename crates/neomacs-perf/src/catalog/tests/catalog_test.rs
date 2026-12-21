@@ -516,10 +516,14 @@ fn rare_call_loop_diagnostics_stay_out_of_editor_score() {
         assert_eq!(spec.default_frontend, Frontend::Batch);
         assert_eq!(
             spec.default_iterations.get(),
-            if id.first_hot_loop_iterations().is_some() {
-                100
-            } else {
-                1_000_000
+            match id.target() {
+                crate::catalog::ScenarioTarget::VmLoop(
+                    crate::catalog::VmLoopScenario::FirstEntry(_),
+                ) => 100,
+                crate::catalog::ScenarioTarget::VmLoop(crate::catalog::VmLoopScenario::Steady(
+                    _,
+                )) => 1_000_000,
+                other => panic!("expected VM loop target for {id}, got {other:?}"),
             }
         );
         assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
@@ -613,6 +617,128 @@ fn every_scenario_name_agrees_across_strum_serde_and_round_trip() {
         assert_eq!(id.to_string(), name);
     }
     assert_eq!(seen.len(), ScenarioId::COUNT);
+}
+
+#[test]
+fn scenario_id_and_nested_scenario_target_form_a_bijection_covering_every_harness() {
+    use std::collections::{BTreeSet, HashSet};
+    use strum::VariantArray;
+
+    use crate::catalog::{ScenarioHarness, ScenarioTarget};
+
+    let all_targets = ScenarioTarget::all();
+    assert_eq!(
+        all_targets.len(),
+        ScenarioId::COUNT,
+        "ScenarioTarget::all() must enumerate the same cardinality as ScenarioId"
+    );
+    let mut seen_ids = BTreeSet::new();
+    for &target in &all_targets {
+        let id = target.scenario_id();
+        assert!(
+            seen_ids.insert(id),
+            "duplicate ScenarioTarget mapping to {id:?}"
+        );
+        assert_eq!(
+            id.target(),
+            target,
+            "{target:?} -> {id:?} did not round-trip back to the same ScenarioTarget"
+        );
+    }
+
+    let mut seen_harnesses = HashSet::new();
+    for &id in ScenarioId::VARIANTS {
+        let target: ScenarioTarget = id.target();
+        assert_eq!(
+            target.scenario_id(),
+            id,
+            "{id:?} -> {target:?} did not round-trip back to the same ScenarioId"
+        );
+        let harness = id.harness();
+        assert_eq!(ScenarioHarness::from(target), harness);
+        seen_harnesses.insert(harness);
+    }
+    assert_eq!(
+        seen_harnesses.len(),
+        ScenarioHarness::COUNT,
+        "every ScenarioHarness variant must own at least one ScenarioId"
+    );
+}
+
+#[test]
+fn copy_mode_position_queries_stays_out_of_the_mean_and_exercises_queries() {
+    let id = ScenarioId::CopyModePositionQueries;
+    assert_eq!(ScenarioId::from_str("copy-mode-position-queries"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert_eq!(
+        spec.default_frontend,
+        Frontend::Gui {
+            width: 1200,
+            height: 800,
+        }
+    );
+    assert_eq!(spec.default_iterations.get(), 20);
+    assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "an unmeasured copy-mode row must not enter the board's geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture =
+        std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/editor-workloads.el"))
+            .expect("editor workload fixture");
+    let prepare = elisp_form_at(&fixture, "((equal scenario \"copy-mode-position-queries\")");
+    assert!(prepare.contains("mode-line-format"));
+    assert!(prepare.contains("after-string"));
+    assert!(prepare.contains("set-window-vscroll"));
+
+    let branch = elisp_form_at(&fixture, "(\"copy-mode-position-queries\"");
+    assert!(branch.contains("(pos-visible-in-window-p (point) nil t)"));
+    assert!(branch.contains("(pos-visible-in-window-p t nil t)"));
+    assert!(branch.contains("(posn-at-point)"));
+}
+
+#[test]
+fn pixel_scroll_vscroll_stays_out_of_the_mean_and_exercises_vscroll_redisplay() {
+    let id = ScenarioId::PixelScrollVscroll;
+    assert_eq!(ScenarioId::from_str("pixel-scroll-vscroll"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert_eq!(
+        spec.default_frontend,
+        Frontend::Gui {
+            width: 1200,
+            height: 800,
+        }
+    );
+    assert_eq!(spec.default_iterations.get(), 5);
+    assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "an unmeasured pixel-scroll row must not enter the board's geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture =
+        std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/editor-workloads.el"))
+            .expect("editor workload fixture");
+    let prepare = elisp_form_at(&fixture, "((equal scenario \"pixel-scroll-vscroll\")");
+    assert!(prepare.contains("mode-line-format"));
+    assert!(prepare.contains("after-string"));
+    assert!(prepare.contains("(redisplay t)"));
+
+    let branch = elisp_form_at(&fixture, "(\"pixel-scroll-vscroll\"");
+    assert!(branch.contains("set-window-vscroll"));
+    assert!(branch.contains("set-window-start"));
+    assert!(branch.contains("(redisplay t)"));
 }
 
 #[test]

@@ -36,7 +36,7 @@ mod keyboard_gate;
 mod main_poll_protocol;
 
 use keyboard_gate::KeyboardQuitGate;
-pub use keyboard_gate::{KeyboardQuitOwner, QuitDisposition, QuitInputSource};
+pub use keyboard_gate::{FrameTerminals, KeyboardQuitOwner, QuitDisposition, QuitInputSource};
 
 use main_poll_protocol::{
     AsyncAttentionWord, LEAF_QUIT_ATTENTION_MASK, QuitPendingProtocol, count_of, drain_epoch_of,
@@ -575,9 +575,14 @@ impl QuitRequest {
     }
 
     /// Publish whose quit character interrupts (the evaluator, when its
-    /// keyboard input lock changes).
-    pub fn publish_keyboard_quit_owner(&self, owner: KeyboardQuitOwner) {
-        self.cell().keyboard_gate.publish(owner);
+    /// keyboard input lock changes), read against FRAMES, the evaluator's
+    /// frame manager's frame-to-terminal table.
+    pub fn publish_keyboard_quit_owner(&self, owner: KeyboardQuitOwner, frames: &FrameTerminals) {
+        let gate = &self.cell().keyboard_gate;
+        if let KeyboardQuitOwner::Keyboard(_) = owner {
+            gate.share_frame_terminals(frames);
+        }
+        gate.publish(owner);
     }
 
     /// Raise the request `count` times (the input-bridge threads, on one or

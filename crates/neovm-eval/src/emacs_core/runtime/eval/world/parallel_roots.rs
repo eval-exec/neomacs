@@ -282,12 +282,8 @@ impl Context {
         // SAFETY: the original Context is serial and suspended, has no live
         // manager loan/callback, and captured its private roots before this
         // exclusive heap loan. The retained keeper excludes concurrent mark.
-        let collector = unsafe {
-            (*heap).drain_to_quiescent(|heap| {
-                context.seed_registered_mutator_roots_world_stopped(heap);
-            })
-        }
-        .expect("collection fixture drain");
+        let collector =
+            unsafe { context.drain_heap_to_quiescent(heap) }.expect("collection fixture drain");
         // Compare only the root address while the exclusive collector loan
         // is retained. Synthetic participants cannot use the serial TLS view.
         // SAFETY: `context` is owned locally by this fixture, is never
@@ -331,12 +327,8 @@ impl Context {
         let heap: *mut neovm_value::tagged::gc::TaggedHeap =
             context.tagged_heap.heap_root().as_ptr();
         // SAFETY: same sole-owner/capture-before-loan proof as the fixture above.
-        let collector = unsafe {
-            (*heap).drain_to_quiescent(|heap| {
-                context.seed_registered_mutator_roots_world_stopped(heap);
-            })
-        }
-        .expect("collection fixture drain");
+        let collector =
+            unsafe { context.drain_heap_to_quiescent(heap) }.expect("collection fixture drain");
         // Compare only the root address while the exclusive collector loan
         // is retained. Synthetic participants cannot use the serial TLS view.
         // SAFETY: `context` is not evaluated during the era and its heap is

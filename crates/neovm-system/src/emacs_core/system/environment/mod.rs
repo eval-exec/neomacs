@@ -77,7 +77,7 @@ pub fn install_host_environment_snapshot(eval: &mut Context) {
         obarray.make_special("process-environment");
     }
     let initial_environment =
-        neovm_eval::emacs_core::builtins::builtin_copy_sequence(vec![process_environment])
+        neovm_eval::emacs_core::builtins::builtin_copy_sequence(&[process_environment])
             .expect("copy the startup environment snapshot");
     eval.set_variable("initial-environment", initial_environment);
     eval.set_variable("process-environment", process_environment);

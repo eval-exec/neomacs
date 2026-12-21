@@ -1733,10 +1733,6 @@ pub struct ProcessIdState {
     /// record as an ordinary root again. Written by retirement (insert) and
     /// by the major arming in take_retired_processes_for_gc.
     pub must_force_major: std::collections::HashSet<ProcessId>,
-    /// Heap collection count when the current automatic batch was armed.
-    /// Finish compares it: a cycle that completed settles the taken records,
-    /// while an abandoned cycle puts their forced-major debt back.
-    pub armed_retired_generation: Option<usize>,
     /// Reusable read buffer for `read_*_output_result` so each async read
     /// avoids allocating and zero-filling a fresh `read-process-output-max`
     /// buffer (64 KiB by default, up to 1 MiB+). Kept inside boxed
@@ -4548,7 +4544,6 @@ impl ProcessManager {
                 update_tick: 0,
                 armed_retired_processes: std::collections::HashSet::new(),
                 must_force_major: std::collections::HashSet::new(),
-                armed_retired_generation: None,
                 read_scratch: ProcessReadScratch::new(),
                 lock_withheld_reads: Vec::new(),
                 green_fd_wait_control: None,
@@ -4607,24 +4602,18 @@ impl ProcessManager {
     /// resolve through the manager during a concurrent mark; only the armed
     /// ids are skipped by the root walk.
     ///
-    /// `arm_all` is true when this cycle is a major (forced or naturally
-    /// due): every record is armed and every taken id stops owing a major.
-    /// A minor cycle arms nothing: decided records stay in the root walk as
-    /// before #776, and the arm-time ephemeron is created again only when
-    /// the next major is due.
+    /// Arm every retired process record as an ephemeron for a major collection
+    /// (explicit, forced, or naturally due) and settle every owed forced major.
+    /// A minor cycle does not call this method: retired records stay in the
+    /// ordinary root walk until the next major is due.
     pub(crate) fn take_retired_processes_for_gc(
         &mut self,
-        arm_all: bool,
     ) -> (Vec<(ProcessId, Vec<Value>)>, Vec<ProcessId>) {
-        let ids: Vec<ProcessId> = if arm_all {
-            self.deleted_processes.keys().copied().collect()
-        } else {
-            self.deleted_processes
-                .keys()
-                .copied()
-                .filter(|id| self.ids.must_force_major.contains(id))
-                .collect()
-        };
+        debug_assert!(
+            self.ids.armed_retired_processes.is_empty(),
+            "previous retired-process ephemeron arm must be settled before re-arming"
+        );
+        let ids: Vec<ProcessId> = self.deleted_processes.keys().copied().collect();
         let ephemerons = ids
             .iter()
             .filter_map(|id| {
@@ -4634,10 +4623,8 @@ impl ProcessManager {
             })
             .collect();
         self.ids.armed_retired_processes.extend(ids.iter().copied());
-        if arm_all {
-            for id in &ids {
-                self.ids.must_force_major.remove(id);
-            }
+        for id in &ids {
+            self.ids.must_force_major.remove(id);
         }
         (ephemerons, ids)
     }
@@ -4659,21 +4646,6 @@ impl ProcessManager {
             self.ids.armed_retired_processes.is_empty(),
             "finish must disarm every retired id"
         );
-    }
-
-    /// Record the heap generation at which this automatic batch was armed.
-    pub(crate) fn note_armed_retired_generation(&mut self, generation: usize) {
-        self.ids.armed_retired_generation = Some(generation);
-    }
-
-    /// The generation recorded when the current automatic batch was armed.
-    pub(crate) fn armed_retired_generation(&self) -> Option<usize> {
-        self.ids.armed_retired_generation
-    }
-
-    /// Finish consumed the generation; a later batch records its own.
-    pub(crate) fn clear_armed_retired_generation(&mut self) {
-        self.ids.armed_retired_generation = None;
     }
 
     /// Disarm without reclaiming: an abandoned cycle restores every record

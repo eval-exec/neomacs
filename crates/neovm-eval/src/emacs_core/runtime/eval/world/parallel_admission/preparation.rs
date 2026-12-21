@@ -242,11 +242,7 @@ impl Context {
         // the thread-local census; it is uninstalled before the body runs.
         // The body cannot reach the Context or the heap. Static failure policy
         // does not change this existing local collector loan boundary.
-        let drained = unsafe {
-            (*heap).drain_to_quiescent(|heap| {
-                self.seed_registered_mutator_roots_world_stopped(heap);
-            })
-        };
+        let drained = unsafe { self.drain_heap_to_quiescent(heap) };
         let collector = match drained {
             Ok(collector) => collector,
             Err(_) => {

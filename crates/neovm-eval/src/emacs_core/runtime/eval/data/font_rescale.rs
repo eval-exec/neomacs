@@ -138,6 +138,61 @@ impl FontRescaleRules {
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }
+
+    /// Reflexive bit-exact equality (comparing `f64::to_bits` so `NaN` ratios
+    /// preserve `Eq` reflexivity in cache stamps).
+    pub fn bit_eq(&self, other: &Self) -> bool {
+        self.rules.len() == other.rules.len()
+            && self
+                .rules
+                .iter()
+                .zip(&other.rules)
+                .all(|(a, b)| a.matcher == b.matcher && a.ratio.to_bits() == b.ratio.to_bits())
+    }
+
+    /// Returns `true` when `value` is a proper string-pattern alist whose
+    /// entries match `self.rules` 1-to-1 in order with identical byte/multibyte
+    /// patterns and bit-identical float ratios.
+    ///
+    /// Inspecting the live cons chain directly makes the cached `Arc` immune to
+    /// in-place `setcar`/`setcdr` mutations while avoiding all heap allocation
+    /// for the common default `'(("-cdac$" . 1.3))` and user string-pattern
+    /// rescale alists.
+    fn matches_pattern_alist(&self, mut tail: Value) -> bool {
+        for rule in &self.rules {
+            let FontRescaleMatcher::Pattern { bytes, multibyte } = &rule.matcher else {
+                return false;
+            };
+            if !tail.is_cons() {
+                return false;
+            }
+            let entry = tail.cons_car();
+            if !entry.is_cons() {
+                return false;
+            }
+            let key = entry.cons_car();
+            let Some(ratio) = entry.cons_cdr().as_float() else {
+                return false;
+            };
+            if ratio.to_bits() != rule.ratio.to_bits() {
+                return false;
+            }
+            let Some(string) = key.as_lisp_string() else {
+                return false;
+            };
+            if string.is_multibyte() != *multibyte || string.as_bytes() != bytes.as_slice() {
+                return false;
+            }
+            tail = tail.cons_cdr();
+        }
+        tail.is_nil()
+    }
+}
+
+#[inline]
+fn face_font_rescale_alist_sym() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| neovm_value::intern::intern("face-font-rescale-alist"))
 }
 
 /// Capture the live `face-font-rescale-alist` binding for one open request.
@@ -149,17 +204,23 @@ pub fn capture_face_font_rescale_rules(
     eval: &crate::emacs_core::eval::Context,
 ) -> FontRescaleRules {
     let value = eval
-        .builtin_var_value_by_name("face-font-rescale-alist")
+        .builtin_var_value(face_font_rescale_alist_sym())
         .unwrap_or(Value::NIL);
     FontRescaleRules::capture(value)
 }
 
-/// Capture the live `face-font-rescale-alist` binding as a shared [`std::sync::Arc`],
-/// reusing one process-wide empty instance whenever the variable is `nil` or
-/// parses to no rules so downstream `Arc::ptr_eq` caches stay warm with zero
-/// per-call allocation.
+/// Capture the live `face-font-rescale-alist` binding as a shared [`std::sync::Arc`].
+///
+/// `nil`, or an alist that parses to no rules, shares one process-wide empty
+/// instance. `previous` is the capture the caller is about to compare this one
+/// against (a cached stamp's or a parked key's): when the live string-pattern
+/// alist still matches it entry by entry, that `Arc` is returned again, so the
+/// caller's `Arc::ptr_eq` fast path hits with no parse and no allocation. The
+/// match reads the live conses, so a `let` binding or an in-place
+/// `setcar`/`setcdr` yields a fresh capture.
 pub fn capture_face_font_rescale_rules_arc(
     eval: &crate::emacs_core::eval::Context,
+    previous: Option<&std::sync::Arc<FontRescaleRules>>,
 ) -> std::sync::Arc<FontRescaleRules> {
     static EMPTY: std::sync::OnceLock<std::sync::Arc<FontRescaleRules>> =
         std::sync::OnceLock::new();
@@ -168,11 +229,14 @@ pub fn capture_face_font_rescale_rules_arc(
             EMPTY.get_or_init(|| std::sync::Arc::new(FontRescaleRules::default())),
         )
     };
-    let Some(value) = eval.builtin_var_value_by_name("face-font-rescale-alist") else {
+    let Some(value) = eval.builtin_var_value(face_font_rescale_alist_sym()) else {
         return empty();
     };
     if value.is_nil() {
         return empty();
+    }
+    if let Some(previous) = previous.filter(|rules| rules.matches_pattern_alist(value)) {
+        return std::sync::Arc::clone(previous);
     }
     let captured = FontRescaleRules::capture(value);
     if captured.is_empty() {

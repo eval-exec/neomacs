@@ -436,6 +436,15 @@ pub trait WindowDisplayContextExt {
         current: &WindowDisplaySnapshotFreshness,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
 
+    fn fresh_published_redisplay_snapshot_for_motion_span(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+        span: FontificationSpan,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
+
     fn fresh_scroll_carried_snapshot_for_motion(
         &self,
         frame_id: FrameId,
@@ -1430,6 +1439,28 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         .then_some(snapshot)
     }
 
+    fn fresh_published_redisplay_snapshot_for_motion_span(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+        span: FontificationSpan,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
+        let frame = self.frame_manager().get(frame_id)?;
+        let snapshot = frame.shared_redisplay_snapshot(window_id)?;
+        let recorded = snapshot.layout_freshness.as_ref()?;
+        let scope = if point_move_affects_body_geometry(self, buffer_id, true) {
+            SnapshotReuseScope::ViewportRows
+        } else {
+            SnapshotReuseScope::ViewportRowsIgnoringPoint
+        };
+        snapshot_matches_live_query(
+            self, buffer_id, &snapshot, recorded, current, scope, span, &mut None,
+        )
+        .then_some(snapshot)
+    }
+
     fn fresh_scroll_carried_snapshot_for_motion(
         &self,
         frame_id: FrameId,
@@ -2170,11 +2201,19 @@ fn point_move_affects_body_geometry(
     let current_line_hscroll = eval
         .variable_value_in_buffer_inline(Some(buffer), WellKnown::AutoHscrollMode.id())
         .is_some_and(|value| value.is_symbol_named("current-line", eval.symbol_mode()));
+    // GNU `src/xdisp.c:29577-29584`: `show-trailing-whitespace` suppresses the
+    // `trailing-whitespace` face on the line containing point; moving point off
+    // or onto trailing whitespace can change row height/wrapping if that face
+    // has a taller font, box, or overline.
+    let show_trailing_whitespace = neovm_value::intern::lookup_interned("show-trailing-whitespace")
+        .and_then(|sym| eval.variable_value_in_buffer_inline(Some(buffer), sym))
+        .is_some_and(|value| !value.is_nil());
     // GNU `composition_valid_p` / `valid_static_composition_at` uncomposes a
     // static `composition` property when point enters its interior.
     has_line_numbers
         || composition_break_at_point
         || current_line_hscroll
+        || show_trailing_whitespace
         || buffer.text_props_has_property_anywhere(Value::from_sym_id(WellKnown::Composition.id()))
 }
 

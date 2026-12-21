@@ -400,7 +400,7 @@ fn register_bootstrap_vars_matches_gnu_defaults() {
 fn frame_face_hash_table_eval_has_initialized_default_face() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let out = builtin_frame_face_hash_table(&mut eval, vec![Value::NIL])
+    let out = builtin_frame_face_hash_table(&mut eval, &[Value::NIL])
         .expect("live frame face hash table");
     if !out.is_hash_table() {
         panic!("expected hash table");
@@ -415,9 +415,9 @@ fn frame_face_hash_table_eval_returns_stable_frame_owned_table() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let first =
-        builtin_frame_face_hash_table(&mut eval, vec![Value::NIL]).expect("first face hash table");
+        builtin_frame_face_hash_table(&mut eval, &[Value::NIL]).expect("first face hash table");
     let second =
-        builtin_frame_face_hash_table(&mut eval, vec![Value::NIL]).expect("second face hash table");
+        builtin_frame_face_hash_table(&mut eval, &[Value::NIL]).expect("second face hash table");
     assert_eq!(first, second);
 }
 
@@ -640,7 +640,7 @@ fn ensure_startup_compat_variables_rehydrates_alternative_font_family_alist() {
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     // Clear the process-global table to simulate a freshly started process
     // that has just loaded a pdump image containing `face-font-family-alternatives`.
-    let _ = builtin_internal_set_alternative_font_family_alist(&mut eval, vec![Value::NIL])
+    let _ = builtin_internal_set_alternative_font_family_alist(&mut eval, &[Value::NIL])
         .expect("clear alternative families");
     assert_eq!(
         crate::emacs_core::font::capture_alternative_font_families("Monospace Serif")
@@ -736,14 +736,14 @@ fn ensure_startup_compat_variables_preserves_restored_created_faces_and_ids() {
     // Calling the Lisp builtins directly at runtime must also preserve Lisp face definitions.
     let _ = builtin_internal_set_alternative_font_family_alist(
         &mut eval,
-        vec![Value::list(vec![Value::list(vec![
+        &[Value::list(vec![Value::list(vec![
             Value::string("Monospace Serif"),
             Value::string("FreeMono"),
         ])])],
     )
     .expect("family alist builtin");
     let _ =
-        builtin_internal_set_alternative_font_registry_alist(vec![Value::list(vec![Value::list(
+        builtin_internal_set_alternative_font_registry_alist(&[Value::list(vec![Value::list(
             vec![Value::string("iso8859-1"), Value::string("iso10646-1")],
         )])])
         .expect("registry alist builtin");
@@ -783,7 +783,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::symbol(":fontset"),
                 frame_val
@@ -792,13 +792,13 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
         .expect("tty default :fontset"),
         Value::NIL
     );
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol("fs-parent"), frame_val])
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol("fs-parent"), frame_val])
         .expect("make fs-parent");
-    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol("fs-child"), frame_val])
+    builtin_internal_make_lisp_face(&mut eval, &[Value::symbol("fs-child"), frame_val])
         .expect("make fs-child");
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("fs-parent"),
             Value::symbol(":fontset"),
             Value::string("no-such-fontset"),
@@ -809,7 +809,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("fs-parent"),
                 Value::symbol(":fontset"),
                 frame_val
@@ -820,7 +820,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     );
     let err_headless = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("fs-parent"),
             Value::symbol(":fontset"),
             Value::string("fontset-default"),
@@ -839,7 +839,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     }
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("fs-parent"),
             Value::symbol(":fontset"),
             Value::symbol("reset"),
@@ -859,7 +859,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::symbol(":fontset"),
                 frame_val
@@ -871,7 +871,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
 
     let err_non_string = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("fs-parent"),
             Value::symbol(":fontset"),
             Value::symbol("unspecified"),
@@ -892,7 +892,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
 
     let err_invalid = builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("fs-parent"),
             Value::symbol(":fontset"),
             Value::string("no-such-fontset"),
@@ -924,7 +924,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     .expect("create custom fontset");
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("fs-parent"),
             Value::symbol(":fontset"),
             Value::string("fontset-myunit"),
@@ -935,7 +935,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("fs-parent"),
                 Value::symbol(":fontset"),
                 frame_val
@@ -949,7 +949,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     //    and `reset` on child overrides inherited fontset back to None (default).
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("fs-child"),
             Value::symbol(":inherit"),
             Value::symbol("fs-parent"),
@@ -972,7 +972,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
 
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("fs-child"),
             Value::symbol(":fontset"),
             Value::symbol("reset"),
@@ -990,7 +990,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     //    user previously set a custom fontset on `default`.
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::symbol(":fontset"),
             Value::string("fontset-myunit"),
@@ -1001,7 +1001,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::symbol(":fontset"),
                 frame_val
@@ -1014,7 +1014,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::symbol(":fontset"),
                 frame_val
@@ -1035,7 +1035,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     eval.frame_manager_mut().select_frame(tty_frame_id);
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("fs-parent"),
             Value::symbol(":fontset"),
             Value::string("fontset-myunit"),
@@ -1046,7 +1046,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("fs-parent"),
                 Value::symbol(":fontset"),
                 Value::T,
@@ -1078,7 +1078,7 @@ fn realize_keeps_startup_fontset_after_font_parameter_is_cleared() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::symbol(":fontset"),
                 frame_val
@@ -1112,7 +1112,7 @@ fn realize_keeps_startup_fontset_after_font_parameter_is_cleared() {
     realize_default_lisp_face_for_frame(&mut eval, frame_id);
     let startup = builtin_internal_get_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::symbol(":fontset"),
             frame_val,
@@ -1160,7 +1160,7 @@ fn realize_keeps_startup_fontset_after_font_parameter_is_cleared() {
     assert_eq!(
         builtin_internal_get_lisp_face_attribute(
             &mut eval,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::symbol(":fontset"),
                 frame_val,

@@ -58,7 +58,7 @@ fn install_loadup_unicode_bmp() {
         Value::fixnum(255),
     ]);
     args[11] = Value::fixnum(0);
-    neovm_core::emacs_core::charset::builtin_define_charset_internal(args)
+    neovm_core::emacs_core::charset::builtin_define_charset_internal(&args)
         .expect("define loadup Unicode BMP charset");
 }
 
@@ -173,6 +173,8 @@ mod issue_828_mode_line_pixel_test;
 
 #[path = "fontset_context_test.rs"]
 mod fontset_context_test;
+#[path = "ghostel_perf_bench_test.rs"]
+mod ghostel_perf_bench_test;
 #[path = "../../tests/engine_layout_validity_test.rs"]
 mod layout_validity;
 #[path = "lazy_text_hit_test.rs"]
@@ -208,6 +210,8 @@ mod scroll_input_policy_test;
 mod scroll_surface_test;
 #[path = "single_pass_whole_run_engine_test.rs"]
 mod single_pass_whole_run_engine_test;
+#[path = "text_extent_and_prepared_fonts_test.rs"]
+mod text_extent_and_prepared_fonts_test;
 #[path = "text_snapshot_cow_test.rs"]
 mod text_snapshot_cow_test;
 
@@ -5443,7 +5447,7 @@ fn laying_out_one_frame_keeps_another_frames_retained_matrices() {
     // one row, which the probe-pass exclusion never retains.)
     engine.layout_frame_rust(&mut eval, frame_a);
     assert!(
-        engine.cursor_only_window_ids.contains(&key_a),
+        engine.verbatim_body_replays.contains_key(&key_a),
         "frame A's window must still take a fast path after an unrelated frame \
          was laid out (stats {:?})",
         engine.layout_stats
@@ -33301,7 +33305,9 @@ fn minibuffer_relayout_discards_fast_path_classification_from_rejected_attempt()
 fn resetting_speculative_frame_output_discards_fast_path_classification() {
     let mut engine = LayoutEngine::new_without_font_metrics();
     let window = neomacs_display_protocol::DisplayWindowId::new(7);
-    engine.cursor_only_window_ids.insert(window);
+    engine
+        .verbatim_body_replays
+        .insert(window, VerbatimBodyReplayKind::CursorOnly);
     engine.scroll_window_ids.insert(
         window,
         (
@@ -33316,7 +33322,7 @@ fn resetting_speculative_frame_output_discards_fast_path_classification() {
 
     engine.reset_frame_attempt_state();
 
-    assert!(engine.cursor_only_window_ids.is_empty());
+    assert!(engine.verbatim_body_replays.is_empty());
     assert!(engine.scroll_window_ids.is_empty());
     assert!(engine.edit_window_ids.is_empty());
 }
@@ -33547,7 +33553,7 @@ fn layout_frame_rust_renders_tab_bar_text_from_lisp_tab_bar_keymap() {
         .frame_list()
         .into_iter()
         .filter_map(|id| eval.frame_manager().get(id))
-        .map(|frame| frame.terminal_id)
+        .map(|frame| frame.terminal_id())
         .max()
         .unwrap_or(0)
         .checked_add(1)
@@ -41933,8 +41939,8 @@ fn display_when_cursor_motion_reuses_rows_without_evaluating_like_gnu() {
     engine.layout_frame_rust(&mut eval, frame_id);
     assert!(
         engine
-            .cursor_only_window_ids
-            .contains(&DisplayWindowId::new(
+            .verbatim_body_replays
+            .contains_key(&DisplayWindowId::new(
                 eval.frame_manager()
                     .get(frame_id)
                     .unwrap()

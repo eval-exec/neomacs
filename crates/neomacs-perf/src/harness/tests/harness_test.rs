@@ -1426,7 +1426,7 @@ fn org_journal_typing_result_validates_modes_overlays_and_restoration() {
 
 #[test]
 fn typing_journal_generator_is_multibyte_and_deterministic() {
-    use crate::harness::scenarios::org_journal_open::{
+    use crate::harness::scenarios::org_journal::{
         generate_synthetic_journal, generate_synthetic_typing_journal,
     };
 
@@ -1454,7 +1454,7 @@ fn typing_journal_generator_is_multibyte_and_deterministic() {
 
 #[test]
 fn synthetic_journal_generator_is_deterministic_and_heavier_than_the_real_workload() {
-    use crate::harness::scenarios::org_journal_open::generate_synthetic_journal;
+    use crate::harness::scenarios::org_journal::generate_synthetic_journal;
 
     // Cross-machine reproduction hinges on the constant seed: the same
     // elapsed-day count must always produce a byte-identical journal.
@@ -1487,7 +1487,7 @@ fn synthetic_journal_generator_is_deterministic_and_heavier_than_the_real_worklo
 
 #[test]
 fn civil_date_helpers_round_trip_across_the_scenario_year() {
-    use crate::harness::scenarios::org_journal_open::{civil_from_days, days_from_civil};
+    use crate::harness::scenarios::org_journal::{civil_from_days, days_from_civil};
 
     assert_eq!(civil_from_days(0), (1970, 1, 1));
     for days in [

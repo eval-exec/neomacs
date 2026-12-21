@@ -65,7 +65,7 @@ mod tests;
 mod texture_discipline_test;
 
 mod geometry_hints;
-mod surface_resize;
+pub(crate) mod surface_resize;
 mod thread_handle;
 #[cfg(test)]
 #[path = "tests/time_discipline_test.rs"]
@@ -84,9 +84,9 @@ pub use crate::window_identity::WindowIdentity;
 #[cfg(test)]
 pub(crate) use bootstrap::RenderExitCancellation;
 pub(crate) use bootstrap::build_render_event_loop_any_thread_with_display;
-#[cfg(feature = "neo-term")]
-pub use bootstrap::run_render_loop_current_thread_with_terminals;
-pub use bootstrap::{build_render_event_loop, run_render_loop, run_render_loop_current_thread};
+pub use bootstrap::{
+    RenderLoopTerminals, build_render_event_loop, run_render_loop, run_render_loop_current_thread,
+};
 pub use gpu_startup::{
     GpuStartupError, GpuStartupKind, ProbedLoader, StartupOs, StartupWorkerPhase,
 };

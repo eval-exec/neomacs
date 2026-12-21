@@ -1225,12 +1225,12 @@ fn timed_out_image_inhibits_fast_replay_only_for_window_showing_it() {
     let disp_img = DisplayWindowId::new(win_img.0 as i64);
     let disp_plain = DisplayWindowId::new(win_plain.0 as i64);
     assert!(
-        !engine.cursor_only_window_ids.contains(&disp_img)
+        !engine.verbatim_body_replays.contains_key(&disp_img)
             && !engine.gnu_skipped_window_ids.contains(&disp_img),
         "window displaying the timed-out image must lose fast replay so it probes again"
     );
     assert!(
-        engine.cursor_only_window_ids.contains(&disp_plain)
+        engine.verbatim_body_replays.contains_key(&disp_plain)
             || engine.gnu_skipped_window_ids.contains(&disp_plain),
         "sibling window without the timed-out image must keep fast replay"
     );

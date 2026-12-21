@@ -399,8 +399,7 @@ jobs:
       RUST_BACKTRACE: "1"
       # The archived binaries find the unpacked runtime the way the Linux
       # core shards do (nextest-shards.yml).  thread_soak resolves its editor
-      # from NEOVM_BINARY_PATH / NEOMACS_BIN.
-      NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
+      # from NEOMACS_BIN.
       NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
       TMPDIR: ${{ github.workspace }}/tmp
@@ -481,11 +480,11 @@ jobs:
             "${{ steps.oracle.outputs.emacs }}"
 
       # Oracle families resolve GNU through the attested resolver
-      # (neomacs-test-oracle) from NEOVM_FORCE_ORACLE_PATH, and a missing
+      # (neomacs-test-oracle) from GNU_EMACS_ORACLE_BIN, and a missing
       # oracle panics inside them rather than skipping.
       - name: Run the macOS neovm-core suite
         env:
-          NEOVM_FORCE_ORACLE_PATH: ${{ steps.oracle.outputs.emacs }}
+          GNU_EMACS_ORACLE_BIN: ${{ steps.oracle.outputs.emacs }}
         run: |
           cargo nextest run \
             --archive-file neomacs-macos-tests.tar.zst \
@@ -500,7 +499,7 @@ jobs:
   # the pinned GNU for every case, and on one 3-core runner it ran ~62 minutes
   # after the ~40 minutes of the core job.  Each shard runs its partition from
   # neomacs-macos-test-build's archive and runtime (the oracle tests need
-  # NEOVM_BINARY_PATH), so no shard compiles; nextest's hash partition is
+  # NEOMACS_BIN), so no shard compiles; nextest's hash partition is
   # disjoint, exhaustive and deterministic, so every selected case still runs
   # exactly once.
   neovm-oracle-families-macos:
@@ -577,9 +576,8 @@ jobs:
           LOGNAME: exec
           HOSTNAME: oracle-host
           EMAIL: exec@oracle-host
-          NEOVM_FORCE_ORACLE_PATH: ${{ steps.oracle.outputs.emacs }}
+          GNU_EMACS_ORACLE_BIN: ${{ steps.oracle.outputs.emacs }}
           NEOVM_ORACLE_MODE: verify
-          NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
           NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
           NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
           NEOVM_LIBFAKETIME_SO: ${{ steps.oracle.outputs.libfaketime }}
@@ -1062,7 +1060,7 @@ jobs:
 
       - name: Prefetch pinned Tree-sitter grammars
         env:
-          NEOVM_FORCE_ORACLE_PATH: /opt/gnu-emacs-oracle/bin/emacs
+          GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
         # Verified entries short-circuit, so each retry re-fetches only the
         # grammars whose GitHub clone failed (TLS EOFs are transient).
         run: |
@@ -1119,8 +1117,8 @@ jobs:
       - name: Run evaluator tests with VM profiling
         env:
           NEOVM_ORACLE_MODE: snapshot
-          NEOVM_FORCE_ORACLE_PATH: /opt/gnu-emacs-oracle/bin/emacs
-          NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
+          GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
+          NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
         run: cargo nextest run --cargo-profile release-fast -p neovm-eval --locked --features vm-profile --no-fail-fast
 
   neovm-oracle-tests:
@@ -1192,9 +1190,8 @@ jobs:
       NEXTEST_FILTER: ${{ matrix.filter }}
       NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
-      NEOMACS_MELPA_ORACLE_EMACS: /opt/gnu-emacs-oracle/bin/emacs
+      GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
       NEOMACS_GUI_TEST_BACKEND: x11
-      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release-fast/neomacs
     steps:
       - *checkout
       - *prepare_workspace_tmp
@@ -1299,7 +1296,7 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
-      NEOMACS_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
       NEXTEST_FILTER: "package(neomacs-display-protocol)|package(neomacs-display-runtime)|package(neomacs-layout-engine)|package(neomacs-renderer-wgpu)"
     steps:
@@ -1378,7 +1375,7 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
-      NEOMACS_TUI_NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
     steps:
       - *checkout
       - *prepare_workspace_tmp
@@ -1431,14 +1428,14 @@ jobs:
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
       NEOMACS_GUI_TEST_BACKEND: x11
-      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       # display_line_numbers::native_line_number_gui_matrix_capacity_matches_attested_gnu
       # compares live X11 getters with the attested GNU GUI oracle and states
-      # that requirement as NEOVM_ORACLE_MODE=verify + NEOVM_FORCE_ORACLE_PATH
+      # that requirement as NEOVM_ORACLE_MODE=verify + GNU_EMACS_ORACLE_BIN
       # (the same pair nextest-shards uses). Supply them rather than weaken
       # the test's "unsupported setup is a failure, never a skip" contract.
       NEOVM_ORACLE_MODE: verify
-      NEOVM_FORCE_ORACLE_PATH: /opt/gnu-emacs-oracle/bin/emacs
+      GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
     steps:
       - *checkout
       - *prepare_workspace_tmp
@@ -1501,7 +1498,7 @@ jobs:
       # Xeon 8370C runner measured 3.7 ms), so no frozen tier can hold. Run
       # them on a calibrated host instead:
       #
-      #   NEOMACS_GUI_TEST_BACKEND=x11 NEOMACS_GUI_TEST_BINARY=target/release-fast/neomacs \
+      #   NEOMACS_GUI_TEST_BACKEND=x11 NEOMACS_BIN=target/release/neomacs \
       #     cargo nextest run -p neomacs-gui-tests -E 'test(continuous_120hz_)'
       #
       # Both scenarios passed there (2026-11-18, i9-14900K, llvmpipe median
@@ -1517,7 +1514,7 @@ jobs:
       # as GPU-only Phase 2 cursor-motion verification. Run GPU-only rows on a
       # hardware GPU host instead:
       #
-      #   NEOMACS_GUI_TEST_BINARY=target/release-fast/neomacs \
+      #   NEOMACS_BIN=target/release/neomacs \
       #     cargo nextest run -p neomacs-gui-tests -E 'test(gpu_only_)'
       - name: Run real GUI tests
         if: ${{ !cancelled() }}
@@ -1621,7 +1618,7 @@ jobs:
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
       NEOMACS_GUI_TEST_BACKEND: x11
-      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_GUI_TEST_WEBVIEW: "1"
     steps:
       - *checkout

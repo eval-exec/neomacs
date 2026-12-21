@@ -59,8 +59,10 @@ impl BufferStorage {
                 }
             }
         }
-        for buffer in self.dead_buffers.values() {
-            buffer.trace_killed_roots_with(visit);
+        for (id, buffer) in &self.dead_buffers {
+            if !self.armed_killed_buffers.contains(id) {
+                buffer.trace_killed_roots_with(visit);
+            }
         }
         // Phase 10D: `buffer_defaults` holds the global default
         // values for every per-buffer slot. Mirrors GNU's

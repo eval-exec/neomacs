@@ -6,13 +6,13 @@ fn gdn_delete_retains_input_string_encoding() {
     let source = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(vec![
         b'a', b'b', 0xc3, 0xa9,
     ]));
-    let result = builtin_delete_with_symbols(vec![Value::fixnum(233), source], false).unwrap();
+    let result = builtin_delete_with_symbols(&vec![Value::fixnum(233), source], false).unwrap();
     assert!(result.as_lisp_string().unwrap().is_multibyte());
     assert_eq!(result.as_lisp_string().unwrap().as_bytes(), b"ab");
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(vec![
         0xc3, 0xa9, 0xc1, 0xaa,
     ]));
-    let result = builtin_delete_with_symbols(vec![Value::fixnum(233), raw], false).unwrap();
+    let result = builtin_delete_with_symbols(&vec![Value::fixnum(233), raw], false).unwrap();
     assert!(result.as_lisp_string().unwrap().is_multibyte());
     assert_eq!(
         super::super::lisp_string_char_codes(result.as_lisp_string().unwrap()),
@@ -26,7 +26,7 @@ fn gdn_reverse_ascii_multibyte_becomes_unibyte() {
     let source = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(
         b"ab".to_vec(),
     ));
-    let result = builtin_reverse(vec![source]).unwrap();
+    let result = builtin_reverse(&[source]).unwrap();
     assert!(!result.as_lisp_string().unwrap().is_multibyte());
     assert_eq!(result.as_lisp_string().unwrap().as_bytes(), b"ba");
 }
@@ -70,6 +70,6 @@ fn gdn_sequence_equal_depth_error_is_not_false() {
         )
         .is_err()
     );
-    assert!(builtin_delete_with_symbols(vec![a, Value::list(vec![b])], false).is_err());
-    assert!(builtin_delete_with_symbols(vec![a, Value::vector(vec![b])], false).is_err());
+    assert!(builtin_delete_with_symbols(&vec![a, Value::list(vec![b])], false).is_err());
+    assert!(builtin_delete_with_symbols(&vec![a, Value::vector(vec![b])], false).is_err());
 }

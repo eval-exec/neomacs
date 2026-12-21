@@ -112,7 +112,7 @@ fn real_family_setter_publishes_a_new_epoch_and_preserves_old_snapshot() {
     let before = crate::emacs_core::fontset::fontset_generation();
     crate::emacs_core::xfaces::builtin_internal_set_alternative_font_family_alist(
         &mut eval,
-        vec![Value::list(vec![Value::list(vec![
+        &[Value::list(vec![Value::list(vec![
             Value::string("Fixture"),
             Value::string("Before"),
         ])])],
@@ -123,7 +123,7 @@ fn real_family_setter_publishes_a_new_epoch_and_preserves_old_snapshot() {
     assert_ne!(before, first_epoch);
     crate::emacs_core::xfaces::builtin_internal_set_alternative_font_family_alist(
         &mut eval,
-        vec![Value::list(vec![Value::list(vec![
+        &[Value::list(vec![Value::list(vec![
             Value::string("Fixture"),
             Value::string("After"),
         ])])],

@@ -1881,13 +1881,6 @@ fn completion_candidates_root_holder(candidates: &[CompletionCandidate]) -> Valu
 
 pub fn builtin_try_completion(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_try_completion_slice(eval, &args)
-}
-
-pub fn builtin_try_completion_slice(
-    eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     let candidates = completion_candidates_from_collection(eval, &args[1])?;
@@ -1914,13 +1907,6 @@ pub fn builtin_try_completion_slice(
 
 pub fn builtin_all_completions(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_all_completions_slice(eval, &args)
-}
-
-pub fn builtin_all_completions_slice(
-    eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     let candidates = completion_candidates_from_collection(eval, &args[1])?;
@@ -1946,13 +1932,6 @@ pub fn builtin_all_completions_slice(
 }
 
 pub fn builtin_test_completion(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_test_completion_slice(eval, &args)
-}
-
-pub fn builtin_test_completion_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

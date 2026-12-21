@@ -4516,7 +4516,7 @@ fn l67c_c_serial_turn_collect_poisoned_era_fails_closed_without_direct_gc() {
                             // Call `builtin_garbage_collect` directly so the poisoned
                             // cons allocator is not touched by `eval_str` parsing first.
                             let _ =
-                                crate::emacs_core::builtins::builtin_garbage_collect(ev, vec![]);
+                                crate::emacs_core::builtins::builtin_garbage_collect(ev, &[]);
                         });
                         let _ = turn.end(&mut port);
                     }));

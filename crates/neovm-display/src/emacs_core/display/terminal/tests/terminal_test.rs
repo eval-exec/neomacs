@@ -87,7 +87,7 @@ fn terminal_name_returns_string() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_terminal_name(&mut eval, vec![]).unwrap();
+    let result = builtin_terminal_name(&mut eval, &[]).unwrap();
     assert_eq!(result, Value::string(TERMINAL_NAME));
 }
 
@@ -96,7 +96,7 @@ fn terminal_name_accepts_nil() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_terminal_name(&mut eval, vec![Value::NIL]).unwrap();
+    let result = builtin_terminal_name(&mut eval, &[Value::NIL]).unwrap();
     assert_eq!(result, Value::string(TERMINAL_NAME));
 }
 
@@ -105,7 +105,7 @@ fn terminal_list_returns_singleton_list() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_terminal_list(vec![]).unwrap();
+    let result = builtin_terminal_list(&[]).unwrap();
     let items = neovm_value::value::list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 1);
     let live = builtin_terminal_live_p(&mut eval, &vec![items[0]]).unwrap();
@@ -149,7 +149,7 @@ fn terminal_live_p_reports_frame_terminal_type_not_selected_global_type() {
         .set_window_system(None);
 
     let gui_terminal =
-        builtin_frame_terminal(&mut eval, vec![Value::make_frame(gui_frame.0)]).unwrap();
+        builtin_frame_terminal(&mut eval, &[Value::make_frame(gui_frame.0)]).unwrap();
 
     assert_eq!(
         builtin_terminal_live_p(&mut eval, &vec![gui_terminal]).unwrap(),
@@ -177,13 +177,13 @@ fn terminal_parameter_roundtrip() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let prev = builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("test-param"), Value::fixnum(99)],
+        &[Value::NIL, Value::symbol("test-param"), Value::fixnum(99)],
     )
     .unwrap();
     assert!(prev.is_nil());
 
-    let val = builtin_terminal_parameter(&mut eval, vec![Value::NIL, Value::symbol("test-param")])
-        .unwrap();
+    let val =
+        builtin_terminal_parameter(&mut eval, &[Value::NIL, Value::symbol("test-param")]).unwrap();
     assert_eq!(val, Value::fixnum(99));
 }
 
@@ -199,7 +199,7 @@ fn terminal_parameter_defaults() {
     // permanently latched the mode off on ^H-erase terminals.
     let normal = builtin_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("normal-erase-is-backspace")],
+        &[Value::NIL, Value::symbol("normal-erase-is-backspace")],
     )
     .unwrap();
     assert!(normal.is_nil());
@@ -210,7 +210,7 @@ fn tty_type_returns_nil() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    assert!(builtin_tty_type(&mut eval, vec![]).unwrap().is_nil());
+    assert!(builtin_tty_type(&mut eval, &[]).unwrap().is_nil());
 }
 
 #[test]
@@ -226,21 +226,18 @@ fn tty_runtime_can_report_terminal_type_and_color_capability() {
 
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     assert_eq!(
-        builtin_tty_type(&mut eval, vec![]).unwrap(),
+        builtin_tty_type(&mut eval, &[]).unwrap(),
         Value::string("xterm-256color")
     );
     assert_eq!(
-        builtin_tty_display_color_p(&mut eval, vec![]).unwrap(),
+        builtin_tty_display_color_p(&mut eval, &[]).unwrap(),
         Value::T
     );
     assert_eq!(
-        builtin_tty_display_color_cells(&mut eval, vec![]).unwrap(),
+        builtin_tty_display_color_cells(&mut eval, &[]).unwrap(),
         Value::fixnum(256)
     );
-    assert_eq!(
-        builtin_controlling_tty_p(&mut eval, vec![]).unwrap(),
-        Value::T
-    );
+    assert_eq!(builtin_controlling_tty_p(&mut eval, &[]).unwrap(), Value::T);
 }
 
 #[test]
@@ -254,7 +251,7 @@ fn tty_runtime_can_name_the_live_tty_terminal() {
 
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     assert_eq!(
-        builtin_terminal_name(&mut eval, vec![]).unwrap(),
+        builtin_terminal_name(&mut eval, &[]).unwrap(),
         Value::string("/dev/tty")
     );
 }
@@ -269,7 +266,7 @@ fn graphical_terminal_adopts_its_display_name() {
     reset_terminal_runtime();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     assert_eq!(
-        builtin_terminal_name(&mut eval, vec![]).unwrap(),
+        builtin_terminal_name(&mut eval, &[]).unwrap(),
         Value::string("initial_terminal")
     );
     configure_terminal_runtime(TerminalRuntimeConfig::window_system(
@@ -280,7 +277,7 @@ fn graphical_terminal_adopts_its_display_name() {
         .unwrap(),
     ));
     assert_eq!(
-        builtin_terminal_name(&mut eval, vec![]).unwrap(),
+        builtin_terminal_name(&mut eval, &[]).unwrap(),
         Value::string(":0")
     );
 }
@@ -297,7 +294,7 @@ fn x_display_list_names_the_live_graphical_connection_only() {
     reset_terminal_runtime();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     assert_eq!(
-        crate::emacs_core::display::builtin_x_display_list(vec![]).unwrap(),
+        crate::emacs_core::display::builtin_x_display_list(&[]).unwrap(),
         Value::NIL
     );
     configure_terminal_runtime(TerminalRuntimeConfig::window_system(
@@ -310,12 +307,12 @@ fn x_display_list_names_the_live_graphical_connection_only() {
     // The display-less startup terminal that GUI startup keeps must not leak
     // into the connection list.
     ensure_terminal_runtime_owner(1, "startup_terminal", TerminalRuntimeConfig::inactive());
-    let names = crate::emacs_core::display::builtin_x_display_list(vec![]).unwrap();
+    let names = crate::emacs_core::display::builtin_x_display_list(&[]).unwrap();
     assert_eq!(names, Value::list(vec![Value::string(":42")]));
     // Consistency row from the display-name design: the connection list names
     // the same display the terminal reports.
     assert_eq!(
-        builtin_terminal_name(&mut eval, vec![]).unwrap(),
+        builtin_terminal_name(&mut eval, &[]).unwrap(),
         Value::string(":42")
     );
 }
@@ -332,7 +329,7 @@ fn x_display_list_stays_nil_for_tty_and_bootstrap_sessions() {
             .with_name("/dev/tty"),
     );
     assert_eq!(
-        crate::emacs_core::display::builtin_x_display_list(vec![]).unwrap(),
+        crate::emacs_core::display::builtin_x_display_list(&[]).unwrap(),
         Value::NIL
     );
 }
@@ -349,7 +346,7 @@ fn x_display_list_keeps_an_anonymous_wayland_connection_under_its_label() {
         GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::Wayland),
     ));
     assert_eq!(
-        crate::emacs_core::display::builtin_x_display_list(vec![]).unwrap(),
+        crate::emacs_core::display::builtin_x_display_list(&[]).unwrap(),
         Value::list(vec![Value::string("wayland")])
     );
 }
@@ -375,10 +372,10 @@ fn anonymous_graphical_terminals_are_not_the_initial_terminal() {
         ));
         let mut eval = Context::new(crate::test_utils::unit_runtime());
         assert_eq!(
-            builtin_terminal_name(&mut eval, vec![]).unwrap(),
+            builtin_terminal_name(&mut eval, &[]).unwrap(),
             Value::string(label)
         );
-        let terminal = builtin_frame_terminal(&mut eval, vec![Value::NIL]).unwrap();
+        let terminal = builtin_frame_terminal(&mut eval, &[Value::NIL]).unwrap();
         assert_eq!(frame_initial_p(&mut eval, terminal), Ok(Value::NIL));
     }
 }
@@ -403,7 +400,7 @@ fn frame_initial_p_separates_the_display_terminal_from_the_startup_terminal() {
     // After the Context, which re-mints terminal handles.
     let startup_terminal =
         ensure_terminal_runtime_owner(1, "startup_terminal", TerminalRuntimeConfig::inactive());
-    let display_terminal = builtin_frame_terminal(&mut eval, vec![Value::NIL]).unwrap();
+    let display_terminal = builtin_frame_terminal(&mut eval, &[Value::NIL]).unwrap();
     assert_eq!(frame_initial_p(&mut eval, display_terminal), Ok(Value::NIL));
     assert_eq!(frame_initial_p(&mut eval, startup_terminal), Ok(Value::T));
 }
@@ -414,7 +411,7 @@ fn tty_display_color_cells_returns_zero() {
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     assert_eq!(
-        builtin_tty_display_color_cells(&mut eval, vec![]).unwrap(),
+        builtin_tty_display_color_cells(&mut eval, &[]).unwrap(),
         Value::fixnum(0)
     );
 }
@@ -435,7 +432,7 @@ fn tty_top_frame_tracks_selected_frame_when_tty_runtime_is_active() {
     let frame_id = eval.frame_manager_mut().create_frame("F1", 80, 25, scratch);
 
     assert_eq!(
-        builtin_tty_top_frame(&mut eval, vec![]).unwrap(),
+        builtin_tty_top_frame(&mut eval, &[]).unwrap(),
         Value::make_frame(frame_id.0)
     );
 }
@@ -445,7 +442,7 @@ fn suspend_tty_signals_error() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    match builtin_suspend_tty(&mut eval, vec![]).kinded() {
+    match builtin_suspend_tty(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
         }
@@ -458,7 +455,7 @@ fn resume_tty_signals_error() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    match builtin_resume_tty(&mut eval, vec![]).kinded() {
+    match builtin_resume_tty(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
         }
@@ -490,7 +487,7 @@ fn suspend_tty_runs_hook_and_invokes_terminal_host() {
     )
     .expect("install suspend hook setup");
 
-    assert_eq!(builtin_suspend_tty(&mut eval, vec![]).unwrap(), Value::NIL);
+    assert_eq!(builtin_suspend_tty(&mut eval, &[]).unwrap(), Value::NIL);
     assert_eq!(log.borrow().as_slice(), &["suspend"]);
     assert_eq!(
         eval.eval_str("suspend-log").expect("suspend-log value"),
@@ -513,7 +510,7 @@ fn resume_tty_runs_hook_after_terminal_host_resume() {
     set_terminal_host(Box::new(RecordingTerminalHost {
         log: Rc::clone(&log),
     }));
-    builtin_suspend_tty(&mut eval, vec![]).expect("suspend tty");
+    builtin_suspend_tty(&mut eval, &[]).expect("suspend tty");
     eval.eval_str(
         r#"
 (setq resume-log nil)
@@ -523,7 +520,7 @@ fn resume_tty_runs_hook_after_terminal_host_resume() {
     )
     .expect("install resume hook setup");
 
-    assert_eq!(builtin_resume_tty(&mut eval, vec![]).unwrap(), Value::NIL);
+    assert_eq!(builtin_resume_tty(&mut eval, &[]).unwrap(), Value::NIL);
     assert_eq!(log.borrow().as_slice(), &["suspend", "resume"]);
     assert_eq!(
         eval.eval_str("resume-log").expect("resume-log value"),
@@ -536,7 +533,7 @@ fn delete_terminal_nil_signals_sole_terminal_error() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    match builtin_delete_terminal(&mut eval, vec![]).kinded() {
+    match builtin_delete_terminal(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -558,7 +555,7 @@ fn delete_terminal_force_marks_terminal_dead_and_clears_terminal_list() {
     let handle = terminal_handle_value();
 
     assert_eq!(
-        builtin_delete_terminal(&mut eval, vec![Value::NIL, Value::T]).unwrap(),
+        builtin_delete_terminal(&mut eval, &[Value::NIL, Value::T]).unwrap(),
         Value::NIL
     );
     assert!(
@@ -567,7 +564,7 @@ fn delete_terminal_force_marks_terminal_dead_and_clears_terminal_list() {
             .is_nil(),
         "deleted terminal should no longer be live"
     );
-    let terminals = builtin_terminal_list(vec![]).unwrap();
+    let terminals = builtin_terminal_list(&[]).unwrap();
     assert!(
         neovm_value::value::list_to_vec(&terminals)
             .expect("terminal-list result")
@@ -596,7 +593,7 @@ fn delete_terminal_force_runs_hook_and_deletes_frames_on_terminal() {
     .expect("install hook setup");
 
     assert_eq!(
-        builtin_delete_terminal(&mut eval, vec![Value::NIL, Value::T]).unwrap(),
+        builtin_delete_terminal(&mut eval, &[Value::NIL, Value::T]).unwrap(),
         Value::NIL
     );
     assert!(
@@ -643,7 +640,7 @@ fn delete_terminal_force_defers_frame_hooks_until_pending_safe_funcalls_flush() 
     .expect("install hook setup");
 
     assert_eq!(
-        builtin_delete_terminal(&mut eval, vec![terminal, Value::T]).unwrap(),
+        builtin_delete_terminal(&mut eval, &[terminal, Value::T]).unwrap(),
         Value::NIL
     );
     assert!(
@@ -684,7 +681,7 @@ fn delete_terminal_force_invokes_terminal_host_delete_hook() {
 
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     assert_eq!(
-        builtin_delete_terminal(&mut eval, vec![Value::NIL, Value::T]).unwrap(),
+        builtin_delete_terminal(&mut eval, &[Value::NIL, Value::T]).unwrap(),
         Value::NIL
     );
     assert_eq!(log.borrow().as_slice(), &["delete"]);
@@ -780,7 +777,7 @@ fn make_terminal_frame_is_eval_backed_frame_creation() {
     eval.edit.buffers.set_current(scratch);
     super::pure::mark_selected_terminal_usable_for_test(&eval);
 
-    let frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
+    let frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[Value::NIL])
         .expect("make-terminal-frame");
 
     assert!(frame.as_frame_id().is_some());
@@ -802,7 +799,7 @@ fn make_terminal_frame_binds_its_mini_window_to_the_minibuffer() {
     eval.edit.buffers.set_current(scratch);
     super::pure::mark_selected_terminal_usable_for_test(&eval);
 
-    let frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
+    let frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[Value::NIL])
         .expect("make-terminal-frame");
     let frame_id = crate::window::FrameId(frame.as_frame_id().expect("terminal frame"));
     let frame = eval.frame_manager().get(frame_id).expect("terminal frame");
@@ -859,14 +856,14 @@ fn make_terminal_frame_opens_and_owns_an_explicit_secondary_tty() {
         Value::cons(Value::symbol("tty"), Value::string("/dev/pts/42")),
         Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
     ]);
-    let frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params])
+    let frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[params])
         .expect("make-terminal-frame should open the requested tty");
     let frame_id = crate::window::FrameId(frame.as_frame_id().expect("frame id"));
     let terminal_id = eval
         .frame_manager()
         .get(frame_id)
         .expect("frame")
-        .terminal_id;
+        .terminal_id();
 
     // GNU `init_sys_modes` publishes each initialized terminal's ERASE byte as
     // `tty-erase-char` (src/sysdep.c:1130); the recording host reports 127.
@@ -904,18 +901,18 @@ fn make_terminal_frame_opens_and_owns_an_explicit_secondary_tty() {
     assert_eq!(request[0].device(), "/dev/pts/42");
     assert_eq!(request[0].terminal_type(), "xterm-256color");
 
-    let terminal = builtin_frame_terminal(&mut eval, vec![frame]).expect("frame-terminal");
+    let terminal = builtin_frame_terminal(&mut eval, &[frame]).expect("frame-terminal");
     assert_eq!(
-        builtin_terminal_name(&mut eval, vec![terminal]).expect("terminal-name"),
+        builtin_terminal_name(&mut eval, &[terminal]).expect("terminal-name"),
         Value::string("/dev/pts/42")
     );
     assert_eq!(
-        builtin_tty_type(&mut eval, vec![terminal]).expect("tty-type"),
+        builtin_tty_type(&mut eval, &[terminal]).expect("tty-type"),
         Value::string("xterm-256color")
     );
-    builtin_suspend_tty(&mut eval, vec![terminal]).expect("suspend secondary tty");
-    builtin_resume_tty(&mut eval, vec![terminal]).expect("resume secondary tty");
-    builtin_delete_terminal(&mut eval, vec![terminal, Value::T]).expect("delete secondary tty");
+    builtin_suspend_tty(&mut eval, &[terminal]).expect("suspend secondary tty");
+    builtin_resume_tty(&mut eval, &[terminal]).expect("resume secondary tty");
+    builtin_delete_terminal(&mut eval, &[terminal, Value::T]).expect("delete secondary tty");
     assert_eq!(&*lifecycle.borrow(), &["suspend", "resume", "delete"]);
 }
 
@@ -953,7 +950,7 @@ fn make_terminal_frame_new_tty_respects_noninteractive_erase_and_bar_modes() {
         Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
     ]);
     let batch_frame =
-        crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params_batch])
+        crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[params_batch])
             .expect("noninteractive make-terminal-frame");
     assert_eq!(
         eval.obarray_view().symbol_value_copied("tty-erase-char"),
@@ -987,7 +984,7 @@ fn make_terminal_frame_new_tty_respects_noninteractive_erase_and_bar_modes() {
         Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
     ]);
     let interactive_frame =
-        crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params_interactive])
+        crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[params_interactive])
             .expect("interactive make-terminal-frame");
     assert_eq!(
         eval.obarray_view().symbol_value_copied("tty-erase-char"),
@@ -1022,7 +1019,7 @@ fn open_explicit_tty(eval: &mut Context) -> Result<Value, neovm_value::error::Fl
         Value::cons(Value::symbol("tty"), Value::string("/dev/pts/42")),
         Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
     ]);
-    crate::emacs_core::frame::builtin_make_terminal_frame(eval, vec![params])
+    crate::emacs_core::frame::builtin_make_terminal_frame(eval, &[params])
 }
 
 #[test]
@@ -1057,7 +1054,7 @@ fn make_terminal_frame_arms_deferred_redisplay_only_after_the_host_opens() {
         1,
         "the first successful open arms redisplay once"
     );
-    crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
+    crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[Value::NIL])
         .expect("reuse the open terminal");
     assert_eq!(
         runs.get(),
@@ -1084,7 +1081,7 @@ fn explicit_secondary_tty_survives_context_reactivation_without_handle_query() {
         Value::cons(Value::symbol("tty"), Value::string("/dev/pts/42")),
         Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
     ]);
-    let frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params])
+    let frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[params])
         .expect("open the secondary TTY");
 
     // A frame-terminal query would publish its Lisp handle and mask the bug.
@@ -1095,7 +1092,7 @@ fn explicit_secondary_tty_survives_context_reactivation_without_handle_query() {
     install_terminal_registry_handle(&registry);
     eval.setup_thread_locals();
     assert_eq!(
-        builtin_tty_display_color_cells(&mut eval, vec![frame])
+        builtin_tty_display_color_cells(&mut eval, &[frame])
             .expect("a newly opened terminal remains live after Context activation"),
         Value::fixnum(256)
     );
@@ -1124,20 +1121,20 @@ fn make_terminal_frame_without_a_device_reuses_the_selected_secondary_terminal()
         Value::cons(Value::symbol("tty"), Value::string("/dev/pts/42")),
         Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
     ]);
-    let first = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params])
+    let first = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[params])
         .expect("open secondary terminal");
     let first_id = crate::window::FrameId(first.as_frame_id().expect("first frame id"));
     let terminal_id = eval
         .frame_manager()
         .get(first_id)
         .expect("first frame")
-        .terminal_id;
+        .terminal_id();
 
-    let second = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
+    let second = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[Value::NIL])
         .expect("reuse selected secondary terminal");
     let second_id = crate::window::FrameId(second.as_frame_id().expect("second frame id"));
     let second_frame = eval.frame_manager().get(second_id).expect("second frame");
-    assert_eq!(second_frame.terminal_id, terminal_id);
+    assert_eq!(second_frame.terminal_id(), terminal_id);
     assert_eq!((second_frame.width, second_frame.height), (132, 43));
     assert_eq!(
         requests.borrow().len(),
@@ -1167,23 +1164,23 @@ fn make_terminal_frame_on_a_secondary_terminal_reads_that_terminals_winsize() {
         Value::cons(Value::symbol("tty"), Value::string("/dev/pts/42")),
         Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
     ]);
-    let first = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params])
+    let first = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[params])
         .expect("open secondary terminal");
     let first_id = crate::window::FrameId(first.as_frame_id().expect("first frame id"));
     let (first_terminal, first_size) = {
         let first_frame = eval.frame_manager().get(first_id).expect("first frame");
         (
-            first_frame.terminal_id,
+            first_frame.terminal_id(),
             (first_frame.width, first_frame.height),
         )
     };
     assert_eq!(first_size, (132, 43));
 
-    let second = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
+    let second = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[Value::NIL])
         .expect("reuse selected secondary terminal");
     let second_id = crate::window::FrameId(second.as_frame_id().expect("second frame id"));
     let second_frame = eval.frame_manager().get(second_id).expect("second frame");
-    assert_eq!(second_frame.terminal_id, first_terminal);
+    assert_eq!(second_frame.terminal_id(), first_terminal);
     assert_eq!((second_frame.width, second_frame.height), (20, 10));
 }
 
@@ -1245,9 +1242,9 @@ fn make_terminal_frame_reuses_an_active_tty_already_open_on_the_named_device() {
             Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
         ])
     };
-    let first = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params()])
+    let first = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[params()])
         .expect("open named terminal");
-    let second = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params()])
+    let second = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[params()])
         .expect("reuse named terminal");
     let first_id = crate::window::FrameId(first.as_frame_id().expect("first frame id"));
     let second_id = crate::window::FrameId(second.as_frame_id().expect("second frame id"));
@@ -1256,11 +1253,11 @@ fn make_terminal_frame_reuses_an_active_tty_already_open_on_the_named_device() {
         eval.frame_manager()
             .get(first_id)
             .expect("first frame")
-            .terminal_id,
+            .terminal_id(),
         eval.frame_manager()
             .get(second_id)
             .expect("second frame")
-            .terminal_id
+            .terminal_id()
     );
     assert_eq!(
         requests.borrow().len(),
@@ -1284,12 +1281,9 @@ fn make_terminal_frame_rolls_back_the_provisional_frame_when_tty_open_fails() {
     let scratch = eval.edit.buffers.create_buffer("*scratch*");
     eval.edit.buffers.set_current(scratch);
     let (mf_frames, mut mf_buffers) = eval.frame_manager_and_buffer_view_mut();
-    let original_frame = crate::emacs_core::window_cmds::make_frame_plain(
-        mf_frames,
-        &mut mf_buffers,
-        vec![Value::NIL],
-    )
-    .expect("initial frame");
+    let original_frame =
+        crate::emacs_core::window_cmds::make_frame_plain(mf_frames, &mut mf_buffers, &[Value::NIL])
+            .expect("initial frame");
     let original_frame_id = original_frame.as_frame_id().expect("frame id");
     eval.set_tty_frame_host_factory(Box::new(FailingTtyFrameHostFactory));
 
@@ -1297,7 +1291,7 @@ fn make_terminal_frame_rolls_back_the_provisional_frame_when_tty_open_fails() {
         Value::cons(Value::symbol("tty"), Value::string("/dev/pts/404")),
         Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
     ]);
-    let error = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params])
+    let error = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[params])
         .expect_err("failed device open must fail frame creation");
 
     match error.into_kind() {
@@ -1317,7 +1311,7 @@ fn make_terminal_frame_rolls_back_the_provisional_frame_when_tty_open_fails() {
         Some(crate::window::FrameId(original_frame_id))
     );
     assert_eq!(
-        neovm_value::value::list_to_vec(&builtin_terminal_list(vec![]).expect("terminal-list"))
+        neovm_value::value::list_to_vec(&builtin_terminal_list(&[]).expect("terminal-list"))
             .expect("terminal list")
             .len(),
         1,
@@ -1330,7 +1324,7 @@ fn selected_terminal_returns_live_handle() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let handle = builtin_selected_terminal(vec![]).unwrap();
+    let handle = builtin_selected_terminal(&[]).unwrap();
     let live = builtin_terminal_live_p(&mut eval, &vec![handle]).unwrap();
     assert_eq!(live, Value::T);
 }
@@ -1340,7 +1334,7 @@ fn frame_terminal_returns_live_handle() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let handle = builtin_frame_terminal(&mut eval, vec![Value::NIL]).unwrap();
+    let handle = builtin_frame_terminal(&mut eval, &[Value::NIL]).unwrap();
     let live = builtin_terminal_live_p(&mut eval, &vec![handle]).unwrap();
     assert_eq!(live, Value::T);
 }
@@ -1374,7 +1368,7 @@ fn frame_initial_p_answers_t_for_the_bootstrap_terminal() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let terminal = builtin_frame_terminal(&mut eval, vec![Value::NIL]).unwrap();
+    let terminal = builtin_frame_terminal(&mut eval, &[Value::NIL]).unwrap();
     assert_eq!(frame_initial_p(&mut eval, terminal), Ok(Value::T));
 }
 
@@ -1393,7 +1387,7 @@ fn frame_initial_p_answers_nil_for_a_live_tty_terminal() {
             .with_name("/dev/tty"),
     );
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let terminal = builtin_frame_terminal(&mut eval, vec![Value::NIL]).unwrap();
+    let terminal = builtin_frame_terminal(&mut eval, &[Value::NIL]).unwrap();
     assert_eq!(frame_initial_p(&mut eval, terminal), Ok(Value::NIL));
 }
 
@@ -1428,7 +1422,7 @@ fn frame_initial_p_answers_nil_for_a_deleted_terminal() {
     let secondary =
         ensure_terminal_runtime_owner(1, "secondary", TerminalRuntimeConfig::inactive());
     assert_eq!(frame_initial_p(&mut eval, secondary), Ok(Value::T));
-    builtin_delete_terminal(&mut eval, vec![secondary, Value::T]).expect("delete-terminal");
+    builtin_delete_terminal(&mut eval, &[secondary, Value::T]).expect("delete-terminal");
     assert_eq!(frame_initial_p(&mut eval, secondary), Ok(Value::NIL));
 }
 
@@ -1457,7 +1451,7 @@ fn frame_initial_p_still_answers_for_frames() {
 /// `(frame-initial-p DESIGNATOR)`, with a signal rendered as text so a test can
 /// state the ANSWER it expects and report the raise it got instead.
 fn frame_initial_p(eval: &mut Context, designator: Value) -> Result<Value, String> {
-    builtin_frame_initial_p(eval, vec![designator]).map_err(|flow| format!("{flow:?}"))
+    builtin_frame_initial_p(eval, &[designator]).map_err(|flow| format!("{flow:?}"))
 }
 
 fn winsize_zero() -> (u32, u32) {
@@ -1489,7 +1483,7 @@ fn make_terminal_frame_on_zero_winsize_stays_live_at_the_safe_floor() {
     eval.edit.buffers.set_current(scratch);
     eval.frame_manager_mut().create_frame("F1", 40, 12, scratch);
 
-    let made = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
+    let made = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[Value::NIL])
         .expect("a 0x0 winsize must not panic");
     let made = made_frame(&eval, made);
     assert_eq!(made.width, 2);
@@ -1510,7 +1504,7 @@ fn make_terminal_frame_on_zero_winsize_without_a_menu_bar_uses_the_text_floor() 
     eval.edit.buffers.set_current(scratch);
     eval.frame_manager_mut().create_frame("F1", 40, 12, scratch);
 
-    let made = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
+    let made = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[Value::NIL])
         .expect("a 0x0 winsize must not panic");
     let made = made_frame(&eval, made);
     assert_eq!(made.width, 2);
@@ -1531,7 +1525,7 @@ fn make_terminal_frame_on_eighty_by_twenty_four_keeps_the_winsize() {
     eval.edit.buffers.set_current(scratch);
     eval.frame_manager_mut().create_frame("F1", 40, 12, scratch);
 
-    let made = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![Value::NIL])
+    let made = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[Value::NIL])
         .expect("80x24 make-frame");
     let made = made_frame(&eval, made);
     assert_eq!(made.width, 80);
@@ -1641,7 +1635,7 @@ fn controlling_tty_second_quit_interrupt_triggers_emergency_escape() {
     }));
     builtin_set_terminal_parameter(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::symbol("tty-mode-reset-strings"),
             Value::list(vec![Value::string("<R1>"), Value::string("<R2>")]),
@@ -1650,7 +1644,7 @@ fn controlling_tty_second_quit_interrupt_triggers_emergency_escape() {
     .expect("set tty-mode-reset-strings");
     builtin_set_terminal_parameter(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::symbol("tty-mode-set-strings"),
             Value::list(vec![Value::string("<S1>"), Value::string("<S2>")]),
@@ -1706,7 +1700,7 @@ fn suspended_or_non_tty_terminal_falls_back_to_force_quit_count() {
     }));
     // GNU get_named_terminal(dev_tty) returns NULL when the controlling tty
     // is suspended (src/terminal.c:274 TERMINAL_ACTIVE_P).
-    builtin_suspend_tty(&mut eval, vec![]).expect("suspend controlling tty");
+    builtin_suspend_tty(&mut eval, &[]).expect("suspend controlling tty");
     eval.set_variable("inhibit-quit", Value::T);
 
     eval.record_quit_interrupts(1);
@@ -1924,7 +1918,7 @@ fn tty_mode_strings_forwarded_on_suspend_resume_suspend_emacs_and_delete() {
     ]);
     builtin_set_terminal_parameter(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::symbol("tty-mode-reset-strings"),
             reset_list,
@@ -1933,16 +1927,16 @@ fn tty_mode_strings_forwarded_on_suspend_resume_suspend_emacs_and_delete() {
     .unwrap();
     builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("tty-mode-set-strings"), set_list],
+        &[Value::NIL, Value::symbol("tty-mode-set-strings"), set_list],
     )
     .unwrap();
 
-    builtin_suspend_tty(&mut eval, vec![]).unwrap();
-    builtin_resume_tty(&mut eval, vec![]).unwrap();
+    builtin_suspend_tty(&mut eval, &[]).unwrap();
+    builtin_resume_tty(&mut eval, &[]).unwrap();
     eval.set_variable("cannot-suspend", Value::T);
     eval.set_variable("default-directory", Value::string("/tmp"));
-    builtin_suspend_emacs(&mut eval, vec![Value::string("echo hi")]).unwrap();
-    builtin_delete_terminal(&mut eval, vec![Value::NIL, Value::T]).unwrap();
+    builtin_suspend_emacs(&mut eval, &[Value::string("echo hi")]).unwrap();
+    builtin_delete_terminal(&mut eval, &[Value::NIL, Value::T]).unwrap();
 
     assert_eq!(
         events.borrow().as_slice(),
@@ -1991,7 +1985,7 @@ fn suspend_emacs_rejects_bad_stuffstring_and_suspended_other_tty() {
     .expect("install suspend hooks");
 
     // Non-string stuffstring must signal wrong-type-argument before suspend-hook runs.
-    match builtin_suspend_emacs(&mut eval, vec![Value::fixnum(123)]).kinded() {
+    match builtin_suspend_emacs(&mut eval, &[Value::fixnum(123)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("stringp"), Value::fixnum(123)]);
@@ -2020,12 +2014,11 @@ fn suspend_emacs_rejects_bad_stuffstring_and_suspended_other_tty() {
         Value::cons(Value::symbol("tty"), Value::string("/dev/pts/7")),
         Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
     ]);
-    let sec_frame =
-        crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![sec_params])
-            .expect("open secondary tty");
-    let secondary = builtin_frame_terminal(&mut eval, vec![sec_frame]).expect("secondary terminal");
-    builtin_suspend_tty(&mut eval, vec![secondary]).unwrap();
-    match builtin_suspend_emacs(&mut eval, vec![]).kinded() {
+    let sec_frame = crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, &[sec_params])
+        .expect("open secondary tty");
+    let secondary = builtin_frame_terminal(&mut eval, &[sec_frame]).expect("secondary terminal");
+    builtin_suspend_tty(&mut eval, &[secondary]).unwrap();
+    match builtin_suspend_emacs(&mut eval, &[]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -2046,11 +2039,8 @@ fn suspend_emacs_rejects_bad_stuffstring_and_suspended_other_tty() {
     // Deleting the suspended second TTY without `force` must succeed while the
     // primary TTY is still active (GNU `src/terminal.c:395-403`), after which
     // suspend-emacs runs hooks in order.
-    builtin_delete_terminal(&mut eval, vec![secondary]).unwrap();
-    assert_eq!(
-        builtin_suspend_emacs(&mut eval, vec![]).unwrap(),
-        Value::NIL
-    );
+    builtin_delete_terminal(&mut eval, &[secondary]).unwrap();
+    assert_eq!(builtin_suspend_emacs(&mut eval, &[]).unwrap(), Value::NIL);
     assert_eq!(
         format!("{}", eval.eval_str("(nreverse suspend-events)").unwrap()),
         "(suspend resume)"
@@ -2124,7 +2114,7 @@ fn suspend_emacs_resizes_selected_frame_before_resume_hook_when_tty_resized() {
     )
     .expect("install suspend-resume-hook");
 
-    builtin_suspend_emacs(&mut eval, vec![]).expect("suspend-emacs");
+    builtin_suspend_emacs(&mut eval, &[]).expect("suspend-emacs");
     let frame = eval.frame_manager().get(frame_id).expect("frame");
     assert_eq!((frame.width, frame.height), (100, 32));
     assert_eq!(
@@ -2206,7 +2196,7 @@ fn suspend_emacs_ignores_zero_or_missing_post_resume_winsize() {
         )
         .expect("install suspend-resume-hook");
 
-        builtin_suspend_emacs(&mut eval, vec![]).expect("suspend-emacs");
+        builtin_suspend_emacs(&mut eval, &[]).expect("suspend-emacs");
         let frame = eval.frame_manager().get(frame_id).expect("frame");
         assert_eq!(
             (frame.width, frame.height),
@@ -2237,7 +2227,7 @@ fn tty_mode_strings_circular_list_terminates_without_hanging() {
         .expect("build pure circular list");
     builtin_set_terminal_parameter(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::symbol("tty-mode-reset-strings"),
             pure_cycle,
@@ -2262,7 +2252,7 @@ fn tty_mode_strings_circular_list_terminates_without_hanging() {
         .expect("build lasso circular list");
     builtin_set_terminal_parameter(
         &mut eval,
-        vec![Value::NIL, Value::symbol("tty-mode-set-strings"), lasso],
+        &[Value::NIL, Value::symbol("tty-mode-set-strings"), lasso],
     )
     .expect("set lasso circular tty-mode-set-strings");
     let lasso_bytes = terminal_mode_strings_bytes(TERMINAL_ID, "tty-mode-set-strings");

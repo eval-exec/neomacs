@@ -167,7 +167,7 @@ fn parse_font_backend_value(
         names.push(
             neovm_eval::emacs_core::builtins::symbols::builtin_intern_fn(
                 eval,
-                vec![Value::heap_string(
+                &[Value::heap_string(
                     neovm_value::heap_types::LispString::from_auto_emacs_bytes(name),
                 )],
             )?,

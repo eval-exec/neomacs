@@ -128,7 +128,11 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
         evaluator
             .window_layout_attempt_freshness(frame_id, window_id, buffer_id)
             .unwrap(),
-        crate::incremental_layout::RetainedWindowKey::from_params(&params, layout_box, &evaluator),
+        crate::buffer_source::render_attempt::WindowRetentionKey::Retained(
+            crate::incremental_layout::RetainedWindowKey::from_params(
+                &params, layout_box, &evaluator,
+            ),
+        ),
         crate::buffer_source::render_attempt::ProducedSnapshotIdentity::Live(
             evaluator
                 .window_display_snapshot_freshness(frame_id, window_id, buffer_id)

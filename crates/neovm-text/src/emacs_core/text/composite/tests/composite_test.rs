@@ -8,7 +8,7 @@ use neovm_value::value::get_string_text_properties_table_for_value;
 fn compose_string_internal_returns_string() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("hello");
-    let result = compose_string_internal(vec![s, Value::fixnum(0), Value::fixnum(5)]);
+    let result = compose_string_internal(&[s, Value::fixnum(0), Value::fixnum(5)]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_utf8_str(), Some("hello"));
 }
@@ -17,7 +17,7 @@ fn compose_string_internal_returns_string() {
 fn compose_string_internal_with_optional_args() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("hello");
-    let result = compose_string_internal(vec![
+    let result = compose_string_internal(&[
         s,
         Value::fixnum(0),
         Value::fixnum(5),
@@ -33,7 +33,7 @@ fn compose_string_internal_sets_composition_property() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("hello");
     let components = Value::string("XY");
-    let result = compose_string_internal(vec![
+    let result = compose_string_internal(&[
         s,
         Value::fixnum(1),
         Value::fixnum(4),
@@ -60,7 +60,7 @@ fn second_compose_string_internal_replaces_equal_composition() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("ab");
     let components = Value::string("x");
-    compose_string_internal(vec![
+    compose_string_internal(&[
         s,
         Value::fixnum(0),
         Value::fixnum(2),
@@ -73,7 +73,7 @@ fn second_compose_string_internal_replaces_equal_composition() {
         .get_property_at_char_pos(CharPos0::new(0), Value::symbol("composition"))
         .expect("first composition");
 
-    compose_string_internal(vec![
+    compose_string_internal(&[
         s,
         Value::fixnum(0),
         Value::fixnum(2),
@@ -96,7 +96,7 @@ fn second_compose_string_internal_replaces_equal_composition() {
 fn compose_string_internal_uses_gnu_subarray_bounds() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("abcd");
-    let result = compose_string_internal(vec![
+    let result = compose_string_internal(&[
         s,
         Value::fixnum(-2),
         Value::fixnum(-1),
@@ -122,7 +122,7 @@ fn compose_string_internal_uses_gnu_subarray_bounds() {
 fn compose_string_internal_nil_bounds_default_like_gnu() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("abcd");
-    let result = compose_string_internal(vec![s, Value::NIL, Value::NIL, Value::NIL, Value::NIL]);
+    let result = compose_string_internal(&[s, Value::NIL, Value::NIL, Value::NIL, Value::NIL]);
     assert!(result.is_ok());
 
     let table = get_string_text_properties_table_for_value(s).expect("string text properties");
@@ -136,13 +136,8 @@ fn compose_string_internal_nil_bounds_default_like_gnu() {
 fn compose_string_internal_does_not_validate_components_like_region() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("abcd");
-    let result = compose_string_internal(vec![
-        s,
-        Value::fixnum(0),
-        Value::fixnum(2),
-        Value::T,
-        Value::NIL,
-    ]);
+    let result =
+        compose_string_internal(&[s, Value::fixnum(0), Value::fixnum(2), Value::T, Value::NIL]);
     assert!(result.is_ok());
 
     let table = get_string_text_properties_table_for_value(s).expect("string text properties");
@@ -155,7 +150,7 @@ fn compose_string_internal_does_not_validate_components_like_region() {
 #[test]
 fn compose_string_internal_too_few_args() {
     crate::test_utils::init_test_tracing();
-    let result = compose_string_internal(vec![Value::string("hi"), Value::fixnum(0)]);
+    let result = compose_string_internal(&[Value::string("hi"), Value::fixnum(0)]);
     assert!(result.is_err());
 }
 
@@ -163,51 +158,32 @@ fn compose_string_internal_too_few_args() {
 fn compose_string_internal_type_checks() {
     crate::test_utils::init_test_tracing();
     let non_string =
-        compose_string_internal(vec![Value::fixnum(1), Value::fixnum(0), Value::fixnum(1)]);
+        compose_string_internal(&[Value::fixnum(1), Value::fixnum(0), Value::fixnum(1)]);
     assert!(non_string.is_err());
-    let bad_start = compose_string_internal(vec![
-        Value::string("abc"),
-        Value::symbol("x"),
-        Value::fixnum(1),
-    ]);
+    let bad_start =
+        compose_string_internal(&[Value::string("abc"), Value::symbol("x"), Value::fixnum(1)]);
     assert!(bad_start.is_err());
-    let bad_end = compose_string_internal(vec![
-        Value::string("abc"),
-        Value::fixnum(0),
-        Value::symbol("y"),
-    ]);
+    let bad_end =
+        compose_string_internal(&[Value::string("abc"), Value::fixnum(0), Value::symbol("y")]);
     assert!(bad_end.is_err());
 }
 
 #[test]
 fn compose_string_internal_range_checks() {
     crate::test_utils::init_test_tracing();
-    let ok = compose_string_internal(vec![
-        Value::string("abc"),
-        Value::fixnum(0),
-        Value::fixnum(0),
-    ]);
+    let ok = compose_string_internal(&[Value::string("abc"), Value::fixnum(0), Value::fixnum(0)]);
     assert!(ok.is_ok());
 
-    let start_gt_end = compose_string_internal(vec![
-        Value::string("abc"),
-        Value::fixnum(2),
-        Value::fixnum(1),
-    ]);
+    let start_gt_end =
+        compose_string_internal(&[Value::string("abc"), Value::fixnum(2), Value::fixnum(1)]);
     assert!(start_gt_end.is_err());
 
-    let end_oob = compose_string_internal(vec![
-        Value::string("abc"),
-        Value::fixnum(0),
-        Value::fixnum(4),
-    ]);
+    let end_oob =
+        compose_string_internal(&[Value::string("abc"), Value::fixnum(0), Value::fixnum(4)]);
     assert!(end_oob.is_err());
 
-    let start_too_negative = compose_string_internal(vec![
-        Value::string("abc"),
-        Value::fixnum(-4),
-        Value::fixnum(1),
-    ]);
+    let start_too_negative =
+        compose_string_internal(&[Value::string("abc"), Value::fixnum(-4), Value::fixnum(1)]);
     assert!(start_too_negative.is_err());
 }
 
@@ -217,7 +193,7 @@ fn compose_string_internal_accepts_raw_unibyte_ranges() {
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let result = compose_string_internal(vec![raw, Value::fixnum(0), Value::fixnum(1)]);
+    let result = compose_string_internal(&[raw, Value::fixnum(0), Value::fixnum(1)]);
     assert!(result.is_ok());
     let value = result.unwrap();
     let string = value
@@ -284,7 +260,7 @@ fn terminal_automatic_composition_matches_gnu_gstring_cell_rules() {
 #[test]
 fn clear_composition_cache_no_args() {
     crate::test_utils::init_test_tracing();
-    let result = clear_composition_cache(vec![]);
+    let result = clear_composition_cache(&[]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -292,21 +268,21 @@ fn clear_composition_cache_no_args() {
 #[test]
 fn clear_composition_cache_too_many_args() {
     crate::test_utils::init_test_tracing();
-    let result = clear_composition_cache(vec![Value::NIL]);
+    let result = clear_composition_cache(&[Value::NIL]);
     assert!(result.is_err());
 }
 
 #[test]
 fn composition_sort_rules_nil_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = composition_sort_rules(vec![Value::NIL]).unwrap();
+    let result = composition_sort_rules(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn composition_sort_rules_rejects_non_lists() {
     crate::test_utils::init_test_tracing();
-    let result = composition_sort_rules(vec![Value::vector(vec![Value::fixnum(1)])]);
+    let result = composition_sort_rules(&[Value::vector(vec![Value::fixnum(1)])]);
     assert!(result.is_err());
 }
 
@@ -314,7 +290,7 @@ fn composition_sort_rules_rejects_non_lists() {
 fn composition_sort_rules_rejects_invalid_rules() {
     crate::test_utils::init_test_tracing();
     let rules = Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]);
-    let result = composition_sort_rules(vec![rules]);
+    let result = composition_sort_rules(&[rules]);
     assert!(result.is_err());
 }
 
@@ -322,13 +298,13 @@ fn composition_sort_rules_rejects_invalid_rules() {
 fn composition_sort_rules_accepts_cons_rules() {
     crate::test_utils::init_test_tracing();
     let rules = Value::list(vec![Value::cons(Value::fixnum(1), Value::fixnum(2))]);
-    let result = composition_sort_rules(vec![rules]).unwrap();
+    let result = composition_sort_rules(&[rules]).unwrap();
     assert_eq!(result, rules);
 }
 
 #[test]
 fn composition_sort_rules_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    let result = composition_sort_rules(vec![]);
+    let result = composition_sort_rules(&[]);
     assert!(result.is_err());
 }

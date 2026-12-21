@@ -474,7 +474,7 @@ pub mod authority {
     /// `pub(crate)` and this fence is the only cross-crate route.
     #[doc(hidden)]
     pub fn builtin_puthash_with_symbols_for_test(
-        args: Vec<neovm_value::value::Value>,
+        args: &[neovm_value::value::Value],
         symbols_with_pos_enabled: bool,
     ) -> neovm_value::error::EvalResult {
         crate::emacs_core::builtins::builtin_puthash_with_symbols(args, symbols_with_pos_enabled)

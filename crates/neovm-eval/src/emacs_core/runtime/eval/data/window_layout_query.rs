@@ -52,6 +52,16 @@ pub enum WindowLayoutQueryScope {
         width: Option<usize>,
         height: Option<std::num::NonZeroUsize>,
     },
+    /// Like [`Self::TextExtent`], requesting only row boundaries, heights, and
+    /// `end_x` without emitting glyph rows or per-character display points
+    /// (GNU `it->glyph_row == NULL`, `src/xdisp.c:11724-12055`).
+    TextExtentGeometry {
+        buffer: BufferId,
+        start: LispCharPos1,
+        end: LispCharPos1,
+        width: Option<usize>,
+        height: Option<std::num::NonZeroUsize>,
+    },
     /// A prefix of the live viewport through the complete target row. If the
     /// target is not reached, walk the viewport. Placement and clipping retain
     /// the live start and vscroll; the returned end describes this prefix or
@@ -123,12 +133,13 @@ impl WindowLayoutQueryScope {
     pub const fn content_kind(self, backend: WindowLayoutBackend) -> SnapshotContentKind {
         match backend {
             WindowLayoutBackend::GraphicalPixels => match self {
-                // Scope GUI geometry-only strictly to pixel-based scroll paging.
-                // Keep `RowGeometry` / `RowGeometryUntil` (`vertical-motion`) on
-                // `FullPresentation`.
-                Self::PixelsGeometry { .. } | Self::PixelsGeometryUntil { .. } => {
-                    SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY
-                }
+                // Scope GUI geometry-only strictly to pixel-based scroll paging
+                // and row-only `window-text-pixel-size` extent walks (GNU
+                // `it->glyph_row == NULL`). Keep `RowGeometry` /
+                // `RowGeometryUntil` (`vertical-motion`) on `FullPresentation`.
+                Self::PixelsGeometry { .. }
+                | Self::PixelsGeometryUntil { .. }
+                | Self::TextExtentGeometry { .. } => SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY,
                 Self::Viewport
                 | Self::Position { .. }
                 | Self::TextExtent { .. }
@@ -143,7 +154,8 @@ impl WindowLayoutQueryScope {
                 Self::RowGeometry { .. }
                 | Self::RowGeometryUntil { .. }
                 | Self::PixelsGeometry { .. }
-                | Self::PixelsGeometryUntil { .. } => SnapshotContentKind::TTY_ROW_GEOMETRY_ONLY,
+                | Self::PixelsGeometryUntil { .. }
+                | Self::TextExtentGeometry { .. } => SnapshotContentKind::TTY_ROW_GEOMETRY_ONLY,
                 Self::Rows { .. } | Self::RowsUntil { .. } => {
                     SnapshotContentKind::TTY_GEOMETRY_WITH_POINTS
                 }

@@ -15,10 +15,10 @@ fn directory_files_accepts_nil_count_and_forwarded_optional_count() {
     std::fs::write(dir.path().join("entry"), b"").unwrap();
     let path = Value::string(dir.path().to_str().unwrap());
     let mut ctx = crate::test_utils::new_context();
-    let omitted = builtin_directory_files(&mut ctx, vec![path]).unwrap();
+    let omitted = builtin_directory_files(&mut ctx, &[path]).unwrap();
     let explicit = builtin_directory_files(
         &mut ctx,
-        vec![path, Value::NIL, Value::NIL, Value::NIL, Value::NIL],
+        &[path, Value::NIL, Value::NIL, Value::NIL, Value::NIL],
     )
     .unwrap();
     assert_eq!(
@@ -27,7 +27,7 @@ fn directory_files_accepts_nil_count_and_forwarded_optional_count() {
     );
     let invalid = builtin_directory_files(
         &mut ctx,
-        vec![
+        &[
             path,
             Value::NIL,
             Value::NIL,

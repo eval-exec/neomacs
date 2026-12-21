@@ -2486,6 +2486,8 @@ mod gc_statistics;
 #[cfg(feature = "gc-memory-telemetry")]
 mod memory_inventory;
 mod memory_registry;
+#[doc(hidden)]
+pub use memory_registry::ReclaimedEphemeronIds;
 mod pacing_census;
 mod string_pacing;
 pub(crate) use pacing_census::{SerialHashTableStorageCharge, note_serial_backing_growth};
@@ -2575,7 +2577,7 @@ pub(crate) use collection_observed::collection_observed;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use collection_observed::collection_observed_metadata;
 pub(crate) use collection_observed::{
-    ExposedPlistMutationEpoch, InternalTextPropWriteGuard, advance_collection_observation_epoch,
+    ExposedPlistMutationEpoch, advance_collection_observation_epoch,
     bump_exposed_plist_mutation_epoch, clear_noncons_collection_observed_metadata,
     cons_is_exposed_plist, current_exposed_plist_mutation_epoch,
     external_cons_write_touches_exposed_plist, mark_collection_observed, mark_exposed_plist_pair,

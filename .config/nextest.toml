@@ -33,8 +33,8 @@ capture-stderr = true
 # The P11 thread soak (tests/core.rs -> thread_soak.rs, test `thread_soak::soak`) is a driver: it
 # spawns a built editor on the tracked rows under crates/neovm-core/tests/soak/ through the tracked
 # portable launcher. Its default mode is a smoke (14 scenarios x Sim + green at 1 s, <= 2 min), so it
-# runs in default `cargo nextest run`; the editor is resolved from NEOVM_BINARY_PATH / NEOMACS_BIN
-# (both exported by CI for the runtime artifact) or the workspace's target/release-fast/neomacs, and a
+# runs in default `cargo nextest run`; the editor is resolved from NEOMACS_BIN
+# (exported by CI for the runtime artifact) or the workspace's target/release/neomacs, and a
 # missing editor fails with the actionable build message rather than silently skipping.
 # The [[profile.default.scripts]] filter further down still excludes this test from the memory-limit
 # wrapper: the wrapper's RLIMIT_AS cap makes pthread_create fail with EAGAIN at a few hundred green
@@ -125,8 +125,9 @@ filter = 'package(neovm-oracle-tests) and (test(ucs_normalize) or test(oracle_pr
 slow-timeout = { period = "120s", terminate-after = 1 }
 
 # The full regex sweep evaluates roughly 54k generated cases in 180 release
-# Neomacs subprocesses. Keep the widened 120s watchdog while letting it run
-# in parallel with other oracle tests.
+# Neomacs subprocesses, split into one test per seed stream
+# (`regex_parity_proptest_full_seed_*`, about 13.5k cases each) so the four
+# run in parallel. Keep the widened 120s watchdog for each.
 [[profile.default.overrides]]
 filter = 'package(neovm-oracle-tests) and test(regex_parity_proptest_full)'
 slow-timeout = { period = "120s", terminate-after = 1 }
@@ -170,12 +171,12 @@ slow-timeout = { period = "1200s", terminate-after = 1 }
 filter = 'test(oracle_prop_window_tree_survives_random_operation_sequences)'
 slow-timeout = { period = "1800s", terminate-after = 1 }
 
-# Native grammar cases provision pinned repositories and compile shared
-# libraries before running two editor probes. The real JSON node row is the
-# same two-editor probe and measures about 97s, so it shares this budget
+# Native grammar and dynamic-module cases provision pinned repositories or
+# compile shared libraries (`cargo build --release`) before running two editor
+# probes. The real JSON node row and module-copy parity row share this budget
 # instead of the 60s single-form slot below.
 [[profile.default.overrides]]
-filter = 'package(neovm-oracle-tests) and (test(~treesit_grammar_loading::) or test(=oracle_treesit_real_node::real_json_node_keeps_type_and_parser_through_gc_and_deletion))'
+filter = 'package(neovm-oracle-tests) and (test(~treesit_grammar_loading::) or test(=oracle_treesit_real_node::real_json_node_keeps_type_and_parser_through_gc_and_deletion) or test(module_copy_string_contents_and_siblings_parity))'
 slow-timeout = { period = "960s", terminate-after = 1 }
 
 # Oracle tests compare neomacs against GNU Emacs — single-form hangs

@@ -5724,17 +5724,11 @@ impl Context {
     ) -> EvalResult {
         match func {
             SubrFn::ManySlice(func) => {
-                if let Some(width) = subr_abi::fixed_subr_width(max_args)
-                    && args.len() < width
-                {
-                    // Original operands remain rooted by the owning call.
-                    // The extra physical slots contain only NIL.
-                    let mut padded = [Value::NIL; 8];
-                    padded[..args.len()].copy_from_slice(args);
-                    func(self, &padded[..width])
-                } else {
-                    func(self, args)
-                }
+                debug_assert!(
+                    max_args.is_none(),
+                    "SubrFn::ManySlice is variadic-only; fixed-arity subrs must use SubrFn::A0..A8"
+                );
+                func(self, args)
             }
             crate::emacs_core::eval::subr_abi::SubrFn::A0(func) => func(self),
             crate::emacs_core::eval::subr_abi::SubrFn::A1(func) => {
@@ -6161,7 +6155,7 @@ impl Context {
     ) -> Result<NamedAutoloadCallStep, Flow> {
         let loaded = super::super::autoload::builtin_autoload_do_load(
             self,
-            vec![autoload_form, Value::from_sym_id(sym_id)],
+            &[autoload_form, Value::from_sym_id(sym_id)],
         )?;
 
         Ok(if loaded.is_nil() {

@@ -47,7 +47,7 @@ fn focused_listing_explicit_zero_dpi_preserves_zero_point_conversion() {
         if let Some(dpi) = dpi {
             arguments.extend([Value::keyword("dpi"), Value::fixnum(dpi)]);
         }
-        let spec = font_spec(arguments).unwrap();
+        let spec = font_spec(&arguments).unwrap();
         let query = font_list_query(&mut eval, &spec, frame).unwrap();
         assert_eq!(query.size, expected);
         assert_eq!(query.dpi, dpi.map(|dpi| dpi as u32));
@@ -82,12 +82,12 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
         average_width: None,
     });
     assert!(
-        font_get(vec![entity, Value::keyword("avgwidth")])
+        font_get(&[entity, Value::keyword("avgwidth")])
             .unwrap()
             .is_nil()
     );
     assert!(
-        font_get(vec![entity, Value::keyword("avg-width")])
+        font_get(&[entity, Value::keyword("avg-width")])
             .unwrap()
             .is_nil()
     );
@@ -99,11 +99,11 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
         average_width: Some(0),
     });
     assert_eq!(
-        font_get(vec![known, Value::keyword("avgwidth")]).unwrap(),
+        font_get(&[known, Value::keyword("avgwidth")]).unwrap(),
         Value::fixnum(0)
     );
     // The similarly spelled unknown property remains an independent extra.
-    let spec = font_spec(vec![
+    let spec = font_spec(&[
         Value::keyword("avgwidth"),
         Value::fixnum(0),
         Value::keyword("avg-width"),
@@ -111,7 +111,7 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
     ])
     .unwrap();
     assert_eq!(
-        font_get(vec![spec, Value::keyword("avg-width")]).unwrap(),
+        font_get(&[spec, Value::keyword("avg-width")]).unwrap(),
         Value::fixnum(120)
     );
 }
@@ -142,7 +142,7 @@ fn focused_listing_face_metrics_follow_current_buffer_remapping_and_restore() {
     let frame = ensure_selected_gui_frame(&mut eval);
     builtin_internal_set_lisp_face_attribute(
         &mut eval,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("height"),
             Value::fixnum(130),

@@ -17,7 +17,9 @@ fn generated_dispatch_is_dense_and_equals_the_catalog_projection() {
     let entries = inventory();
     // Five post-P3 World clipboard primitives (w32-set/get-clipboard-data,
     // w32-selection-exists-p, w32-selection-targets, w32--get-clipboard-data-media).
-    assert_eq!(entries.len(), 1_742);
+    // Eleven World Bcall leaves from #1154: hash-table-count/-p/-size/-test/
+    // -weakness, puthash, remhash and the four sxhash variants.
+    assert_eq!(entries.len(), 1_753);
     for (index, entry) in entries.iter().enumerate() {
         let slot = primitive_slot(index).expect("dense row");
         assert_eq!(

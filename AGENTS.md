@@ -90,9 +90,11 @@ A Rust unit test that encodes a source reading is not an attested run. With `NEO
 
 ```bash
 NEOVM_ORACLE_MODE=verify \
-NEOVM_FORCE_ORACLE_PATH="$prefix/bin/emacs" \
+GNU_EMACS_ORACLE_BIN="$prefix/bin/emacs" \
   cargo nextest run -p neovm-oracle-tests -E 'test(<name>)'
 ```
+
+When `GNU_EMACS_ORACLE_BIN` is unset, all test harnesses default to `<workspace_root>/tmp/gnu-emacs-oracle/bin/emacs` (`emacs.exe` on Windows) and run the same attestation check against it (PATH is never searched).
 
 `NEOVM_ORACLE_MODE=refresh` rewrites expectations. Refresh is a re-baseline. It is not how a new test becomes correct.
 
@@ -203,7 +205,7 @@ cargo nextest run
 cargo nextest run -p <crate>
 ```
 
-In a fresh checkout or a new worktree, run `cargo xtask fresh-build --profile release-fast` before the test suite: it generates the Lisp tree the runtime tests load, and without it those tests fail reading `lisp/emacs-lisp/cl-loaddefs.el`. Everyday test harnesses default to `target/release-fast/neomacs`. Shipping and performance builds use `cargo xtask fresh-build --release` and `target/release/neomacs`; select those binaries explicitly when testing the shipping profile.
+In a fresh checkout or a new worktree, run `cargo xtask fresh-build --release` before the test suite: it generates the Lisp tree the runtime tests load, and without it those tests fail reading `lisp/emacs-lisp/cl-loaddefs.el`. All test harnesses default to `target/release/neomacs` (`target/release/neomacs.exe` on Windows) and honor `NEOMACS_BIN` to override the editor path (for example when testing a `--profile release-fast` build).
 
 Run the repository's applicable oracle, TUI, and GUI test workflows according to their documented procedures. For Elisp semantics, the oracle procedure is the attested run in §1.
 
@@ -215,7 +217,7 @@ Verification should be proportional to the change:
 
 - Documentation-only changes may need no runtime tests.
 - Isolated Rust changes generally require affected unit tests.
-- Elisp semantic changes require an oracle test run with `NEOVM_ORACLE_MODE=verify` or `live` and `NEOVM_FORCE_ORACLE_PATH` set to a binary that `scripts/ci/check-gnu-oracle.sh` accepted (§1).
+- Elisp semantic changes require an oracle test run with `NEOVM_ORACLE_MODE=verify` or `live` and `GNU_EMACS_ORACLE_BIN` (defaulting to `./tmp/gnu-emacs-oracle/bin/emacs`) pointing to a binary that `scripts/ci/check-gnu-oracle.sh` accepted (§1).
 - Terminal changes require appropriate TUI coverage.
 - Graphical changes require appropriate GUI coverage.
 - Runtime-wide changes may require multiple test layers.
@@ -292,7 +294,7 @@ The pull request body is the completion report for an implementation task. For b
 - **Problem:** What was incorrect or missing?
 - **Reproduction:** How was the issue reproduced? Include a minimal reproducer when practical.
 - **GNU Emacs Reference:** The source contract (§1). Include the paths, functions, or links, and the behavioral contract the source establishes. Keep this separate from observed output.
-- **Oracle evidence:** For observable GNU behavior, paste the `check-gnu-oracle.sh` profile and feature lines, the Elisp form, and both printed results. When an oracle test ran, name `NEOVM_ORACLE_MODE` and `NEOVM_FORCE_ORACLE_PATH`. When this evidence is absent, write **UNATTESTED**. A compatibility change with that mark is a proposal, and it is verified once the form has been run on the oracle. CI's verify job counts for a test it actually executes. It does not cover a unit test that never starts GNU Emacs.
+- **Oracle evidence:** For observable GNU behavior, paste the `check-gnu-oracle.sh` profile and feature lines, the Elisp form, and both printed results. When an oracle test ran, name `NEOVM_ORACLE_MODE` and `GNU_EMACS_ORACLE_BIN`. When this evidence is absent, write **UNATTESTED**. A compatibility change with that mark is a proposal, and it is verified once the form has been run on the oracle. CI's verify job counts for a test it actually executes. It does not cover a unit test that never starts GNU Emacs.
 - **Root Cause:** Why did Neomacs behave incorrectly? Describe the underlying problem, not just the observed symptom.
 - **Solution:** What changed, and why is this the correct approach? Explain meaningful design trade-offs.
 - **Design horizon:** For a compatibility, behavioral, or structural change, name the broader problem and the other entry points that share it. Link the pages and the GNU files you opened (§4). State the long-term design you would want, and the practice you compared. For observable behavior, that practice is GNU Emacs 31.1 at the pinned commit. For the internal design, name the existing Neomacs seam and any wider pattern that preserves that behavior. Then say what this pull request lands and what it leaves. The note records the ideal. It does not require this pull request to build the ideal (§8). A typo or a one-line documentation change may say there is no broader design question.

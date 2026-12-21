@@ -303,20 +303,18 @@ fn test_builtin_copy_and_insert() {
     let mut eval = crate::test_utils::new_context();
 
     // copy-to-register
-    let result = builtin_copy_to_register(
-        &mut eval,
-        vec![Value::char('a'), Value::string("hello world")],
-    );
+    let result =
+        builtin_copy_to_register(&mut eval, &[Value::char('a'), Value::string("hello world")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 
     // insert-register -> returns the text
-    let result = builtin_insert_register(&mut eval, vec![Value::char('a')]);
+    let result = builtin_insert_register(&mut eval, &[Value::char('a')]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_utf8_str(), Some("hello world"));
 
     // insert-register on empty register -> error
-    let result = builtin_insert_register(&mut eval, vec![Value::char('z')]);
+    let result = builtin_insert_register(&mut eval, &[Value::char('z')]);
     assert!(result.is_err());
 }
 
@@ -327,20 +325,20 @@ fn test_builtin_number_and_increment() {
     let mut eval = crate::test_utils::new_context();
 
     // number-to-register
-    let result = builtin_number_to_register(&mut eval, vec![Value::fixnum(10), Value::char('n')]);
+    let result = builtin_number_to_register(&mut eval, &[Value::fixnum(10), Value::char('n')]);
     assert!(result.is_ok());
 
     // get-register -> returns 10
-    let result = builtin_get_register(&mut eval, vec![Value::char('n')]);
+    let result = builtin_get_register(&mut eval, &[Value::char('n')]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_fixnum());
 
     // increment-register by 5
-    let result = builtin_increment_register(&mut eval, vec![Value::fixnum(5), Value::char('n')]);
+    let result = builtin_increment_register(&mut eval, &[Value::fixnum(5), Value::char('n')]);
     assert!(result.is_ok());
 
     // Now should be 15
-    let result = builtin_get_register(&mut eval, vec![Value::char('n')]);
+    let result = builtin_get_register(&mut eval, &[Value::char('n')]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_fixnum());
 }
@@ -352,10 +350,10 @@ fn test_builtin_increment_empty_register() {
     let mut eval = crate::test_utils::new_context();
 
     // Incrementing empty register starts from 0
-    let result = builtin_increment_register(&mut eval, vec![Value::fixnum(7), Value::char('e')]);
+    let result = builtin_increment_register(&mut eval, &[Value::fixnum(7), Value::char('e')]);
     assert!(result.is_ok());
 
-    let result = builtin_get_register(&mut eval, vec![Value::char('e')]);
+    let result = builtin_get_register(&mut eval, &[Value::char('e')]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_fixnum());
 }
@@ -367,21 +365,18 @@ fn test_builtin_set_and_get_register() {
     let mut eval = crate::test_utils::new_context();
 
     // Set string
-    let result = builtin_set_register(
-        &mut eval,
-        vec![Value::char('s'), Value::string("saved text")],
-    );
+    let result = builtin_set_register(&mut eval, &[Value::char('s'), Value::string("saved text")]);
     assert!(result.is_ok());
 
-    let result = builtin_get_register(&mut eval, vec![Value::char('s')]);
+    let result = builtin_get_register(&mut eval, &[Value::char('s')]);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().as_utf8_str(), Some("saved text"));
 
     // Set nil clears
-    let result = builtin_set_register(&mut eval, vec![Value::char('s'), Value::NIL]);
+    let result = builtin_set_register(&mut eval, &[Value::char('s'), Value::NIL]);
     assert!(result.is_ok());
 
-    let result = builtin_get_register(&mut eval, vec![Value::char('s')]);
+    let result = builtin_get_register(&mut eval, &[Value::char('s')]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -393,7 +388,7 @@ fn test_builtin_view_register() {
     let mut eval = crate::test_utils::new_context();
 
     // Empty register
-    let result = builtin_view_register(&mut eval, vec![Value::char('v')]);
+    let result = builtin_view_register(&mut eval, &[Value::char('v')]);
     assert!(result.is_ok());
     let desc = result.unwrap();
     assert!(desc.as_utf8_str().unwrap().contains("empty"));
@@ -403,7 +398,7 @@ fn test_builtin_view_register() {
         'v',
         RegisterContent::Text(LispString::from_unibyte(b"some text".to_vec())),
     );
-    let result = builtin_view_register(&mut eval, vec![Value::char('v')]);
+    let result = builtin_view_register(&mut eval, &[Value::char('v')]);
     assert!(result.is_ok());
     let desc = result.unwrap();
     assert!(desc.as_utf8_str().unwrap().contains("text"));
@@ -411,7 +406,7 @@ fn test_builtin_view_register() {
 
     // Number register
     eval.registers_mut().set('v', RegisterContent::Number(99));
-    let result = builtin_view_register(&mut eval, vec![Value::char('v')]);
+    let result = builtin_view_register(&mut eval, &[Value::char('v')]);
     assert!(result.is_ok());
     let desc = result.unwrap();
     assert!(desc.as_utf8_str().unwrap().contains("99"));
@@ -429,9 +424,9 @@ fn test_builtin_point_to_register_stores_marker() {
         .expect("current buffer")
         .id();
 
-    builtin_point_to_register(&mut eval, vec![Value::char('p')]).expect("point-to-register");
+    builtin_point_to_register(&mut eval, &[Value::char('p')]).expect("point-to-register");
 
-    let stored = builtin_get_register(&mut eval, vec![Value::char('p')]).expect("get-register");
+    let stored = builtin_get_register(&mut eval, &[Value::char('p')]).expect("get-register");
     assert!(stored.is_marker());
     assert_eq!(
         crate::emacs_core::marker::builtin_marker_buffer_in_buffers(&eval.edit.buffers, &[stored])
@@ -464,9 +459,9 @@ fn test_builtin_point_to_register_stores_lisp_char_position() {
         assert_eq!(buffer.point_lisp_char_pos().as_i64(), 2);
     }
 
-    builtin_point_to_register(&mut eval, vec![Value::char('p')]).expect("point-to-register");
+    builtin_point_to_register(&mut eval, &[Value::char('p')]).expect("point-to-register");
 
-    let stored = builtin_get_register(&mut eval, vec![Value::char('p')]).expect("get-register");
+    let stored = builtin_get_register(&mut eval, &[Value::char('p')]).expect("get-register");
     assert!(stored.is_marker());
     assert_eq!(
         crate::emacs_core::marker::builtin_marker_position_in_buffers(
@@ -485,12 +480,12 @@ fn test_builtin_register_to_string() {
     let mut eval = crate::test_utils::new_context();
 
     // Empty register => nil
-    let empty = builtin_register_to_string(&mut eval, vec![Value::char('r')]).unwrap();
+    let empty = builtin_register_to_string(&mut eval, &[Value::char('r')]).unwrap();
     assert!(empty.is_nil());
 
     // Text register => string
-    builtin_set_register(&mut eval, vec![Value::char('r'), Value::string("abc")]).unwrap();
-    let text = builtin_register_to_string(&mut eval, vec![Value::char('r')]).unwrap();
+    builtin_set_register(&mut eval, &[Value::char('r'), Value::string("abc")]).unwrap();
+    let text = builtin_register_to_string(&mut eval, &[Value::char('r')]).unwrap();
     assert_eq!(text.as_utf8_str(), Some("abc"));
 }
 
@@ -511,7 +506,7 @@ fn rectangle_and_file_registers_preserve_raw_unibyte_strings() {
         RegisterContent::File(LispString::from_unibyte(vec![0xFF])),
     );
 
-    let rect = builtin_get_register(&mut eval, vec![Value::char('r')]).expect("rectangle");
+    let rect = builtin_get_register(&mut eval, &[Value::char('r')]).expect("rectangle");
     let lines = crate::emacs_core::value::list_to_vec(&rect).expect("rectangle list");
     assert_eq!(
         lines[0]
@@ -521,7 +516,7 @@ fn rectangle_and_file_registers_preserve_raw_unibyte_strings() {
         &[0xFF]
     );
 
-    let file = builtin_get_register(&mut eval, vec![Value::char('f')]).expect("file");
+    let file = builtin_get_register(&mut eval, &[Value::char('f')]).expect("file");
     let file = file.as_lisp_string().expect("file string");
     assert_eq!(file.as_bytes(), &[0xFF]);
     assert!(!file.is_multibyte());
@@ -534,11 +529,11 @@ fn test_wrong_arg_count() {
     let mut eval = crate::test_utils::new_context();
 
     // copy-to-register needs at least 2 args
-    let result = builtin_copy_to_register(&mut eval, vec![Value::char('a')]);
+    let result = builtin_copy_to_register(&mut eval, &[Value::char('a')]);
     assert!(result.is_err());
 
     // point-to-register needs exactly 1 arg
-    let result = builtin_point_to_register(&mut eval, vec![]);
+    let result = builtin_point_to_register(&mut eval, &[]);
     assert!(result.is_err());
 }
 
@@ -549,14 +544,14 @@ fn register_text_preserves_raw_unibyte_payload() {
     let mut eval = crate::test_utils::new_context();
     let raw = Value::heap_string(LispString::from_unibyte(vec![0xFF]));
 
-    builtin_set_register(&mut eval, vec![Value::char('r'), raw]).unwrap();
+    builtin_set_register(&mut eval, &[Value::char('r'), raw]).unwrap();
 
-    let got = builtin_get_register(&mut eval, vec![Value::char('r')]).unwrap();
+    let got = builtin_get_register(&mut eval, &[Value::char('r')]).unwrap();
     let got = got.as_lisp_string().expect("register text");
     assert!(!got.is_multibyte());
     assert_eq!(got.as_bytes(), &[0xFF]);
 
-    let rendered = builtin_register_to_string(&mut eval, vec![Value::char('r')]).unwrap();
+    let rendered = builtin_register_to_string(&mut eval, &[Value::char('r')]).unwrap();
     let rendered = rendered.as_lisp_string().expect("register string");
     assert!(!rendered.is_multibyte());
     assert_eq!(rendered.as_bytes(), &[0xFF]);

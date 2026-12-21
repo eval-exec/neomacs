@@ -35,11 +35,9 @@ fn org_indent_visual_line_header_line_converges_and_matches_gnu_on_x11() {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let gnu = fs::canonicalize(neomacs_test_oracle::gnu::gnu_oracle().executable_path())
         .expect("GNU executable");
-    let neo = PathBuf::from(
-        std::env::var_os("NEOMACS_GUI_TEST_BINARY").expect("set already-built Neo executable"),
-    );
-    assert!(neo.is_file(), "missing Neo executable: {neo:?}");
     let root = neomacs_infra::workspace_root();
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
+    assert!(neo.is_file(), "missing Neo executable: {neo:?}");
     let runtime = std::env::var_os("NEOMACS_RUNTIME_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());

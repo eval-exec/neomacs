@@ -1076,10 +1076,8 @@ impl Context {
         } else {
             return Ok(PreparedMiniResizeOutcome::Unchanged);
         }
-        let committed = super::display_query_hooks::resize_mini_window(
-            self,
-            vec![Value::make_window(window.0)],
-        )?;
+        let committed =
+            super::display_query_hooks::resize_mini_window(self, &[Value::make_window(window.0)])?;
         Ok(if committed.is_truthy() {
             PreparedMiniResizeOutcome::Committed
         } else {

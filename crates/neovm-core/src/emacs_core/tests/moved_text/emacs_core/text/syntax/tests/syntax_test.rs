@@ -18,7 +18,7 @@ use neovm_value::value::eq_value;
 #[test]
 fn builtin_string_to_syntax_at_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let out = builtin_string_to_syntax(vec![Value::string("@")]).unwrap();
+    let out = builtin_string_to_syntax(&[Value::string("@")]).unwrap();
     assert_eq!(out, Value::NIL);
 }
 
@@ -32,11 +32,11 @@ fn char_syntax_accepts_full_emacs_character_codes() {
     // values.  `char-syntax` indexes the syntax table by that integer
     // code instead of converting through a host character type.
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum(0x20_0220)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum(0x20_0220)).unwrap(),
         Value::char('w')
     );
 
-    let err = builtin_char_syntax(&mut eval, vec![Value::fixnum(0x40_0000)])
+    let err = builtin_char_syntax_1(&mut eval, Value::fixnum(0x40_0000))
         .expect_err("out-of-range character code should signal");
     match err.into_kind() {
         FlowKind::Signal(sig) => {
@@ -61,7 +61,7 @@ fn char_syntax_unibyte_buffer_maps_through_make_char_multibyte() {
 
     // Multibyte (default): a BMP CJK character is a word constituent.
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum(0x4e16)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum(0x4e16)).unwrap(),
         Value::char('w')
     );
 
@@ -72,28 +72,28 @@ fn char_syntax_unibyte_buffer_maps_through_make_char_multibyte() {
         .unwrap();
     // CJK and other >= 0x100 codes collapse to whitespace.
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum(0x4e16)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum(0x4e16)).unwrap(),
         Value::char(' ')
     );
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum(0x100)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum(0x100)).unwrap(),
         Value::char(' ')
     );
     // ASCII keeps its real syntax; high bytes become eight-bit word chars.
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum(b'a' as i64)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum(b'a' as i64)).unwrap(),
         Value::char('w')
     );
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum(b'.' as i64)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum(b'.' as i64)).unwrap(),
         Value::char('.')
     );
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum(200)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum(200)).unwrap(),
         Value::char('w')
     );
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum(255)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum(255)).unwrap(),
         Value::char('w')
     );
 }
@@ -119,7 +119,7 @@ fn builtin_skip_syntax_forward_limit_uses_char_positions_for_multibyte_text() {
     }
 
     let moved =
-        builtin_skip_syntax_forward(&mut eval, vec![Value::string("w"), Value::fixnum(3)]).unwrap();
+        builtin_skip_syntax_forward_2(&mut eval, Value::string("w"), Value::fixnum(3)).unwrap();
     assert_eq!(moved, Value::fixnum(2));
     assert_eq!(
         eval.edit
@@ -158,7 +158,7 @@ fn builtin_skip_syntax_forward_limit_stays_absolute_under_narrowing() {
     }
 
     let moved =
-        builtin_skip_syntax_forward(&mut eval, vec![Value::string("w"), Value::fixnum(4)]).unwrap();
+        builtin_skip_syntax_forward_2(&mut eval, Value::string("w"), Value::fixnum(4)).unwrap();
     assert_eq!(moved, Value::fixnum(2));
     assert_eq!(
         eval.edit
@@ -182,13 +182,15 @@ fn sexp_motion_respects_parse_sexp_ignore_comments_for_line_comments() {
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::NIL);
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).unwrap(),
         Value::fixnum(20)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(1), Value::fixnum(0)]
+            Value::fixnum(1),
+            Value::fixnum(1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(20)
@@ -203,19 +205,21 @@ fn sexp_motion_respects_parse_sexp_ignore_comments_for_line_comments() {
             buf.point_min_emacs_byte_pos().get(),
         ));
     }
-    builtin_forward_sexp(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    builtin_forward_sexp(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 20);
 
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::T);
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).unwrap(),
         Value::fixnum(24)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(1), Value::fixnum(0)]
+            Value::fixnum(1),
+            Value::fixnum(1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(24)
@@ -230,7 +234,7 @@ fn sexp_motion_respects_parse_sexp_ignore_comments_for_line_comments() {
             buf.point_min_emacs_byte_pos().get(),
         ));
     }
-    builtin_forward_sexp(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    builtin_forward_sexp(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 24);
 }
 
@@ -244,13 +248,13 @@ fn sexp_motion_ignores_unmatched_open_paren_inside_line_comment() {
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::T);
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).unwrap(),
         Value::fixnum(21)
     );
 
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::NIL);
-    match builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).kinded() {
+    match builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "scan-error");
             assert_eq!(sig.data[0], Value::string("Unbalanced parentheses"));
@@ -269,35 +273,39 @@ fn sexp_scanners_treat_eof_comments_as_one_forward_sexp() {
         .set_symbol_value("parse-sexp-ignore-comments", Value::T);
 
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).unwrap(),
         Value::fixnum(5)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(1), Value::fixnum(0)]
+            Value::fixnum(1),
+            Value::fixnum(1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(5)
     );
-    builtin_forward_sexp(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    builtin_forward_sexp(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 5);
 
     replace_current_buffer_text(&mut eval, "/*x");
     install_c_block_comment_syntax(&mut eval);
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).unwrap(),
         Value::fixnum(4)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(1), Value::fixnum(0)]
+            Value::fixnum(1),
+            Value::fixnum(1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(4)
     );
-    builtin_forward_sexp(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    builtin_forward_sexp(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 4);
 }
 
@@ -311,13 +319,15 @@ fn backward_sexp_motion_respects_parse_sexp_ignore_comments() {
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::T);
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(24), Value::fixnum(-1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(24), Value::fixnum(-1)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(24), Value::fixnum(-1), Value::fixnum(0)]
+            Value::fixnum(24),
+            Value::fixnum(-1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(1)
@@ -332,21 +342,23 @@ fn backward_sexp_motion_respects_parse_sexp_ignore_comments() {
             buf.point_max_emacs_byte_pos().get(),
         ));
     }
-    builtin_backward_sexp(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    builtin_backward_sexp(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 1);
 
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::NIL);
-    match builtin_scan_sexps(&mut eval, vec![Value::fixnum(24), Value::fixnum(-1)]).kinded() {
+    match builtin_scan_sexps_2(&mut eval, Value::fixnum(24), Value::fixnum(-1)).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "scan-error");
             assert_eq!(sig.data[0], Value::string("Unbalanced parentheses"));
         }
         other => panic!("expected scan-error signal, got {other:?}"),
     }
-    match builtin_scan_lists(
+    match builtin_scan_lists_3(
         &mut eval,
-        vec![Value::fixnum(24), Value::fixnum(-1), Value::fixnum(0)],
+        Value::fixnum(24),
+        Value::fixnum(-1),
+        Value::fixnum(0),
     )
     .kinded()
     {
@@ -362,13 +374,15 @@ fn backward_sexp_motion_respects_parse_sexp_ignore_comments() {
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::T);
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(27), Value::fixnum(-1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(27), Value::fixnum(-1)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(27), Value::fixnum(-1), Value::fixnum(0)]
+            Value::fixnum(27),
+            Value::fixnum(-1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(1)
@@ -376,13 +390,15 @@ fn backward_sexp_motion_respects_parse_sexp_ignore_comments() {
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::NIL);
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(27), Value::fixnum(-1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(27), Value::fixnum(-1)).unwrap(),
         Value::fixnum(20)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(27), Value::fixnum(-1), Value::fixnum(0)]
+            Value::fixnum(27),
+            Value::fixnum(-1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(20)
@@ -401,13 +417,15 @@ fn backward_sexp_motion_skips_nested_block_comments() {
         .set_symbol_value("parse-sexp-ignore-comments", Value::T);
 
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(end), Value::fixnum(-1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(end), Value::fixnum(-1)).unwrap(),
         Value::fixnum(1)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(end), Value::fixnum(-1), Value::fixnum(0)]
+            Value::fixnum(end),
+            Value::fixnum(-1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(1)
@@ -422,7 +440,7 @@ fn backward_sexp_motion_skips_nested_block_comments() {
             buf.point_max_emacs_byte_pos().get(),
         ));
     }
-    builtin_backward_sexp(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    builtin_backward_sexp(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 1);
 }
 
@@ -433,12 +451,12 @@ fn backward_comment_skip_requires_matching_comment_start() {
     replace_current_buffer_text(&mut eval, "ab");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('a' as i64), Value::string("w 3")],
+        &[Value::fixnum('a' as i64), Value::string("w 3")],
     )
     .expect("install first two-char comment-end syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('b' as i64), Value::string("w 4")],
+        &[Value::fixnum('b' as i64), Value::string("w 4")],
     )
     .expect("install second two-char comment-end syntax");
 
@@ -471,13 +489,15 @@ fn sexp_motion_respects_parse_sexp_ignore_comments_for_block_comments() {
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::NIL);
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).unwrap(),
         Value::fixnum(21)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(1), Value::fixnum(0)]
+            Value::fixnum(1),
+            Value::fixnum(1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(21)
@@ -486,20 +506,22 @@ fn sexp_motion_respects_parse_sexp_ignore_comments_for_block_comments() {
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::T);
     assert_eq!(
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).unwrap(),
+        builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).unwrap(),
         Value::fixnum(27)
     );
     assert_eq!(
-        builtin_scan_lists(
+        builtin_scan_lists_3(
             &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(1), Value::fixnum(0)]
+            Value::fixnum(1),
+            Value::fixnum(1),
+            Value::fixnum(0)
         )
         .unwrap(),
         Value::fixnum(27)
     );
 
     replace_current_buffer_text(&mut eval, "(a /* comment with ) b)");
-    match builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).kinded() {
+    match builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "scan-error");
             assert_eq!(sig.data[0], Value::string("Unbalanced parentheses"));
@@ -518,7 +540,7 @@ fn doom_cli_style_struct_comment_does_not_break_forward_sexp() {
     eval.obarray_mut()
         .set_symbol_value("parse-sexp-ignore-comments", Value::T);
 
-    builtin_forward_sexp(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    builtin_forward_sexp(&mut eval, &[Value::fixnum(1)]).unwrap();
     let expected_point = text.find("\n(setq after t)").expect("marker") as i64 + 1;
     assert_eq!(current_point_lisp_pos(&eval), expected_point);
 }
@@ -547,40 +569,40 @@ fn matching_paren_basics_and_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     assert_eq!(
-        builtin_matching_paren(&mut eval, vec![Value::fixnum('(' as i64)]).unwrap(),
+        builtin_matching_paren(&mut eval, &[Value::fixnum('(' as i64)]).unwrap(),
         Value::char(')')
     );
     assert_eq!(
-        builtin_matching_paren(&mut eval, vec![Value::fixnum(']' as i64)]).unwrap(),
+        builtin_matching_paren(&mut eval, &[Value::fixnum(']' as i64)]).unwrap(),
         Value::char('[')
     );
     assert_eq!(
-        builtin_matching_paren(&mut eval, vec![Value::fixnum('{' as i64)]).unwrap(),
+        builtin_matching_paren(&mut eval, &[Value::fixnum('{' as i64)]).unwrap(),
         Value::char('}')
     );
     assert_eq!(
-        builtin_matching_paren(&mut eval, vec![Value::fixnum('a' as i64)]).unwrap(),
+        builtin_matching_paren(&mut eval, &[Value::fixnum('a' as i64)]).unwrap(),
         Value::NIL
     );
 
-    let custom = builtin_copy_syntax_table(vec![builtin_standard_syntax_table(vec![]).unwrap()])
+    let custom = builtin_copy_syntax_table(&[builtin_standard_syntax_table(&[]).unwrap()])
         .expect("copy standard syntax table");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('{' as i64), Value::string("_"), custom],
+        &[Value::fixnum('{' as i64), Value::string("_"), custom],
     )
     .expect("make brace a symbol constituent");
-    builtin_set_syntax_table(&mut eval, vec![custom]).expect("set current syntax table");
+    builtin_set_syntax_table_1(&mut eval, custom).expect("set current syntax table");
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum('{' as i64)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum('{' as i64)).unwrap(),
         Value::char('_')
     );
     assert_eq!(
-        builtin_matching_paren(&mut eval, vec![Value::fixnum('{' as i64)]).unwrap(),
+        builtin_matching_paren(&mut eval, &[Value::fixnum('{' as i64)]).unwrap(),
         Value::NIL
     );
 
-    match builtin_matching_paren(&mut eval, vec![Value::string("(")]).kinded() {
+    match builtin_matching_paren(&mut eval, &[Value::string("(")]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data.first(), Some(&Value::symbol("characterp")));
@@ -588,7 +610,7 @@ fn matching_paren_basics_and_errors() {
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
 
-    match builtin_matching_paren(&mut eval, vec![]).kinded() {
+    match builtin_matching_paren(&mut eval, &[]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");
             assert_eq!(sig.data.first(), Some(&Value::symbol("matching-paren")));
@@ -601,11 +623,10 @@ fn matching_paren_basics_and_errors() {
 fn syntax_table_eval_returns_char_table() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let table = builtin_syntax_table(&mut eval, vec![]).unwrap();
-    let is_ct = neovm_text::emacs_core::chartable::builtin_char_table_p(vec![table]).unwrap();
+    let table = builtin_syntax_table_0(&mut eval).unwrap();
+    let is_ct = neovm_text::emacs_core::chartable::builtin_char_table_p(table).unwrap();
     assert_eq!(is_ct, Value::T);
-    let subtype =
-        neovm_text::emacs_core::chartable::builtin_char_table_subtype(vec![table]).unwrap();
+    let subtype = neovm_text::emacs_core::chartable::builtin_char_table_subtype(table).unwrap();
     assert_eq!(subtype, Value::symbol("syntax-table"));
 }
 
@@ -613,11 +634,11 @@ fn syntax_table_eval_returns_char_table() {
 fn set_syntax_table_validates_and_returns_table() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let table = builtin_make_syntax_table(vec![]).unwrap();
-    let out = builtin_set_syntax_table(&mut eval, vec![table]).unwrap();
+    let table = builtin_make_syntax_table(&[]).unwrap();
+    let out = builtin_set_syntax_table_1(&mut eval, table).unwrap();
     assert_eq!(out, table);
 
-    match builtin_set_syntax_table(&mut eval, vec![Value::fixnum(1)]).kinded() {
+    match builtin_set_syntax_table_1(&mut eval, Value::fixnum(1)).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data.first(), Some(&Value::symbol("syntax-table-p")));
@@ -630,8 +651,8 @@ fn set_syntax_table_validates_and_returns_table() {
 fn syntax_table_and_standard_default_to_same_object() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let current = builtin_syntax_table(&mut eval, vec![]).unwrap();
-    let standard = builtin_standard_syntax_table(vec![]).unwrap();
+    let current = builtin_syntax_table_0(&mut eval).unwrap();
+    let standard = builtin_standard_syntax_table(&[]).unwrap();
     assert!(eq_value(&current, &standard));
 }
 
@@ -639,15 +660,15 @@ fn syntax_table_and_standard_default_to_same_object() {
 fn set_syntax_table_updates_current_buffer_only() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let custom = builtin_make_syntax_table(vec![]).unwrap();
+    let custom = builtin_make_syntax_table(&[]).unwrap();
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum(';' as i64), Value::string("<"), custom],
+        &[Value::fixnum(';' as i64), Value::string("<"), custom],
     )
     .unwrap();
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('\n' as i64), Value::string(">"), custom],
+        &[Value::fixnum('\n' as i64), Value::string(">"), custom],
     )
     .unwrap();
     let current_id = eval
@@ -658,24 +679,24 @@ fn set_syntax_table_updates_current_buffer_only() {
         .id();
     let other_id = eval.edit.buffers.create_buffer("*syntax-other*");
 
-    let out = builtin_set_syntax_table(&mut eval, vec![custom]).unwrap();
+    let out = builtin_set_syntax_table_1(&mut eval, custom).unwrap();
     assert_eq!(out, custom);
-    let current = builtin_syntax_table(&mut eval, vec![]).unwrap();
+    let current = builtin_syntax_table_0(&mut eval).unwrap();
     assert_eq!(current, custom);
 
     eval.edit.buffers.set_current(other_id);
-    let other = builtin_syntax_table(&mut eval, vec![]).unwrap();
+    let other = builtin_syntax_table_0(&mut eval).unwrap();
     assert!(!eq_value(&other, &custom));
 
     eval.edit.buffers.set_current(current_id);
-    let restored = builtin_syntax_table(&mut eval, vec![]).unwrap();
+    let restored = builtin_syntax_table_0(&mut eval).unwrap();
     assert_eq!(restored, custom);
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum(';' as i64)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum(';' as i64)).unwrap(),
         Value::char('<')
     );
     assert_eq!(
-        builtin_char_syntax(&mut eval, vec![Value::fixnum('\n' as i64)]).unwrap(),
+        builtin_char_syntax_1(&mut eval, Value::fixnum('\n' as i64)).unwrap(),
         Value::char('>')
     );
 }
@@ -700,7 +721,7 @@ fn forward_comment_skips_whitespace_and_returns_nil() {
         ));
     }
 
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(out, Value::NIL);
     let point_1 = eval
         .edit
@@ -733,7 +754,7 @@ fn skip_syntax_forward_honors_complement_marker() {
         ));
     }
 
-    let out = builtin_skip_syntax_forward(&mut eval, vec![Value::string("^ w")]).unwrap();
+    let out = builtin_skip_syntax_forward_2(&mut eval, Value::string("^ w"), Value::NIL).unwrap();
     assert_eq!(out, Value::fixnum(0));
     let point_1 = eval
         .edit
@@ -770,7 +791,7 @@ fn forward_comment_two_char_end_style_uses_first_ender_char() {
         ));
     }
 
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(out, Value::T);
     let point_1 = eval
         .edit
@@ -790,7 +811,7 @@ fn forward_comment_closes_haskell_nested_comment_when_ender_starts_with_comment_
     replace_current_buffer_text(&mut eval, "{-# pragma #-}module");
     install_haskell_nested_comment_syntax(&mut eval);
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 15);
@@ -806,7 +827,7 @@ fn forward_comment_gives_dual_role_nested_marker_ender_precedence() {
     replace_current_buffer_text(&mut eval, "|| body ||");
     install_dual_role_nested_comment_syntax(&mut eval);
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 11);
@@ -823,11 +844,11 @@ fn forward_comment_preserves_single_opener_before_pair_ender_order() {
     replace_current_buffer_text(&mut eval, "|| body ||");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('|' as i64), Value::string("< 1234n")],
+        &[Value::fixnum('|' as i64), Value::string("< 1234n")],
     )
     .expect("install nested single-opener and dual-role pair syntax");
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 11);
@@ -843,12 +864,12 @@ fn forward_comment_classifies_two_char_opener_before_base_syntax() {
     for (ch, syntax) in [('~', "< 1"), ('^', ". 2n"), ('!', ". 3"), ('?', ". 4n")] {
         builtin_modify_syntax_entry(
             &mut eval,
-            vec![Value::fixnum(ch as i64), Value::string(syntax)],
+            &[Value::fixnum(ch as i64), Value::string(syntax)],
         )
         .expect("install two-character comment syntax");
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 11);
@@ -864,7 +885,7 @@ fn forward_comment_fence_honors_comment_end_escape_policy() {
         install_comment_fence_syntax(&mut eval);
         set_comment_end_can_be_escaped(&mut eval, policy);
 
-        let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+        let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
         assert_eq!(moved, Value::T);
         assert_eq!(current_point_lisp_pos(&eval), expected_point);
@@ -886,7 +907,7 @@ fn backward_comment_fence_ignores_quoted_fence_candidate() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 1);
@@ -910,7 +931,7 @@ fn backward_comment_two_char_end_style_uses_first_ender_char() {
         )));
     }
 
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
     assert_eq!(out, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 6);
 }
@@ -933,7 +954,7 @@ fn backward_comment_rejects_escaped_two_char_opener() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 9);
@@ -950,7 +971,7 @@ fn backward_comment_escaped_pair_opener_overrides_raw_ender_class() {
     for (ch, syntax) in [('~', "> 1"), ('^', ". 2"), ('!', ". 3"), ('?', ". 4")] {
         builtin_modify_syntax_entry(
             &mut eval,
-            vec![Value::fixnum(ch as i64), Value::string(syntax)],
+            &[Value::fixnum(ch as i64), Value::string(syntax)],
         )
         .expect("install two-character comment syntax");
     }
@@ -963,7 +984,7 @@ fn backward_comment_escaped_pair_opener_overrides_raw_ender_class() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 9);
@@ -980,22 +1001,22 @@ fn backward_comment_classifies_two_char_opener_before_base_syntax() {
     replace_current_buffer_text(&mut eval, "~^ x !?");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('~' as i64), Value::string("\\ 1")],
+        &[Value::fixnum('~' as i64), Value::string("\\ 1")],
     )
     .expect("install escape-class opener first syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('^' as i64), Value::string("\" 2")],
+        &[Value::fixnum('^' as i64), Value::string("\" 2")],
     )
     .expect("install string-class opener second syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('!' as i64), Value::string(". 3")],
+        &[Value::fixnum('!' as i64), Value::string(". 3")],
     )
     .expect("install ender first syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('?' as i64), Value::string(". 4")],
+        &[Value::fixnum('?' as i64), Value::string(". 4")],
     )
     .expect("install ender second syntax");
     {
@@ -1007,7 +1028,7 @@ fn backward_comment_classifies_two_char_opener_before_base_syntax() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 1);
@@ -1030,7 +1051,7 @@ fn backward_comment_treats_first_ambiguous_two_char_delimiter_as_opener() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(8));
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-100)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-100)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 3);
@@ -1048,7 +1069,7 @@ fn backward_comment_reparses_base_opener_overlapping_left_ender() {
     for (ch, syntax) in [('<', "<"), ('>', ">"), ('a', ". 3"), ('b', "< 4")] {
         builtin_modify_syntax_entry(
             &mut eval,
-            vec![Value::fixnum(ch as i64), Value::string(syntax)],
+            &[Value::fixnum(ch as i64), Value::string(syntax)],
         )
         .expect("install overlapping delimiter syntax");
     }
@@ -1061,7 +1082,7 @@ fn backward_comment_reparses_base_opener_overlapping_left_ender() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 11);
@@ -1096,7 +1117,7 @@ fn backward_comment_honors_escaped_comment_ender_policy() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 6);
@@ -1113,22 +1134,22 @@ fn backward_comment_applies_escape_policy_to_two_char_ender_second_character() {
     replace_current_buffer_text(&mut eval, "~^ x !?");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('~' as i64), Value::string(". 1")],
+        &[Value::fixnum('~' as i64), Value::string(". 1")],
     )
     .expect("install opener first syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('^' as i64), Value::string(". 2")],
+        &[Value::fixnum('^' as i64), Value::string(". 2")],
     )
     .expect("install opener second syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('!' as i64), Value::string("\\ 3")],
+        &[Value::fixnum('!' as i64), Value::string("\\ 3")],
     )
     .expect("install escape-class ender first syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('?' as i64), Value::string(". 4")],
+        &[Value::fixnum('?' as i64), Value::string(". 4")],
     )
     .expect("install ender second syntax");
     let buffer_id = eval
@@ -1151,7 +1172,7 @@ fn backward_comment_applies_escape_policy_to_two_char_ender_second_character() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 8);
@@ -1173,7 +1194,7 @@ fn backward_comment_stops_at_quoted_whitespace() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 3);
@@ -1189,12 +1210,12 @@ fn backward_comment_failed_two_char_newline_ender_resumes_before_pair() {
     replace_current_buffer_text(&mut eval, "x\n");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('x' as i64), Value::string(". 3")],
+        &[Value::fixnum('x' as i64), Value::string(". 3")],
     )
     .expect("install ender-first syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('\n' as i64), Value::string("> 4")],
+        &[Value::fixnum('\n' as i64), Value::string("> 4")],
     )
     .expect("install newline ender-second syntax");
     {
@@ -1206,7 +1227,7 @@ fn backward_comment_failed_two_char_newline_ender_resumes_before_pair() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 1);
@@ -1233,7 +1254,7 @@ fn backward_sexp_comment_entry_ignores_forward_comment_escape_policy() {
         .accessible_char_region()
         .end_lisp()
         .as_i64();
-    let start = builtin_scan_sexps(&mut eval, vec![Value::fixnum(end), Value::fixnum(-1)])
+    let start = builtin_scan_sexps_2(&mut eval, Value::fixnum(end), Value::fixnum(-1))
         .expect("scan backward over escaped comment ender");
 
     assert_eq!(start, Value::fixnum(1));
@@ -1248,7 +1269,7 @@ fn backward_sexp_recognizes_two_char_ender_with_quoted_first_character() {
     for (ch, syntax) in [('!', ". 3"), ('?', ". 4")] {
         builtin_modify_syntax_entry(
             &mut eval,
-            vec![Value::fixnum(ch as i64), Value::string(syntax)],
+            &[Value::fixnum(ch as i64), Value::string(syntax)],
         )
         .expect("install two-character ender syntax");
     }
@@ -1264,7 +1285,7 @@ fn backward_sexp_recognizes_two_char_ender_with_quoted_first_character() {
         .accessible_char_region()
         .end_lisp()
         .as_i64();
-    let start = builtin_scan_sexps(&mut eval, vec![Value::fixnum(end), Value::fixnum(-1)])
+    let start = builtin_scan_sexps_2(&mut eval, Value::fixnum(end), Value::fixnum(-1))
         .expect("scan backward over quoted two-character comment ender");
 
     assert_eq!(start, Value::fixnum(1));
@@ -1277,7 +1298,7 @@ fn backward_sexp_recognizes_two_char_ender_with_quoted_first_character() {
             .expect("current buffer");
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 9);
 }
@@ -1400,7 +1421,7 @@ fn backward_comment_rejects_comment_start_inside_string() {
         )));
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 9);
@@ -1425,7 +1446,7 @@ fn backward_comment_rejects_comment_start_inside_string_with_escaped_quotes() {
         )));
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::NIL);
     assert_eq!(current_point_lisp_pos(&eval), 15);
@@ -1450,7 +1471,7 @@ fn backward_comment_finds_comment_start_through_forward_reparse() {
         )));
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(current_point_lisp_pos(&eval), 3);
@@ -1461,7 +1482,7 @@ fn forward_comment_validates_arity_and_type() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
 
-    match builtin_forward_comment(&mut eval, vec![]).kinded() {
+    match builtin_forward_comment(&mut eval, &[]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");
             assert_eq!(sig.data.first(), Some(&Value::symbol("forward-comment")));
@@ -1469,7 +1490,7 @@ fn forward_comment_validates_arity_and_type() {
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
 
-    match builtin_forward_comment(&mut eval, vec![Value::symbol("x")]).kinded() {
+    match builtin_forward_comment(&mut eval, &[Value::symbol("x")]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data.first(), Some(&Value::symbol("integerp")));
@@ -1519,7 +1540,7 @@ fn forward_comment_backward_single_line_comments() {
     }
 
     // forward-comment -1 from point-max: skip back one comment
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
     assert_eq!(out, Value::T, "forward-comment -1 should return t");
     let point_1based = eval
         .edit
@@ -1545,7 +1566,7 @@ fn forward_comment_backward_single_line_comments() {
             buf.point_max_emacs_byte_pos().get(),
         ));
     }
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(-3)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(-3)]).unwrap();
     assert_eq!(out, Value::T, "forward-comment -3 should return t");
     let point_1based = eval
         .edit
@@ -1568,7 +1589,7 @@ fn forward_comment_keeps_style_c_distinct_from_style_a() {
     replace_current_buffer_text(&mut eval, "@first\nsecond!code");
     install_single_character_style_c_comment_syntax(&mut eval);
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(
@@ -1593,7 +1614,7 @@ fn backward_comment_keeps_style_c_distinct_from_style_a() {
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
 
     assert_eq!(moved, Value::T);
     assert_eq!(
@@ -1651,7 +1672,7 @@ fn forward_comment_backward_stops_at_non_comment() {
     }
 
     // forward-comment -100 from point-max: try to skip more comments than exist
-    let out = builtin_forward_comment(&mut eval, vec![Value::fixnum(-100)]).unwrap();
+    let out = builtin_forward_comment(&mut eval, &[Value::fixnum(-100)]).unwrap();
     assert_eq!(
         out,
         Value::NIL,
@@ -1762,13 +1783,10 @@ fn backward_prefix_chars_validates_arity() {
 fn modify_syntax_entry_at_descriptor_inherits_parent_or_default() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    builtin_modify_syntax_entry(
-        &mut eval,
-        vec![Value::fixnum('x' as i64), Value::string("@")],
-    )
-    .unwrap();
+    builtin_modify_syntax_entry(&mut eval, &[Value::fixnum('x' as i64), Value::string("@")])
+        .unwrap();
 
-    let out = builtin_char_syntax(&mut eval, vec![Value::fixnum('x' as i64)]).unwrap();
+    let out = builtin_char_syntax_1(&mut eval, Value::fixnum('x' as i64)).unwrap();
     assert_eq!(out, Value::char(' '));
 }
 
@@ -1789,23 +1807,29 @@ fn scan_lists_basic_and_backward_nil() {
         buf.insert("(a b)");
     }
 
-    let forward = builtin_scan_lists(
+    let forward = builtin_scan_lists_3(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(1), Value::fixnum(0)],
+        Value::fixnum(1),
+        Value::fixnum(1),
+        Value::fixnum(0),
     )
     .unwrap();
     assert_eq!(forward, Value::fixnum(6));
 
-    let backward = builtin_scan_lists(
+    let backward = builtin_scan_lists_3(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(-1), Value::fixnum(0)],
+        Value::fixnum(1),
+        Value::fixnum(-1),
+        Value::fixnum(0),
     )
     .unwrap();
     assert_eq!(backward, Value::NIL);
 
-    let second_list = builtin_scan_lists(
+    let second_list = builtin_scan_lists_3(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(0)],
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::fixnum(0),
     )
     .unwrap();
     assert_eq!(second_list, Value::NIL);
@@ -1828,9 +1852,11 @@ fn scan_lists_depth_exits_containing_list() {
         buf.insert("(progn\n  (message \"x\")\n  )tail\n");
     }
 
-    let forward = builtin_scan_lists(
+    let forward = builtin_scan_lists_3(
         &mut eval,
-        vec![Value::fixnum(24), Value::fixnum(1), Value::fixnum(1)],
+        Value::fixnum(24),
+        Value::fixnum(1),
+        Value::fixnum(1),
     )
     .unwrap();
     assert_eq!(forward, Value::fixnum(27));
@@ -1853,9 +1879,11 @@ fn scan_lists_unbalanced_signal_carries_gnu_positions() {
         buf.insert("(foo (bar baz) quux)");
     }
 
-    match builtin_scan_lists(
+    match builtin_scan_lists_3(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(1), Value::fixnum(1)],
+        Value::fixnum(1),
+        Value::fixnum(1),
+        Value::fixnum(1),
     )
     .kinded()
     {
@@ -1891,19 +1919,19 @@ fn syntax_after_returns_descriptor_and_nil_out_of_range() {
         buf.insert("a(");
     }
 
-    let word = builtin_syntax_after(&mut eval, vec![Value::fixnum(1)]).unwrap();
+    let word = builtin_syntax_after(&mut eval, &[Value::fixnum(1)]).unwrap();
     assert_eq!(
         word,
         syntax_entry_to_value(&SyntaxEntry::simple(SyntaxClass::Word))
     );
 
-    let open = builtin_syntax_after(&mut eval, vec![Value::fixnum(2)]).unwrap();
+    let open = builtin_syntax_after(&mut eval, &[Value::fixnum(2)]).unwrap();
     assert_eq!(
         open,
         syntax_entry_to_value(&SyntaxEntry::with_match(SyntaxClass::Open, ')'))
     );
 
-    let oob = builtin_syntax_after(&mut eval, vec![Value::fixnum(3)]).unwrap();
+    let oob = builtin_syntax_after(&mut eval, &[Value::fixnum(3)]).unwrap();
     assert_eq!(oob, Value::NIL);
 }
 
@@ -1924,11 +1952,10 @@ fn scan_sexps_basic_and_backward_nil() {
         buf.insert("(a b)");
     }
 
-    let forward = builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).unwrap();
+    let forward = builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).unwrap();
     assert_eq!(forward, Value::fixnum(6));
 
-    let backward =
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(-1)]).unwrap();
+    let backward = builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(-1)).unwrap();
     assert_eq!(backward, Value::NIL);
 }
 
@@ -1949,11 +1976,10 @@ fn scan_sexps_returns_nil_when_count_not_exhausted_at_boundary() {
         buf.insert("abc");
     }
 
-    let past_end = builtin_scan_sexps(&mut eval, vec![Value::fixnum(4), Value::fixnum(1)]).unwrap();
+    let past_end = builtin_scan_sexps_2(&mut eval, Value::fixnum(4), Value::fixnum(1)).unwrap();
     assert_eq!(past_end, Value::NIL);
 
-    let not_enough =
-        builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(2)]).unwrap();
+    let not_enough = builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(2)).unwrap();
     assert_eq!(not_enough, Value::NIL);
 }
 
@@ -1974,7 +2000,7 @@ fn scan_sexps_unbalanced_signal_carries_gnu_positions() {
         buf.insert("(foo (bar baz)");
     }
 
-    match builtin_scan_sexps(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)]).kinded() {
+    match builtin_scan_sexps_2(&mut eval, Value::fixnum(1), Value::fixnum(1)).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "scan-error");
             assert_eq!(
@@ -2010,7 +2036,7 @@ fn forward_sexp_unexpected_close_signal_carries_gnu_positions() {
         ));
     }
 
-    match builtin_forward_sexp(&mut eval, vec![Value::fixnum(1)]).kinded() {
+    match builtin_forward_sexp(&mut eval, &[Value::fixnum(1)]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "scan-error");
             assert_eq!(
@@ -2047,7 +2073,7 @@ fn forward_sexp_stops_at_narrowing_boundary_like_gnu() {
         ));
     }
 
-    builtin_forward_sexp(&mut eval, vec![Value::fixnum(3)]).unwrap();
+    builtin_forward_sexp(&mut eval, &[Value::fixnum(3)]).unwrap();
 
     let point = eval
         .edit
@@ -2076,8 +2102,16 @@ fn parse_partial_sexp_baseline_shapes() {
         ));
         buf.insert("abc");
     }
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(4)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(4),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         state,
         Value::list(vec![
@@ -2107,8 +2141,16 @@ fn parse_partial_sexp_baseline_shapes() {
         ));
         buf.insert("(a)");
     }
-    let nested =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(3)]).unwrap();
+    let nested = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(3),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         nested,
         Value::list(vec![
@@ -2162,7 +2204,16 @@ fn parse_partial_sexp_accepts_marker_positions_like_gnu() {
         false,
     );
 
-    let state = builtin_parse_partial_sexp(&mut eval, vec![from, to]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        from,
+        to,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         state,
         Value::list(vec![
@@ -2185,8 +2236,16 @@ fn parse_partial_sexp_accepts_marker_positions_like_gnu() {
 fn parse_partial_sexp_rejects_non_integer_positions_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let err = builtin_parse_partial_sexp(&mut eval, vec![Value::make_float(1.2), Value::fixnum(1)])
-        .unwrap_err();
+    let err = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::make_float(1.2),
+        Value::fixnum(1),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(
@@ -2219,8 +2278,16 @@ fn parse_partial_sexp_tracks_completed_sexp_per_nesting_level_like_gnu() {
         buf.insert("(a (");
     }
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(5)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(5),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         state,
         Value::list(vec![
@@ -2256,8 +2323,16 @@ fn parse_partial_sexp_preserves_gnu_negative_depth_state() {
         buf.insert(")");
     }
 
-    let close =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(2)]).unwrap();
+    let close = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         close,
         Value::list(vec![
@@ -2288,8 +2363,16 @@ fn parse_partial_sexp_preserves_gnu_negative_depth_state() {
         buf.insert(")(");
     }
 
-    let close_then_open =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(3)]).unwrap();
+    let close_then_open = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(3),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         close_then_open,
         Value::list(vec![
@@ -2328,8 +2411,16 @@ fn parse_partial_sexp_enters_single_char_line_comment_state() {
         buf.insert(";; x\n");
     }
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(2)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         state,
         Value::list(vec![
@@ -2355,8 +2446,16 @@ fn parse_partial_sexp_closes_haskell_nested_comment_before_following_code() {
     replace_current_buffer_text(&mut eval, "{-# pragma #-}module");
     install_haskell_nested_comment_syntax(&mut eval);
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(21)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(21),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(nth_value(&state, 4), Value::NIL);
     assert_eq!(nth_value(&state, 8), Value::NIL);
@@ -2369,8 +2468,16 @@ fn parse_partial_sexp_gives_dual_role_nested_marker_ender_precedence() {
     replace_current_buffer_text(&mut eval, "|| body ||");
     install_dual_role_nested_comment_syntax(&mut eval);
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(11)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(11),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(nth_value(&state, 4), Value::NIL);
 }
@@ -2382,12 +2489,20 @@ fn parse_partial_sexp_preserves_single_opener_before_pair_ender_order() {
     replace_current_buffer_text(&mut eval, "|| body ||");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('|' as i64), Value::string("< 1234n")],
+        &[Value::fixnum('|' as i64), Value::string("< 1234n")],
     )
     .expect("install nested single-opener and dual-role pair syntax");
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(11)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(11),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(nth_value(&state, 4), Value::fixnum(1));
 }
@@ -2402,14 +2517,19 @@ fn parse_partial_sexp_stopbefore_does_not_split_two_char_opener() {
     for (ch, syntax) in [('~', "( 1"), ('^', ". 2"), ('!', ". 3"), ('?', ". 4")] {
         builtin_modify_syntax_entry(
             &mut eval,
-            vec![Value::fixnum(ch as i64), Value::string(syntax)],
+            &[Value::fixnum(ch as i64), Value::string(syntax)],
         )
         .expect("install two-character comment syntax");
     }
 
-    let state = builtin_parse_partial_sexp(
+    let state = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(11), Value::NIL, Value::T],
+        Value::fixnum(1),
+        Value::fixnum(11),
+        Value::NIL,
+        Value::T,
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
 
@@ -2428,13 +2548,21 @@ fn parse_partial_sexp_word_class_pair_does_not_finish_pending_atom() {
     for (ch, syntax) in [('~', "w 1"), ('^', ". 2"), ('!', ". 3"), ('?', ". 4")] {
         builtin_modify_syntax_entry(
             &mut eval,
-            vec![Value::fixnum(ch as i64), Value::string(syntax)],
+            &[Value::fixnum(ch as i64), Value::string(syntax)],
         )
         .expect("install two-character comment syntax");
     }
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(7)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(7),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(nth_value(&state, 2), Value::NIL);
 }
@@ -2474,8 +2602,16 @@ fn parse_partial_sexp_crosses_multibyte_gap_at_two_char_comment_closer() {
     }
 
     let to = text.chars().count() as i64 + 1;
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(to)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(to),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(nth_value(&state, 0), Value::fixnum(0));
     assert_eq!(nth_value(&state, 2), Value::fixnum(1));
@@ -2490,8 +2626,16 @@ fn parse_partial_sexp_incomplete_comment_publishes_trailing_escape() {
     replace_current_buffer_text(&mut eval, "/* x \\");
     install_c_block_comment_syntax(&mut eval);
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(7)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(7),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(nth_value(&state, 4), Value::T);
     assert_eq!(nth_value(&state, 5), Value::T);
@@ -2511,8 +2655,16 @@ fn parse_partial_sexp_flat_incomplete_comment_hides_trailing_start_first() {
     replace_current_buffer_text(&mut eval, "/* x /");
     install_c_block_comment_syntax(&mut eval);
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(7)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(7),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(nth_value(&state, 4), Value::T);
     assert_eq!(nth_value(&state, 10), Value::NIL);
@@ -2525,17 +2677,25 @@ fn parse_partial_sexp_nested_single_ender_retains_end_first_syntax() {
     replace_current_buffer_text(&mut eval, "<<x>");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('<' as i64), Value::string("< n")],
+        &[Value::fixnum('<' as i64), Value::string("< n")],
     )
     .expect("install nested single-character opener");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('>' as i64), Value::string("> 3n")],
+        &[Value::fixnum('>' as i64), Value::string("> 3n")],
     )
     .expect("install nested single-character ender with end-first flag");
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(5)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(5),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(nth_value(&state, 4), Value::fixnum(1));
     assert_eq!(
@@ -2570,9 +2730,16 @@ fn parse_partial_sexp_consumed_comment_escape_is_not_incomplete() {
             .end_lisp()
             .as_i64();
 
-        let state =
-            builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(point_max)])
-                .unwrap();
+        let state = builtin_parse_partial_sexp_6(
+            &mut eval,
+            Value::fixnum(1),
+            Value::fixnum(point_max),
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+        )
+        .unwrap();
 
         assert!(nth_value(&state, 4).is_truthy());
         assert_eq!(nth_value(&state, 5), Value::NIL);
@@ -2598,20 +2765,18 @@ fn parse_partial_sexp_commentstop_preserves_entry_syntax() {
         replace_current_buffer_text(&mut eval, "<x");
         builtin_modify_syntax_entry(
             &mut eval,
-            vec![Value::fixnum('<' as i64), Value::string("< 1")],
+            &[Value::fixnum('<' as i64), Value::string("< 1")],
         )
         .expect("install start-first single-character comment opener");
 
-        let state = builtin_parse_partial_sexp(
+        let state = builtin_parse_partial_sexp_6(
             &mut eval,
-            vec![
-                Value::fixnum(1),
-                Value::fixnum(if commentstop.is_truthy() { 2 } else { 3 }),
-                Value::NIL,
-                Value::NIL,
-                Value::NIL,
-                commentstop,
-            ],
+            Value::fixnum(1),
+            Value::fixnum(if commentstop.is_truthy() { 2 } else { 3 }),
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+            commentstop,
         )
         .unwrap();
 
@@ -2627,20 +2792,27 @@ fn parse_partial_sexp_comment_resume_does_not_apply_old_quoted_as_skip() {
     install_c_block_comment_syntax(&mut eval);
     set_comment_end_can_be_escaped(&mut eval, Value::T);
 
-    let first =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(5)]).unwrap();
+    let first = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(5),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(nth_value(&first, 4), Value::T);
     assert_eq!(nth_value(&first, 5), Value::T);
 
-    let resumed = builtin_parse_partial_sexp(
+    let resumed = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(5),
-            Value::fixnum(7),
-            Value::NIL,
-            Value::NIL,
-            first,
-        ],
+        Value::fixnum(5),
+        Value::fixnum(7),
+        Value::NIL,
+        Value::NIL,
+        first,
+        Value::NIL,
     )
     .unwrap();
 
@@ -2655,20 +2827,27 @@ fn parse_partial_sexp_comment_resume_closes_a_pair_split_at_oldstate() {
     replace_current_buffer_text(&mut eval, "/* x */");
     install_c_block_comment_syntax(&mut eval);
 
-    let first =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(7)]).unwrap();
+    let first = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(7),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(nth_value(&first, 4), Value::T);
     assert!(nth_value(&first, 10).as_fixnum().is_some());
 
-    let resumed = builtin_parse_partial_sexp(
+    let resumed = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(7),
-            Value::fixnum(8),
-            Value::NIL,
-            Value::NIL,
-            first,
-        ],
+        Value::fixnum(7),
+        Value::fixnum(8),
+        Value::NIL,
+        Value::NIL,
+        first,
+        Value::NIL,
     )
     .unwrap();
 
@@ -2683,20 +2862,27 @@ fn parse_partial_sexp_comment_resume_opens_a_nested_pair_split_at_oldstate() {
     replace_current_buffer_text(&mut eval, "/* /* */ */");
     install_nestable_c_block_comment_syntax(&mut eval);
 
-    let first =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(5)]).unwrap();
+    let first = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(5),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(nth_value(&first, 4), Value::fixnum(1));
     assert!(nth_value(&first, 10).as_fixnum().is_some());
 
-    let resumed = builtin_parse_partial_sexp(
+    let resumed = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(5),
-            Value::fixnum(9),
-            Value::NIL,
-            Value::NIL,
-            first,
-        ],
+        Value::fixnum(5),
+        Value::fixnum(9),
+        Value::NIL,
+        Value::NIL,
+        first,
+        Value::NIL,
     )
     .unwrap();
 
@@ -2741,15 +2927,14 @@ fn parse_partial_sexp_comment_resume_does_not_pair_oldstate_at_accessible_begv()
             )),
         ]);
 
-        let resumed = builtin_parse_partial_sexp(
+        let resumed = builtin_parse_partial_sexp_6(
             &mut eval,
-            vec![
-                Value::fixnum(begv),
-                Value::fixnum(begv + 1),
-                Value::NIL,
-                Value::NIL,
-                oldstate,
-            ],
+            Value::fixnum(begv),
+            Value::fixnum(begv + 1),
+            Value::NIL,
+            Value::NIL,
+            oldstate,
+            Value::NIL,
         )
         .unwrap();
 
@@ -2769,8 +2954,16 @@ fn parse_partial_sexp_consumed_two_char_closer_has_no_prev_syntax() {
     replace_current_buffer_text(&mut eval, "/* x */");
     install_c_block_comment_syntax(&mut eval);
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(8)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(8),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
 
     assert_eq!(nth_value(&state, 4), Value::NIL);
     assert_eq!(nth_value(&state, 10), Value::NIL);
@@ -2786,8 +2979,16 @@ fn parse_partial_sexp_comment_fence_honors_comment_end_escape_policy() {
         install_comment_fence_syntax(&mut eval);
         set_comment_end_can_be_escaped(&mut eval, policy);
 
-        let state = builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(7)])
-            .unwrap();
+        let state = builtin_parse_partial_sexp_6(
+            &mut eval,
+            Value::fixnum(1),
+            Value::fixnum(7),
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+        )
+        .unwrap();
 
         assert_eq!(nth_value(&state, 4), expected_comment_state);
     }
@@ -2837,16 +3038,14 @@ fn parse_partial_sexp_commentstop_syntax_table_moves_point_across_comment() {
         ));
     }
 
-    let first = builtin_parse_partial_sexp(
+    let first = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(9),
-            Value::NIL,
-            Value::NIL,
-            Value::NIL,
-            Value::symbol("syntax-table"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(9),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::symbol("syntax-table"),
     )
     .unwrap();
     assert_eq!(
@@ -2876,16 +3075,14 @@ fn parse_partial_sexp_commentstop_syntax_table_moves_point_across_comment() {
         2
     );
 
-    let second = builtin_parse_partial_sexp(
+    let second = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(9),
-            Value::NIL,
-            Value::NIL,
-            first,
-            Value::symbol("syntax-table"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(9),
+        Value::NIL,
+        Value::NIL,
+        first,
+        Value::symbol("syntax-table"),
     )
     .unwrap();
     assert_eq!(
@@ -2921,22 +3118,17 @@ fn parse_partial_sexp_preserves_generic_comment_fence_across_stops() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     replace_current_buffer_text(&mut eval, "!abc!");
-    builtin_modify_syntax_entry(
-        &mut eval,
-        vec![Value::fixnum('!' as i64), Value::string("!")],
-    )
-    .expect("install generic comment fence");
+    builtin_modify_syntax_entry(&mut eval, &[Value::fixnum('!' as i64), Value::string("!")])
+        .expect("install generic comment fence");
 
-    let first = builtin_parse_partial_sexp(
+    let first = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::NIL,
-            Value::NIL,
-            Value::NIL,
-            Value::symbol("syntax-table"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::symbol("syntax-table"),
     )
     .unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 2);
@@ -2947,16 +3139,14 @@ fn parse_partial_sexp_preserves_generic_comment_fence_across_stops() {
     );
     assert_eq!(nth_value(&first, 7), Value::symbol("syntax-table"));
 
-    let second = builtin_parse_partial_sexp(
+    let second = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(2),
-            Value::fixnum(6),
-            Value::NIL,
-            Value::NIL,
-            first,
-            Value::symbol("syntax-table"),
-        ],
+        Value::fixnum(2),
+        Value::fixnum(6),
+        Value::NIL,
+        Value::NIL,
+        first,
+        Value::symbol("syntax-table"),
     )
     .unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 6);
@@ -2971,16 +3161,14 @@ fn parse_partial_sexp_preserves_c_line_comment_style_across_stops() {
     replace_current_buffer_text(&mut eval, "// header\n#define VALUE 1\n");
     install_c_line_and_block_comment_syntax(&mut eval);
 
-    let first = builtin_parse_partial_sexp(
+    let first = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(27),
-            Value::NIL,
-            Value::NIL,
-            Value::NIL,
-            Value::symbol("syntax-table"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(27),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::symbol("syntax-table"),
     )
     .unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 3);
@@ -2991,16 +3179,14 @@ fn parse_partial_sexp_preserves_c_line_comment_style_across_stops() {
         "GNU serializes C line-comment style b in parse-state element 7"
     );
 
-    let second = builtin_parse_partial_sexp(
+    let second = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(27),
-            Value::NIL,
-            Value::NIL,
-            first,
-            Value::symbol("syntax-table"),
-        ],
+        Value::fixnum(3),
+        Value::fixnum(27),
+        Value::NIL,
+        Value::NIL,
+        first,
+        Value::symbol("syntax-table"),
     )
     .unwrap();
     assert_eq!(
@@ -3019,16 +3205,14 @@ fn parse_partial_sexp_uses_the_main_character_style_for_c_block_comment_end() {
     replace_current_buffer_text(&mut eval, "/* header */\n#define VALUE 1\n");
     install_c_line_and_block_comment_syntax(&mut eval);
 
-    let first = builtin_parse_partial_sexp(
+    let first = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(30),
-            Value::NIL,
-            Value::NIL,
-            Value::NIL,
-            Value::symbol("syntax-table"),
-        ],
+        Value::fixnum(1),
+        Value::fixnum(30),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::symbol("syntax-table"),
     )
     .unwrap();
     assert_eq!(current_point_lisp_pos(&eval), 3);
@@ -3039,16 +3223,14 @@ fn parse_partial_sexp_uses_the_main_character_style_for_c_block_comment_end() {
         "GNU serializes C block comments as style a"
     );
 
-    let second = builtin_parse_partial_sexp(
+    let second = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(3),
-            Value::fixnum(30),
-            Value::NIL,
-            Value::NIL,
-            first,
-            Value::symbol("syntax-table"),
-        ],
+        Value::fixnum(3),
+        Value::fixnum(30),
+        Value::NIL,
+        Value::NIL,
+        first,
+        Value::symbol("syntax-table"),
     )
     .unwrap();
     assert_eq!(
@@ -3105,8 +3287,16 @@ fn parse_partial_sexp_prefix_quote_does_not_become_last_complete_sexp() {
     install_elisp_prefix_syntax(&mut eval);
     // (with-temp-buffer (emacs-lisp-mode) (insert "'abc")
     //   (nth 2 (parse-partial-sexp (point-min) (point-max)))) => 2
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(5)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(5),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(nth_value(&state, 2), Value::fixnum(2));
 }
 
@@ -3117,8 +3307,16 @@ fn parse_partial_sexp_bare_prefix_quote_has_no_last_complete_sexp() {
     replace_current_buffer_text(&mut eval, "'");
     install_elisp_prefix_syntax(&mut eval);
     // (insert "'") (nth 2 (parse-partial-sexp (point-min) (point-max))) => nil
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(2)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(2),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(nth_value(&state, 2), Value::NIL);
 }
 
@@ -3132,9 +3330,16 @@ fn parse_partial_sexp_other_prefix_quotes_match_gnu() {
         let mut eval = crate::test_utils::new_context();
         replace_current_buffer_text(&mut eval, text);
         install_elisp_prefix_syntax(&mut eval);
-        let state =
-            builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(to)])
-                .unwrap();
+        let state = builtin_parse_partial_sexp_6(
+            &mut eval,
+            Value::fixnum(1),
+            Value::fixnum(to),
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+        )
+        .unwrap();
         assert_eq!(
             nth_value(&state, 2),
             Value::fixnum(expected),
@@ -3150,8 +3355,16 @@ fn parse_partial_sexp_double_prefix_quote_has_no_last_complete_sexp() {
     replace_current_buffer_text(&mut eval, "''");
     install_elisp_prefix_syntax(&mut eval);
     // (insert "''") (nth 2 (parse-partial-sexp (point-min) (point-max))) => nil
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(3)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(3),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(nth_value(&state, 2), Value::NIL);
 }
 
@@ -3163,8 +3376,16 @@ fn parse_partial_sexp_quote_continues_in_progress_symbol_run() {
     install_elisp_prefix_syntax(&mut eval);
     // A quote inside a symbol run is a constituent: `abc'def` is one symbol
     // starting at 1, so element 2 is 1 (GNU => 1).
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(8)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(8),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(nth_value(&state, 2), Value::fixnum(1));
 }
 
@@ -3176,8 +3397,16 @@ fn parse_partial_sexp_prefix_quote_before_paren_full_state() {
     install_elisp_prefix_syntax(&mut eval);
     // (insert "'abc") (parse-partial-sexp (point-min) (point-max))
     //   => (0 nil 2 nil nil nil 0 nil nil nil nil)
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(5)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(5),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     assert_eq!(
         state,
         Value::list(vec![
@@ -3216,15 +3445,14 @@ fn parse_partial_sexp_from_state_in_string_normalizes_unknown_start_to_minus_one
         Value::NIL,
         Value::NIL,
     ]);
-    let state = builtin_parse_partial_sexp(
+    let state = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(4),
-            Value::NIL,
-            Value::NIL,
-            oldstate,
-        ],
+        Value::fixnum(1),
+        Value::fixnum(4),
+        Value::NIL,
+        Value::NIL,
+        oldstate,
+        Value::NIL,
     )
     .unwrap();
     assert_eq!(nth_value(&state, 8), Value::fixnum(-1));
@@ -3251,15 +3479,14 @@ fn parse_partial_sexp_from_state_in_comment_normalizes_unknown_start_to_minus_on
         Value::NIL,
         Value::NIL,
     ]);
-    let state = builtin_parse_partial_sexp(
+    let state = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(4),
-            Value::NIL,
-            Value::NIL,
-            oldstate,
-        ],
+        Value::fixnum(1),
+        Value::fixnum(4),
+        Value::NIL,
+        Value::NIL,
+        oldstate,
+        Value::NIL,
     )
     .unwrap();
     assert_eq!(nth_value(&state, 8), Value::fixnum(-1));
@@ -3285,15 +3512,14 @@ fn parse_partial_sexp_from_state_not_in_string_or_comment_keeps_start_nil() {
         Value::NIL,
         Value::NIL,
     ]);
-    let state = builtin_parse_partial_sexp(
+    let state = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![
-            Value::fixnum(1),
-            Value::fixnum(4),
-            Value::NIL,
-            Value::NIL,
-            oldstate,
-        ],
+        Value::fixnum(1),
+        Value::fixnum(4),
+        Value::NIL,
+        Value::NIL,
+        oldstate,
+        Value::NIL,
     )
     .unwrap();
     assert_eq!(nth_value(&state, 8), Value::NIL);
@@ -3353,9 +3579,14 @@ fn ascii_syntax_memo_decodes_each_char_at_most_once_per_scan() {
     replace_current_buffer_text(&mut eval, &text);
 
     reset_syntax_table_decodes_for_test();
-    let _ = builtin_parse_partial_sexp(
+    let _ = builtin_parse_partial_sexp_6(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(chars as i64 + 1)],
+        Value::fixnum(1),
+        Value::fixnum(chars as i64 + 1),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
     )
     .unwrap();
     let decodes = syntax_table_decodes_for_test();
@@ -3380,8 +3611,16 @@ fn ascii_syntax_memo_decodes_each_char_at_most_once_per_scan() {
     // parse-partial-sexp over many short ranges, and an eager 128-entry
     // fill measured strictly worse there (see the memo's variant table).
     reset_syntax_table_decodes_for_test();
-    let _ =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(40)]).unwrap();
+    let _ = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(40),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     let short_decodes = syntax_table_decodes_for_test();
     let short_distinct = {
         let mut seen = text.chars().take(39).collect::<Vec<_>>();
@@ -3504,31 +3743,36 @@ fn a_resumed_parse_pairs_a_comment_opener_split_at_its_start_like_gnu() {
             for (ch, desc) in [('(', "()1n"), (')', ")(4n"), ('*', ". 23n")] {
                 builtin_modify_syntax_entry(
                     &mut eval,
-                    vec![Value::fixnum(ch as i64), Value::string(desc)],
+                    &[Value::fixnum(ch as i64), Value::string(desc)],
                 )
                 .expect("nested comment syntax");
             }
         } else {
             install_c_line_and_block_comment_syntax(&mut eval);
         }
-        let s1 =
-            builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(split)])
-                .expect("first parse");
+        let s1 = builtin_parse_partial_sexp_6(
+            &mut eval,
+            Value::fixnum(1),
+            Value::fixnum(split),
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+        )
+        .expect("first parse");
         let commentstop = match commentstop {
             None => Value::NIL,
             Some("t") => Value::T,
             Some(sym) => Value::from_sym_id(intern(sym)),
         };
-        let s2 = builtin_parse_partial_sexp(
+        let s2 = builtin_parse_partial_sexp_6(
             &mut eval,
-            vec![
-                Value::fixnum(split),
-                Value::fixnum(end),
-                Value::NIL,
-                Value::NIL,
-                s1,
-                commentstop,
-            ],
+            Value::fixnum(split),
+            Value::fixnum(end),
+            Value::NIL,
+            Value::NIL,
+            s1,
+            commentstop,
         )
         .expect("resumed parse");
         let got = format!(
@@ -3633,78 +3877,57 @@ fn replace_current_buffer_text(eval: &mut crate::emacs_core::eval::Context, text
 }
 
 fn install_line_comment_syntax(eval: &mut crate::emacs_core::eval::Context) {
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum(';' as i64), Value::string("<")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum(';' as i64), Value::string("<")])
         .expect("install semicolon comment start syntax");
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum('\n' as i64), Value::string(">")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('\n' as i64), Value::string(">")])
         .expect("install newline comment end syntax");
 }
 
 fn install_c_block_comment_syntax(eval: &mut crate::emacs_core::eval::Context) {
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum('/' as i64), Value::string(". 124b")],
-    )
-    .expect("install C slash comment syntax");
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum('*' as i64), Value::string(". 23")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('/' as i64), Value::string(". 124b")])
+        .expect("install C slash comment syntax");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('*' as i64), Value::string(". 23")])
         .expect("install C star comment syntax");
 }
 
 fn install_c_line_and_block_comment_syntax(eval: &mut crate::emacs_core::eval::Context) {
     install_c_block_comment_syntax(eval);
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum('\n' as i64), Value::string("> b")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('\n' as i64), Value::string("> b")])
         .expect("install C++ line-comment end syntax");
 }
 
 fn install_nestable_c_block_comment_syntax(eval: &mut crate::emacs_core::eval::Context) {
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum('/' as i64), Value::string(". 124bn")],
-    )
-    .expect("install nestable C slash comment syntax");
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum('*' as i64), Value::string(". 23n")],
-    )
-    .expect("install nestable C star comment syntax");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('/' as i64), Value::string(". 124bn")])
+        .expect("install nestable C slash comment syntax");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('*' as i64), Value::string(". 23n")])
+        .expect("install nestable C star comment syntax");
 }
 
 fn install_haskell_nested_comment_syntax(eval: &mut crate::emacs_core::eval::Context) {
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum('{' as i64), Value::string("(}1nb")],
-    )
-    .expect("install Haskell opening brace syntax");
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum('}' as i64), Value::string("){4nb")],
-    )
-    .expect("install Haskell closing brace syntax");
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum('-' as i64), Value::string("< 123")],
-    )
-    .expect("install Haskell dash comment syntax");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('{' as i64), Value::string("(}1nb")])
+        .expect("install Haskell opening brace syntax");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('}' as i64), Value::string("){4nb")])
+        .expect("install Haskell closing brace syntax");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('-' as i64), Value::string("< 123")])
+        .expect("install Haskell dash comment syntax");
 }
 
 fn install_single_character_style_c_comment_syntax(eval: &mut crate::emacs_core::eval::Context) {
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum('@' as i64), Value::string("< c")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('@' as i64), Value::string("< c")])
         .expect("install style-c comment start");
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum('!' as i64), Value::string("> c")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('!' as i64), Value::string("> c")])
         .expect("install style-c comment end");
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum('\n' as i64), Value::string(">")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('\n' as i64), Value::string(">")])
         .expect("install style-a comment end");
 }
 
 fn install_dual_role_nested_comment_syntax(eval: &mut crate::emacs_core::eval::Context) {
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum('|' as i64), Value::string(". 1234n")],
-    )
-    .expect("install nested dual-role delimiter syntax");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('|' as i64), Value::string(". 1234n")])
+        .expect("install nested dual-role delimiter syntax");
 }
 
 fn install_comment_fence_syntax(eval: &mut crate::emacs_core::eval::Context) {
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum('!' as i64), Value::string("!")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('!' as i64), Value::string("!")])
         .expect("install generic comment fence syntax");
 }
 
@@ -3727,9 +3950,9 @@ fn set_comment_end_can_be_escaped(eval: &mut crate::emacs_core::eval::Context, e
 /// upstream reproducer for backward sexp motion across a comment character
 /// that only *appears* inside a string.
 fn install_hash_line_comment_syntax(eval: &mut crate::emacs_core::eval::Context) {
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum('#' as i64), Value::string("<")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('#' as i64), Value::string("<")])
         .expect("install hash comment start syntax");
-    builtin_modify_syntax_entry(eval, vec![Value::fixnum('\n' as i64), Value::string(">")])
+    builtin_modify_syntax_entry(eval, &[Value::fixnum('\n' as i64), Value::string(">")])
         .expect("install newline comment end syntax");
 }
 
@@ -3741,12 +3964,12 @@ fn backward_single_char_comment_with_syntax(
     replace_current_buffer_text(&mut eval, "< x >");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('<' as i64), Value::string(opener_syntax)],
+        &[Value::fixnum('<' as i64), Value::string(opener_syntax)],
     )
     .expect("install comment opener syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('>' as i64), Value::string(ender_syntax)],
+        &[Value::fixnum('>' as i64), Value::string(ender_syntax)],
     )
     .expect("install comment ender syntax");
     {
@@ -3758,14 +3981,16 @@ fn backward_single_char_comment_with_syntax(
         buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
     }
 
-    let moved = builtin_forward_comment(&mut eval, vec![Value::fixnum(-1)]).unwrap();
+    let moved = builtin_forward_comment(&mut eval, &[Value::fixnum(-1)]).unwrap();
     (moved, current_point_lisp_pos(&eval))
 }
 
 fn scan_lists_backward_from(eval: &mut crate::emacs_core::eval::Context, from: i64) -> Value {
-    builtin_scan_lists(
+    builtin_scan_lists_3(
         eval,
-        vec![Value::fixnum(from), Value::fixnum(-1), Value::fixnum(0)],
+        Value::fixnum(from),
+        Value::fixnum(-1),
+        Value::fixnum(0),
     )
     .expect("scan-lists backward")
 }
@@ -3778,17 +4003,25 @@ fn parse_partial_sexp_comment_state_for_delimiters(
     replace_current_buffer_text(&mut eval, "< x >");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('<' as i64), Value::string(opener_syntax)],
+        &[Value::fixnum('<' as i64), Value::string(opener_syntax)],
     )
     .expect("install parse comment opener syntax");
     builtin_modify_syntax_entry(
         &mut eval,
-        vec![Value::fixnum('>' as i64), Value::string(ender_syntax)],
+        &[Value::fixnum('>' as i64), Value::string(ender_syntax)],
     )
     .expect("install parse comment ender syntax");
 
-    let state =
-        builtin_parse_partial_sexp(&mut eval, vec![Value::fixnum(1), Value::fixnum(6)]).unwrap();
+    let state = builtin_parse_partial_sexp_6(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+        Value::NIL,
+    )
+    .unwrap();
     nth_value(&state, 4)
 }
 

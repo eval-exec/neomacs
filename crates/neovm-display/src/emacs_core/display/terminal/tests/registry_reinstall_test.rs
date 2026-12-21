@@ -4,7 +4,7 @@ use neovm_eval::emacs_core::pdump::clone_active_evaluator;
 use neovm_value::error::{FlowKind, FlowResultExt as _};
 
 fn terminal_list_ids() -> Vec<u64> {
-    let terminals = builtin_terminal_list(vec![]).expect("terminal-list");
+    let terminals = builtin_terminal_list(&[]).expect("terminal-list");
     list_to_vec(&terminals)
         .expect("terminal-list is a list")
         .iter()
@@ -32,11 +32,11 @@ fn assert_deleted_terminal(ctx: &mut Context, deleted: Value) {
             .is_nil()
     );
     assert!(
-        builtin_frame_initial_p(ctx, vec![deleted])
+        builtin_frame_initial_p(ctx, &[deleted])
             .expect("frame-initial-p accepts a deleted handle")
             .is_nil()
     );
-    match builtin_delete_terminal(ctx, vec![terminal_handle_value()]).kinded() {
+    match builtin_delete_terminal(ctx, &[terminal_handle_value()]).kinded() {
         Err(FlowKind::Signal(condition)) => {
             assert_eq!(condition.symbol_name(), "error");
             assert_eq!(
@@ -59,9 +59,9 @@ fn deleted_terminal_stays_dead_after_context_reactivation() {
         ensure_terminal_runtime_owner(1, "secondary-terminal", TerminalRuntimeConfig::inactive());
     let key = Value::symbol("terminal-reinstall-live-parameter");
     let payload = Value::vector(vec![Value::fixnum(42)]);
-    builtin_set_terminal_parameter(&mut ctx, vec![terminal_handle_value(), key, payload])
+    builtin_set_terminal_parameter(&mut ctx, &[terminal_handle_value(), key, payload])
         .expect("set the live terminal's parameter");
-    builtin_delete_terminal(&mut ctx, vec![deleted]).expect("delete the secondary terminal");
+    builtin_delete_terminal(&mut ctx, &[deleted]).expect("delete the secondary terminal");
     let parked_ctx = ctx.park_for_test();
 
     let other = Context::new(crate::test_utils::unit_runtime());
@@ -69,7 +69,7 @@ fn deleted_terminal_stays_dead_after_context_reactivation() {
     let mut ctx = parked_ctx.resume_for_test().expect("resume owner");
     assert_deleted_terminal(&mut ctx, deleted);
     assert_eq!(
-        builtin_terminal_parameter(&mut ctx, vec![terminal_handle_value(), key])
+        builtin_terminal_parameter(&mut ctx, &[terminal_handle_value(), key])
             .expect("live terminal parameters survive reactivation")
             .bits(),
         payload.bits()
@@ -85,7 +85,7 @@ fn deleted_terminal_stays_dead_after_another_contexts_pdump_restore() {
     let mut original = Context::new(crate::test_utils::unit_runtime());
     let deleted =
         ensure_terminal_runtime_owner(1, "secondary-terminal", TerminalRuntimeConfig::inactive());
-    builtin_delete_terminal(&mut original, vec![deleted]).expect("delete secondary terminal");
+    builtin_delete_terminal(&mut original, &[deleted]).expect("delete secondary terminal");
 
     let parked_original = original.park_for_test();
     let mut other = Context::new(crate::test_utils::unit_runtime());
@@ -103,7 +103,7 @@ fn deleted_initial_terminal_stays_dead_after_native_manager_reset() {
     reset_terminal_thread_locals();
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     let deleted = terminal_handle_value();
-    builtin_delete_terminal(&mut ctx, vec![deleted, Value::T])
+    builtin_delete_terminal(&mut ctx, &[deleted, Value::T])
         .expect("force deletion of the initial terminal");
     rebuild_native_terminal_manager();
     ctx.setup_thread_locals();

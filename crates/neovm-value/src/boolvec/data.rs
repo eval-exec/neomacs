@@ -220,19 +220,17 @@ pub fn copy_bool_vector(value: &Value) -> Option<Value> {
 }
 
 /// `(make-bool-vector LENGTH INIT)`.
-pub fn builtin_make_bool_vector(args: Vec<Value>) -> EvalResult {
-    make_bool_vector(args).map_err(crate::alloc::AllocationFailure::into_flow)
-}
-
 #[inline]
-pub fn make_bool_vector(args: Vec<Value>) -> Result<Value, crate::alloc::AllocationFailure> {
-    make_bool_vector_slice(&args)
+pub fn builtin_make_bool_vector(length: Value, init: Value) -> EvalResult {
+    make_bool_vector(length, init).map_err(crate::alloc::AllocationFailure::into_flow)
 }
 
-pub fn make_bool_vector_slice(args: &[Value]) -> Result<Value, crate::alloc::AllocationFailure> {
-    expect_args("make-bool-vector", &args, 2)?;
-    let length = check_fixnat(&args[0])? as usize;
-    let init = args[1].is_truthy();
+pub fn make_bool_vector(
+    length: Value,
+    init: Value,
+) -> Result<Value, crate::alloc::AllocationFailure> {
+    let length = check_fixnat(&length)? as usize;
+    let init = init.is_truthy();
     let nwords = BoolVectorObj::words_for(length);
     if nwords <= BoolVectorObj::INLINE_WORDS {
         let pattern = if init { u64::MAX } else { 0 };
@@ -252,97 +250,46 @@ pub fn make_bool_vector_slice(args: &[Value]) -> Result<Value, crate::alloc::All
 }
 
 /// `(bool-vector &rest OBJECTS)`.
-#[inline]
-pub fn builtin_bool_vector(args: Vec<Value>) -> EvalResult {
-    builtin_bool_vector_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bool_vector_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_bool_vector(args: &[Value]) -> EvalResult {
     let bits: Vec<bool> = args.iter().map(|v| v.is_truthy()).collect();
     Ok(bool_vector_from_bits(&bits))
 }
 
 /// `(bool-vector-p OBJECT)`.
-pub fn builtin_bool_vector_p(args: Vec<Value>) -> EvalResult {
-    expect_args("bool-vector-p", &args, 1)?;
-    Ok(Value::bool_val(is_bool_vector(&args[0])))
+#[inline]
+pub fn builtin_bool_vector_p(object: Value) -> EvalResult {
+    Ok(Value::bool_val(is_bool_vector(&object)))
 }
 
 /// `(bool-vector-exclusive-or A B &optional C)`.
 #[inline]
-pub fn builtin_bool_vector_exclusive_or(args: Vec<Value>) -> EvalResult {
-    builtin_bool_vector_exclusive_or_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bool_vector_exclusive_or_slice(args: &[Value]) -> EvalResult {
-    expect_min_args("bool-vector-exclusive-or", &args, 2)?;
-    expect_max_args("bool-vector-exclusive-or", &args, 3)?;
-    binop_driver(args[0], args[1], optional_arg(&args, 2), BinOp::ExclusiveOr)
+pub fn builtin_bool_vector_exclusive_or(a: Value, b: Value, c: Value) -> EvalResult {
+    binop_driver(a, b, c, BinOp::ExclusiveOr)
 }
 
 /// `(bool-vector-union A B &optional C)`.
 #[inline]
-pub fn builtin_bool_vector_union(args: Vec<Value>) -> EvalResult {
-    builtin_bool_vector_union_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bool_vector_union_slice(args: &[Value]) -> EvalResult {
-    expect_min_args("bool-vector-union", &args, 2)?;
-    expect_max_args("bool-vector-union", &args, 3)?;
-    binop_driver(args[0], args[1], optional_arg(&args, 2), BinOp::Union)
+pub fn builtin_bool_vector_union(a: Value, b: Value, c: Value) -> EvalResult {
+    binop_driver(a, b, c, BinOp::Union)
 }
 
 /// `(bool-vector-intersection A B &optional C)`.
 #[inline]
-pub fn builtin_bool_vector_intersection(args: Vec<Value>) -> EvalResult {
-    builtin_bool_vector_intersection_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bool_vector_intersection_slice(args: &[Value]) -> EvalResult {
-    expect_min_args("bool-vector-intersection", &args, 2)?;
-    expect_max_args("bool-vector-intersection", &args, 3)?;
-    binop_driver(
-        args[0],
-        args[1],
-        optional_arg(&args, 2),
-        BinOp::Intersection,
-    )
+pub fn builtin_bool_vector_intersection(a: Value, b: Value, c: Value) -> EvalResult {
+    binop_driver(a, b, c, BinOp::Intersection)
 }
 
 /// `(bool-vector-set-difference A B &optional C)`.
 #[inline]
-pub fn builtin_bool_vector_set_difference(args: Vec<Value>) -> EvalResult {
-    builtin_bool_vector_set_difference_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bool_vector_set_difference_slice(args: &[Value]) -> EvalResult {
-    expect_min_args("bool-vector-set-difference", &args, 2)?;
-    expect_max_args("bool-vector-set-difference", &args, 3)?;
-    binop_driver(
-        args[0],
-        args[1],
-        optional_arg(&args, 2),
-        BinOp::SetDifference,
-    )
+pub fn builtin_bool_vector_set_difference(a: Value, b: Value, c: Value) -> EvalResult {
+    binop_driver(a, b, c, BinOp::SetDifference)
 }
 
 /// `(bool-vector-subsetp A B)`: GNU runs the driver with `dest = b`, so a
 /// length mismatch reports B's size twice.
-#[inline]
-pub fn builtin_bool_vector_subsetp(args: Vec<Value>) -> EvalResult {
-    builtin_bool_vector_subsetp_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bool_vector_subsetp_slice(args: &[Value]) -> EvalResult {
-    expect_args("bool-vector-subsetp", &args, 2)?;
-    let a_view = check_bool_vector(&args[0])?;
-    let b_view = check_bool_vector(&args[1])?;
+pub fn builtin_bool_vector_subsetp(a: Value, b: Value) -> EvalResult {
+    let a_view = check_bool_vector(&a)?;
+    let b_view = check_bool_vector(&b)?;
     if a_view.len() != b_view.len() {
         return Err(wrong_length_argument(&a_view, &b_view, Some(b_view.len())));
     }
@@ -356,18 +303,9 @@ pub fn builtin_bool_vector_subsetp_slice(args: &[Value]) -> EvalResult {
 }
 
 /// `(bool-vector-not A &optional B)`: always returns the destination.
-#[inline]
-pub fn builtin_bool_vector_not(args: Vec<Value>) -> EvalResult {
-    builtin_bool_vector_not_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bool_vector_not_slice(args: &[Value]) -> EvalResult {
-    expect_min_args("bool-vector-not", &args, 1)?;
-    expect_max_args("bool-vector-not", &args, 2)?;
-    let a_view = check_bool_vector(&args[0])?;
+pub fn builtin_bool_vector_not(a: Value, dest: Value) -> EvalResult {
+    let a_view = check_bool_vector(&a)?;
     let nbits = a_view.len();
-    let dest = optional_arg(&args, 1);
     if !dest.is_nil() {
         let dest_view = check_bool_vector(&dest)?;
         if dest_view.len() != nbits {
@@ -403,14 +341,8 @@ pub fn builtin_bool_vector_not_slice(args: &[Value]) -> EvalResult {
 
 /// `(bool-vector-count-population A)`.
 #[inline]
-pub fn builtin_bool_vector_count_population(args: Vec<Value>) -> EvalResult {
-    builtin_bool_vector_count_population_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bool_vector_count_population_slice(args: &[Value]) -> EvalResult {
-    expect_args("bool-vector-count-population", &args, 1)?;
-    let view = check_bool_vector(&args[0])?;
+pub fn builtin_bool_vector_count_population(a: Value) -> EvalResult {
+    let view = check_bool_vector(&a)?;
     let count: u64 = view.words().iter().map(|w| u64::from(w.count_ones())).sum();
     Ok(Value::fixnum(count as i64))
 }
@@ -418,26 +350,16 @@ pub fn builtin_bool_vector_count_population_slice(args: &[Value]) -> EvalResult 
 /// `(bool-vector-count-consecutive A B I)`: GNU's word scan
 /// (`data.c:3943`): XOR with the twiddle turns "count equal bits" into
 /// "count zero bits".
-#[inline]
-pub fn builtin_bool_vector_count_consecutive(args: Vec<Value>) -> EvalResult {
-    builtin_bool_vector_count_consecutive_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bool_vector_count_consecutive_slice(args: &[Value]) -> EvalResult {
-    expect_args("bool-vector-count-consecutive", &args, 3)?;
-    let view = check_bool_vector(&args[0])?;
-    let start = check_fixnat(&args[2])?;
+pub fn builtin_bool_vector_count_consecutive(a: Value, b: Value, i: Value) -> EvalResult {
+    let view = check_bool_vector(&a)?;
+    let start = check_fixnat(&i)?;
     let nbits = view.len();
     if start as u64 > nbits as u64 {
-        return Err(signal(
-            LispCondition::ArgsOutOfRange,
-            vec![args[0], args[2]],
-        ));
+        return Err(signal(LispCondition::ArgsOutOfRange, vec![a, i]));
     }
     let start = start as usize;
     let words = view.words();
-    let twiddle = if args[1].is_nil() { 0 } else { u64::MAX };
+    let twiddle = if b.is_nil() { 0 } else { u64::MAX };
     let bits = BoolVectorObj::WORD_BITS;
     let nwords = words.len();
     let mut pos = start / bits;

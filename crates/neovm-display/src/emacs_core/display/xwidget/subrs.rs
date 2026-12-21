@@ -18,7 +18,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
     #[cfg(feature = "xwidgets")]
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidgetp",
-        |ctx, fixed_arg_0| is_xwidget_slice(ctx, &[fixed_arg_0]),
+        |ctx, fixed_arg_0| is_xwidget(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]

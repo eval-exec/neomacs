@@ -381,19 +381,19 @@ fn miri_bool_vector_inline_spill_boundary_and_arena_lifecycle() {
         }
 
         // Allocating + in-place (aliased `dest == a`) set operations.
-        let un = builtin_bool_vector_union(vec![a, b]).unwrap();
-        let inter = builtin_bool_vector_intersection(vec![a, b]).unwrap();
-        let xor = builtin_bool_vector_exclusive_or(vec![a, b]).unwrap();
-        let diff = builtin_bool_vector_set_difference(vec![a, b]).unwrap();
-        let not_a = builtin_bool_vector_not(vec![a]).unwrap();
+        let un = builtin_bool_vector_union(a, b, TaggedValue::NIL).unwrap();
+        let inter = builtin_bool_vector_intersection(a, b, TaggedValue::NIL).unwrap();
+        let xor = builtin_bool_vector_exclusive_or(a, b, TaggedValue::NIL).unwrap();
+        let diff = builtin_bool_vector_set_difference(a, b, TaggedValue::NIL).unwrap();
+        let not_a = builtin_bool_vector_not(a, TaggedValue::NIL).unwrap();
         assert_eq!(bv_obj(un).is_inline(), nbits <= BoolVectorObj::INLINE_BITS);
         assert_eq!(
             bv_obj(not_a).is_inline(),
             nbits <= BoolVectorObj::INLINE_BITS
         );
         // Aliased destination (`dest == un`).
-        let _ = builtin_bool_vector_exclusive_or(vec![un, inter, un]).unwrap();
-        let _ = builtin_bool_vector_not(vec![not_a, not_a]).unwrap();
+        let _ = builtin_bool_vector_exclusive_or(un, inter, un).unwrap();
+        let _ = builtin_bool_vector_not(not_a, not_a).unwrap();
         assert_eq!(bv_obj(not_a).words(), bv_obj(a).words());
 
         // Fill & reverse in place on a fresh copy.

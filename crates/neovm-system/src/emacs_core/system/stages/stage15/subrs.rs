@@ -7,5 +7,5 @@ use neovm_eval::emacs_core::subr::{FixedMin2, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     crate_private,
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("find-file-name-handler", |ctx, a0, a1| crate::emacs_core::fileio::builtin_find_file_name_handler_slice(ctx, &[a0, a1]), FixedMin2::Two)),
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("find-file-name-handler", |ctx, a0, a1| crate::emacs_core::fileio::builtin_find_file_name_handler(ctx, &[a0, a1]), FixedMin2::Two)),
 }

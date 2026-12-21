@@ -346,19 +346,41 @@ fn fingerprint_patch_survives_a_plain_cargo_build_only_in_place() {
     build();
 
     let binary = project.join("target/debug/fp-toy");
-    let dep = fs::read_dir(project.join("target/debug/deps"))
-        .unwrap()
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("fp_toy-"))
-        })
-        .expect("cargo keeps the bin unit in deps/");
+    let binary_meta = fs::metadata(&binary).unwrap();
+    let binary_id = (binary_meta.dev(), binary_meta.ino());
+    // Cargo <1.100 stores the hard-linked bin unit under `target/debug/deps/`;
+    // Cargo 1.100+ stores it under `target/debug/build/<unit>/out/`.
+    let mut stack = vec![project.join("target/debug")];
+    let mut backing_artifact = None;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path == binary {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(path);
+            } else if meta.is_file() && (meta.dev(), meta.ino()) == binary_id {
+                backing_artifact = Some(path);
+                break;
+            }
+        }
+        if backing_artifact.is_some() {
+            break;
+        }
+    }
+    let dep = backing_artifact.expect("cargo keeps a hard-linked bin unit under target/debug/");
+    let dep_meta = fs::metadata(&dep).unwrap();
     assert_eq!(
-        fs::metadata(&binary).unwrap().ino(),
-        fs::metadata(&dep).unwrap().ino(),
-        "cargo publishes the bin as a hard link to its deps artifact"
+        binary_id,
+        (dep_meta.dev(), dep_meta.ino()),
+        "cargo publishes the bin as a hard link to its internal artifact"
     );
 
     let fingerprint = [0xAB_u8; 32];
@@ -371,7 +393,7 @@ fn fingerprint_patch_survives_a_plain_cargo_build_only_in_place() {
     );
 
     // Red control: a rename-replaced path has a new inode, so cargo re-links
-    // the unpatched deps artifact over it.
+    // the unpatched backing artifact over it.
     let control = fixture.join("rename-control");
     fs::copy(&binary, &control).unwrap();
     let mut bytes = fs::read(&control).unwrap();
@@ -490,6 +512,39 @@ fn pdump_plan_skips_unused_bootstrap_and_reuses_current_final_pdump() {
         plan_bootstrap_pdump(&options, &paths, &patched, &clean_plan, &with_work, &[]).unwrap(),
         DumpDecision::Rebuild(DumpRebuildReason::MissingPdump(_))
     ));
+    // 2b. Regenerating lisp/loaddefs.el after BootstrapConsumerWork::compute
+    //     must trigger preloaded byte-compilation before the final dump.
+    fs::write(lisp.join("loadup.el"), "(load \"loaddefs\")\n").unwrap();
+    write_file_newer_than(
+        &lisp.join("loaddefs.elc"),
+        ";; compiled loaddefs\n",
+        &lisp.join("loaddefs.el"),
+    );
+    assert!(
+        !with_work
+            .preloaded_compile_needed_after_generators(&options, &paths, &clean_plan)
+            .unwrap(),
+        "up-to-date loaddefs.elc should not require preloaded recompile"
+    );
+    write_file_newer_than(
+        &lisp.join("loaddefs.el"),
+        ";; regenerated loaddefs\n",
+        &lisp.join("loaddefs.elc"),
+    );
+    assert!(
+        with_work
+            .preloaded_compile_needed_after_generators(&options, &paths, &clean_plan)
+            .unwrap(),
+        "regenerated loaddefs.el newer than loaddefs.elc must re-trigger preloaded compile before pdump"
+    );
+    // When no bootstrap consumer ran (`no_work`), post-generator recheck stays
+    // false so it can never invoke `bootstrap-neomacs` after `SkipUnusedBootstrap`.
+    assert!(
+        !no_work
+            .preloaded_compile_needed_after_generators(&options, &paths, &clean_plan)
+            .unwrap(),
+        "no_work must never trigger post-generator preloaded compile after SkipUnusedBootstrap"
+    );
     let (boot_fp, boot_can) = pdump_paths(&options.bin_dir, "bootstrap-neomacs", &fp);
     write_file_newer_than(&boot_fp, "boot-pdump", &paths.bootstrap);
     #[cfg(unix)]

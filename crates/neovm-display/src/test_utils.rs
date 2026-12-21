@@ -550,7 +550,10 @@ mod unit_runtime {
     };
     use neovm_eval::emacs_core::eval::perf::PerfHooks;
     use neovm_eval::emacs_core::eval::process_hooks::ProcessHooks;
-    use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use neovm_eval::emacs_core::subr::{
+        FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, FixedMin7, FixedMin8,
+        SubrSpec,
+    };
     use neovm_eval::test_utils::CanonicalEvalStep;
     use neovm_value::display_vocab::FrameId;
     use neovm_value::error::EvalResult;
@@ -1216,7 +1219,7 @@ mod unit_runtime {
                                 row.name
                             )
                         });
-                        let (_, min, max, function) = UPPER_SUBRS[index];
+                        let (_, min, max, make_spec) = UPPER_SUBRS[index];
                         assert_eq!(
                             (min, max),
                             (row.min, row.max),
@@ -1229,11 +1232,7 @@ mod unit_runtime {
                             row.name
                         );
                         consumed[index] = true;
-                        ctx.register_subr(SubrSpec::new(
-                            row.name,
-                            NativeFn::ContextSlice(function),
-                            SubrArity::new(row.min, row.max),
-                        ));
+                        ctx.register_subr(make_spec());
                     }
                 }
             }
@@ -1381,6 +1380,49 @@ mod unit_runtime {
     #[cfg(not(debug_assertions))]
     const DYNAMIC_MODULE_FINGERPRINT: Option<fn(&mut u64)> = None;
 
+    fn unit_expand_file_name_entry(ctx: &mut Context, args: &[Value]) -> EvalResult {
+        if args.is_empty() || args.len() > 2 {
+            return Err(neovm_value::error::signal(
+                neovm_value::error::LispCondition::WrongNumberOfArguments,
+                vec![
+                    Value::symbol("expand-file-name"),
+                    Value::fixnum(args.len() as i64),
+                ],
+            ));
+        }
+        let filename =
+            neovm_edit::emacs_core::edit_host::EditHost::expect_lisp_string(ctx, args[0])?.clone();
+        let default_dir = match args.get(1).copied() {
+            None => None,
+            Some(v) if v.is_nil() => None,
+            Some(v) => Some(
+                neovm_edit::emacs_core::edit_host::EditHost::expect_lisp_string(ctx, v)?.clone(),
+            ),
+        };
+        let expanded = match default_dir {
+            Some(dir) => {
+                neovm_eval::emacs_core::eval::data::file_name_expand::expand_file_name_lisp(
+                    &filename,
+                    Some(&dir),
+                )
+            }
+            None => {
+                neovm_eval::emacs_core::eval::data::file_name_expand::resolve_filename_lisp_for_eval(
+                    ctx, &filename,
+                )
+            }
+        };
+        Ok(Value::heap_string(expanded))
+    }
+
+    fn unit_dispatch_file_handler(
+        _ctx: &mut Context,
+        _operation: &str,
+        _args: &[Value],
+    ) -> Result<Option<Value>, neovm_value::error::Flow> {
+        Ok(None)
+    }
+
     static LIFECYCLE: LifecycleHooks = LifecycleHooks::new(
         DynamicModuleHooks::new(
             s::dynamic_module_reset,
@@ -1428,8 +1470,8 @@ mod unit_runtime {
             crate::emacs_core::xfaces::clear_font_cache_state,
         ),
         FileIoHooks::new(
-            s::fileio_expand_file_name_entry,
-            s::fileio_dispatch_file_handler,
+            unit_expand_file_name_entry,
+            unit_dispatch_file_handler,
             s::fileio_lock_file,
             s::fileio_unlock_file,
             s::fileio_unlink_file_path,
@@ -1438,7 +1480,7 @@ mod unit_runtime {
             crate::emacs_core::terminal::pure::terminal_handle_value,
             crate::emacs_core::terminal::pure::delete_terminal_noelisp_owned,
             crate::emacs_core::terminal::pure::builtin_frame_terminal,
-            crate::emacs_core::terminal::pure::builtin_suspend_emacs_slice,
+            crate::emacs_core::terminal::pure::builtin_suspend_emacs,
             crate::emacs_core::terminal::pure::print_terminal_handle,
             configure_window_system_runtime,
             terminal_park_carrier_tls,
@@ -2149,7 +2191,7 @@ pub mod xfaces_upper_layer_helpers {
     use neovm_value::value::Value;
 
     pub fn integer_font_spec() -> Value {
-        font_spec(vec![
+        font_spec(&[
             Value::keyword("family"),
             Value::string("Monospace"),
             Value::keyword("size"),

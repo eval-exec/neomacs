@@ -179,6 +179,9 @@ fn stopped_mark_adapters_have_one_production_order() {
             // observes post-fixpoint, pre-sweep marks (retired-process SATB
             // union row: the arm-time field is only observable before sweep)
             "neovm-value/src/tagged/gc/tests/ephemeron_cross_kind_test.rs",
+            // observes post-fixpoint, pre-sweep marks (killed-buffer and
+            // deleted-frame/window auto-ephemeron SATB union row)
+            "neovm-value/src/tagged/gc/tests/ephemeron_cross_kind_test.rs",
             // observes post-fixpoint, pre-sweep marks (inventory snapshot)
             "neovm-value/src/tagged/gc/tests/memory_inventory_test.rs",
             // post-overwrite negative test: proves finish_stopped_mark_adapters

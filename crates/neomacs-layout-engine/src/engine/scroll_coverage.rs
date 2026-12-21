@@ -433,6 +433,13 @@ impl LayoutEngine {
             .retain_live_frames(|frame| evaluator.frame_manager().get(frame).is_some());
         self.retained_by_frame
             .retain(|frame, _| evaluator.frame_manager().get(*frame).is_some());
+        if self
+            .cached_prepared_gui_fonts
+            .as_ref()
+            .is_some_and(|parked| evaluator.frame_manager().get(parked.key.frame_id).is_none())
+        {
+            self.invalidate_prepared_gui_fonts();
+        }
         // Five cache retains and the global order lock run only after a
         // frame that owns fontset state has actually disappeared. A live
         // redisplay pays for a small frame-id set, not the CJK caches.
@@ -601,7 +608,18 @@ impl LayoutEngine {
                     if retained.key.window_start != observed.key.window_start {
                         retained.key.window_start < observed.key.window_start
                     } else if retained.key.vscroll != observed.key.vscroll {
-                        retained.key.vscroll > observed.key.vscroll
+                        observed
+                            .key
+                            .vscroll
+                            .delta_to(retained.key.vscroll)
+                            .content_shift_px()
+                            .map_or_else(
+                                || {
+                                    retained.key.vscroll.raw_vscroll()
+                                        > observed.key.vscroll.raw_vscroll()
+                                },
+                                |shift| shift.get() > 0,
+                            )
                     } else {
                         observed.moving_backward
                     }
@@ -1130,6 +1148,8 @@ impl LayoutEngine {
             }),
             presented_cursor: None,
             face_generation: retained.face_generation,
+            text_props_mutation_tick: retained.text_props_mutation_tick,
+            unchanged_modified_tick: retained.unchanged_modified_tick,
             chrome_uses_column: false,
             chrome_modified_flag: retained.chrome_modified_flag,
             chrome_fingerprints: None,
@@ -1143,7 +1163,7 @@ impl LayoutEngine {
             window = window.0, start = start.get(), row_count,
             "starting offscreen capture");
         retained.key.window_start = start.get() as i64;
-        retained.key.vscroll = 0;
+        retained.key.vscroll = retained.key.vscroll.with_zero_offset();
         self.scroll_coverage.worker.cancel();
         self.scroll_coverage.admission = None;
         self.scroll_coverage.capture = Some(Capture {

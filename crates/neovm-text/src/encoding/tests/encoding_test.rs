@@ -8,7 +8,7 @@ use neovm_value::value::{Value, get_string_text_properties_for_value};
 
 fn define_test_latin_charset() {
     // mule-conf.el:118, installed only by tests requiring this Lisp charset.
-    crate::emacs_core::charset::builtin_define_charset_internal(charset_define_args(
+    crate::emacs_core::charset::builtin_define_charset_internal(&charset_define_args(
         "latin-iso8859-1",
         &[32, 127],
         Value::fixnum(65),
@@ -84,12 +84,12 @@ fn registered_codec_default_char_preserves_full_emacs_range() {
         assert!(
             crate::emacs_core::coding::builtin_coding_system_put(
                 &mut manager,
-                vec![
+                &[
                     Value::symbol("utf-16le"),
                     Value::symbol(":default-char"),
                     Value::fixnum(invalid)
                 ],
-                neovm_value::tagged::value::SymbolMode::Bare,
+                neovm_value::tagged::value::SymbolMode::Bare
             )
             .is_err()
         );
@@ -106,7 +106,7 @@ fn registered_codec_default_char_preserves_full_emacs_range() {
     for valid in [0x11_0000, 0, 0x10_ffff, 0x3f_ffff] {
         crate::emacs_core::coding::builtin_coding_system_put(
             &mut manager,
-            vec![
+            &[
                 Value::symbol("utf-16le"),
                 Value::symbol(":default-char"),
                 Value::fixnum(valid),
@@ -186,7 +186,7 @@ fn encode_coding_string_extracts_multibyte_byte8_chars_like_gnu() {
     let source = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(bytes));
 
     for coding in ["utf-8", "utf-8-emacs", "raw-text", "no-conversion"] {
-        let encoded = builtin_encode_coding_string(vec![source, Value::symbol(coding)])
+        let encoded = builtin_encode_coding_string(&[source, Value::symbol(coding)])
             .expect("encode-coding-string should evaluate");
         let ls = encoded
             .as_lisp_string()
@@ -205,21 +205,21 @@ fn nil_coding_string_respects_nocopy_identity() {
     let source = Value::string("abc");
 
     let encoded_copy =
-        builtin_encode_coding_string(vec![source, Value::NIL, Value::NIL]).expect("nil coding");
+        builtin_encode_coding_string(&[source, Value::NIL, Value::NIL]).expect("nil coding");
     assert_eq!(encoded_copy.as_utf8_str(), Some("abc"));
     assert!(!neovm_value::value::eq_value(&source, &encoded_copy));
 
     let encoded_nocopy =
-        builtin_encode_coding_string(vec![source, Value::NIL, Value::T]).expect("nil coding");
+        builtin_encode_coding_string(&[source, Value::NIL, Value::T]).expect("nil coding");
     assert!(neovm_value::value::eq_value(&source, &encoded_nocopy));
 
     let decoded_copy =
-        builtin_decode_coding_string(vec![source, Value::NIL, Value::NIL]).expect("nil coding");
+        builtin_decode_coding_string(&[source, Value::NIL, Value::NIL]).expect("nil coding");
     assert_eq!(decoded_copy.as_utf8_str(), Some("abc"));
     assert!(!neovm_value::value::eq_value(&source, &decoded_copy));
 
     let decoded_nocopy =
-        builtin_decode_coding_string(vec![source, Value::NIL, Value::T]).expect("nil coding");
+        builtin_decode_coding_string(&[source, Value::NIL, Value::T]).expect("nil coding");
     assert!(neovm_value::value::eq_value(&source, &decoded_nocopy));
 }
 
@@ -228,26 +228,22 @@ fn ascii_coding_string_respects_nocopy_fast_path_identity() {
     crate::test_utils::init_test_tracing();
     let source = Value::string("abc");
 
-    let encoded_copy =
-        builtin_encode_coding_string(vec![source, Value::symbol("utf-8"), Value::NIL])
-            .expect("utf-8 encode");
+    let encoded_copy = builtin_encode_coding_string(&[source, Value::symbol("utf-8"), Value::NIL])
+        .expect("utf-8 encode");
     assert_eq!(encoded_copy.as_utf8_str(), Some("abc"));
     assert!(!neovm_value::value::eq_value(&source, &encoded_copy));
 
-    let encoded_nocopy =
-        builtin_encode_coding_string(vec![source, Value::symbol("utf-8"), Value::T])
-            .expect("utf-8 encode");
+    let encoded_nocopy = builtin_encode_coding_string(&[source, Value::symbol("utf-8"), Value::T])
+        .expect("utf-8 encode");
     assert!(neovm_value::value::eq_value(&source, &encoded_nocopy));
 
-    let decoded_copy =
-        builtin_decode_coding_string(vec![source, Value::symbol("utf-8"), Value::NIL])
-            .expect("utf-8 decode");
+    let decoded_copy = builtin_decode_coding_string(&[source, Value::symbol("utf-8"), Value::NIL])
+        .expect("utf-8 decode");
     assert_eq!(decoded_copy.as_utf8_str(), Some("abc"));
     assert!(!neovm_value::value::eq_value(&source, &decoded_copy));
 
-    let decoded_nocopy =
-        builtin_decode_coding_string(vec![source, Value::symbol("utf-8"), Value::T])
-            .expect("utf-8 decode");
+    let decoded_nocopy = builtin_decode_coding_string(&[source, Value::symbol("utf-8"), Value::T])
+        .expect("utf-8 decode");
     assert!(neovm_value::value::eq_value(&source, &decoded_nocopy));
 }
 
@@ -256,7 +252,7 @@ fn ascii_coding_string_nocopy_allocates_when_eol_conversion_needed() {
     crate::test_utils::init_test_tracing();
     let encode_source = Value::string("a\nb");
     let encoded =
-        builtin_encode_coding_string(vec![encode_source, Value::symbol("utf-8-dos"), Value::T])
+        builtin_encode_coding_string(&[encode_source, Value::symbol("utf-8-dos"), Value::T])
             .expect("utf-8-dos encode");
     assert_eq!(encoded.as_lisp_string().unwrap().as_bytes(), b"a\r\nb");
     assert!(!neovm_value::value::eq_value(&encode_source, &encoded));
@@ -265,7 +261,7 @@ fn ascii_coding_string_nocopy_allocates_when_eol_conversion_needed() {
         b"a\r\nb".to_vec(),
     ));
     let decoded =
-        builtin_decode_coding_string(vec![decode_source, Value::symbol("utf-8-dos"), Value::T])
+        builtin_decode_coding_string(&[decode_source, Value::symbol("utf-8-dos"), Value::T])
             .expect("utf-8-dos decode");
     assert_eq!(decoded.as_utf8_str(), Some("a\nb"));
     assert!(!neovm_value::value::eq_value(&decode_source, &decoded));
@@ -286,7 +282,7 @@ fn decode_latin1_attaches_charset_text_property() {
     let encoded = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xE9,
     ]));
-    let decoded = builtin_decode_coding_string(vec![encoded, Value::symbol("latin-1")])
+    let decoded = builtin_decode_coding_string(&[encoded, Value::symbol("latin-1")])
         .expect("latin-1 decode should succeed");
     if !decoded.is_string() {
         panic!("decode-coding-string should return a string");
@@ -308,7 +304,7 @@ fn decode_latin1_charset_property_spans_ascii_like_gnu() {
     let encoded = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         b'A', 0xE9, b'B',
     ]));
-    let decoded = builtin_decode_coding_string(vec![encoded, Value::symbol("latin-1")])
+    let decoded = builtin_decode_coding_string(&[encoded, Value::symbol("latin-1")])
         .expect("latin-1 decode should succeed");
 
     assert_eq!(
@@ -332,8 +328,7 @@ fn encode_no_conversion_preserves_unibyte_storage_bytes() {
     let source = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xE9,
     ]));
-    let encoded =
-        builtin_encode_coding_string(vec![source, Value::symbol("no-conversion")]).unwrap();
+    let encoded = builtin_encode_coding_string(&[source, Value::symbol("no-conversion")]).unwrap();
     if !encoded.is_string() {
         panic!("encode-coding-string should return a string");
     };
@@ -346,10 +341,9 @@ fn encode_no_conversion_preserves_unibyte_storage_bytes() {
 fn decode_no_conversion_returns_unibyte_bytes_for_non_ascii_input() {
     crate::test_utils::init_test_tracing();
     let encoded =
-        builtin_encode_coding_string(vec![Value::string("é"), Value::symbol("no-conversion")])
+        builtin_encode_coding_string(&[Value::string("é"), Value::symbol("no-conversion")])
             .expect("encoding should succeed");
-    let decoded =
-        builtin_decode_coding_string(vec![encoded, Value::symbol("no-conversion")]).unwrap();
+    let decoded = builtin_decode_coding_string(&[encoded, Value::symbol("no-conversion")]).unwrap();
     if !decoded.is_string() {
         panic!("decode-coding-string should return a string");
     };
@@ -366,7 +360,7 @@ fn decode_byte_preserving_ascii_uses_multibyte_fast_path() {
             b"Hello".to_vec(),
         ));
         let decoded =
-            builtin_decode_coding_string(vec![source, Value::symbol(coding)]).expect("decode");
+            builtin_decode_coding_string(&[source, Value::symbol(coding)]).expect("decode");
         assert!(
             decoded.string_is_multibyte(),
             "{coding} should decode ASCII as multibyte"
@@ -404,7 +398,7 @@ fn encoding_utf8_dos_applies_eol_conversion() {
 fn raw_text_dos_preserves_bytes_but_converts_eol() {
     crate::test_utils::init_test_tracing();
     let encoded =
-        builtin_encode_coding_string(vec![Value::string("a\nb"), Value::symbol("raw-text-dos")])
+        builtin_encode_coding_string(&[Value::string("a\nb"), Value::symbol("raw-text-dos")])
             .unwrap();
     if !encoded.is_string() {
         panic!("encode-coding-string should return a string");
@@ -412,7 +406,7 @@ fn raw_text_dos_preserves_bytes_but_converts_eol() {
     let ls = encoded.as_lisp_string().unwrap();
     assert_eq!(ls.as_bytes(), b"a\r\nb");
 
-    let decoded = builtin_decode_coding_string(vec![
+    let decoded = builtin_decode_coding_string(&[
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
             b"a\r\nb".to_vec(),
         )),
@@ -468,7 +462,7 @@ fn encoding_gb2312_decodes_generated_leim_dictionary_bytes_like_gnu() {
 #[test]
 fn decode_coding_string_big5_marks_charset_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let decoded = builtin_decode_coding_string(vec![
+    let decoded = builtin_decode_coding_string(&[
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
             0xa4, 0x40,
         ])),
@@ -494,7 +488,7 @@ fn decode_coding_string_big5_marks_charset_like_gnu() {
 #[test]
 fn decode_coding_string_gb2312_marks_charset_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let decoded = builtin_decode_coding_string(vec![
+    let decoded = builtin_decode_coding_string(&[
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
             0xd2, 0xbb,
         ])),
@@ -523,7 +517,7 @@ fn decode_coding_string_gb2312_marks_charset_like_gnu() {
 #[test]
 fn decode_coding_string_gb2312_extends_charset_after_first_non_ascii_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let decoded = builtin_decode_coding_string(vec![
+    let decoded = builtin_decode_coding_string(&[
         Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
             b'A', 0xd2, 0xbb, b'B',
         ])),
@@ -712,7 +706,7 @@ fn decode_sjis_charset_runs_absorb_ascii_like_gnu() {
     kana_args[1] = Value::fixnum(1);
     kana_args[2] = Value::vector(vec![Value::fixnum(33), Value::fixnum(126)]);
     kana_args[11] = Value::fixnum(0x20000);
-    crate::emacs_core::charset::builtin_define_charset_internal(kana_args).unwrap();
+    crate::emacs_core::charset::builtin_define_charset_internal(&kana_args).unwrap();
     let jis = register_test_jis();
     let charsets = vec![intern("ascii"), intern("test-katakana"), jis];
 
@@ -778,24 +772,18 @@ fn charset_alias_keeps_captured_vector_and_redefine_splits_plist() {
     define_test_latin_charset();
 
     let id_of = |name: &'static str| {
-        builtin_charset_id_internal(vec![Value::symbol(name)])
+        builtin_charset_id_internal(&[Value::symbol(name)])
             .unwrap()
             .as_int()
             .unwrap()
     };
-    let plist_of = |name: &'static str| builtin_charset_plist(vec![Value::symbol(name)]).unwrap();
+    let plist_of = |name: &'static str| builtin_charset_plist(&[Value::symbol(name)]).unwrap();
     let prop = |plist: &Value, key: &'static str| plist_get(*plist, &Value::symbol(key));
 
-    builtin_define_charset_alias(vec![
-        Value::symbol("probe"),
-        Value::symbol("latin-iso8859-1"),
-    ])
-    .unwrap();
-    builtin_define_charset_alias(vec![
-        Value::symbol("latin-iso8859-1"),
-        Value::symbol("ascii"),
-    ])
-    .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("probe"), Value::symbol("latin-iso8859-1")])
+        .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("latin-iso8859-1"), Value::symbol("ascii")])
+        .unwrap();
     assert_eq!(id_of("probe"), 5);
     assert_eq!(id_of("latin-iso8859-1"), 0);
     assert!(
@@ -830,10 +818,10 @@ fn charset_alias_keeps_captured_vector_and_redefine_splits_plist() {
         args[5] = Value::fixnum(final_char);
         args[11] = Value::fixnum(offset);
         args[16] = plist;
-        builtin_define_charset_internal(args).unwrap();
+        builtin_define_charset_internal(&args).unwrap();
     };
     define(500, i64::from(b'9'), None);
-    builtin_define_charset_alias(vec![Value::symbol("redef-probe"), Value::symbol("redef-x")])
+    builtin_define_charset_alias(&[Value::symbol("redef-probe"), Value::symbol("redef-x")])
         .unwrap();
     let shared = Value::list(vec![
         Value::symbol(":name"),
@@ -899,7 +887,7 @@ fn charset_alias_keeps_captured_vector_and_redefine_splits_plist() {
     assert_eq!(charset_encode_char(probe, 832), Some(65));
     assert_eq!(charset_encode_char(base, 832), Some(65));
     let iso = |final_char: u8| {
-        builtin_iso_charset(vec![
+        builtin_iso_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::fixnum(i64::from(final_char)),
@@ -988,25 +976,22 @@ fn iso2022_designation_uses_table_identity_and_replays_unsafe() {
         )
     };
 
-    builtin_declare_equiv_charset(vec![
+    builtin_declare_equiv_charset(&[
         Value::fixnum(1),
         Value::fixnum(94),
         Value::fixnum(i64::from(b'Z')),
         Value::symbol("latin-iso8859-1"),
     ])
     .unwrap();
-    builtin_define_charset_alias(vec![
-        Value::symbol("latin-iso8859-1"),
-        Value::symbol("ascii"),
-    ])
-    .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("latin-iso8859-1"), Value::symbol("ascii")])
+        .unwrap();
     let decoded = decode(b"\x1b(ZA");
     let text = neovm_value::emacs_char::to_utf8_lossy(&decoded.bytes);
     assert_eq!(text, "\u{00C1}");
     assert_eq!(decoded.runs.len(), 1);
     assert_eq!(decoded.runs[0].plist, charset_prop("latin-iso8859-1"));
     assert!(
-        builtin_iso_charset(vec![
+        builtin_iso_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::fixnum(i64::from(b'Z')),
@@ -1029,7 +1014,7 @@ fn iso2022_designation_uses_table_identity_and_replays_unsafe() {
     assert_eq!(replayed.bytes, b"\x1b(Z\\");
     assert!(replayed.runs.is_empty());
 
-    builtin_declare_equiv_charset(vec![
+    builtin_declare_equiv_charset(&[
         Value::fixnum(1),
         Value::fixnum(94),
         Value::fixnum(i64::from(b'Z')),
@@ -1040,7 +1025,7 @@ fn iso2022_designation_uses_table_identity_and_replays_unsafe() {
     assert_eq!(no_final.bytes, b"\x1b(ZA");
     assert!(no_final.runs.is_empty());
     assert!(
-        builtin_iso_charset(vec![
+        builtin_iso_charset(&[
             Value::fixnum(1),
             Value::fixnum(94),
             Value::fixnum(i64::from(b'Z')),
@@ -1055,8 +1040,8 @@ fn iso2022_designation_uses_table_identity_and_replays_unsafe() {
     args[2] = Value::vector(vec![Value::fixnum(33), Value::fixnum(126)]);
     args[5] = Value::fixnum(i64::from(b'9'));
     args[11] = Value::fixnum(400);
-    builtin_define_charset_internal(args).unwrap();
-    builtin_declare_equiv_charset(vec![
+    builtin_define_charset_internal(&args).unwrap();
+    builtin_declare_equiv_charset(&[
         Value::fixnum(1),
         Value::fixnum(94),
         Value::fixnum(i64::from(b'Z')),
@@ -1098,7 +1083,7 @@ fn register_test_jis() -> neovm_value::intern::SymId {
     ]);
     args[5] = Value::fixnum(66); // ISO final 'B'
     args[11] = Value::fixnum(0x10000); // code-offset -> decoded chars are non-ASCII
-    crate::emacs_core::charset::builtin_define_charset_internal(args).unwrap();
+    crate::emacs_core::charset::builtin_define_charset_internal(&args).unwrap();
     neovm_value::intern::intern("test-jis")
 }
 
@@ -1156,11 +1141,11 @@ fn define_offset_charset(
     args[5] = Value::fixnum(i64::from(final_char));
     args[11] = Value::fixnum(offset);
     args[16] = Value::list(elems);
-    builtin_define_charset_internal(args).unwrap();
+    builtin_define_charset_internal(&args).unwrap();
 }
 
 fn iso_charset_name(dimension: i64, chars: i64, final_char: u8) -> Value {
-    crate::emacs_core::charset::builtin_iso_charset(vec![
+    crate::emacs_core::charset::builtin_iso_charset(&[
         Value::fixnum(dimension),
         Value::fixnum(chars),
         Value::fixnum(i64::from(final_char)),
@@ -1183,19 +1168,18 @@ fn redefine_through_alias_publishes_the_defining_name() {
     let _reset = CharsetReset;
     reset_charset_registry();
     define_offset_charset("cr-base", 1, &[33, 126], b'9', 100, None);
-    builtin_define_charset_alias(vec![Value::symbol("cr-probe"), Value::symbol("cr-base")])
-        .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("cr-probe"), Value::symbol("cr-base")]).unwrap();
     define_offset_charset("cr-probe", 1, &[33, 126], b'8', 200, None);
     assert!(iso_charset_name(1, 94, b'9').is_bare_symbol_named("cr-probe"));
     assert!(iso_charset_name(1, 94, b'8').is_bare_symbol_named("cr-probe"));
     let id = |name: &'static str| {
-        builtin_charset_id_internal(vec![Value::symbol(name)])
+        builtin_charset_id_internal(&[Value::symbol(name)])
             .unwrap()
             .as_int()
             .unwrap()
     };
     assert_eq!(id("cr-probe"), id("cr-base"));
-    let plist = |name: &'static str| builtin_charset_plist(vec![Value::symbol(name)]).unwrap();
+    let plist = |name: &'static str| builtin_charset_plist(&[Value::symbol(name)]).unwrap();
     assert!(
         plist_get(plist("cr-probe"), &Value::symbol(":name"))
             .unwrap()
@@ -1259,7 +1243,7 @@ fn iso2022_rejects_a_charset_the_coding_system_does_not_list() {
     let _reset = CharsetReset;
     reset_charset_registry();
     define_test_latin_charset();
-    builtin_declare_equiv_charset(vec![
+    builtin_declare_equiv_charset(&[
         Value::fixnum(1),
         Value::fixnum(94),
         Value::fixnum(i64::from(b'Z')),
@@ -1313,7 +1297,7 @@ fn iso2022_reads_three_positions_of_a_dimension_three_charset() {
         0x300000,
         None,
     );
-    builtin_declare_equiv_charset(vec![
+    builtin_declare_equiv_charset(&[
         Value::fixnum(1),
         Value::fixnum(94),
         Value::fixnum(i64::from(b'Y')),
@@ -1356,7 +1340,7 @@ fn iso2022_rejects_a_control_continuation_before_assembly() {
     let _reset = CharsetReset;
     reset_charset_registry();
     define_offset_charset("cr-open", 2, &[0, 255, 0, 255], b'X', 0, None);
-    builtin_declare_equiv_charset(vec![
+    builtin_declare_equiv_charset(&[
         Value::fixnum(1),
         Value::fixnum(94),
         Value::fixnum(i64::from(b'X')),
@@ -1412,7 +1396,7 @@ fn define_offset_charset_maybe_final(
         Value::symbol(":code-offset"),
         Value::fixnum(offset),
     ]);
-    builtin_define_charset_internal(args).unwrap();
+    builtin_define_charset_internal(&args).unwrap();
 }
 
 /// GNU `Fset_charset_plist` stores the argument object (`charset.c:1314-1322`).
@@ -1431,22 +1415,19 @@ fn charset_snapshot_keeps_an_atom_plist() {
     let _reset = CharsetReset;
     reset_charset_registry();
     define_offset_charset("cr-atom", 1, &[33, 126], b'Q', 200, None);
-    builtin_define_charset_alias(vec![
-        Value::symbol("cr-atom-alias"),
-        Value::symbol("cr-atom"),
-    ])
-    .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("cr-atom-alias"), Value::symbol("cr-atom")])
+        .unwrap();
     set_charset_plist_value(intern("cr-atom"), Vec::new(), Value::fixnum(42));
-    let owned = builtin_charset_plist(vec![Value::symbol("cr-atom")]).unwrap();
-    let alias = builtin_charset_plist(vec![Value::symbol("cr-atom-alias")]).unwrap();
+    let owned = builtin_charset_plist(&[Value::symbol("cr-atom")]).unwrap();
+    let alias = builtin_charset_plist(&[Value::symbol("cr-atom-alias")]).unwrap();
     assert_eq!(owned.as_int(), Some(42));
     assert!(eq_value(&owned, &alias));
 
     let snapshot = snapshot_charset_registry();
     reset_charset_registry();
     restore_charset_registry(snapshot);
-    let owned = builtin_charset_plist(vec![Value::symbol("cr-atom")]).unwrap();
-    let alias = builtin_charset_plist(vec![Value::symbol("cr-atom-alias")]).unwrap();
+    let owned = builtin_charset_plist(&[Value::symbol("cr-atom")]).unwrap();
+    let alias = builtin_charset_plist(&[Value::symbol("cr-atom-alias")]).unwrap();
     assert_eq!(owned.as_int(), Some(42));
     assert_eq!(alias.as_int(), Some(42));
     assert!(eq_value(&owned, &alias));
@@ -1468,7 +1449,7 @@ fn iso2022_define_captures_charset_identity() {
     let _reset = CharsetReset;
     reset_charset_registry();
     define_test_latin_charset();
-    builtin_define_charset_alias(vec![
+    builtin_define_charset_alias(&[
         Value::symbol("latin-probe"),
         Value::symbol("latin-iso8859-1"),
     ])
@@ -1480,7 +1461,7 @@ fn iso2022_define_captures_charset_identity() {
     let mut mgr = CodingSystemManager::new();
     builtin_define_coding_system_internal(
         &mut mgr,
-        vec![
+        &[
             Value::symbol("cr-iso-alias"),
             Value::char('A'),
             Value::symbol("iso-2022"),
@@ -1525,8 +1506,7 @@ fn iso2022_define_captures_charset_identity() {
     );
     assert_eq!(resolve_sym(spec.request[0].0), "latin-iso8859-1");
     let list = info.charset_list.clone();
-    builtin_define_charset_alias(vec![Value::symbol("latin-probe"), Value::symbol("ascii")])
-        .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("latin-probe"), Value::symbol("ascii")]).unwrap();
     let decoded = decode_via_iso2022(
         b"\x1b,AA",
         &spec,
@@ -1562,7 +1542,7 @@ fn iso2022_full_support_freezes_members_at_define_time() {
     let mut mgr = CodingSystemManager::new();
     builtin_define_coding_system_internal(
         &mut mgr,
-        vec![
+        &[
             Value::symbol("cr-iso-early"),
             Value::char('Q'),
             Value::symbol("iso-2022"),
@@ -1666,7 +1646,7 @@ fn install_iso2022(
     }
     builtin_define_coding_system_internal(
         mgr,
-        vec![
+        &[
             Value::symbol(name),
             Value::char('Q'),
             Value::symbol("iso-2022"),
@@ -1719,7 +1699,7 @@ fn iso2022_rejects_an_invalid_final_before_mutation() {
     let _reset = CharsetReset;
     reset_charset_registry();
     let define = |name: &'static str, final_char: Value| {
-        builtin_define_charset_internal(charset_define_args(
+        builtin_define_charset_internal(&charset_define_args(
             name,
             &[33, 126],
             final_char,
@@ -1785,9 +1765,8 @@ fn iso2022_marker_is_not_captured_as_a_charset() {
     let _reset = CharsetReset;
     reset_charset_registry();
     define_test_latin_charset();
-    builtin_define_charset_alias(vec![Value::symbol("iso-2022"), Value::symbol("ascii")]).unwrap();
-    builtin_define_charset_alias(vec![Value::symbol("emacs-mule"), Value::symbol("ascii")])
-        .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("iso-2022"), Value::symbol("ascii")]).unwrap();
+    builtin_define_charset_alias(&[Value::symbol("emacs-mule"), Value::symbol("ascii")]).unwrap();
     let mut mgr = CodingSystemManager::new();
     let (spec, list) = install_iso2022(
         &mut mgr,
@@ -1817,7 +1796,7 @@ fn iso2022_marker_is_not_captured_as_a_charset() {
     bad[2] = Value::symbol("utf-8");
     bad[3] = Value::symbol("iso-2022");
     assert_signal(
-        builtin_define_coding_system_internal(&mut mgr, bad, SymbolMode::Bare),
+        builtin_define_coding_system_internal(&mut mgr, &bad, SymbolMode::Bare),
         "error",
         vec![Value::string("Invalid charset-list")],
     );
@@ -1827,7 +1806,7 @@ fn iso2022_marker_is_not_captured_as_a_charset() {
     mule[1] = Value::char('M');
     mule[2] = Value::symbol("emacs-mule");
     mule[3] = Value::symbol("emacs-mule");
-    builtin_define_coding_system_internal(&mut mgr, mule, SymbolMode::Bare).unwrap();
+    builtin_define_coding_system_internal(&mut mgr, &mule, SymbolMode::Bare).unwrap();
     let mule_list = &mgr.get("cr-mule-mark").unwrap().charset_list;
     assert_eq!(
         mule_list
@@ -1926,7 +1905,7 @@ fn iso2022_explicit_list_rejects_unknown_and_unfinaled_charsets() {
                   list: Value| {
         builtin_define_coding_system_internal(
             mgr,
-            vec![
+            &[
                 Value::symbol(name),
                 Value::char('Q'),
                 Value::symbol(coding_type),
@@ -1973,7 +1952,7 @@ fn iso2022_explicit_list_rejects_unknown_and_unfinaled_charsets() {
         "wrong-type-argument",
         vec![Value::symbol("charsetp"), Value::fixnum(1)],
     );
-    builtin_define_charset_internal(charset_define_args(
+    builtin_define_charset_internal(&charset_define_args(
         "cr-nofinal",
         &[33, 126],
         Value::NIL,
@@ -2045,7 +2024,7 @@ fn iso2022_priority_refreshes_only_full_support() {
         )
     };
     assert_eq!(decode(b"\x1b(ZA"), vec![27, 40, 90, 65]);
-    builtin_set_charset_priority(vec![Value::symbol("cr-z")]).unwrap();
+    builtin_set_charset_priority(&[Value::symbol("cr-z")]).unwrap();
     assert_eq!(decode(b"\x1b(ZA"), vec![932]);
     define_offset_charset("cr-y", 1, &[33, 126], b'Y', 700, None);
     assert_eq!(decode(b"\x1b(YA"), vec![27, 40, 89, 65]);
@@ -2060,7 +2039,7 @@ fn iso2022_priority_refreshes_only_full_support() {
         false,
     );
     define_offset_charset("cr-v", 1, &[33, 126], b'V', 300, None);
-    builtin_set_charset_priority(vec![Value::symbol("cr-v")]).unwrap();
+    builtin_set_charset_priority(&[Value::symbol("cr-v")]).unwrap();
     let info = mgr.get("cr-rest").unwrap();
     let spec = iso2022_spec(&info, SymbolMode::Bare).unwrap();
     let list = info.charset_list.clone();
@@ -2102,7 +2081,7 @@ fn iso2022_level4_accepts_a_gl_single_shift_lead() {
         }
         builtin_define_coding_system_internal(
             mgr,
-            vec![
+            &[
                 Value::symbol(name),
                 Value::char('Q'),
                 Value::symbol("iso-2022"),
@@ -2168,7 +2147,7 @@ fn iso2022_c1_resets_g0_before_the_next_graphic() {
     let _reset = CharsetReset;
     reset_charset_registry();
     define_test_latin_charset();
-    builtin_define_charset_internal(charset_define_args(
+    builtin_define_charset_internal(&charset_define_args(
         "cr-g0",
         &[33, 126],
         Value::fixnum(i64::from(b'Z')),
@@ -2180,7 +2159,7 @@ fn iso2022_c1_resets_g0_before_the_next_graphic() {
     let mut mgr = CodingSystemManager::new();
     builtin_define_coding_system_internal(
         &mut mgr,
-        vec![
+        &[
             Value::symbol("cr-8"),
             Value::char('Q'),
             Value::symbol("iso-2022"),
@@ -2288,7 +2267,7 @@ fn iso2022_duplicate_mule_id_keeps_each_charset() {
     let _reset = CharsetReset;
     reset_charset_registry();
     for (name, final_char, offset) in [("cr-a", b'Z', 200), ("cr-b", b'Y', 400)] {
-        builtin_define_charset_internal(charset_define_args(
+        builtin_define_charset_internal(&charset_define_args(
             name,
             &[33, 126],
             Value::fixnum(i64::from(final_char)),
@@ -2346,7 +2325,7 @@ fn iso2022_restricted_list_keeps_define_time_eligibility() {
 
     let _reset = CharsetReset;
     reset_charset_registry();
-    builtin_define_charset_internal(charset_define_args(
+    builtin_define_charset_internal(&charset_define_args(
         "cr-94",
         &[33, 126],
         Value::fixnum(i64::from(b'Z')),
@@ -2364,7 +2343,7 @@ fn iso2022_restricted_list_keeps_define_time_eligibility() {
         (0, 4),
         false,
     );
-    builtin_define_charset_internal(charset_define_args(
+    builtin_define_charset_internal(&charset_define_args(
         "cr-94",
         &[32, 127],
         Value::NIL,
@@ -2396,7 +2375,7 @@ fn iso2022_listed_96_set_stays_safe_when_reg96_is_unset() {
 
     let _reset = CharsetReset;
     reset_charset_registry();
-    builtin_define_charset_internal(charset_define_args(
+    builtin_define_charset_internal(&charset_define_args(
         "cr-96",
         &[32, 127],
         Value::fixnum(i64::from(b'Q')),
@@ -2490,7 +2469,7 @@ fn iso2022_unmapped_graphic_keeps_g0() {
 
     let _reset = CharsetReset;
     reset_charset_registry();
-    builtin_define_charset_internal(charset_define_args(
+    builtin_define_charset_internal(&charset_define_args(
         "cr-map",
         &[33, 126],
         Value::fixnum(i64::from(b'Z')),
@@ -2600,7 +2579,7 @@ fn iso2022_membership_follows_the_first_definition() {
     assert_eq!(full(b"\x1b(ZA"), vec![532]);
 
     define_offset_charset_maybe_final("cr-never", 1, &[33, 126], None, 700);
-    builtin_declare_equiv_charset(vec![
+    builtin_declare_equiv_charset(&[
         Value::fixnum(1),
         Value::fixnum(94),
         Value::fixnum(i64::from(b'Y')),
@@ -2665,7 +2644,7 @@ fn plist_mark(name: &'static str) -> Option<i64> {
     use crate::emacs_core::charset::builtin_charset_plist;
     use neovm_value::plist::plist_get;
     plist_get(
-        builtin_charset_plist(vec![Value::symbol(name)]).unwrap(),
+        builtin_charset_plist(&[Value::symbol(name)]).unwrap(),
         &Value::symbol(":mark"),
     )
     .and_then(|value| value.as_int())
@@ -2688,14 +2667,13 @@ fn charset_snapshot_keeps_captured_plist_slots() {
 
     define_offset_charset("cr-phys", 1, &[33, 126], b'7', 10, Some(9));
     define_offset_charset("cr-target", 1, &[33, 126], b'6', 20, Some(1));
-    builtin_define_charset_alias(vec![Value::symbol("cr-phys"), Value::symbol("cr-target")])
-        .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("cr-phys"), Value::symbol("cr-target")]).unwrap();
     define_offset_charset("cr-target", 1, &[33, 126], b'5', 30, Some(2));
     assert_eq!(plist_mark("cr-phys"), Some(1));
     assert_eq!(plist_mark("cr-target"), Some(2));
 
     define_offset_charset("cr-live", 1, &[33, 126], b'4', 40, Some(1));
-    let live = builtin_charset_plist(vec![Value::symbol("cr-live")]).unwrap();
+    let live = builtin_charset_plist(&[Value::symbol("cr-live")]).unwrap();
     // (:name NAME :code-offset N :mark 1 ...) — the mark's value cell.
     let mut cell = live;
     for _ in 0..5 {
@@ -2705,29 +2683,23 @@ fn charset_snapshot_keeps_captured_plist_slots() {
     assert_eq!(plist_mark("cr-live"), Some(2));
 
     define_offset_charset("cr-shared", 1, &[33, 126], b'3', 50, Some(1));
-    builtin_define_charset_alias(vec![
-        Value::symbol("cr-share-p"),
-        Value::symbol("cr-shared"),
-    ])
-    .unwrap();
-    builtin_define_charset_alias(vec![
-        Value::symbol("cr-share-q"),
-        Value::symbol("cr-shared"),
-    ])
-    .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("cr-share-p"), Value::symbol("cr-shared")])
+        .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("cr-share-q"), Value::symbol("cr-shared")])
+        .unwrap();
     define_offset_charset("cr-shared", 1, &[33, 126], b'2', 60, Some(8));
     assert_eq!(plist_mark("cr-share-p"), Some(1));
     assert_eq!(plist_mark("cr-share-q"), Some(1));
-    let shared = builtin_charset_plist(vec![Value::symbol("cr-share-p")]).unwrap();
-    let shared_q = builtin_charset_plist(vec![Value::symbol("cr-share-q")]).unwrap();
+    let shared = builtin_charset_plist(&[Value::symbol("cr-share-p")]).unwrap();
+    let shared_q = builtin_charset_plist(&[Value::symbol("cr-share-q")]).unwrap();
     assert!(eq_value(&shared, &shared_q));
 
     define_offset_charset("cr-equal", 1, &[33, 126], b'1', 70, Some(4));
-    builtin_define_charset_alias(vec![Value::symbol("cr-equal-p"), Value::symbol("cr-equal")])
+    builtin_define_charset_alias(&[Value::symbol("cr-equal-p"), Value::symbol("cr-equal")])
         .unwrap();
     define_offset_charset("cr-equal", 1, &[33, 126], b'1', 70, Some(4));
-    let before = builtin_charset_plist(vec![Value::symbol("cr-equal-p")]).unwrap();
-    let after = builtin_charset_plist(vec![Value::symbol("cr-equal")]).unwrap();
+    let before = builtin_charset_plist(&[Value::symbol("cr-equal-p")]).unwrap();
+    let after = builtin_charset_plist(&[Value::symbol("cr-equal")]).unwrap();
     assert!(neovm_value::value::equal_value(&before, &after, 0));
     assert!(!eq_value(&before, &after));
 
@@ -2741,17 +2713,17 @@ fn charset_snapshot_keeps_captured_plist_slots() {
     assert_eq!(plist_mark("cr-share-p"), Some(1));
     assert_eq!(plist_mark("cr-share-q"), Some(1));
     assert!(eq_value(
-        &builtin_charset_plist(vec![Value::symbol("cr-share-p")]).unwrap(),
-        &builtin_charset_plist(vec![Value::symbol("cr-share-q")]).unwrap(),
+        &builtin_charset_plist(&[Value::symbol("cr-share-p")]).unwrap(),
+        &builtin_charset_plist(&[Value::symbol("cr-share-q")]).unwrap(),
     ));
     assert!(neovm_value::value::equal_value(
-        &builtin_charset_plist(vec![Value::symbol("cr-equal-p")]).unwrap(),
-        &builtin_charset_plist(vec![Value::symbol("cr-equal")]).unwrap(),
+        &builtin_charset_plist(&[Value::symbol("cr-equal-p")]).unwrap(),
+        &builtin_charset_plist(&[Value::symbol("cr-equal")]).unwrap(),
         0,
     ));
     assert!(!eq_value(
-        &builtin_charset_plist(vec![Value::symbol("cr-equal-p")]).unwrap(),
-        &builtin_charset_plist(vec![Value::symbol("cr-equal")]).unwrap(),
+        &builtin_charset_plist(&[Value::symbol("cr-equal-p")]).unwrap(),
+        &builtin_charset_plist(&[Value::symbol("cr-equal")]).unwrap(),
     ));
 
     let updated = Value::list(vec![
@@ -2799,11 +2771,8 @@ fn abandoned_charset_plist_slot_is_not_a_gc_root() {
     assert!(roots.iter().all(|value| value.as_int() != Some(ABANDONED)));
 
     define_offset_charset("cr-gc-keep", 1, &[33, 126], b'R', 3, Some(KEPT));
-    builtin_define_charset_alias(vec![
-        Value::symbol("cr-gc-alias"),
-        Value::symbol("cr-gc-keep"),
-    ])
-    .unwrap();
+    builtin_define_charset_alias(&[Value::symbol("cr-gc-alias"), Value::symbol("cr-gc-keep")])
+        .unwrap();
     define_offset_charset("cr-gc-keep", 1, &[33, 126], b'S', 4, Some(5));
     roots.clear();
     collect_charset_registry_gc_roots(&handle, &mut roots);
@@ -2949,7 +2918,7 @@ fn decode_coding_string_iso_latin_1_and_9_dos_pure_ascii_mark_charset_like_gnu()
         let src = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
             b"a\r\nb\r\n".to_vec(),
         ));
-        let out = builtin_decode_coding_string(vec![src, Value::symbol(coding)])
+        let out = builtin_decode_coding_string(&[src, Value::symbol(coding)])
             .expect("decode must succeed");
         let ls = out.as_lisp_string().expect("must return LispString");
         assert_eq!(ls.as_bytes(), b"a\nb\n");

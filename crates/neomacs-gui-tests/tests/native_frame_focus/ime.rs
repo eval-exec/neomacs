@@ -331,9 +331,7 @@ fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
         .read_line(&mut address)
         .unwrap();
     env.push(("DBUS_SESSION_BUS_ADDRESS".into(), address.trim().into()));
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let is_neomacs = binary.file_name().is_some_and(|name| name == "neomacs");
     let log = fs::File::create(artifacts.join("fcitx.log")).unwrap();
     // key_trace is GNU-only. The Neo arm's fcitx command stays the same.
@@ -783,12 +781,10 @@ fn external_fcitx5_no_keys_after_trigger_is_nonfatal_only_on_the_signature() {
 #[test]
 fn issue_458_ime_writes_both_snapshots_when_stop_arrives_during_observe() {
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     assert!(
         binary.is_file(),
-        "editor binary missing at {}; run `cargo xtask fresh-build --profile release-fast` first",
+        "editor binary missing at {}; run `cargo xtask fresh-build --release` first",
         binary.display()
     );
     let dir = neomacs_test_env::TestScratchDir::new("gui-ime").expect("create owned GUI scratch");

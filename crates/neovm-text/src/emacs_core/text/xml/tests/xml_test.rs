@@ -4,9 +4,9 @@ use neovm_value::error::FlowKind;
 #[test]
 fn libxml_available_p_returns_true_and_validates_arity() {
     crate::test_utils::init_test_tracing();
-    assert_eq!(builtin_libxml_available_p(vec![]).unwrap(), Value::T);
+    assert_eq!(builtin_libxml_available_p(&[]).unwrap(), Value::T);
 
-    let libxml_arity = builtin_libxml_available_p(vec![Value::fixnum(1)]).unwrap_err();
+    let libxml_arity = builtin_libxml_available_p(&[Value::fixnum(1)]).unwrap_err();
     match libxml_arity.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");
@@ -1451,11 +1451,11 @@ fn libxml_parse_html_region_preserves_rcdata_in_title_and_textarea() {
 fn zlib_available_p_returns_true() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        crate::emacs_core::zlib::builtin_zlib_available_p(vec![]).unwrap(),
+        crate::emacs_core::zlib::builtin_zlib_available_p(&[]).unwrap(),
         Value::T
     );
     let zlib_arity =
-        crate::emacs_core::zlib::builtin_zlib_available_p(vec![Value::fixnum(1)]).unwrap_err();
+        crate::emacs_core::zlib::builtin_zlib_available_p(&[Value::fixnum(1)]).unwrap_err();
     match zlib_arity.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");

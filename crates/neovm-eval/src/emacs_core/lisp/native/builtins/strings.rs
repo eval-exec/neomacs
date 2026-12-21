@@ -24,7 +24,7 @@ use std::sync::LazyLock;
 pub static STRING_TO_MULTIBYTE_SUBR: SubrSpec =
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "string-to-multibyte",
-        |_ctx, value| neovm_value::strings_core::builtin_string_to_multibyte_1(value),
+        |_ctx, value| neovm_value::strings_core::builtin_string_to_multibyte(value),
         FixedMin1::One,
     ));
 
@@ -43,7 +43,7 @@ pub static SUBSTRING_SUBR: SubrSpec = crate::emacs_core::subr::world_subr!(SubrS
     "substring",
     |_ctx, a0, a1, a2| {
         let args = &[a0, a1, a2][..];
-        builtin_substring_slice(args)
+        builtin_substring(args)
     },
     FixedMin3::One
 ));
@@ -229,42 +229,27 @@ mod tests;
 
 /// Argument-vector adapter for the one-home substring core.  Test-only:
 /// the production callers hold their arguments on the stack and call
-/// `builtin_substring_slice`; the moved core builtins test imports this
+/// `builtin_substring`; the moved core builtins test imports this
 /// adapter (VIS-EVAL row `builtins::strings::builtin_substring`).
-#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_substring(args: Vec<Value>) -> EvalResult {
-    builtin_substring_slice(&args)
-}
-
 #[inline(never)]
 #[doc(hidden)]
-pub(crate) fn builtin_substring_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_substring(args: &[Value]) -> EvalResult {
     crate::emacs_core::eval::perf::time_op(crate::emacs_core::eval::perf::PerfOp::Substring, || {
         neovm_value::strings_core::substring_impl("substring", args, true)
     })
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_substring_no_properties(args: Vec<Value>) -> EvalResult {
-    builtin_substring_no_properties_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_substring_no_properties_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_substring_no_properties(args: &[Value]) -> EvalResult {
     crate::emacs_core::eval::perf::time_op(crate::emacs_core::eval::perf::PerfOp::Substring, || {
         neovm_value::strings_core::substring_impl("substring-no-properties", &args, false)
     })
 }
 
-pub(crate) fn builtin_concat(args: Vec<Value>) -> EvalResult {
-    builtin_concat_slice(&args)
-}
-
 #[inline(never)]
 #[doc(hidden)]
-pub fn builtin_concat_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_concat(args: &[Value]) -> EvalResult {
     crate::emacs_core::eval::perf::time_op(crate::emacs_core::eval::perf::PerfOp::Concat, || {
         neovm_value::strings_core::concat_impl(args)
     })
@@ -482,7 +467,7 @@ pub fn builtin_number_to_string_1(
 
 pub fn builtin_number_to_string(
     ctx: &crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("number-to-string", &args, 1)?;
     builtin_number_to_string_1(ctx, args[0])
@@ -645,7 +630,7 @@ fn downcase_with_word_pred(
 /// Pure form (tests + internal callers such as font-name normalization, where
 /// the Greek final-sigma word context does not apply); ignores final sigma.
 #[doc(hidden)]
-pub fn builtin_downcase(args: Vec<Value>) -> EvalResult {
+pub fn builtin_downcase(args: &[Value]) -> EvalResult {
     downcase_with_word_pred(
         &args,
         |_| false,
@@ -706,13 +691,7 @@ fn preserve_emacs_downcase_string_payload(code: i64) -> bool {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_ngettext(args: Vec<Value>) -> EvalResult {
-    builtin_ngettext_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_ngettext_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_ngettext(args: &[Value]) -> EvalResult {
     expect_args("ngettext", &args, 3)?;
     let singular = expect_string_lossy(&args[0])?;
     let plural = expect_string_lossy(&args[1])?;
@@ -724,15 +703,8 @@ pub fn builtin_ngettext_slice(args: &[Value]) -> EvalResult {
     }
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_format(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    // With specbind, dynamic let-bindings are written directly to the obarray,
-    // so print_options_from_state correctly resolves print-* variables.
-    builtin_format_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub fn builtin_format_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_format(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     // With specbind, dynamic let-bindings are written directly to the obarray,
     // so print_options_from_state correctly resolves print-* variables.
     builtin_format_wrapper_strict_slice(eval, args)
@@ -3369,8 +3341,7 @@ pub fn builtin_format_message_slice(ctx: &mut super::eval::Context, args: &[Valu
         if let Some(result) = exact_percent_s_string_result(args) {
             return Ok(result);
         }
-        let quoting_style =
-            neovm_text::emacs_core::coding::builtin_text_quoting_style(ctx, vec![])?;
+        let quoting_style = neovm_text::emacs_core::coding::builtin_text_quoting_style(ctx, &[])?;
         let quoting_style = TextQuotingStyle::from_symbol_value(quoting_style, ctx.symbol_mode())
             .map(FormatMessageQuotingStyle::from_text_quoting_style)
             .expect("text-quoting-style builtin returns a GNU quoting style symbol");
@@ -3417,20 +3388,11 @@ pub fn builtin_format_message_slice(ctx: &mut super::eval::Context, args: &[Valu
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_make_string_in_context(
-    context: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_make_string_in_context_slice(context, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_make_string_in_context_slice(
     context: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    make_string_slice(args).map_err(|failure| failure.into_flow_in_context(context))
+    make_string(args).map_err(|failure| failure.into_flow_in_context(context))
 }
 
 /// A byte extent bounded by GNU STRING_BYTES_BOUND (lisp.h:1621-1622).
@@ -3451,13 +3413,7 @@ impl StringByteLength {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[inline]
-fn make_string(args: Vec<Value>) -> Result<Value, neovm_value::alloc::AllocationFailure> {
-    make_string_slice(&args)
-}
-
-fn make_string_slice(args: &[Value]) -> Result<Value, neovm_value::alloc::AllocationFailure> {
+fn make_string(args: &[Value]) -> Result<Value, neovm_value::alloc::AllocationFailure> {
     expect_min_args("make-string", &args, 2)?;
     expect_max_args("make-string", &args, 3)?;
     let count = expect_wholenump(&args[0])? as usize;
@@ -3571,13 +3527,7 @@ pub fn builtin_string_slice(args: &[Value]) -> EvalResult {
 
 /// `(unibyte-string &rest BYTES)` -> unibyte storage string.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_unibyte_string(args: Vec<Value>) -> EvalResult {
-    builtin_unibyte_string_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_unibyte_string_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_unibyte_string(args: &[Value]) -> EvalResult {
     let mut bytes = Vec::with_capacity(args.len());
     for arg in args {
         let n = match arg.kind() {
@@ -3603,13 +3553,7 @@ pub fn builtin_unibyte_string_slice(args: &[Value]) -> EvalResult {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_byte_to_string(args: Vec<Value>) -> EvalResult {
-    builtin_byte_to_string_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_byte_to_string_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_byte_to_string(args: &[Value]) -> EvalResult {
     expect_args("byte-to-string", &args, 1)?;
     let byte = expect_fixnum(&args[0])?;
     if !(0..=255).contains(&byte) {
@@ -3667,13 +3611,7 @@ pub fn bitmap_spec_p(object: Value) -> bool {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_bitmap_spec_p(args: Vec<Value>) -> EvalResult {
-    builtin_bitmap_spec_p_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bitmap_spec_p_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_bitmap_spec_p(args: &[Value]) -> EvalResult {
     expect_args("bitmap-spec-p", &args, 1)?;
     Ok(Value::bool_val(bitmap_spec_p(args[0])))
 }
@@ -3702,16 +3640,7 @@ pub fn builtin_bitmap_spec_p_slice(args: &[Value]) -> EvalResult {
 /// counterpart here, so it is accepted and ignored as GNU accepts it on a
 /// terminal frame.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_clear_face_cache(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_clear_face_cache_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_clear_face_cache_slice(
-    ctx: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_clear_face_cache(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("clear-face-cache", &args, 1)?;
     let thoroughly = args.first().copied().is_some_and(Value::is_truthy);
     ctx.face_change_count += 1;
@@ -3720,16 +3649,7 @@ pub fn builtin_clear_face_cache_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_clear_buffer_auto_save_failure(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_clear_buffer_auto_save_failure_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_clear_buffer_auto_save_failure_slice(
     ctx: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3750,13 +3670,7 @@ pub fn builtin_clear_buffer_auto_save_failure_slice(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_string_width(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_string_width_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_width_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_string_width(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("string-width", &args, 1)?;
     expect_max_args("string-width", &args, 3)?;
     let ls = ctx.lisp_string(args[0]).ok_or_else(|| {

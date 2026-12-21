@@ -368,9 +368,7 @@ fn tty_rows_observation_terminal_output_or_identity_change_refuses() {
     pure::ensure_terminal_runtime_owner(27, "other-real-tty", tty_config());
     context
         .frame_manager_mut()
-        .get_mut(frame)
-        .unwrap()
-        .terminal_id = 27;
+        .move_frame_to_terminal(frame, 27);
     assert_eq!(
         context.static_rows_observation_current(&epoch),
         Err(RowsObservationRefusal::TerminalChanged)
@@ -538,12 +536,12 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
     context.eval_str("(progn (setq rows-palette-probe-armed nil) (fset 'rows-palette-probe-height (lambda (height) (if rows-palette-probe-armed (font-shape-gstring rows-palette-probe-gstring nil)) height)))").unwrap();
     xfaces::builtin_internal_make_lisp_face(
         &mut context,
-        vec![Value::symbol("rows-palette-probe-inherited")],
+        &[Value::symbol("rows-palette-probe-inherited")],
     )
     .unwrap();
     xfaces::builtin_internal_set_lisp_face_attribute(
         &mut context,
-        vec![
+        &[
             Value::symbol("rows-palette-probe-inherited"),
             Value::keyword(":height"),
             Value::symbol("rows-palette-probe-height"),
@@ -553,7 +551,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
     .unwrap();
     xfaces::builtin_internal_set_lisp_face_attribute(
         &mut context,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword(":inherit"),
             Value::symbol("rows-palette-probe-inherited"),
@@ -567,7 +565,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
     for attribute in [":foreground", ":background"] {
         xfaces::builtin_internal_set_lisp_face_attribute(
             &mut context,
-            vec![
+            &[
                 Value::symbol("default"),
                 Value::keyword(attribute),
                 Value::symbol("unspecified"),
@@ -582,7 +580,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
     );
     let gstring = composite::composition_get_gstring(
         &mut context,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(2),
             opened,
@@ -657,7 +655,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
         .set_symbol_value("rows-palette-probe-armed", Value::T);
     xfaces::builtin_internal_merge_in_global_face(
         &mut context,
-        vec![Value::symbol("default"), Value::make_frame(frame.0)],
+        &[Value::symbol("default"), Value::make_frame(frame.0)],
     )
     .unwrap();
     let (epoch, realization, palette, captured_count) = captured

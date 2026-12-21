@@ -6,7 +6,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
     ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 #[test]
 fn right_clipped_display_replacement_keeps_its_later_newline_like_gnu() {
@@ -19,9 +19,7 @@ fn right_clipped_display_replacement_keeps_its_later_newline_like_gnu() {
         .start_session(&artifacts)
         .expect("owned X11 display");
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/right-clipped-replacement.el");
     let mut results = Vec::new();
     for (editor, program) in [("gnu", gnu), ("neomacs", neo)] {

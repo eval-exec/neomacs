@@ -131,18 +131,19 @@ fn parse(output: &str) -> Vec<AppSnap> {
 }
 
 fn neo_binary(root: &Path) -> PathBuf {
-    if let Some(bin) = std::env::var_os("NEOMACS_GUI_TEST_BINARY") {
-        return PathBuf::from(bin);
+    let resolved = neomacs_test_env::resolve_neomacs_binary(root);
+    if resolved.source() == neomacs_test_env::NeomacsBinarySource::EnvOverride {
+        return resolved.into_path_buf();
     }
     if let Some(target_dir) = std::env::var_os("CARGO_TARGET_DIR") {
         let candidate = PathBuf::from(target_dir)
-            .join("release-fast")
-            .join("neomacs");
+            .join("release")
+            .join(neomacs_test_env::NEOMACS_EXE_NAME);
         if candidate.exists() {
             return candidate;
         }
     }
-    root.join("target/release-fast/neomacs")
+    resolved.into_path_buf()
 }
 
 #[test]

@@ -7,6 +7,9 @@ use strum::{Display, EnumCount, EnumIter, IntoEnumIterator, IntoStaticStr, Varia
 
 use crate::MetricName;
 
+mod target;
+pub(crate) use target::*;
+
 /// A semantic count that must agree exactly between editors before their
 /// timings may be compared.
 ///
@@ -286,6 +289,21 @@ pub enum ScenarioId {
     /// Deliberately absent from `STANDARD_SCENARIOS`. It has no measured
     /// baseline, and an unmeasured row would move the board's geometric mean.
     CjkFontLockPulse,
+    /// GUI position/viewport queries (`pos-visible-in-window-p` / `posn-at-point`)
+    /// during copy-mode point motion over a 1,500-line face-propertized buffer
+    /// with a dynamic `:eval` mode-line, preserved non-zero `vscroll`, and an
+    /// `after-string` overlay at EOB (e.g. `ghostel-copy-mode`).
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline so it does not move the board's geometric mean.
+    CopyModePositionQueries,
+    /// GUI pixel-scroll (`set-window-vscroll` + `set-window-start` + `redisplay`)
+    /// over a 1,500-line face-propertized buffer with a dynamic `:eval`
+    /// mode-line and EOB `after-string` overlay.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline so it does not move the board's geometric mean.
+    PixelScrollVscroll,
     /// Asynchronous subprocess output through a Lisp filter with deterministic
     /// partial-run carryover across every chunk boundary.
     ///
@@ -322,131 +340,7 @@ pub enum ScenarioId {
     FindCompositionCombiningRepeat,
 }
 
-/// Scenario implementation family under `harness::scenarios`.
-///
-/// Maps each committed `ScenarioId` once to the family module that owns its
-/// preparation, wire schema, invariants, and measurements, keeping dispatch in
-/// `harness` from duplicating the 60-variant `ScenarioId` match.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Display,
-    EnumCount,
-    EnumIter,
-    Eq,
-    IntoStaticStr,
-    Ord,
-    PartialEq,
-    PartialOrd,
-    VariantArray,
-)]
-#[strum(serialize_all = "snake_case")]
-pub(crate) enum ScenarioFamily {
-    AuditHotPath,
-    BoundedSearch,
-    BuiltinCall,
-    Bytecode,
-    EditorWorkload,
-    ElispBenchmarks,
-    GreenPingPong,
-    ImagePreview,
-    MxTab,
-    OrgJournalOpen,
-    RustLsp,
-    Scrolling,
-    SearchShape,
-    SustainedNativeVideo,
-    VmLoop,
-}
-
-impl ScenarioFamily {
-    #[cfg(test)]
-    pub(crate) fn module_name(self) -> &'static str {
-        self.into()
-    }
-}
-
 impl ScenarioId {
-    /// The scenario family that owns this workload's preparation and result
-    /// evaluation.
-    pub(crate) const fn family(self) -> ScenarioFamily {
-        match self {
-            Self::GetFileBufferManyBuffers
-            | Self::FindCompositionLongAsciiLine
-            | Self::FindCompositionCombiningRepeat => ScenarioFamily::AuditHotPath,
-            Self::BoundedSearchEditSmall
-            | Self::BoundedSearchEditLarge
-            | Self::BoundedSearchEditOnly
-            | Self::BoundedSearchNoEdit => ScenarioFamily::BoundedSearch,
-            Self::BuiltinCallPoint
-            | Self::BuiltinCallStringBytes
-            | Self::BuiltinCallStringLessp
-            | Self::BuiltinCallGetTextProperty
-            | Self::BuiltinCallGetTextPropertyHit
-            | Self::BuiltinCallMultibyteStringP
-            | Self::BuiltinCallCharOrStringP
-            | Self::BuiltinCallMaxChar
-            | Self::BuiltinCallLookupKey
-            | Self::BuiltinCallOverlayStart
-            | Self::BuiltinCallCharTableRange
-            | Self::BuiltinCallBoolVectorCountPopulation
-            | Self::BuiltinCallBufferLiveP
-            | Self::BuiltinCallFaceAttributeRelativeP => ScenarioFamily::BuiltinCall,
-            Self::BytecodeCallLoop => ScenarioFamily::Bytecode,
-            Self::EditingSimulation
-            | Self::Startup
-            | Self::SustainedEditing
-            | Self::GuiInputLatency
-            | Self::OrgEditing
-            | Self::OrgEditingHeavy
-            | Self::MagitStatus
-            | Self::MagitStatusCompiled
-            | Self::MagitStatusHeavy
-            | Self::MagitLogDoubling
-            | Self::FileOpen
-            | Self::ProcessOutput
-            | Self::ProcessOutputCarryover
-            | Self::LargeFileEditing
-            | Self::Indentation
-            | Self::LspJsonRpc
-            | Self::RegexSearch
-            | Self::CjkFontLockPulse => ScenarioFamily::EditorWorkload,
-            Self::ElispBenchmarks => ScenarioFamily::ElispBenchmarks,
-            Self::ImagePreview => ScenarioFamily::ImagePreview,
-            Self::GreenThreadYieldPingPong | Self::GreenThreadMutexHandoffPingPong => {
-                ScenarioFamily::GreenPingPong
-            }
-            Self::MxTabCompletion | Self::MxTabCompletionSteady => ScenarioFamily::MxTab,
-            Self::OrgJournalOpen | Self::OrgJournalOpenCompiled | Self::OrgJournalTyping => {
-                ScenarioFamily::OrgJournalOpen
-            }
-            Self::RustLspTyping | Self::RustLspTypingHeavy => ScenarioFamily::RustLsp,
-            Self::Scrolling | Self::ScrollingLongLines | Self::ScrollingLongLinesJitlock => {
-                ScenarioFamily::Scrolling
-            }
-            Self::SearchLiteralForward
-            | Self::SearchLiteralBackward
-            | Self::SearchRegexpForward
-            | Self::SearchRegexpBackward
-            | Self::SearchPosixForward
-            | Self::SearchPosixBackward => ScenarioFamily::SearchShape,
-            Self::SustainedNativeVideo => ScenarioFamily::SustainedNativeVideo,
-            Self::LexicalLoop
-            | Self::DynamicBindingLoop
-            | Self::DynamicVariableReadLoop
-            | Self::DynamicRebindingLoop
-            | Self::DynamicAliasReadLoop
-            | Self::BufferLocalReadLoop
-            | Self::FirstHotLoop
-            | Self::FirstHotLoop8K
-            | Self::FirstHotLoop16K
-            | Self::FirstHotLoop32K
-            | Self::FirstBranchLoop64
-            | Self::FirstBranchLoop256 => ScenarioFamily::VmLoop,
-        }
-    }
-
     /// The workload this scenario runs, which is not always its own name.
     ///
     /// The `-compiled` rows differ from the rows they mirror only in which of
@@ -459,28 +353,6 @@ impl ScenarioId {
             Self::MagitStatusCompiled | Self::MagitStatusHeavy => Self::MagitStatus.as_str(),
             Self::OrgJournalOpenCompiled => Self::OrgJournalOpen.as_str(),
             other => other.as_str(),
-        }
-    }
-
-    /// Number of inner iterations in a fresh function's first call.
-    /// Other scenarios have a different operation contract.
-    pub(crate) const fn first_hot_loop_iterations(self) -> Option<u32> {
-        match self {
-            Self::FirstHotLoop => Some(65_536),
-            Self::FirstHotLoop8K => Some(8_192),
-            Self::FirstHotLoop16K => Some(16_384),
-            Self::FirstHotLoop32K => Some(32_768),
-            Self::FirstBranchLoop64 | Self::FirstBranchLoop256 => Some(4_096),
-            _ => None,
-        }
-    }
-
-    /// Conditional updates per inner iteration of a branch-heavy first call.
-    pub(crate) const fn first_call_branches(self) -> Option<u32> {
-        match self {
-            Self::FirstBranchLoop64 => Some(64),
-            Self::FirstBranchLoop256 => Some(256),
-            _ => None,
         }
     }
 
@@ -1379,6 +1251,28 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 spec(
                     ScenarioId::CjkFontLockPulse,
                     "GUI redisplay of a font-locked CJK buffer after each pulse face-background write",
+                    GUI_DEFAULT,
+                    5,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::CopyModePositionQueries => {
+            &const {
+                spec(
+                    ScenarioId::CopyModePositionQueries,
+                    "GUI pos-visible-in-window-p and posn-at-point queries across visible lines with :eval mode-line, preserved vscroll, and EOB after-string overlay",
+                    GUI_DEFAULT,
+                    20,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::PixelScrollVscroll => {
+            &const {
+                spec(
+                    ScenarioId::PixelScrollVscroll,
+                    "GUI pixel-scroll redisplay across changing vscroll and window-start with :eval mode-line and EOB after-string overlay",
                     GUI_DEFAULT,
                     5,
                     MetricName::PerOperationWallTime,

@@ -16,7 +16,7 @@ fn file_timestamp_before_epoch_matches_gnu() {
     assert_eq!(
         builtin_set_file_times(
             &mut eval,
-            vec![Value::string(path.to_string_lossy()), Value::fixnum(-1)]
+            &[Value::string(path.to_string_lossy()), Value::fixnum(-1)]
         )
         .unwrap(),
         Value::T
@@ -27,7 +27,7 @@ fn file_timestamp_before_epoch_matches_gnu() {
     );
     builtin_insert_file_contents(
         &mut eval,
-        vec![Value::string(path.to_string_lossy()), Value::T],
+        &[Value::string(path.to_string_lossy()), Value::T],
     )
     .unwrap();
     assert_eq!(
@@ -39,7 +39,7 @@ fn file_timestamp_before_epoch_matches_gnu() {
         VisitedFileModtime::Known { sec: -1, nsec: 0 }
     );
     assert_eq!(
-        builtin_verify_visited_file_modtime(&mut eval, vec![]).unwrap(),
+        builtin_verify_visited_file_modtime(&mut eval, &[]).unwrap(),
         Value::T
     );
 }
@@ -52,7 +52,7 @@ fn directory_timestamp_before_epoch_matches_gnu() {
     assert_eq!(
         builtin_set_file_times(
             &mut eval,
-            vec![
+            &[
                 Value::string(dir.path().to_string_lossy()),
                 Value::fixnum(-1)
             ]

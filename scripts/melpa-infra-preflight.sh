@@ -83,31 +83,16 @@ resolve_executable() {
   command -v "$candidate"
 }
 
-neomacs_candidate=${NEOMACS_BIN:-"$workspace_root/target/release-fast/neomacs"}
+neomacs_candidate=${NEOMACS_BIN:-"$workspace_root/target/release/neomacs"}
 neomacs_bin=$(resolve_executable Neomacs "$neomacs_candidate")
 
-oracle_candidate=${NEOMACS_MELPA_ORACLE_EMACS:-}
-if [[ -z "$oracle_candidate" ]]; then
-  oracle_candidate=${NEOVM_ORACLE_EMACS:-}
-fi
-if [[ -z "$oracle_candidate" ]]; then
-  oracle_candidate=${ORACLE_EMACS:-}
-fi
-if [[ -z "$oracle_candidate" ]]; then
-  source_oracle=/home/exec/Projects/github.com/emacs-mirror/emacs/src/emacs
-  if [[ -x "$source_oracle" ]]; then
-    oracle_candidate=$source_oracle
-  else
-    oracle_candidate=emacs
-  fi
-fi
+oracle_candidate=${GNU_EMACS_ORACLE_BIN:-"$workspace_root/tmp/gnu-emacs-oracle/bin/emacs"}
 oracle_bin=$(resolve_executable "GNU Emacs oracle" "$oracle_candidate")
 
 # WHICH GNU (ledger 214).  This preflight is the melpa suite's gate and the
-# first thing in it that launches GNU, and the resolution above is FIVE rules
-# deep -- three environment variables, a hard-coded checkout and PATH -- so it
-# is exactly the place a different GNU could enter a published parity number
-# unnoticed.  It runs once per suite, so it takes the exhaustive check.
+# first thing in it that launches GNU, so it runs the exhaustive check once
+# per suite against GNU_EMACS_ORACLE_BIN (defaulting to the workspace's
+# tmp/gnu-emacs-oracle/bin/emacs build).
 if ! parity_reference=$(bash "$(dirname "$0")/parity-reference-attest.sh" "$oracle_bin" exhaustive); then
   echo "MELPA infrastructure preflight refused: the GNU reference did not attest" >&2
   exit 1

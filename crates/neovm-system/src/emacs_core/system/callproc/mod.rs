@@ -276,7 +276,7 @@ fn validate_subprocess_current_directory(
     };
 
     // `dir = Funhandled_file_name_directory (curdir)`; nil => remote/handled.
-    let unhandled = super::fileio::builtin_unhandled_file_name_directory_eval_slice(
+    let unhandled = super::fileio::builtin_unhandled_file_name_directory_eval(
         eval,
         &[Value::heap_string(curdir.clone())],
     )?;
@@ -364,7 +364,7 @@ fn expand_subprocess_infile(
         .map(Value::heap_string)
         .unwrap_or(Value::NIL);
     let expanded =
-        super::fileio::builtin_expand_file_name(eval, vec![Value::heap_string(infile), base])?;
+        super::fileio::builtin_expand_file_name(eval, &[Value::heap_string(infile), base])?;
     Ok(Some(
         neovm_eval::emacs_core::builtins::expect_lisp_string(&expanded)?.clone(),
     ))
@@ -1098,7 +1098,7 @@ fn resolve_call_process_output_decoding(
     // rejects a name that no coding system defines.
     neovm_text::emacs_core::coding::builtin_check_coding_system(
         &eval.coding_systems(),
-        vec![resolved],
+        &[resolved],
         eval.symbol_mode(),
     )?;
 
@@ -1167,7 +1167,8 @@ fn find_call_process_operation_coding_system(
     for value in &args {
         eval.push_specpdl_root(*value);
     }
-    let result = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(eval, args);
+    let result =
+        neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(eval, &args);
     eval.restore_specpdl_roots(roots);
     result
 }
@@ -1478,19 +1479,9 @@ fn builtin_call_process_region_impl(
     Ok(call_process_status_value(output.status))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_call_process(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_call_process_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_call_process_slice(
+pub(crate) fn builtin_call_process(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1505,7 +1496,7 @@ pub(crate) fn builtin_call_process_slice(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_call_process_shell_command(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("call-process-shell-command", &args, 1)?;
     let infile = parse_optional_infile(&args, 1)?;
@@ -1561,7 +1552,7 @@ fn shell_call_process_operation_args(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_process_file(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("process-file", &args, 1)?;
     let program = neovm_eval::emacs_core::builtins::expect_lisp_string(&args[0])?.clone();
@@ -1590,7 +1581,7 @@ pub(crate) fn builtin_process_file(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_process_file_shell_command(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_min_args("process-file-shell-command", &args, 1)?;
     let infile = parse_optional_infile(&args, 1)?;
@@ -1624,19 +1615,9 @@ pub(crate) fn builtin_process_file_shell_command(
     Ok(result)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn builtin_call_process_region(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_call_process_region_slice(eval, &args)
-}
-
 #[doc(hidden)]
-pub(crate) fn builtin_call_process_region_slice(
+pub(crate) fn builtin_call_process_region(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

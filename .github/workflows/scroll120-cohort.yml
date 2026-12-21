@@ -872,7 +872,7 @@ jobs:
               target = C / 'artifacts'
               env = os.environ.copy()
               env.update(CARGO_TARGET_DIR=str(target), NEXTEST_WORKSPACE_ROOT=str(W),
-                         NEOMACS_RUNTIME_ROOT=str(W), NEOMACS_GUI_TEST_BINARY=str(B),
+                         NEOMACS_RUNTIME_ROOT=str(W), NEOMACS_BIN=str(B),
                          LD_LIBRARY_PATH=str(extracted / 'target/nextest/libdirs/host'),
                          PERF_BUILDID_DIR=str(C / 'perf-buildid'),
                          NEOMACS_GUI_SCROLL_LOG='warn,neomacs_display_runtime::render_thread::bootstrap=info,'

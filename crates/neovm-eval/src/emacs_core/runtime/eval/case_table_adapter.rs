@@ -16,36 +16,21 @@ use neovm_value::tagged::SymbolMode;
 use neovm_value::value::Value;
 
 /// `(current-case-table)` -- evaluator-backed current buffer case table object.
-#[inline]
-pub fn builtin_current_case_table(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_current_case_table_slice(ctx, &args)
-}
-
-pub fn builtin_current_case_table_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_current_case_table(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let mode = ctx.symbol_mode();
     expect_args("current-case-table", &args, 0)?;
     current_case_table_for_context(ctx, mode)
 }
 
 /// `(standard-case-table)` -- evaluator-backed standard case table object.
-#[inline]
-pub fn builtin_standard_case_table(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_standard_case_table_slice(ctx, &args)
-}
-
-pub fn builtin_standard_case_table_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_standard_case_table(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let mode = ctx.symbol_mode();
     expect_args("standard-case-table", &args, 0)?;
     ensure_standard_case_table_for_context(ctx, mode)
 }
 
 /// `(set-case-table TABLE)` -- evaluator-backed current buffer case table set.
-#[inline]
-pub fn builtin_set_case_table(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_set_case_table_slice(ctx, &args)
-}
-
-pub fn builtin_set_case_table_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_set_case_table(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let mode = ctx.symbol_mode();
     expect_args("set-case-table", &args, 1)?;
     if !is_case_table_with_symbols(&args[0], mode) {
@@ -62,12 +47,7 @@ pub fn builtin_set_case_table_slice(ctx: &mut Context, args: &[Value]) -> EvalRe
 }
 
 /// `(set-standard-case-table TABLE)` -- evaluator-backed standard table set.
-#[inline]
-pub fn builtin_set_standard_case_table(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_set_standard_case_table_slice(ctx, &args)
-}
-
-pub fn builtin_set_standard_case_table_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_set_standard_case_table(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let mode = ctx.symbol_mode();
     expect_args("set-standard-case-table", &args, 1)?;
     if !is_case_table_with_symbols(&args[0], mode) {
@@ -170,5 +150,5 @@ pub fn case_table_override_for_current_buffer(
 /// Admission needs the standard table installed; the Lisp entry's error is
 /// ignored exactly as before (this runs at admission, after construction).
 pub fn standard_case_table_for_admission(ctx: &mut Context) -> Result<Value, Flow> {
-    builtin_standard_case_table(ctx, Vec::new())
+    builtin_standard_case_table(ctx, &[])
 }

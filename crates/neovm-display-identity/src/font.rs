@@ -440,6 +440,23 @@ fn append_variation_key(stable_key: &mut String, variation_coords: &[FontVariati
     }
 }
 
+/// One GSUB/GPOS side of an OpenType capability report: per script
+/// (table order), langsyses (`None` = default langsys, first) with their
+/// feature tags. Tags keep trailing spaces ("MKD ").
+pub type OtfSideCapability = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
+
+/// Immutable GSUB/GPOS capability snapshot of a font file (GNU `hbfont_otf_capability`).
+///
+/// Stored as pure Rust data inside both `FontObjectData` and
+/// `FrameFontQueryCache` so Lisp capability cons trees are materialized fresh
+/// on demand (`font-info`, `query-font`, `font-get :otf`) and caller
+/// mutations (`setcar`/`setcdr`) cannot corrupt cached or opened font state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FontOtfCapability {
+    pub gsub: OtfSideCapability,
+    pub gpos: OtfSideCapability,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{FontSynthesis, ResolvedFontIdentity};

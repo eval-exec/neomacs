@@ -3259,17 +3259,7 @@ pub struct OpenedFontEntity {
     pub spacing: Option<i32>,
 }
 
-/// One GSUB/GPOS side of an OpenType capability report: per script
-/// (table order), langsyses (`None` = default langsys, first) with their
-/// feature tags. Tags keep trailing spaces ("MKD ").
-pub type OtfSideCapability = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
-
-/// GSUB/GPOS capability of a font file (GNU `hbfont_otf_capability`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FontOtfCapability {
-    pub gsub: OtfSideCapability,
-    pub gpos: OtfSideCapability,
-}
+pub use neomacs_display_protocol::font::{FontOtfCapability, OtfSideCapability};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum VideoResolveSource {
@@ -4403,11 +4393,11 @@ pub struct Context {
     pub frame_and_buffer_state: Option<Value>,
     /// Frame objects named by bare ids the keyboard still holds: queued
     /// input, the last event frame, the mouse position, and a presented
-    /// pointer observation. Refreshed before an explicit collection arms
-    /// deleted frames. Appended after the pinned layout so the fields the
-    /// JIT and the bytecode loop load do not move. GNU keeps the same frames
-    /// alive because `recent_keys` stores the frame object
-    /// (`frame.c:2898-2901`).
+    /// pointer observation. Refreshed before an explicit or automatic major
+    /// collection arms deleted frames (and before concurrent mark termination).
+    /// Appended after the pinned layout so the fields the JIT and the bytecode
+    /// loop load do not move. GNU keeps the same frames alive because
+    /// `recent_keys` stores the frame object (`frame.c:2898-2901`).
     retained_frame_pins: Vec<Value>,
     /// Serial admission of published condition snapshots. `Dormant` until
     /// [`Self::admit_condition_snapshots`]. One niche-optimized pointer,
@@ -4415,13 +4405,13 @@ pub struct Context {
     /// Startup does not admit. The hot signal pair and `run_loop` do not
     /// load this field.
     condition_snapshots: ConditionSnapshotAdmission,
-    /// #776: retired-process records taken from the manager for the in-flight
-    /// AUTOMATIC collection. A concurrent cycle spans several safe-point
-    /// driver calls, so the batch must outlive one call; the explicit
-    /// `garbage-collect` path uses its own stack guard instead. `Some` means
-    /// those records are still out of the manager and armed as ephemerons.
-    /// Appended after the pinned layout; only the Context size grows.
-    automatic_retired_processes: Option<Vec<neovm_value::heap_types::ProcessId>>,
+    /// Armed dead-object ephemeron batch (retired processes, killed buffers,
+    /// and deleted frames/windows) owned by the in-flight AUTOMATIC major
+    /// collection. A concurrent cycle spans several safe-point driver calls,
+    /// so the batch outlives one call; explicit `garbage-collect` uses its
+    /// stack guard instead. Boxed (8 bytes, niche-optimized) and placed after
+    /// the pinned layout so every earlier offset stays put.
+    automatic_ephemerons: Option<Box<command_loop::AutomaticEphemeronBatch>>,
     /// One frame whose bounded redisplay exhausted without a publishable
     /// candidate. The transaction consumes the owned request after the
     /// callback. This does not advance `accepted_serial` and does not publish
@@ -7782,14 +7772,7 @@ pub(crate) fn default_toplevel_value_in_state(
 
 /// `(default-toplevel-value SYMBOL)`.
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-#[cfg(any(test, feature = "test-support"))]
-#[inline]
-pub(crate) fn default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    default_toplevel_value_slice(ctx, &args)
-}
-
-#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-pub(crate) fn default_toplevel_value_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub(crate) fn default_toplevel_value(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("default-toplevel-value", &args, 1)?;
     let symbol = SymId::from_value(ctx, args[0])?;
     if let Some(binding) = default_toplevel_binding(ctx.specpdl.as_slice(), symbol) {
@@ -7823,13 +7806,7 @@ pub(crate) fn default_toplevel_value_slice(ctx: &mut Context, args: &[Value]) ->
 /// value of an outer dynamic binding is eval-owned. With no such binding, the
 /// complete write delegates to data.c's `set_default_internal` path.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-#[inline]
-pub(crate) fn set_default_toplevel_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    set_default_toplevel_value_slice(ctx, &args)
-}
-
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn set_default_toplevel_value_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub(crate) fn set_default_toplevel_value(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("set-default-toplevel-value", &args, 2)?;
     let symbol = SymId::from_value(ctx, args[0])?;
     let value = args[1];
@@ -9090,6 +9067,7 @@ pub(crate) mod profiler;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use attention::AttentionBit;
 pub(crate) use attention::AttentionMask;
+pub use neovm_value::display_vocab::DisplayTerminalId;
 pub use neovm_value::quit::QuitRequest;
 #[doc(hidden)]
 pub use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource, quit_pending as tls_quit_pending};
@@ -9152,9 +9130,7 @@ mod owner_mirrors;
 pub(crate) use owner_mirrors::ParkedOwner;
 mod variable_access;
 #[doc(hidden)]
-pub use command_error::{
-    builtin_command_error_default_function, builtin_command_error_default_function_slice,
-};
+pub use command_error::builtin_command_error_default_function;
 pub use neovm_value::symbol::BufferlessAccess;
 pub use variable_access::{VariableStore, VariableView};
 #[doc(hidden)]

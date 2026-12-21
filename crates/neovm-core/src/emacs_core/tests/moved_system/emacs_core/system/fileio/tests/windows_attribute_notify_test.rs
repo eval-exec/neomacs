@@ -37,7 +37,7 @@ fn windows_attribute_watch_observes_readonly_clear_before_delete() {
 
     neovm_system::emacs_core::fileio::builtin_delete_file_internal(
         &mut eval,
-        vec![Value::string(file.display().to_string())],
+        &[Value::string(file.display().to_string())],
     )
     .expect("delete read-only watched file");
     let events = service_until(&mut eval, variable, has_modified_event);

@@ -461,17 +461,33 @@ impl LayoutBufferSnapshot {
                 };
                 snapshot.category_symbol_plists = plists;
                 snapshot.category_capture_coverage = coverage;
-                let (spans, capture_end) = capture_automatic_composition_spans(
+                let composition_table = active_composition_table(
+                    snapshot.vars[LayoutVar::AutoCompositionMode as usize],
+                    snapshot.vars[LayoutVar::AutoCompositionFunction as usize],
                     buffer,
                     vars,
-                    &snapshot.vars,
-                    visible,
                     symbol_mode,
                 );
+                let (spans, capture_end) = match composition_table {
+                    Some(table) if buffer.get_multibyte() => {
+                        capture_automatic_composition_spans_with_table(
+                            buffer,
+                            table,
+                            visible,
+                            symbol_mode,
+                        )
+                    }
+                    _ => (Vec::new(), None),
+                };
                 snapshot.automatic_composition_spans = spans;
                 snapshot.automatic_composition_capture_end = capture_end;
-                snapshot.string_composition_rules =
-                    capture_string_composition_rules(buffer, vars, symbol_mode);
+                snapshot.string_composition_rules = composition_table.and_then(|table| {
+                    neovm_core::emacs_core::composite::AutomaticCompositionRules::new_with_symbols(
+                        buffer,
+                        table,
+                        symbol_mode,
+                    )
+                });
             }
             SnapshotCaptureMode::CursorOnlyReplay { window_start } => {
                 // `shorter_face_line_at_window_start` probes the face (including
@@ -614,25 +630,12 @@ impl PostWalkDisplayWhen {
     }
 }
 
-pub(super) fn capture_automatic_composition_spans(
+fn capture_automatic_composition_spans_with_table(
     buffer: &Buffer,
-    variables: VariableView<'_>,
-    vars: &[Option<Value>; <LayoutVar as strum::EnumCount>::COUNT],
+    table: Value,
     visible: Option<(usize, usize)>,
     symbol_mode: SymbolMode,
 ) -> (Vec<CharRange>, Option<CharPos0>) {
-    if !buffer.get_multibyte() {
-        return (Vec::new(), None);
-    }
-    let Some(table) = active_composition_table(
-        vars[LayoutVar::AutoCompositionMode as usize],
-        vars[LayoutVar::AutoCompositionFunction as usize],
-        buffer,
-        variables,
-        symbol_mode,
-    ) else {
-        return (Vec::new(), None);
-    };
     // Both paths report ABSOLUTE char positions, so nothing is added here.
     // The bounded one is memoized only in its whole-buffer form: a memo keyed
     // on the buffer alone cannot answer a question that moves with the window.
@@ -656,6 +659,28 @@ pub(super) fn capture_automatic_composition_spans(
         .map(|span| CharRange::new(CharPos0::new(span.start()), CharPos0::new(span.end())))
         .collect();
     (ranges, capture_end)
+}
+
+pub(super) fn capture_automatic_composition_spans(
+    buffer: &Buffer,
+    variables: VariableView<'_>,
+    vars: &[Option<Value>; <LayoutVar as strum::EnumCount>::COUNT],
+    visible: Option<(usize, usize)>,
+    symbol_mode: SymbolMode,
+) -> (Vec<CharRange>, Option<CharPos0>) {
+    if !buffer.get_multibyte() {
+        return (Vec::new(), None);
+    }
+    let Some(table) = active_composition_table(
+        vars[LayoutVar::AutoCompositionMode as usize],
+        vars[LayoutVar::AutoCompositionFunction as usize],
+        buffer,
+        variables,
+        symbol_mode,
+    ) else {
+        return (Vec::new(), None);
+    };
+    capture_automatic_composition_spans_with_table(buffer, table, visible, symbol_mode)
 }
 
 /// Resolve the same automatic composer as buffer redisplay, but leave the
@@ -1999,6 +2024,32 @@ mod category_capture_tests {
 /// available) the variable's default value. An alist entry that exists but
 /// is unbound shadows nothing — it falls through to the default, exactly
 /// like the old `assq`-then-default sequence.
+/// Resolve one [`LayoutVar`] for `buffer` with the exact same slot, owner-slab,
+/// buffer-local, and `captures_default` precedence as [`resolve_layout_vars`],
+/// without materializing the full `[Option<Value>; LayoutVar::COUNT]` array.
+pub(crate) fn resolve_single_layout_var(
+    buffer: &Buffer,
+    variables: VariableView<'_>,
+    var: LayoutVar,
+) -> Option<Value> {
+    let info = layout_var_info(var);
+    let sym_id = var.sym_id();
+    if info.slot.is_some() {
+        return buffer.buffer_local_value_id(sym_id);
+    }
+    if let Some(owner_bound) = variables.owner_display_binding_in_buffer(Some(buffer), sym_id)
+        && (info.captures_default || buffer.local_variable_binding_cell(sym_id).is_some())
+    {
+        return owner_bound;
+    }
+    buffer.buffer_local_value_id(sym_id).or_else(|| {
+        if !info.captures_default {
+            return None;
+        }
+        variables.value_in_buffer(Some(buffer), sym_id)
+    })
+}
+
 pub(super) fn resolve_layout_vars(
     buffer: &Buffer,
     variables: Option<VariableView<'_>>,
@@ -2430,9 +2481,10 @@ impl LayoutBufferSnapshot {
         let misses = unseeded_starts.len();
         if !unseeded_starts.is_empty() {
             let _ = evaluator.with_current_buffer_scope(buffer_id, |eval| {
-                let _font_pass = neovm_core::emacs_core::font::enter_composition_font_pass();
+                let mut font_pass = neovm_core::emacs_core::font::composition_font_pass();
                 neovm_core::emacs_core::composite::resolve_automatic_composition_gstrings_in_buffer(
                     eval,
+                    &mut font_pass,
                     &unseeded_starts,
                     |eval, start, gstring| {
                         tracing::debug!(

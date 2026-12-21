@@ -10,7 +10,7 @@ fn gdl_ldexp_preserves_ieee_edge_values() {
         (f64::INFINITY, -2000, f64::INFINITY),
         (-0.0, 2000, -0.0),
     ] {
-        let got = builtin_ldexp(vec![Value::make_float(x), Value::fixnum(e)]).unwrap();
+        let got = builtin_ldexp(&[Value::make_float(x), Value::fixnum(e)]).unwrap();
         assert_eq!(got.xfloat().to_bits(), want.to_bits(), "ldexp({x}, {e})");
     }
 }

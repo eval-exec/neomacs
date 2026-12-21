@@ -1,7 +1,7 @@
 //! Proposed native-panic regression, using the existing Context/Subr seam.
 //! This is not a GNU-oracle row: Rust unwinding has no GNU equivalent.
 use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin1, SubrSpec};
 use neovm_text::encoding::{
     FileDecodeTarget, RuntimeCodingSystem, builtin_decode_coding_string_in_context,
     decode_file_bytes_in_context,
@@ -70,10 +70,10 @@ fn actual_destination_postread_panic_cleanup(case: DestinationCase) {
         .buffers
         .configure_buffer_undo_list(other, Value::NIL)
         .expect("other undo");
-    eval.register_subr(SubrSpec::new(
+    eval.register_subr(SubrSpec::fixed1(
         "postread-native-panic-fixture",
-        NativeFn::ContextSlice(panicking_actual_destination_postread),
-        SubrArity::new(1, Some(1)),
+        |ctx, a0| panicking_actual_destination_postread(ctx, &[a0]),
+        FixedMin1::One,
     ));
     eval.eval_str(
         r#"(define-coding-system-internal
@@ -91,7 +91,7 @@ fn actual_destination_postread_panic_cleanup(case: DestinationCase) {
         DestinationCase::Object => {
             let _ = builtin_decode_coding_string_in_context(
                 &mut eval,
-                vec![
+                &[
                     Value::heap_string(LispString::from_unibyte(b"ab".to_vec())),
                     Value::symbol("postread-native-panic-mule"),
                     Value::NIL,

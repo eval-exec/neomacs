@@ -21,7 +21,7 @@
 # test binaries with `cargo nextest archive`, and `neovm-core-tests-macos`
 # unpacks both and runs this file's other steps -- check-gnu-oracle.sh,
 # check-text-quoting-locale.sh, and `-E 'package(neovm-core)'` at 16 test
-# threads with NEOVM_FORCE_ORACLE_PATH -- from that archive.  Keep the two in
+# threads with GNU_EMACS_ORACLE_BIN -- from that archive.  Keep the two in
 # step: a check added here belongs in that job too.
 set -euo pipefail
 
@@ -65,5 +65,6 @@ scripts/ci/check-text-quoting-locale.sh "$target_dir/release-fast/neomacs" "$gnu
 # The suite.  Oracle families resolve GNU through the same attested resolver
 # (neomacs-test-oracle) from this variable, and a missing oracle panics inside
 # them rather than skipping.
-NEOVM_FORCE_ORACLE_PATH="$gnu" \
+GNU_EMACS_ORACLE_BIN="$gnu" \
+NEOMACS_BIN="$target_dir/release-fast/neomacs" \
     cargo nextest run -p neovm-core --test-threads 16 --no-fail-fast

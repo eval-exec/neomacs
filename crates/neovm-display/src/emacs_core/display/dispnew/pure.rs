@@ -81,16 +81,7 @@ fn resolve_internal_show_cursor_window_id(
 ///
 /// Accepts live frame designators in addition to nil.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_redraw_frame(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_redraw_frame_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_redraw_frame_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -129,19 +120,10 @@ pub(crate) fn builtin_redraw_display(
 
 /// Context dispatch preserves the common argument/error boundary and sends
 /// explicit redraws to every GNU frame_redisplay_p target under either policy.
-#[doc(hidden)]
-#[inline]
-pub fn builtin_redraw_display_in_context(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_redraw_display_in_context_slice(eval, &args)
-}
-
 #[cold]
 #[inline(never)]
 #[doc(hidden)]
-pub fn builtin_redraw_display_in_context_slice(
+pub fn builtin_redraw_display_in_context(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -222,13 +204,7 @@ pub(crate) fn publish_gnu_frame_redraw(
 ///
 /// NeoVM does not support terminal script logging.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_open_termscript(args: Vec<Value>) -> EvalResult {
-    builtin_open_termscript_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_open_termscript_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_open_termscript(args: &[Value]) -> EvalResult {
     expect_args("open-termscript", &args, 1)?;
     Err(signal(
         "error",
@@ -238,13 +214,7 @@ pub fn builtin_open_termscript_slice(args: &[Value]) -> EvalResult {
 
 /// (ding &optional ARG) -> nil
 #[doc(hidden)]
-#[inline]
-pub fn builtin_ding(args: Vec<Value>) -> EvalResult {
-    builtin_ding_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_ding_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_ding(args: &[Value]) -> EvalResult {
     expect_args_range("ding", &args, 0, 1)?;
     Ok(Value::NIL)
 }
@@ -253,16 +223,7 @@ pub fn builtin_ding_slice(args: &[Value]) -> EvalResult {
 ///
 /// Accepts live frame designators for the optional TERMINAL argument.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_send_string_to_terminal(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_send_string_to_terminal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_send_string_to_terminal_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -301,16 +262,7 @@ pub fn builtin_send_string_to_terminal_slice(
 ///
 /// Accepts live window designators in addition to nil.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_show_cursor(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_show_cursor_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_show_cursor_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -328,16 +280,7 @@ pub fn builtin_internal_show_cursor_slice(
 ///
 /// Accepts live window designators in addition to nil.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_show_cursor_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_show_cursor_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_show_cursor_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -359,13 +302,7 @@ pub fn builtin_internal_show_cursor_p_slice(
 /// Internal frame sorting predicate.  In NeoVM all frames have equal
 /// z-order so this always returns nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_frame_z_order_lessp(args: Vec<Value>) -> EvalResult {
-    builtin_frame_z_order_lessp_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_frame_z_order_lessp_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_frame_z_order_lessp(args: &[Value]) -> EvalResult {
     expect_args("frame--z-order-lessp", &args, 2)?;
     Ok(Value::NIL)
 }

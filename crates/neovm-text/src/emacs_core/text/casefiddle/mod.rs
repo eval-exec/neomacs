@@ -1010,7 +1010,7 @@ pub fn capitalize_with_word_pred(
 /// Pure form (used by tests); word boundaries follow the standard syntax table.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_capitalize(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_capitalize(args: &[Value]) -> EvalResult {
     capitalize_with_word_pred(
         &args,
         standard_word_predicate,
@@ -1065,7 +1065,7 @@ pub fn upcase_initials_with_word_pred(
 /// Pure form (used by tests); word boundaries follow the standard syntax table.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_upcase_initials(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_upcase_initials(args: &[Value]) -> EvalResult {
     upcase_initials_with_word_pred(
         &args,
         standard_word_predicate,
@@ -1379,13 +1379,7 @@ fn default_is_word_char(ch: char) -> bool {
 /// `(char-resolve-modifiers CHAR)` -- resolve modifier bits in character.
 /// Resolve shift/control modifiers into the base character where possible.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_char_resolve_modifiers(args: Vec<Value>) -> EvalResult {
-    builtin_char_resolve_modifiers_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_char_resolve_modifiers_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_char_resolve_modifiers(args: &[Value]) -> EvalResult {
     expect_args("char-resolve-modifiers", &args, 1)?;
 
     let code = match args[0].kind() {

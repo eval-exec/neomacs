@@ -2697,7 +2697,8 @@ pub(super) fn find_network_operation_coding_system(
     for value in &args {
         eval.push_specpdl_root(*value);
     }
-    let result = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(eval, args);
+    let result =
+        neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(eval, &args);
     eval.restore_specpdl_roots(roots);
     result
 }
@@ -2913,12 +2914,8 @@ pub(super) fn validate_process_coding_component(
     mode: SymbolMode,
 ) -> Result<(), Flow> {
     if let Some(coding_systems) = coding_systems {
-        neovm_text::emacs_core::coding::builtin_check_coding_system(
-            coding_systems,
-            vec![value],
-            mode,
-        )
-        .map(|_| ())
+        neovm_text::emacs_core::coding::builtin_check_coding_system(coding_systems, &[value], mode)
+            .map(|_| ())
     } else if value.is_nil() || value.as_symbol_name(mode).is_some() {
         Ok(())
     } else {
@@ -2930,7 +2927,7 @@ pub(super) fn validate_process_coding_component(
 }
 
 pub(super) fn copy_process_plist(plist: Value) -> EvalResult {
-    neovm_eval::emacs_core::builtins::builtin_copy_sequence(vec![plist])
+    neovm_eval::emacs_core::builtins::builtin_copy_sequence(&[plist])
 }
 
 pub(super) fn apply_connection_process_flags(proc: &mut Process, noquery: bool, stop: bool) {
@@ -3410,11 +3407,11 @@ pub(super) fn process_uses_contact_plist(proc: &Process) -> bool {
 }
 
 pub(super) fn process_contact_plist_get(contact: Value, key: Value) -> Value {
-    neovm_eval::emacs_core::builtins::builtin_plist_get(vec![contact, key]).unwrap_or(Value::NIL)
+    neovm_eval::emacs_core::builtins::builtin_plist_get(&[contact, key]).unwrap_or(Value::NIL)
 }
 
 pub(super) fn process_contact_plist_put(contact: Value, key: Value, value: Value) -> EvalResult {
-    neovm_eval::emacs_core::builtins::builtin_plist_put(vec![contact, key, value])
+    neovm_eval::emacs_core::builtins::builtin_plist_put(&[contact, key, value])
 }
 
 pub(super) fn process_contact_plist_member(contact: Value, key: Value) -> Value {
@@ -7876,7 +7873,7 @@ impl SystemProcessInternalExt
             };
 
             let mut contact =
-                neovm_eval::emacs_core::builtins::builtin_copy_sequence(vec![server_contact])
+                neovm_eval::emacs_core::builtins::builtin_copy_sequence(&[server_contact])
                     .unwrap_or(server_contact);
             contact =
                 process_contact_plist_put(contact, ProcessKeyword::Server.value(), Value::NIL)

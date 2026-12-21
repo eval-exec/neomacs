@@ -6,16 +6,15 @@
 
 use super::*;
 use crate::emacs_core::buffer_ops::{
-    builtin_buffer_list_slice, builtin_other_buffer_slice, builtin_replace_region_contents_slice,
-    builtin_set_buffer_multibyte_slice,
+    builtin_buffer_list, builtin_other_buffer, builtin_replace_region_contents,
+    builtin_set_buffer_multibyte,
 };
 use crate::emacs_core::display_entries::{
-    builtin_old_selected_frame_slice, builtin_query_fontset_slice,
-    builtin_reconsider_frame_fonts_slice, builtin_tool_bar_pixel_width_slice,
-    builtin_xw_display_color_p_ctx_slice,
+    builtin_old_selected_frame, builtin_query_fontset, builtin_reconsider_frame_fonts,
+    builtin_tool_bar_pixel_width, builtin_xw_display_color_p_ctx,
 };
 use crate::emacs_core::gnutls_entries as gnutls;
-use crate::emacs_core::kill_buffer::builtin_kill_buffer_slice;
+use crate::emacs_core::kill_buffer::builtin_kill_buffer;
 // W-REG R1: short spelling for the stage-call grammar (the owner manifest
 // is keyed by the registrar module path).
 #[cfg(test)]
@@ -181,7 +180,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "run-window-configuration-change-hook",
         |ctx, a0| {
-            crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook_slice(
+            crate::emacs_core::window_hooks::builtin_run_window_configuration_change_hook(
                 ctx,
                 &[a0],
             )
@@ -197,7 +196,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "get-buffer-create",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            builtin_get_buffer_create_slice(ctx, args)
+            builtin_get_buffer_create(ctx, args)
         },
         FixedMin2::One
     )));
@@ -205,7 +204,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "get-buffer",
         |ctx, a0| {
             let args = &[a0][..];
-            builtin_get_buffer_slice(&mut ctx.edit.buffers, args)
+            builtin_get_buffer(&mut ctx.edit.buffers, args)
         },
         FixedMin1::One
     )));
@@ -215,14 +214,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "get-file-buffer",
         |ctx, a0| {
             let args = &[a0][..];
-            builtin_get_file_buffer_slice(ctx, args)
+            builtin_get_file_buffer(ctx, args)
         },
         FixedMin1::One
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "kill-buffer",
-            |ctx, a0| builtin_kill_buffer_slice(ctx, &[a0]),
+            |ctx, a0| builtin_kill_buffer(ctx, &[a0]),
             FixedMin1::Zero
         ))
         .interactive(
@@ -264,10 +263,10 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             ),
         ),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "insert",
-        NativeFn::ContextSlice(|ctx, args| builtin_insert_slice(ctx, args)),
-        SubrArity::new(0, None),
+        |ctx, args| builtin_insert(ctx, args),
+        0
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "insert-byte",
@@ -278,7 +277,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "replace-region-contents",
-        |ctx, a0, a1, a2, a3, a4, a5| builtin_replace_region_contents_slice(
+        |ctx, a0, a1, a2, a3, a4, a5| builtin_replace_region_contents(
             ctx,
             &[a0, a1, a2, a3, a4, a5]
         ),
@@ -287,7 +286,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "set-buffer-multibyte",
-            |ctx, a0| builtin_set_buffer_multibyte_slice(ctx, &[a0]),
+            |ctx, a0| builtin_set_buffer_multibyte(ctx, &[a0]),
             FixedMin1::One
         ))
         .requires_eval_state(),
@@ -297,7 +296,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             "kill-all-local-variables",
             |ctx, a0| {
                 let args = &[a0][..];
-                builtin_kill_all_local_variables_slice(ctx, args)
+                builtin_kill_all_local_variables(ctx, args)
             },
             FixedMin1::Zero
         ))
@@ -312,9 +311,10 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("r")),
     );
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("erase-buffer", |ctx| {
-            crate::emacs_core::editfns::builtin_erase_buffer_slice(ctx, &[])
-        }))
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
+            "erase-buffer",
+            crate::emacs_core::editfns::builtin_erase_buffer,
+        ))
         .disabled_command()
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("*")),
     );
@@ -334,12 +334,12 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "buffer-list",
-        |ctx, a0| builtin_buffer_list_slice(ctx, &[a0]),
+        |ctx, a0| builtin_buffer_list(ctx, &[a0]),
         FixedMin1::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "other-buffer",
-        |ctx, a0, a1, a2| builtin_other_buffer_slice(ctx, &[a0, a1, a2]),
+        |ctx, a0, a1, a2| builtin_other_buffer(ctx, &[a0, a1, a2]),
         FixedMin3::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -371,7 +371,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage02);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "file-name-completion",
-        |ctx, a0, a1, a2| crate::emacs_core::dired::builtin_file_name_completion_slice(
+        |ctx, a0, a1, a2| crate::emacs_core::dired::builtin_file_name_completion(
             ctx,
             &[a0, a1, a2]
         ),
@@ -382,7 +382,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::SET_SYNTAX_TABLE_SUBR);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "forward-comment",
-        |ctx, a0| crate::emacs_core::syntax_entries::builtin_forward_comment_slice(ctx, &[a0]),
+        |ctx, a0| crate::emacs_core::syntax_entries::builtin_forward_comment(ctx, &[a0]),
         FixedMin1::One
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
@@ -400,7 +400,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "start-kbd-macro",
-            |ctx, a0, a1| crate::emacs_core::kmacro::builtin_start_kbd_macro_slice(ctx, &[a0, a1]),
+            |ctx, a0, a1| crate::emacs_core::kmacro::builtin_start_kbd_macro(ctx, &[a0, a1]),
             FixedMin2::One
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("P")),
@@ -408,7 +408,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "end-kbd-macro",
-            |ctx, a0, a1| crate::emacs_core::kmacro::builtin_end_kbd_macro_slice(ctx, &[a0, a1]),
+            |ctx, a0, a1| crate::emacs_core::kmacro::builtin_end_kbd_macro(ctx, &[a0, a1]),
             FixedMin2::Zero
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("p")),
@@ -416,25 +416,19 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "call-last-kbd-macro",
-            |ctx, a0, a1| crate::emacs_core::kmacro::builtin_call_last_kbd_macro_slice(
-                ctx,
-                &[a0, a1]
-            ),
+            |ctx, a0, a1| crate::emacs_core::kmacro::builtin_call_last_kbd_macro(ctx, &[a0, a1]),
             FixedMin2::Zero
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("p")),
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "execute-kbd-macro",
-        |ctx, a0, a1, a2| crate::emacs_core::kmacro::builtin_execute_kbd_macro_slice(
-            ctx,
-            &[a0, a1, a2]
-        ),
+        |ctx, a0, a1, a2| crate::emacs_core::kmacro::builtin_execute_kbd_macro(ctx, &[a0, a1, a2]),
         FixedMin3::One
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "store-kbd-macro-event",
-        |ctx, a0| crate::emacs_core::kmacro::builtin_store_kbd_macro_event_slice(ctx, &[a0]),
+        |ctx, a0| crate::emacs_core::kmacro::builtin_store_kbd_macro_event(ctx, &[a0]),
         FixedMin1::One
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::buffer_subrs::BOBP_SUBR);
@@ -474,7 +468,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
             "upcase-region",
-            |ctx, a0, a1, a2| crate::emacs_core::casefiddle_entries::builtin_upcase_region_slice(
+            |ctx, a0, a1, a2| crate::emacs_core::casefiddle_entries::builtin_upcase_region(
                 ctx,
                 &[a0, a1, a2]
             ),
@@ -520,10 +514,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "capitalize-word",
-            |ctx, a0| crate::emacs_core::casefiddle_entries::builtin_capitalize_word_slice(
-                ctx,
-                &[a0]
-            ),
+            |ctx, a0| crate::emacs_core::casefiddle_entries::builtin_capitalize_word(ctx, &[a0]),
             FixedMin1::One
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("p")),
@@ -531,10 +522,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_selected_window(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "current-window-configuration",
-        |ctx, a0| crate::emacs_core::window_hooks::builtin_current_window_configuration_slice(
-            ctx,
-            &[a0]
-        ),
+        |ctx, a0| crate::emacs_core::window_hooks::builtin_current_window_configuration(ctx, &[a0]),
         FixedMin1::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
@@ -547,18 +535,18 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("old-selected-frame", |ctx| {
-            builtin_old_selected_frame_slice(ctx, &[])
+            builtin_old_selected_frame(ctx, &[])
         }))
         .placeholder(NoEvalPlaceholder::Nil),
     );
     crate::emacs_core::display_subrs::register_selected_frame(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "mouse-pixel-position",
-        |ctx| crate::emacs_core::display_entries::builtin_mouse_pixel_position_slice(ctx, &[])
+        |ctx| crate::emacs_core::display_entries::builtin_mouse_pixel_position(ctx, &[])
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "mouse-position",
-        |ctx| crate::emacs_core::display_entries::builtin_mouse_position_slice(ctx, &[])
+        |ctx| crate::emacs_core::display_entries::builtin_mouse_position(ctx, &[])
     )));
     crate::emacs_core::display_subrs::register_next_frame(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -603,7 +591,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "key-binding",
-        |ctx, a0, a1, a2, a3| crate::emacs_core::interactive::builtin_key_binding_slice(
+        |ctx, a0, a1, a2, a3| crate::emacs_core::interactive::builtin_key_binding(
             ctx,
             &[a0, a1, a2, a3]
         ),
@@ -611,7 +599,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "where-is-internal",
-        |ctx, a0, a1, a2, a3, a4| crate::emacs_core::interactive::builtin_where_is_internal_slice(
+        |ctx, a0, a1, a2, a3, a4| crate::emacs_core::interactive::builtin_where_is_internal(
             ctx,
             &[a0, a1, a2, a3, a4]
         ),
@@ -619,17 +607,17 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "this-command-keys",
-        |ctx| crate::emacs_core::interactive::builtin_this_command_keys_slice(ctx, &[])
+        |ctx| crate::emacs_core::interactive::builtin_this_command_keys(ctx, &[])
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "read",
-        |ctx, a0| crate::emacs_core::minibuffer::builtin_read_slice(ctx, &[a0]),
+        |ctx, a0| crate::emacs_core::minibuffer::builtin_read(ctx, &[a0]),
         FixedMin1::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed7(
         "read-from-minibuffer",
         |ctx, a0, a1, a2, a3, a4, a5, a6| {
-            crate::emacs_core::minibuffer::builtin_read_from_minibuffer_slice(
+            crate::emacs_core::minibuffer::builtin_read_from_minibuffer(
                 ctx,
                 &[a0, a1, a2, a3, a4, a5, a6],
             )
@@ -638,7 +626,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "read-string",
-        |ctx, a0, a1, a2, a3, a4| crate::emacs_core::minibuffer::builtin_read_string_slice(
+        |ctx, a0, a1, a2, a3, a4| crate::emacs_core::minibuffer::builtin_read_string(
             ctx,
             &[a0, a1, a2, a3, a4]
         ),
@@ -647,7 +635,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed8(
         "completing-read",
         |ctx, a0, a1, a2, a3, a4, a5, a6, a7| {
-            crate::emacs_core::minibuffer::builtin_completing_read_slice(
+            crate::emacs_core::minibuffer::builtin_completing_read(
                 ctx,
                 &[a0, a1, a2, a3, a4, a5, a6, a7],
             )
@@ -659,7 +647,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // it through the function cell (src/callint.c:645) (DIVERGENCES.md 152).
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "read-buffer",
-        |ctx, a0, a1, a2, a3| crate::emacs_core::minibuffer::builtin_read_buffer_slice(
+        |ctx, a0, a1, a2, a3| crate::emacs_core::minibuffer::builtin_read_buffer(
             ctx,
             &[a0, a1, a2, a3]
         ),
@@ -667,12 +655,12 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "read-command",
-        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_read_command_slice(ctx, &[a0, a1]),
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_read_command(ctx, &[a0, a1]),
         FixedMin2::One
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "read-variable",
-        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_read_variable_slice(ctx, &[a0, a1]),
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_read_variable(ctx, &[a0, a1]),
         FixedMin2::One
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::TRY_COMPLETION_SUBR);
@@ -680,25 +668,25 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::TEST_COMPLETION_SUBR);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "completion--flex-cost-gotoh",
-        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_flex_cost_gotoh_slice(ctx, &[a0, a1]),
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_flex_cost_gotoh(ctx, &[a0, a1]),
         FixedMin2::Two
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "input-pending-p",
-        |ctx, a0| crate::emacs_core::keyboard::builtin_input_pending_p_slice(ctx, &[a0]),
+        |ctx, a0| crate::emacs_core::keyboard::builtin_input_pending_p(ctx, &[a0]),
         FixedMin1::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "discard-input",
-        |ctx| crate::emacs_core::keyboard::builtin_discard_input_slice(ctx, &[])
+        |ctx| crate::emacs_core::keyboard::builtin_discard_input(ctx, &[])
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "current-input-mode",
-        |ctx| crate::emacs_core::keyboard::builtin_current_input_mode_slice(ctx, &[])
+        |ctx| crate::emacs_core::keyboard::builtin_current_input_mode(ctx, &[])
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "set-input-mode",
-        |ctx, a0, a1, a2, a3| crate::emacs_core::keyboard::builtin_set_input_mode_slice(
+        |ctx, a0, a1, a2, a3| crate::emacs_core::keyboard::builtin_set_input_mode(
             ctx,
             &[a0, a1, a2, a3]
         ),
@@ -706,7 +694,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-input-interrupt-mode",
-        |ctx, a0| crate::emacs_core::keyboard::builtin_set_input_interrupt_mode_slice(ctx, &[a0]),
+        |ctx, a0| crate::emacs_core::keyboard::builtin_set_input_interrupt_mode(ctx, &[a0]),
         FixedMin1::One
     )));
     // Keyboard audit Finding 16: register insert-special-event
@@ -721,7 +709,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "read-key-sequence",
-        |ctx, a0, a1, a2, a3, a4, a5| crate::emacs_core::keyboard::builtin_read_key_sequence_slice(
+        |ctx, a0, a1, a2, a3, a4, a5| crate::emacs_core::keyboard::builtin_read_key_sequence(
             ctx,
             &[a0, a1, a2, a3, a4, a5]
         ),
@@ -730,7 +718,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "read-key-sequence-vector",
         |ctx, a0, a1, a2, a3, a4, a5| {
-            crate::emacs_core::keyboard::builtin_read_key_sequence_vector_slice(
+            crate::emacs_core::keyboard::builtin_read_key_sequence_vector(
                 ctx,
                 &[a0, a1, a2, a3, a4, a5],
             )
@@ -739,40 +727,40 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "minibufferp",
-        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_minibufferp_ctx_slice(ctx, &[a0, a1]),
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_minibufferp_ctx(ctx, &[a0, a1]),
         FixedMin2::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "minibuffer-contents",
-        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_contents_ctx_slice(ctx, &[])
+        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_contents_ctx(ctx, &[])
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "minibuffer-contents-no-properties",
-        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_contents_no_properties_ctx_slice(
+        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_contents_no_properties_ctx(
             ctx,
             &[]
         )
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "minibuffer-depth",
-        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_depth_ctx_slice(ctx, &[])
+        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_depth_ctx(ctx, &[])
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("exit-recursive-edit", |ctx| {
-            crate::emacs_core::minibuffer::builtin_exit_recursive_edit_slice(ctx, &[])
+            crate::emacs_core::minibuffer::builtin_exit_recursive_edit(ctx, &[])
         }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("abort-recursive-edit", |ctx| {
-            crate::emacs_core::minibuffer::builtin_abort_recursive_edit_slice(ctx, &[])
+            crate::emacs_core::minibuffer::builtin_abort_recursive_edit(ctx, &[])
         }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_eval::COPY_MARKER_SUBR);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "read-char-exclusive",
-        |ctx, a0, a1, a2| crate::emacs_core::keyboard::builtin_read_char_exclusive_slice(
+        |ctx, a0, a1, a2| crate::emacs_core::keyboard::builtin_read_char_exclusive(
             ctx,
             &[a0, a1, a2]
         ),
@@ -786,21 +774,21 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage04);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "file-attributes",
-        |ctx, a0, a1| crate::emacs_core::dired::builtin_file_attributes_slice(ctx, &[a0, a1]),
+        |ctx, a0, a1| crate::emacs_core::dired::builtin_file_attributes(ctx, &[a0, a1]),
         FixedMin2::One
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage05);
     crate::emacs_core::display_subrs::register_frame_parameter(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "read-char",
-        |ctx, a0, a1, a2| crate::emacs_core::keyboard::builtin_read_char_slice(ctx, &[a0, a1, a2]),
+        |ctx, a0, a1, a2| crate::emacs_core::keyboard::builtin_read_char(ctx, &[a0, a1, a2]),
         FixedMin3::Zero
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "minibuffer-innermost-command-loop-p",
             |ctx, a0| {
-                crate::emacs_core::minibuffer::builtin_minibuffer_innermost_command_loop_p_ctx_slice(
+                crate::emacs_core::minibuffer::builtin_minibuffer_innermost_command_loop_p_ctx(
                     ctx,
                     &[a0],
                 )
@@ -811,28 +799,28 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("recursive-edit", |ctx| {
-            crate::emacs_core::minibuffer::builtin_recursive_edit_slice(ctx, &[])
+            crate::emacs_core::minibuffer::builtin_recursive_edit(ctx, &[])
         }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "read-event",
-        |ctx, a0, a1, a2| crate::emacs_core::keyboard::builtin_read_event_slice(ctx, &[a0, a1, a2]),
+        |ctx, a0, a1, a2| crate::emacs_core::keyboard::builtin_read_event(ctx, &[a0, a1, a2]),
         FixedMin3::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "expt",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            builtin_expt_slice(args)
+            builtin_expt(args)
         },
         FixedMin2::Two
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::misc_pure::IDENTITY_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "propertize",
-        NativeFn::ContextSlice(|_ctx, args| builtin_propertize_slice(args)),
-        SubrArity::new(1, None),
+        |_ctx, args| builtin_propertize(args),
+        1
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "capitalize",
@@ -847,14 +835,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "group-gid",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::identity_commands::builtin_group_gid_slice(args)
+            crate::emacs_core::identity_commands::builtin_group_gid(args)
         }
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "group-real-gid",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::identity_commands::builtin_group_real_gid_slice(args)
+            crate::emacs_core::identity_commands::builtin_group_real_gid(args)
         }
     )));
     crate::emacs_core::display_subrs::register_set_frame_size_and_position_pixelwise(ctx);
@@ -866,14 +854,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-load-color-file",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_x_load_color_file_slice(args)
+            crate::emacs_core::xfaces::builtin_x_load_color_file(args)
         },
         FixedMin1::One
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "display--update-for-mouse-movement",
         |ctx, a0, a1, a2| {
-            crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement_slice(
+            crate::emacs_core::display_entries::builtin_display_update_for_mouse_movement(
                 ctx,
                 &[a0, a1, a2],
             )
@@ -884,7 +872,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
             "describe-buffer-bindings",
-            |ctx, a0, a1, a2| crate::emacs_core::keymap::builtin_describe_buffer_bindings_slice(
+            |ctx, a0, a1, a2| crate::emacs_core::keymap::builtin_describe_buffer_bindings(
                 ctx,
                 &[a0, a1, a2]
             ),
@@ -896,7 +884,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "face-attributes-as-vector",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_face_attributes_as_vector_slice(args)
+            crate::emacs_core::xfaces::builtin_face_attributes_as_vector(args)
         },
         FixedMin1::One
     )));
@@ -911,7 +899,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "frame--set-was-invisible",
-        |ctx, a0, a1| crate::emacs_core::display_entries::builtin_frame_set_was_invisible_slice(
+        |ctx, a0, a1| crate::emacs_core::display_entries::builtin_frame_set_was_invisible(
             ctx,
             &[a0, a1]
         ),
@@ -981,7 +969,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "gnutls-errorp",
         |ctx, a0| {
             let args = &[a0][..];
-            gnutls::builtin_gnutls_errorp_slice(args, ctx.symbol_mode())
+            gnutls::builtin_gnutls_errorp(args, ctx.symbol_mode())
         },
         FixedMin1::One
     )));
@@ -989,7 +977,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "gnutls-format-certificate",
         |_ctx, a0| {
             let args = &[a0][..];
-            gnutls::builtin_gnutls_format_certificate_slice(args)
+            gnutls::builtin_gnutls_format_certificate(args)
         },
         FixedMin1::One
     )));
@@ -998,7 +986,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "gnutls-hash-digest",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            gnutls::builtin_gnutls_hash_digest_slice(args, ctx.symbol_mode())
+            gnutls::builtin_gnutls_hash_digest(args, ctx.symbol_mode())
         },
         FixedMin2::Two
     )));
@@ -1006,7 +994,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "gnutls-hash-mac",
         |ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            gnutls::builtin_gnutls_hash_mac_slice(args, ctx.symbol_mode())
+            gnutls::builtin_gnutls_hash_mac(args, ctx.symbol_mode())
         },
         FixedMin3::Three
     )));
@@ -1022,7 +1010,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "gnutls-peer-status-warning-describe",
         |ctx, a0| {
             let args = &[a0][..];
-            gnutls::builtin_gnutls_peer_status_warning_describe_slice(args, ctx.symbol_mode())
+            gnutls::builtin_gnutls_peer_status_warning_describe(args, ctx.symbol_mode())
         },
         FixedMin1::One
     )));
@@ -1038,7 +1026,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "gnutls-symmetric-encrypt",
         |ctx, a0, a1, a2, a3, a4| {
             let args = &[a0, a1, a2, a3, a4][..];
-            gnutls::builtin_gnutls_symmetric_encrypt_slice(args, ctx.symbol_mode())
+            gnutls::builtin_gnutls_symmetric_encrypt(args, ctx.symbol_mode())
         },
         FixedMin5::Four
     )));
@@ -1046,7 +1034,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed7(
         "help--describe-vector",
         |ctx, a0, a1, a2, a3, a4, a5, a6| {
-            crate::emacs_core::keymap::builtin_help_describe_vector_slice(
+            crate::emacs_core::keymap::builtin_help_describe_vector(
                 ctx,
                 &[a0, a1, a2, a3, a4, a5, a6],
             )
@@ -1064,7 +1052,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4("internal-set-lisp-face-attribute-from-resource", |ctx, a0, a1, a2, a3| crate::emacs_core::display_entries::builtin_internal_set_lisp_face_attribute_from_resource(ctx, &[a0, a1, a2, a3]), FixedMin4::Three)));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "dump-emacs-portable",
-        |ctx, a0, a1| crate::emacs_core::system_entries::builtin_dump_emacs_portable_slice(
+        |ctx, a0, a1| crate::emacs_core::system_entries::builtin_dump_emacs_portable(
             ctx,
             &[a0, a1]
         ),
@@ -1078,25 +1066,25 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
             "lower-frame",
-            |ctx, a0| crate::emacs_core::display_entries::builtin_lower_frame_slice(ctx, &[a0]),
+            |ctx, a0| crate::emacs_core::display_entries::builtin_lower_frame(ctx, &[a0]),
             FixedMin1::Zero
         ))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "make-byte-code",
-        NativeFn::ContextSlice(|_ctx, args| builtin_make_byte_code_slice(args)),
-        SubrArity::new(4, None),
+        |_ctx, args| builtin_make_byte_code(args),
+        4
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "make-closure",
-        NativeFn::ContextSlice(|_ctx, args| builtin_make_closure(args)),
-        SubrArity::new(1, None),
+        |_ctx, args| builtin_make_closure(args),
+        1
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "make-temp-file-internal",
         |ctx, a0, a1, a2, a3| {
-            crate::emacs_core::system_entries::builtin_make_temp_file_internal_slice(
+            crate::emacs_core::system_entries::builtin_make_temp_file_internal(
                 ctx,
                 &[a0, a1, a2, a3],
             )
@@ -1109,7 +1097,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_make_frame_invisible(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "menu-bar-menu-at-x-y",
-        |ctx, a0, a1, a2| crate::emacs_core::keymap::builtin_menu_bar_menu_at_x_y_slice(
+        |ctx, a0, a1, a2| crate::emacs_core::keymap::builtin_menu_bar_menu_at_x_y(
             ctx,
             &[a0, a1, a2]
         ),
@@ -1124,7 +1112,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "obarray-make",
         |_ctx, a0| {
             let args = &[a0][..];
-            builtin_obarray_make_slice(args)
+            builtin_obarray_make(args)
         },
         FixedMin1::Zero
     )));
@@ -1142,7 +1130,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "play-sound-internal",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::sound::builtin_play_sound_internal_slice(args)
+            crate::emacs_core::sound::builtin_play_sound_internal(args)
         },
         FixedMin1::One
     )));
@@ -1150,7 +1138,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "query-fontset",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            builtin_query_fontset_slice(ctx, args)
+            builtin_query_fontset(ctx, args)
         },
         FixedMin2::One
     )));
@@ -1158,29 +1146,26 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "read-positioning-symbols",
         |ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::minibuffer::builtin_read_impl_slice(ctx, args, true)
+            crate::emacs_core::minibuffer::builtin_read_impl(ctx, args, true)
         },
         FixedMin1::Zero
     )));
     crate::emacs_core::display_subrs::register_neomacs_frame_snapshot(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "record",
-        NativeFn::ContextSlice(|_ctx, args| builtin_record_slice(args)),
-        SubrArity::new(1, None),
+        |_ctx, args| builtin_record(args),
+        1
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "reconsider-frame-fonts",
-        |ctx, a0| builtin_reconsider_frame_fonts_slice(ctx, &[a0]),
+        |ctx, a0| builtin_reconsider_frame_fonts(ctx, &[a0]),
         FixedMin1::One
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "redirect-debugging-output",
             |ctx, a0, a1| {
-                crate::emacs_core::system_entries::builtin_redirect_debugging_output_slice(
-                    ctx,
-                    &[a0, a1],
-                )
+                crate::emacs_core::system_entries::builtin_redirect_debugging_output(ctx, &[a0, a1])
             },
             FixedMin2::One
         ))
@@ -1212,7 +1197,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_set_window_new_normal(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "tool-bar-pixel-width",
-        |ctx, a0| builtin_tool_bar_pixel_width_slice(ctx, &[a0]),
+        |ctx, a0| builtin_tool_bar_pixel_width(ctx, &[a0]),
         FixedMin1::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
@@ -1229,7 +1214,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "unicode-property-table-internal",
         |ctx, a0| {
-            crate::emacs_core::chartable_entries::builtin_unicode_property_table_internal_slice(
+            crate::emacs_core::chartable_entries::builtin_unicode_property_table_internal(
                 ctx,
                 &[a0],
             )
@@ -1241,7 +1226,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             "xw-color-defined-p",
             |ctx, a0, a1| {
                 let args = &[a0, a1][..];
-                crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx_slice(ctx, args)
+                crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(ctx, args)
             },
             FixedMin2::One
         ))
@@ -1257,7 +1242,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             "xw-color-values",
             |ctx, a0, a1| {
                 let args = &[a0, a1][..];
-                crate::emacs_core::xfaces::builtin_xw_color_values_ctx_slice(ctx, args)
+                crate::emacs_core::xfaces::builtin_xw_color_values_ctx(ctx, args)
             },
             FixedMin2::One
         ))
@@ -1271,7 +1256,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             "xw-display-color-p",
             |ctx, a0| {
                 let args = &[a0][..];
-                builtin_xw_display_color_p_ctx_slice(ctx, args)
+                builtin_xw_display_color_p_ctx(ctx, args)
             },
             FixedMin1::Zero
         ))
@@ -1291,12 +1276,10 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_font(ctx);
     crate::emacs_core::display_subrs::register_neomacs_frame_edges(ctx);
     crate::emacs_core::display_subrs::register_effects_modifiers_chrome(ctx);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "neomacs-display-monitor-attributes-list",
-        NativeFn::ContextSlice(
-            crate::emacs_core::display::builtin_neomacs_display_monitor_attributes_list
-        ),
-        SubrArity::new(0, None),
+        crate::emacs_core::display::builtin_neomacs_display_monitor_attributes_list,
+        0
     )));
     crate::emacs_core::display_subrs::register_window_discard_buffer_from_window(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
@@ -1311,7 +1294,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "ntake",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            builtin_ntake_slice(args)
+            builtin_ntake(args)
         },
         FixedMin2::Two
     )));
@@ -1344,7 +1327,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "set-input-meta-mode",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::keyboard::builtin_set_input_meta_mode_slice(args)
+            crate::emacs_core::keyboard::builtin_set_input_meta_mode(args)
         },
         FixedMin2::One
     )));
@@ -1352,18 +1335,18 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "set-output-flow-control",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::keyboard::builtin_set_output_flow_control_slice(args)
+            crate::emacs_core::keyboard::builtin_set_output_flow_control(args)
         },
         FixedMin2::One
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "set-quit-char",
-        |ctx, a0| crate::emacs_core::keyboard::builtin_set_quit_char_slice(ctx, &[a0]),
+        |ctx, a0| crate::emacs_core::keyboard::builtin_set_quit_char(ctx, &[a0]),
         FixedMin1::One
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("top-level", |ctx| {
-            crate::emacs_core::minibuffer::builtin_top_level_slice(ctx, &[])
+            crate::emacs_core::minibuffer::builtin_top_level(ctx, &[])
         }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
@@ -1372,7 +1355,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed6(
         "directory-files-and-attributes",
         |ctx, a0, a1, a2, a3, a4, a5| {
-            crate::emacs_core::dired::builtin_directory_files_and_attributes_slice(
+            crate::emacs_core::dired::builtin_directory_files_and_attributes(
                 ctx,
                 &[a0, a1, a2, a3, a4, a5],
             )
@@ -1382,17 +1365,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage15);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "file-name-all-completions",
-        |ctx, a0, a1| crate::emacs_core::dired::builtin_file_name_all_completions_slice(
-            ctx,
-            &[a0, a1]
-        ),
+        |ctx, a0, a1| crate::emacs_core::dired::builtin_file_name_all_completions(ctx, &[a0, a1]),
         FixedMin2::Two
     )));
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage16);
     crate::emacs_core::display_subrs::register_active_minibuffer_window(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "minor-mode-key-binding",
-        |ctx, a0, a1| crate::emacs_core::interactive::builtin_minor_mode_key_binding_slice(
+        |ctx, a0, a1| crate::emacs_core::interactive::builtin_minor_mode_key_binding(
             ctx,
             &[a0, a1]
         ),
@@ -1400,40 +1380,37 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "this-command-keys-vector",
-        |ctx| crate::emacs_core::interactive::builtin_this_command_keys_vector_slice(ctx, &[])
+        |ctx| crate::emacs_core::interactive::builtin_this_command_keys_vector(ctx, &[])
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("this-single-command-keys", |ctx| {
-            crate::emacs_core::interactive::builtin_this_single_command_keys_slice(ctx, &[])
+            crate::emacs_core::interactive::builtin_this_single_command_keys(ctx, &[])
         }))
         .placeholder(NoEvalPlaceholder::Nil),
     );
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
             "this-single-command-raw-keys",
-            |ctx| crate::emacs_core::interactive::builtin_this_single_command_raw_keys_slice(
-                ctx,
-                &[]
-            )
+            |ctx| crate::emacs_core::interactive::builtin_this_single_command_raw_keys(ctx, &[])
         ))
         .placeholder(NoEvalPlaceholder::Nil),
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "clear-this-command-keys",
-        |ctx, a0| crate::emacs_core::interactive::builtin_clear_this_command_keys_slice(ctx, &[a0]),
+        |ctx, a0| crate::emacs_core::interactive::builtin_clear_this_command_keys(ctx, &[a0]),
         FixedMin1::Zero
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "waiting-for-user-input-p",
-        |ctx| crate::emacs_core::keyboard::builtin_waiting_for_user_input_p_ctx_slice(ctx, &[])
+        |ctx| crate::emacs_core::keyboard::builtin_waiting_for_user_input_p_ctx(ctx, &[])
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "minibuffer-prompt",
-        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_prompt_ctx_slice(ctx, &[])
+        |ctx| crate::emacs_core::minibuffer::builtin_minibuffer_prompt_ctx(ctx, &[])
     )));
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("minibuffer-prompt-end", |ctx| {
-            crate::emacs_core::minibuffer::builtin_minibuffer_prompt_end_ctx_slice(ctx, &[])
+            crate::emacs_core::minibuffer::builtin_minibuffer_prompt_end_ctx(ctx, &[])
         }))
         .requires_eval_state(),
     );
@@ -1447,7 +1424,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(
         crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("abort-minibuffers", |ctx| {
-            crate::emacs_core::minibuffer::builtin_abort_minibuffers_ctx_slice(ctx, &[])
+            crate::emacs_core::minibuffer::builtin_abort_minibuffers_ctx(ctx, &[])
         }))
         .interactive(crate::emacs_core::interactive::BuiltinInteractiveSpec::String("")),
     );
@@ -1473,22 +1450,22 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // Additional native subr declarations.
     // -----------------------------------------------------------------------
 
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "*",
-        NativeFn::ContextSlice(|_ctx, args| builtin_mul(args)),
-        SubrArity::new(0, None),
+        |_ctx, args| builtin_mul(args),
+        0
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "/",
-        NativeFn::ContextSlice(|_ctx, args| builtin_div(args)),
-        SubrArity::new(1, None),
+        |_ctx, args| builtin_div(args),
+        1
     )));
 
     // -- Logical / bitwise --
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "logand",
-        NativeFn::ContextSlice(|_ctx, args| builtin_logand_slice(args)),
-        SubrArity::new(0, None),
+        |_ctx, args| builtin_logand_slice(args),
+        0
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "ash",
@@ -1505,21 +1482,21 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "make-list",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::misc::builtin_make_list_slice(args)
+            crate::emacs_core::misc::builtin_make_list(args)
         },
         FixedMin2::Two
     )));
 
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::SUBSTRING_SUBR);
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "concat",
-        NativeFn::ContextSlice(|_ctx, args| builtin_concat_slice(args)),
-        SubrArity::new(0, None),
+        |_ctx, args| builtin_concat(args),
+        0
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::variadic(
         "unibyte-string",
-        NativeFn::ContextSlice(|_ctx, args| builtin_unibyte_string_slice(args)),
-        SubrArity::new(0, None),
+        |_ctx, args| builtin_unibyte_string(args),
+        0
     )));
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::NUMBER_TO_STRING_SUBR);
     ctx.register_subr(neovm_eval::emacs_core::builtins::strings::STRING_TO_MULTIBYTE_SUBR);
@@ -1527,7 +1504,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "string-to-unibyte",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::misc::builtin_string_to_unibyte_slice(args)
+            crate::emacs_core::misc::builtin_string_to_unibyte(args)
         },
         FixedMin1::One
     )));
@@ -1546,21 +1523,21 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // -- File I/O --
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "file-attributes-lessp",
-        |ctx, a0, a1| crate::emacs_core::dired::builtin_file_attributes_lessp_slice(ctx, &[a0, a1]),
+        |ctx, a0, a1| crate::emacs_core::dired::builtin_file_attributes_lessp(ctx, &[a0, a1]),
         FixedMin2::Two
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "system-users",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::dired::builtin_system_users_slice(args)
+            crate::emacs_core::dired::builtin_system_users(args)
         }
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "system-groups",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::dired::builtin_system_groups_slice(args)
+            crate::emacs_core::dired::builtin_system_groups(args)
         }
     )));
 
@@ -1569,14 +1546,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "user-uid",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::identity_commands::builtin_user_uid_slice(args)
+            crate::emacs_core::identity_commands::builtin_user_uid(args)
         }
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "user-real-uid",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::identity_commands::builtin_user_real_uid_slice(args)
+            crate::emacs_core::identity_commands::builtin_user_real_uid(args)
         }
     )));
 
@@ -1585,7 +1562,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "format-time-string",
         |ctx, a0, a1, a2| {
-            crate::emacs_core::format_time_entries::builtin_format_time_string_in_context_slice(
+            crate::emacs_core::format_time_entries::builtin_format_time_string_in_context(
                 ctx,
                 &[a0, a1, a2],
             )
@@ -1608,16 +1585,19 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-lisp-face-attribute-values",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_internal_lisp_face_attribute_values_slice(args)
+            crate::emacs_core::xfaces::builtin_internal_lisp_face_attribute_values(args)
         },
         FixedMin1::One
     )));
     crate::emacs_core::display_subrs::register_internal_lisp_face_equal_p(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "face-attribute-relative-p",
-        |ctx, a0, a1| {
-            let args = &[a0, a1][..];
-            crate::emacs_core::xfaces::face_attribute_relative_p(&args, ctx.symbol_mode())
+        |ctx, attribute, value| {
+            Ok(crate::emacs_core::xfaces::face_attribute_relative_p(
+                attribute,
+                value,
+                ctx.symbol_mode(),
+            ))
         },
         FixedMin2::Two
     )));
@@ -1626,7 +1606,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "color-supported-p",
         |ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::xfaces::builtin_color_supported_p_slice(ctx, args)
+            crate::emacs_core::xfaces::builtin_color_supported_p(ctx, args)
         },
         FixedMin3::One
     )));
@@ -1635,7 +1615,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "color-values-from-color-spec",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_color_values_from_color_spec_slice(args)
+            crate::emacs_core::xfaces::builtin_color_values_from_color_spec(args)
         },
         FixedMin1::One
     )));
@@ -1643,7 +1623,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-face-x-get-resource",
         |ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::xfaces::builtin_internal_face_x_get_resource_slice(ctx, args)
+            crate::emacs_core::xfaces::builtin_internal_face_x_get_resource(ctx, args)
         },
         FixedMin3::Two
     )));
@@ -1651,7 +1631,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-set-font-selection-order",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_internal_set_font_selection_order_slice(args)
+            crate::emacs_core::xfaces::builtin_internal_set_font_selection_order(args)
         },
         FixedMin1::One
     )));
@@ -1659,9 +1639,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-set-alternative-font-family-alist",
         |ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_internal_set_alternative_font_family_alist_slice(
-                ctx, args,
-            )
+            crate::emacs_core::xfaces::builtin_internal_set_alternative_font_family_alist(ctx, args)
         },
         FixedMin1::One
     )));
@@ -1669,9 +1647,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "internal-set-alternative-font-registry-alist",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_internal_set_alternative_font_registry_alist_slice(
-                args,
-            )
+            crate::emacs_core::xfaces::builtin_internal_set_alternative_font_registry_alist(args)
         },
         FixedMin1::One
     )));
@@ -1690,7 +1666,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
 
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "yes-or-no-p",
-        |ctx, a0| crate::emacs_core::minibuffer::builtin_yes_or_no_p_slice(ctx, &[a0]),
+        |ctx, a0| crate::emacs_core::minibuffer::builtin_yes_or_no_p(ctx, &[a0]),
         FixedMin1::One
     )));
 
@@ -1701,7 +1677,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
             "open-termscript",
             |_ctx, a0| {
                 let args = &[a0][..];
-                crate::emacs_core::dispnew::pure::builtin_open_termscript_slice(args)
+                crate::emacs_core::dispnew::pure::builtin_open_termscript(args)
             },
             FixedMin1::One
         ))
@@ -1715,7 +1691,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "ding",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::dispnew::pure::builtin_ding_slice(args)
+            crate::emacs_core::dispnew::pure::builtin_ding(args)
         },
         FixedMin1::Zero
     )));
@@ -1723,7 +1699,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "frame--z-order-lessp",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::dispnew::pure::builtin_frame_z_order_lessp_slice(args)
+            crate::emacs_core::dispnew::pure::builtin_frame_z_order_lessp(args)
         },
         FixedMin2::Two
     )));
@@ -1735,7 +1711,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-export-frames",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_export_frames_slice(args)
+            crate::emacs_core::display::builtin_x_export_frames(args)
         },
         FixedMin2::Zero
     )));
@@ -1744,7 +1720,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-backspace-delete-keys-p",
         |ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_backspace_delete_keys_p_eval_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_backspace_delete_keys_p_eval(ctx, args)
         },
         FixedMin1::Zero
     )));
@@ -1753,7 +1729,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-change-window-property",
         |_ctx, a0, a1, a2, a3, a4, a5, a6| {
             let args = &[a0, a1, a2, a3, a4, a5, a6][..];
-            crate::emacs_core::display::builtin_x_change_window_property_slice(args)
+            crate::emacs_core::display::builtin_x_change_window_property(args)
         },
         FixedMin7::Two
     )));
@@ -1763,7 +1739,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-get-local-selection",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_get_local_selection_slice(args)
+            crate::emacs_core::display::builtin_x_get_local_selection(args)
         },
         FixedMin2::Zero
     )));
@@ -1772,7 +1748,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-get-modifier-masks",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_get_modifier_masks_slice(args)
+            crate::emacs_core::display::builtin_x_get_modifier_masks(args)
         },
         FixedMin1::Zero
     )));
@@ -1781,7 +1757,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-get-selection-internal",
         |_ctx, a0, a1, a2, a3| {
             let args = &[a0, a1, a2, a3][..];
-            crate::emacs_core::display::builtin_x_get_selection_internal_slice(args)
+            crate::emacs_core::display::builtin_x_get_selection_internal(args)
         },
         FixedMin4::Two
     )));
@@ -1789,7 +1765,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-display-list",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::display::builtin_x_display_list_slice(args)
+            crate::emacs_core::display::builtin_x_display_list(args)
         }
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1797,7 +1773,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-disown-selection-internal",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_disown_selection_internal_slice(args)
+            crate::emacs_core::display::builtin_x_disown_selection_internal(args)
         },
         FixedMin3::One
     )));
@@ -1806,7 +1782,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-delete-window-property",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_delete_window_property_slice(args)
+            crate::emacs_core::display::builtin_x_delete_window_property(args)
         },
         FixedMin3::One
     )));
@@ -1815,7 +1791,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-frame-edges",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_frame_edges_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_frame_edges(ctx, args)
         },
         FixedMin2::Zero
     )));
@@ -1824,7 +1800,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-frame-geometry",
         |ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_frame_geometry_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_frame_geometry(ctx, args)
         },
         FixedMin1::Zero
     )));
@@ -1833,7 +1809,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-frame-list-z-order",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_frame_list_z_order_slice(args)
+            crate::emacs_core::display::builtin_x_frame_list_z_order(args)
         },
         FixedMin1::Zero
     )));
@@ -1842,7 +1818,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-frame-restack",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_frame_restack_slice(args)
+            crate::emacs_core::display::builtin_x_frame_restack(args)
         },
         FixedMin3::Two
     )));
@@ -1850,7 +1826,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-family-fonts",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_family_fonts_slice(args)
+            crate::emacs_core::display::builtin_x_family_fonts(args)
         },
         FixedMin2::Zero
     )));
@@ -1859,7 +1835,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-get-atom-name",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_get_atom_name_eval_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_get_atom_name_eval(ctx, args)
         },
         FixedMin2::One
     )));
@@ -1868,7 +1844,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-mouse-absolute-pixel-position",
         |ctx| {
             let args = &[][..];
-            crate::emacs_core::display::builtin_x_mouse_absolute_pixel_position_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_mouse_absolute_pixel_position(ctx, args)
         }
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1876,7 +1852,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-own-selection-internal",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_own_selection_internal_slice(args)
+            crate::emacs_core::display::builtin_x_own_selection_internal(args)
         },
         FixedMin3::Two
     )));
@@ -1884,7 +1860,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-parse-geometry",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_parse_geometry_slice(args)
+            crate::emacs_core::display::builtin_x_parse_geometry(args)
         },
         FixedMin1::One
     )));
@@ -1894,7 +1870,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-register-dnd-atom",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_register_dnd_atom_slice(args)
+            crate::emacs_core::display::builtin_x_register_dnd_atom(args)
         },
         FixedMin2::One
     )));
@@ -1903,7 +1879,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-selection-exists-p",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_selection_exists_p_slice(args)
+            crate::emacs_core::display::builtin_x_selection_exists_p(args)
         },
         FixedMin2::Zero
     )));
@@ -1912,7 +1888,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-selection-owner-p",
         |_ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_selection_owner_p_slice(args)
+            crate::emacs_core::display::builtin_x_selection_owner_p(args)
         },
         FixedMin2::Zero
     )));
@@ -1920,7 +1896,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-hide-tip",
         |ctx| {
             let args = &[][..];
-            crate::emacs_core::display::builtin_x_hide_tip_eval_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_hide_tip_eval(ctx, args)
         }
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1928,7 +1904,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-internal-focus-input-context",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_internal_focus_input_context_slice(args)
+            crate::emacs_core::display::builtin_x_internal_focus_input_context(args)
         },
         FixedMin1::One
     )));
@@ -1937,7 +1913,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-send-client-message",
         |_ctx, a0, a1, a2, a3, a4, a5| {
             let args = &[a0, a1, a2, a3, a4, a5][..];
-            crate::emacs_core::display::builtin_x_send_client_message_slice(args)
+            crate::emacs_core::display::builtin_x_send_client_message(args)
         },
         FixedMin6::Six
     )));
@@ -1945,7 +1921,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-show-tip",
         |ctx, a0, a1, a2, a3, a4, a5| {
             let args = &[a0, a1, a2, a3, a4, a5][..];
-            crate::emacs_core::display::builtin_x_show_tip_eval_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_show_tip_eval(ctx, args)
         },
         FixedMin6::One
     )));
@@ -1954,14 +1930,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-set-mouse-absolute-pixel-position",
         |ctx, a0, a1| {
             let args = &[a0, a1][..];
-            crate::emacs_core::display::builtin_x_set_mouse_absolute_pixel_position_slice(ctx, args)
+            crate::emacs_core::display::builtin_x_set_mouse_absolute_pixel_position(ctx, args)
         },
         FixedMin2::Two
     )));
     #[cfg(not(target_os = "macos"))]
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "x-synchronize",
-        |ctx, a0, a1| crate::emacs_core::display::builtin_x_synchronize_slice(ctx, &[a0, a1]),
+        |ctx, a0, a1| crate::emacs_core::display::builtin_x_synchronize(ctx, &[a0, a1]),
         FixedMin2::One
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1969,7 +1945,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-translate-coordinates",
         |_ctx, a0, a1, a2, a3, a4, a5| {
             let args = &[a0, a1, a2, a3, a4, a5][..];
-            crate::emacs_core::display::builtin_x_translate_coordinates_slice(args)
+            crate::emacs_core::display::builtin_x_translate_coordinates(args)
         },
         FixedMin6::One
     )));
@@ -1978,7 +1954,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-uses-old-gtk-dialog",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::display::builtin_x_uses_old_gtk_dialog_slice(args)
+            crate::emacs_core::display::builtin_x_uses_old_gtk_dialog(args)
         }
     )));
     #[cfg(not(target_os = "macos"))]
@@ -1986,7 +1962,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-window-property",
         |_ctx, a0, a1, a2, a3, a4, a5| {
             let args = &[a0, a1, a2, a3, a4, a5][..];
-            crate::emacs_core::display::builtin_x_window_property_slice(args)
+            crate::emacs_core::display::builtin_x_window_property(args)
         },
         FixedMin6::One
     )));
@@ -1995,7 +1971,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-window-property-attributes",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::display::builtin_x_window_property_attributes_slice(args)
+            crate::emacs_core::display::builtin_x_window_property_attributes(args)
         },
         FixedMin3::One
     )));
@@ -2004,7 +1980,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "x-wm-set-size-hint",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::display::builtin_x_wm_set_size_hint_slice(args)
+            crate::emacs_core::display::builtin_x_wm_set_size_hint(args)
         },
         FixedMin1::Zero
     )));
@@ -2012,7 +1988,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "terminal-list",
         |_ctx| {
             let args = &[][..];
-            crate::emacs_core::terminal::pure::builtin_terminal_list_slice(args)
+            crate::emacs_core::terminal::pure::builtin_terminal_list(args)
         }
     )));
     crate::emacs_core::display_subrs::register_delete_terminal(ctx);
@@ -2020,7 +1996,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "imagep",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::image::builtin_imagep_slice(args)
+            crate::emacs_core::image::builtin_imagep(args)
         },
         FixedMin1::One
     )));
@@ -2029,7 +2005,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "move-point-visually",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xdisp::builtin_move_point_visually_slice(args)
+            crate::emacs_core::xdisp::builtin_move_point_visually(args)
         },
         FixedMin1::One
     )));
@@ -2037,7 +2013,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "lookup-image-map",
         |_ctx, a0, a1, a2| {
             let args = &[a0, a1, a2][..];
-            crate::emacs_core::xdisp::builtin_lookup_image_map_slice(args)
+            crate::emacs_core::xdisp::builtin_lookup_image_map(args)
         },
         FixedMin3::Three
     )));
@@ -2046,7 +2022,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "bidi-resolved-levels",
         |_ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xdisp::builtin_bidi_resolved_levels_slice(args)
+            crate::emacs_core::xdisp::builtin_bidi_resolved_levels(args)
         },
         FixedMin1::Zero
     )));
@@ -2054,7 +2030,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "bidi-find-overridden-directionality",
         |_ctx, a0, a1, a2, a3| {
             let args = &[a0, a1, a2, a3][..];
-            crate::emacs_core::xdisp::builtin_bidi_find_overridden_directionality_slice(args)
+            crate::emacs_core::xdisp::builtin_bidi_find_overridden_directionality(args)
         },
         FixedMin4::Three
     )));
@@ -2063,7 +2039,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         "long-line-optimizations-p",
         |ctx| {
             let args = &[][..];
-            crate::emacs_core::xdisp::builtin_long_line_optimizations_p_slice(ctx, args)
+            crate::emacs_core::xdisp::builtin_long_line_optimizations_p(ctx, args)
         }
     )));
 
@@ -2078,18 +2054,12 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     // -- Lread --
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "read-coding-system",
-        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_read_coding_system_slice(
-            ctx,
-            &[a0, a1]
-        ),
+        |ctx, a0, a1| crate::emacs_core::minibuffer::builtin_read_coding_system(ctx, &[a0, a1]),
         FixedMin2::One
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "read-non-nil-coding-system",
-        |ctx, a0| crate::emacs_core::minibuffer::builtin_read_non_nil_coding_system_slice(
-            ctx,
-            &[a0]
-        ),
+        |ctx, a0| crate::emacs_core::minibuffer::builtin_read_non_nil_coding_system(ctx, &[a0]),
         FixedMin1::One
     )));
 

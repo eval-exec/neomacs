@@ -193,9 +193,9 @@ fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
     // the primitives directly: this display unit runtime binds
     // `x-frame-geometry` to the absent-layer upper stand-in, so a Lisp form
     // would panic instead of exercising the builtin.
-    let x_geometry = builtin_x_frame_geometry(&mut ctx, vec![]).expect("x-frame-geometry");
+    let x_geometry = builtin_x_frame_geometry(&mut ctx, &[]).expect("x-frame-geometry");
     let neomacs_geometry =
-        builtin_neomacs_frame_geometry(&mut ctx, vec![]).expect("neomacs-frame-geometry");
+        builtin_neomacs_frame_geometry(&mut ctx, &[]).expect("neomacs-frame-geometry");
     assert_eq!(
         print_value(&x_geometry),
         print_value(&neomacs_geometry),
@@ -232,12 +232,12 @@ fn x_frame_geometry_is_nil_without_a_window_system() {
         .expect("frame")
         .set_window_system(None);
     assert!(
-        builtin_x_frame_geometry(&mut ctx, vec![])
+        builtin_x_frame_geometry(&mut ctx, &[])
             .expect("x-frame-geometry")
             .is_nil()
     );
     assert!(
-        builtin_neomacs_frame_geometry(&mut ctx, vec![])
+        builtin_neomacs_frame_geometry(&mut ctx, &[])
             .expect("neomacs-frame-geometry")
             .is_nil()
     );
@@ -251,7 +251,7 @@ fn x_frame_geometry_is_nil_without_a_window_system() {
 fn x_frame_edges_share_the_gui_edges_builder() {
     let (mut ctx, _frame_id) = gui_frame_context();
     let edges = |ctx: &mut Context, args: Vec<Value>| {
-        print_value(&builtin_x_frame_edges(ctx, args).expect("x-frame-edges"))
+        print_value(&builtin_x_frame_edges(ctx, &args).expect("x-frame-edges"))
     };
     assert_eq!(
         edges(&mut ctx, vec![]),
@@ -286,7 +286,7 @@ fn x_frame_edges_share_the_gui_edges_builder() {
 fn x_frame_edges_signal_on_a_dead_frame() {
     let (mut ctx, _frame_id) = gui_frame_context();
     let dead = Value::mint_frame(999_999);
-    match builtin_x_frame_edges(&mut ctx, vec![dead]).kinded() {
+    match builtin_x_frame_edges(&mut ctx, &[dead]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("frame-live-p"), dead]);
@@ -377,11 +377,11 @@ fn frame_geometry_and_edges_include_native_titlebar_insets() {
     let child_val = Value::make_frame(child_id.0);
     let child_outer = crate::emacs_core::display::builtin_x_frame_edges(
         &mut ctx,
-        vec![child_val, Value::symbol("outer-edges")],
+        &[child_val, Value::symbol("outer-edges")],
     )
     .expect("child outer-edges");
     assert_eq!(print_value(&child_outer), "(200 253 400 373)");
-    let child_geom = builtin_neomacs_frame_geometry(&mut ctx, vec![child_val]).expect("child geom");
+    let child_geom = builtin_neomacs_frame_geometry(&mut ctx, &[child_val]).expect("child geom");
     let child_geom_str = print_value(&child_geom);
     assert!(
         child_geom_str.contains("(outer-position 200 . 253)"),

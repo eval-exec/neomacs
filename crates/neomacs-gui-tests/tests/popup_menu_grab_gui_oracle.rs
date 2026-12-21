@@ -609,9 +609,7 @@ fn run_leg(root: &Path, program: &Path, backend: &[(&str, &str)]) -> Grab {
 }
 
 fn neomacs_binary(root: &Path) -> PathBuf {
-    std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
+    neomacs_test_env::neomacs_binary_path(root)
 }
 
 #[test]
@@ -622,7 +620,7 @@ fn x11_popup_menu_holds_the_pointer_like_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned linux-gtk3 GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned linux-gtk3 GNU Emacs 31.1 oracle"
     );
 
     let gnu = run_leg(&root, &oracle.executable_path(), &[("GDK_BACKEND", "x11")]);

@@ -236,6 +236,8 @@ pub trait DisplayFrameExt {
 
     fn leaf_window_paths(&self, generation: u64) -> Vec<(WindowId, WindowTreePath)>;
 
+    fn leaf_window_path(&self, target: WindowId, generation: u64) -> Option<WindowTreePath>;
+
     fn window_at_path(&self, path: &WindowTreePath) -> Option<&Window>;
 
     fn set_tree(&mut self, tree: WindowTree);
@@ -942,6 +944,28 @@ impl DisplayFrameExt for Frame {
             ));
         }
         paths
+    }
+
+    /// Build the checked route for one target leaf without allocating routes
+    /// for sibling windows.
+    fn leaf_window_path(&self, target: WindowId, generation: u64) -> Option<WindowTreePath> {
+        if let Some(minibuffer) = self.minibuffer_leaf.as_ref()
+            && minibuffer.id() == target
+        {
+            return Some(WindowTreePath {
+                generation,
+                target,
+                route: WindowTreeRoute::Minibuffer,
+            });
+        }
+        let mut route = Vec::new();
+        find_leaf_window_path(
+            &self.tree,
+            self.tree.root_id(),
+            target,
+            generation,
+            &mut route,
+        )
     }
 
     /// Resolve a route captured by [`Self::leaf_window_paths`].
@@ -1780,6 +1804,8 @@ pub trait DisplayFrameManagerExt {
 
     fn leaf_window_paths(&self, frame_id: FrameId) -> Option<Vec<(WindowId, WindowTreePath)>>;
 
+    fn leaf_window_path(&self, frame_id: FrameId, window_id: WindowId) -> Option<WindowTreePath>;
+
     fn frame_and_window_at_path(
         &self,
         frame_id: FrameId,
@@ -2111,6 +2137,14 @@ impl DisplayFrameManagerExt for FrameManager {
         )
     }
 
+    /// Capture one generation-bound leaf route for `window_id` on `frame_id`
+    /// without enumerating sibling windows.
+    fn leaf_window_path(&self, frame_id: FrameId, window_id: WindowId) -> Option<WindowTreePath> {
+        self.frames
+            .get(&frame_id)?
+            .leaf_window_path(window_id, self.window_topology_generation)
+    }
+
     /// Resolve one route only in the exact topology generation that produced
     /// it. A stale route is rejected before callers can publish live state or
     /// execute Lisp for the wrong frame attempt.
@@ -2280,7 +2314,7 @@ impl DisplayFrameManagerExt for FrameManager {
             init(&mut frame);
         }
         let selected_wid = frame.selected_window;
-        self.frames.insert(frame_id, frame);
+        self.adopt_frame(frame);
         self.terminal_top_frames
             .entry(terminal_id)
             .or_insert(frame_id);

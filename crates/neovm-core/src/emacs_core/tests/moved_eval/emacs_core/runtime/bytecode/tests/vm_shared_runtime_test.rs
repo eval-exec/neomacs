@@ -385,7 +385,11 @@ fn vm_terminal_and_display_entrypoints_use_shared_runtime() {
                   (= (length (frame-list)) (1+ before))
                   (equal (frame-parameter created 'name) "vm-x-frame")))"#,
         ),
-        "OK (t t wrong-type-argument error error error error error neo t t)"
+        // With the `neo' frame created a display connection is open, so GNU
+        // `check_window_system (NULL)' passes in x-get-resource (nil: no
+        // resource) and x-list-fonts (xfaces.c: a terminal selected frame
+        // lists with FRAME nil, and terminal frames have no font drivers).
+        "OK (t t wrong-type-argument error error nil nil error neo t t)"
     );
 }
 
@@ -1597,7 +1601,10 @@ fn vm_font_stub_tail_uses_direct_dispatch() {
                      (null (font-get-system-normal-font))
                    t)
                  (null (font-has-char-p (font-spec :family "Mono") ?a))
-                 (null (font-info "Mono"))
+                 ;; GNU `Ffont_info' decodes a window-system frame; the
+                 ;; batch terminal frame signals (GNU 31.1 oracle).
+                 (equal (condition-case err (font-info "Mono") (error err))
+                        '(error "Window system frame should be used"))
                  (condition-case nil
                      (font-variation-glyphs nil ?a)
                    (wrong-type-argument t))

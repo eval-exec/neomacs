@@ -6,7 +6,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions, GuiRunStatus,
     GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 fn painted_rows(pixels: &image::RgbaImage, colour: [u8; 3]) -> Vec<u32> {
     (0..pixels.height())
@@ -30,9 +30,7 @@ fn check_current_line(case: &str) {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,
@@ -96,9 +94,7 @@ fn native_line_number_gui_matrix_capacity_matches_attested_gnu() {
     assert!(oracle.is_attested(), "the GNU comparison must be attested");
     assert_eq!(fs::canonicalize(&forced).unwrap(), oracle.executable_path());
     let root = neomacs_infra::workspace_root();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let stamp = neomacs_test_env::fresh_build_stamp::verify(&binary, &root.join("lisp"))
         .expect("Neo GUI needs its matching complete fresh-built Lisp tree");
     assert!(matches!(
@@ -334,8 +330,7 @@ fn validate_gui_capacity_state(
     }
     assert_eq!(state["editor_role"], editor);
     let expected_window_system = match editor {
-        "gnu" => "x",
-        "neo" => "neo",
+        "gnu" | "neo" => "x",
         other => panic!("unsupported GUI capacity editor role: {other}"),
     };
     assert_eq!(state["window_system"], expected_window_system);

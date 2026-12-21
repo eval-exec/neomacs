@@ -913,7 +913,7 @@ use neovm_value::error::{EvalResult, LispCondition, expect_args, signal};
 use neovm_value::value::ValueKind;
 
 #[doc(hidden)]
-pub fn builtin_buffer_local_value(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_buffer_local_value(eval: &mut Context, args: &[Value]) -> EvalResult {
     neovm_value::error::expect_args("buffer-local-value", &args, 2)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
     builtin_buffer_local_value_2(eval, arg(0), arg(1))

@@ -32,17 +32,17 @@ fn coding_system_plist_keyword_keys_work_with_builtin_plist_get() {
     let mut m = mgr();
     let plist = builtin_coding_system_plist(
         &mut m,
-        vec![Value::symbol("utf-8")],
+        &[Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
 
-    let name = crate::emacs_core::builtins::builtin_plist_get(vec![plist, Value::keyword(":name")])
-        .unwrap();
+    let name =
+        crate::emacs_core::builtins::builtin_plist_get(&[plist, Value::keyword(":name")]).unwrap();
     assert_eq!(name, Value::symbol("utf-8"));
 
     let mnemonic =
-        crate::emacs_core::builtins::builtin_plist_get(vec![plist, Value::keyword(":mnemonic")])
+        crate::emacs_core::builtins::builtin_plist_get(&[plist, Value::keyword(":mnemonic")])
             .unwrap();
     assert_eq!(mnemonic, Value::fixnum('U' as i64));
 }
@@ -54,7 +54,7 @@ fn find_coding_systems_region_internal_accepts_raw_unibyte_string() {
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let result = builtin_find_coding_systems_region_internal(&mut eval, vec![raw, Value::NIL]);
+    let result = builtin_find_coding_systems_region_internal(&mut eval, &[raw, Value::NIL]);
     assert_eq!(result.unwrap(), Value::T);
 }
 
@@ -64,7 +64,7 @@ fn find_coding_systems_region_internal_ignores_bad_exclude_for_ascii() {
     let mut eval = crate::test_utils::new_context();
     let result = builtin_find_coding_systems_region_internal(
         &mut eval,
-        vec![Value::string("abc"), Value::NIL, Value::symbol("utf-8")],
+        &[Value::string("abc"), Value::NIL, Value::symbol("utf-8")],
     );
     assert_eq!(result.unwrap(), Value::T);
 }
@@ -75,7 +75,7 @@ fn find_coding_systems_region_internal_rejects_non_list_exclude_for_non_ascii_st
     let mut eval = crate::test_utils::new_context();
     let result = builtin_find_coding_systems_region_internal(
         &mut eval,
-        vec![Value::string("汉"), Value::NIL, Value::symbol("utf-8")],
+        &[Value::string("汉"), Value::NIL, Value::symbol("utf-8")],
     );
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -96,7 +96,7 @@ fn find_coding_systems_region_internal_rejects_non_list_exclude_for_non_ascii_bu
     eval.eval_str("(insert \"汉\")").expect("insert text");
     let result = builtin_find_coding_systems_region_internal(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(2), Value::symbol("utf-8")],
+        &[Value::fixnum(1), Value::fixnum(2), Value::symbol("utf-8")],
     );
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -122,7 +122,7 @@ fn detect_coding_region_highest() {
     let result = builtin_detect_coding_region(
         eval.coding_systems(),
         &eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(4), Value::T],
+        &[Value::fixnum(1), Value::fixnum(4), Value::T],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -141,7 +141,7 @@ fn detect_coding_region_list() {
     let result = builtin_detect_coding_region(
         eval.coding_systems(),
         &eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(4)],
+        &[Value::fixnum(1), Value::fixnum(4)],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .unwrap();
@@ -157,7 +157,7 @@ fn detect_coding_region_rejects_too_many_args() {
     let result = builtin_detect_coding_region(
         eval.coding_systems(),
         &eval.edit.buffers,
-        vec![Value::fixnum(1), Value::fixnum(100), Value::NIL, Value::NIL],
+        &[Value::fixnum(1), Value::fixnum(100), Value::NIL, Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(result.is_err());
@@ -171,7 +171,7 @@ fn detect_coding_region_rejects_non_integer_or_marker_bounds() {
         builtin_detect_coding_region(
             eval.coding_systems(),
             &eval.edit.buffers,
-            vec![Value::string("a"), Value::fixnum(1)],
+            &[Value::string("a"), Value::fixnum(1)],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -180,7 +180,7 @@ fn detect_coding_region_rejects_non_integer_or_marker_bounds() {
         builtin_detect_coding_region(
             eval.coding_systems(),
             &eval.edit.buffers,
-            vec![Value::fixnum(1), Value::string("b")],
+            &[Value::fixnum(1), Value::string("b")],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -189,7 +189,7 @@ fn detect_coding_region_rejects_non_integer_or_marker_bounds() {
         builtin_detect_coding_region(
             eval.coding_systems(),
             &eval.edit.buffers,
-            vec![Value::NIL, Value::fixnum(1)],
+            &[Value::NIL, Value::fixnum(1)],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -198,7 +198,7 @@ fn detect_coding_region_rejects_non_integer_or_marker_bounds() {
         builtin_detect_coding_region(
             eval.coding_systems(),
             &eval.edit.buffers,
-            vec![Value::fixnum(1), Value::NIL],
+            &[Value::fixnum(1), Value::NIL],
             neovm_value::tagged::value::SymbolMode::Bare
         )
         .is_err()
@@ -218,7 +218,7 @@ fn detect_coding_region_validates_accessible_region_like_gnu() {
     let err = builtin_detect_coding_region(
         eval.coding_systems(),
         &eval.edit.buffers,
-        vec![Value::fixnum(0), Value::fixnum(2)],
+        &[Value::fixnum(0), Value::fixnum(2)],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect_err("GNU validate_region rejects positions before point-min");
@@ -242,7 +242,7 @@ fn check_coding_systems_region_semantics() {
     assert!(
         builtin_check_coding_systems_region(
             &mut eval,
-            vec![
+            &[
                 Value::fixnum(1),
                 Value::fixnum(1),
                 Value::list(vec![Value::symbol("utf-8")])
@@ -254,7 +254,7 @@ fn check_coding_systems_region_semantics() {
     assert!(
         builtin_check_coding_systems_region(
             &mut eval,
-            vec![Value::string("x"), Value::fixnum(1), Value::symbol("utf-8")]
+            &[Value::string("x"), Value::fixnum(1), Value::symbol("utf-8")]
         )
         .unwrap()
         .is_nil()
@@ -262,7 +262,7 @@ fn check_coding_systems_region_semantics() {
 
     let start_type_err = builtin_check_coding_systems_region(
         &mut eval,
-        vec![Value::symbol("x"), Value::fixnum(1), Value::symbol("utf-8")],
+        &[Value::symbol("x"), Value::fixnum(1), Value::symbol("utf-8")],
     )
     .unwrap_err();
     match start_type_err.into_kind() {
@@ -278,7 +278,7 @@ fn check_coding_systems_region_semantics() {
 
     let type_err = builtin_check_coding_systems_region(
         &mut eval,
-        vec![Value::fixnum(1), Value::string("x"), Value::symbol("utf-8")],
+        &[Value::fixnum(1), Value::string("x"), Value::symbol("utf-8")],
     )
     .unwrap_err();
     match type_err.into_kind() {
@@ -292,9 +292,9 @@ fn check_coding_systems_region_semantics() {
         other => panic!("expected wrong-type-argument, got {other:?}"),
     }
 
-    assert!(builtin_check_coding_systems_region(&mut eval, vec![]).is_err());
+    assert!(builtin_check_coding_systems_region(&mut eval, &[]).is_err());
     assert!(
-        builtin_check_coding_systems_region(&mut eval, vec![Value::fixnum(1), Value::fixnum(1)])
+        builtin_check_coding_systems_region(&mut eval, &[Value::fixnum(1), Value::fixnum(1)])
             .is_err()
     );
 }
@@ -307,7 +307,7 @@ fn check_coding_systems_region_matches_gnu_validation_order() {
 
     let range_err = builtin_check_coding_systems_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(9),
             Value::fixnum(10),
             Value::list(vec![Value::symbol("no-such-coding")]),
@@ -324,7 +324,7 @@ fn check_coding_systems_region_matches_gnu_validation_order() {
 
     let reversed_err = builtin_check_coding_systems_region(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(3),
             Value::fixnum(2),
             Value::list(vec![Value::symbol("no-such-coding")]),
@@ -342,11 +342,11 @@ fn check_coding_systems_region_matches_gnu_validation_order() {
     assert!(
         builtin_check_coding_systems_region(
             &mut eval,
-            vec![
+            &[
                 Value::fixnum(1),
                 Value::fixnum(2),
                 Value::list(vec![Value::symbol("no-such-coding")]),
-            ],
+            ]
         )
         .expect("GNU ignores coding list for ASCII buffer text")
         .is_nil()
@@ -354,7 +354,7 @@ fn check_coding_systems_region_matches_gnu_validation_order() {
 
     let coding_err = builtin_check_coding_systems_region(
         &mut eval,
-        vec![
+        &[
             Value::string("é"),
             Value::NIL,
             Value::list(vec![Value::symbol("no-such-coding")]),
@@ -372,11 +372,11 @@ fn check_coding_systems_region_matches_gnu_validation_order() {
     assert!(
         builtin_check_coding_systems_region(
             &mut eval,
-            vec![
+            &[
                 Value::string("é"),
                 Value::NIL,
                 Value::cons(Value::symbol("utf-8"), Value::symbol("ignored-tail")),
-            ],
+            ]
         )
         .expect("GNU ignores dotted tail after valid coding cons cars")
         .is_nil()
@@ -388,14 +388,14 @@ fn text_quoting_and_conversion_style_basics() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     assert_eq!(
-        builtin_text_quoting_style(&eval, vec![]).expect("text-quoting-style"),
+        builtin_text_quoting_style(&eval, &[]).expect("text-quoting-style"),
         Value::symbol("curve")
     );
     for style in ["grave", "straight", "curve"] {
         eval.obarray_mut()
             .set_symbol_value("text-quoting-style", Value::from_sym_id(intern(style)));
         assert_eq!(
-            builtin_text_quoting_style(&eval, vec![]).expect("text-quoting-style explicit style"),
+            builtin_text_quoting_style(&eval, &[]).expect("text-quoting-style explicit style"),
             Value::from_sym_id(intern(style))
         );
     }
@@ -403,22 +403,22 @@ fn text_quoting_and_conversion_style_basics() {
         eval.obarray_mut()
             .set_symbol_value("text-quoting-style", Value::from_sym_id(intern(style)));
         assert_eq!(
-            builtin_text_quoting_style(&eval, vec![]).expect("text-quoting-style fallback"),
+            builtin_text_quoting_style(&eval, &[]).expect("text-quoting-style fallback"),
             Value::symbol("curve")
         );
     }
-    assert!(builtin_text_quoting_style(&eval, vec![Value::NIL]).is_err());
+    assert!(builtin_text_quoting_style(&eval, &[Value::NIL]).is_err());
     assert_eq!(
-        builtin_set_text_conversion_style(vec![Value::symbol("latin-1")])
+        builtin_set_text_conversion_style(&[Value::symbol("latin-1")])
             .expect("set-text-conversion-style"),
         Value::NIL
     );
     assert_eq!(
-        builtin_set_text_conversion_style(vec![Value::symbol("foo"), Value::symbol("bar")])
+        builtin_set_text_conversion_style(&[Value::symbol("foo"), Value::symbol("bar")])
             .expect("set-text-conversion-style 2 args"),
         Value::NIL
     );
-    assert!(builtin_set_text_conversion_style(vec![]).is_err());
+    assert!(builtin_set_text_conversion_style(&[]).is_err());
 }
 
 /// The nil-`text-quoting-style` decision, branch for branch against GNU
@@ -429,8 +429,7 @@ fn text_quoting_style_nil_reads_flag_and_standard_display_table() {
 
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let style =
-        |eval: &Context| builtin_text_quoting_style(eval, vec![]).expect("text-quoting-style");
+    let style = |eval: &Context| builtin_text_quoting_style(eval, &[]).expect("text-quoting-style");
 
     // Library contexts are batch-shaped and assume the parity harness's UTF-8
     // locale; a bare context has no display table, so nil is `curve`
@@ -950,7 +949,7 @@ fn register_jisx0208_for_detect() {
         Value::fixnum(126),
     ]); // 94x94 code-space
     args[5] = Value::fixnum(66); // iso-final-char 'B'
-    neovm_text::emacs_core::charset::builtin_define_charset_internal(args).unwrap();
+    neovm_text::emacs_core::charset::builtin_define_charset_internal(&args).unwrap();
 }
 
 const ISO7_DESIGNATION: &[u8] = b"\x1b$B$3\x1b(B";

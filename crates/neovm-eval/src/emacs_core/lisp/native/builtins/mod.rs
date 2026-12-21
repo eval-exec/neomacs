@@ -469,7 +469,7 @@ pub mod misc_eval;
 pub mod search;
 mod stubs;
 #[doc(hidden)]
-pub use byte_code::{builtin_byte_code, builtin_byte_code_slice};
+pub use byte_code::builtin_byte_code;
 #[cfg(feature = "test-support")]
 pub use stubs::FACE_ATTRIBUTES_VECTOR_LEN;
 #[cfg(all(test, not(feature = "test-support")))]
@@ -495,7 +495,7 @@ pub use higher_order::*;
 #[doc(hidden)]
 pub mod higher_order_test_support {
     pub use super::higher_order::{
-        CapturedSortPredicate, builtin_sort_slice, resolve_sort_predicate_for_test,
+        CapturedSortPredicate, builtin_sort, resolve_sort_predicate_for_test,
     };
     // Owned-instance rooting surface for the re-homed root-domain oracle
     // (peer 12:57Z (a)): the cross-crate build only; eval's own test build
@@ -628,8 +628,8 @@ pub fn dispatch_builtin_by_id(
 
 #[doc(hidden)]
 pub use super::subr::{
-    FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, NativeFn, NoEvalPlaceholder,
-    NoEvalPolicy, SubrArity, SubrSpec,
+    FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, NoEvalPlaceholder,
+    NoEvalPolicy, SubrSpec,
 };
 use neovm_value::intern::WellKnown;
 
@@ -729,13 +729,7 @@ mod predicate_walk_gc_test;
 /// Build it only when a subscriber is listening at DEBUG; the untraced path
 /// is the bare primitive.
 #[doc(hidden)]
-#[inline]
-pub fn run_hooks_traced(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    run_hooks_traced_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn run_hooks_traced_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn run_hooks_traced(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     if !tracing::enabled!(tracing::Level::DEBUG) {
         return builtin_run_hooks_slice(eval, args);
@@ -758,19 +752,13 @@ pub fn run_hooks_traced_slice(eval: &mut super::eval::Context, args: &[Value]) -
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn load_traced(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    load_traced_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn load_traced_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn load_traced(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     if !tracing::enabled!(tracing::Level::DEBUG) {
-        return builtin_load_slice(eval, args);
+        return builtin_load(eval, args);
     }
     let file_name = args.first().map(|a| format!("{}", a)).unwrap_or_default();
     tracing::debug!(file = %file_name, "load called");
-    let result = builtin_load_slice(eval, args);
+    let result = builtin_load(eval, args);
     tracing::debug!(file = %file_name, ok = result.is_ok(), "load returned");
     result
 }
@@ -796,64 +784,32 @@ pub fn message_traced(eval: &mut super::eval::Context, args: &[Value]) -> EvalRe
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn coding_system_aliases(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    coding_system_aliases_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn coding_system_aliases_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn coding_system_aliases(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_aliases_slice(
+    neovm_text::emacs_core::coding::builtin_coding_system_aliases(
         &mut eval.coding_systems,
         args,
         mode,
     )
 }
 #[doc(hidden)]
-#[inline]
-pub fn coding_system_plist(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    coding_system_plist_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn coding_system_plist_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn coding_system_plist(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_plist_slice(
+    neovm_text::emacs_core::coding::builtin_coding_system_plist(
         &mut eval.coding_systems,
         args,
         mode,
     )
 }
 #[doc(hidden)]
-#[inline]
-pub fn coding_system_put(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    coding_system_put_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn coding_system_put_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn coding_system_put(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_put_slice(
-        &mut eval.coding_systems,
-        args,
-        mode,
-    )
+    neovm_text::emacs_core::coding::builtin_coding_system_put(&mut eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
-#[inline]
-pub fn coding_system_base(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    coding_system_base_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn coding_system_base_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn coding_system_base(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_base_slice(
-        &eval.coding_systems,
-        args,
-        mode,
-    )
+    neovm_text::emacs_core::coding::builtin_coding_system_base(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
 pub fn coding_system_eol_type(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
@@ -861,131 +817,51 @@ pub fn coding_system_eol_type(eval: &mut super::eval::Context, args: &[Value]) -
     neovm_text::emacs_core::coding::builtin_coding_system_eol_type(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
-#[inline]
-pub fn detect_coding_string(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    detect_coding_string_slice(eval, &args)
+pub fn detect_coding_string(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    neovm_text::emacs_core::coding::builtin_detect_coding_string_in_context(eval, args)
+}
+#[doc(hidden)]
+pub fn detect_coding_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    neovm_text::emacs_core::coding::builtin_detect_coding_region_in_context(eval, args)
+}
+#[doc(hidden)]
+pub fn keyboard_coding_system(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    neovm_text::emacs_core::coding::builtin_keyboard_coding_system(&eval.coding_systems, args)
+}
+#[doc(hidden)]
+pub fn terminal_coding_system(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    neovm_text::emacs_core::coding::builtin_terminal_coding_system(&eval.coding_systems, args)
+}
+#[doc(hidden)]
+pub fn coding_system_priority_list(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    neovm_text::emacs_core::coding::builtin_coding_system_priority_list(&eval.coding_systems, args)
 }
 
 #[doc(hidden)]
-pub fn detect_coding_string_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_detect_coding_string_in_context_slice(eval, args)
-}
-#[doc(hidden)]
-#[inline]
-pub fn detect_coding_region(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    detect_coding_region_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn detect_coding_region_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_detect_coding_region_in_context_slice(eval, args)
-}
-#[doc(hidden)]
-#[inline]
-pub fn keyboard_coding_system(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    keyboard_coding_system_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn keyboard_coding_system_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_keyboard_coding_system_slice(&eval.coding_systems, args)
-}
-#[doc(hidden)]
-#[inline]
-pub fn terminal_coding_system(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    terminal_coding_system_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn terminal_coding_system_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_terminal_coding_system_slice(&eval.coding_systems, args)
-}
-#[doc(hidden)]
-#[inline]
-pub fn coding_system_priority_list(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    coding_system_priority_list_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn coding_system_priority_list_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_coding_system_priority_list_slice(
-        &eval.coding_systems,
-        args,
-    )
-}
-
-#[doc(hidden)]
-#[inline]
-pub fn coding_system_p(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    coding_system_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn coding_system_p_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn coding_system_p(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_p_slice(&eval.coding_systems, args, mode)
+    neovm_text::emacs_core::coding::builtin_coding_system_p(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
-#[inline]
-pub fn check_coding_system(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    check_coding_system_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn check_coding_system_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn check_coding_system(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_check_coding_system_slice(
-        &eval.coding_systems,
-        args,
-        mode,
-    )
+    neovm_text::emacs_core::coding::builtin_check_coding_system(&eval.coding_systems, args, mode)
 }
 #[doc(hidden)]
-#[inline]
-pub fn check_coding_systems_region(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    check_coding_systems_region_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn check_coding_systems_region_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
-    neovm_text::emacs_core::coding::builtin_check_coding_systems_region_slice(eval, args)
+pub fn check_coding_systems_region(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    neovm_text::emacs_core::coding::builtin_check_coding_systems_region(eval, args)
 }
 #[doc(hidden)]
-#[inline]
 pub fn define_coding_system_internal(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    define_coding_system_internal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn define_coding_system_internal_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
     // GNU routes `error()` templates through doprnt, which follows the
     // current text-quoting-style (doprnt.c:493-499).
-    let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
-        mode,
-    );
+    let quoting_style = eval.effective_text_quoting_style();
     let result =
-        neovm_text::emacs_core::coding::builtin_define_coding_system_internal_with_quoting_style_slice(
+        neovm_text::emacs_core::coding::builtin_define_coding_system_internal_with_quoting_style(
             &mut eval.coding_systems,
             args,
             mode,
@@ -1022,18 +898,9 @@ pub fn define_coding_system_internal_slice(
     Ok(result)
 }
 #[doc(hidden)]
-#[inline]
-pub fn define_coding_system_alias(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    define_coding_system_alias_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn define_coding_system_alias_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn define_coding_system_alias(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    let names = neovm_text::emacs_core::coding::define_coding_system_alias_with_subsidiaries_slice(
+    let names = neovm_text::emacs_core::coding::define_coding_system_alias_with_subsidiaries(
         &mut eval.coding_systems,
         args,
         mode,
@@ -1054,18 +921,9 @@ pub fn define_coding_system_alias_slice(
     Ok(Value::NIL)
 }
 #[doc(hidden)]
-#[inline]
-pub fn set_coding_system_priority(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    set_coding_system_priority_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn set_coding_system_priority_slice(
-    eval: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn set_coding_system_priority(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    let result = neovm_text::emacs_core::coding::builtin_set_coding_system_priority_slice(
+    let result = neovm_text::emacs_core::coding::builtin_set_coding_system_priority(
         &mut eval.coding_systems,
         args,
         mode,
@@ -1087,63 +945,36 @@ pub fn set_coding_system_priority_slice(
     Ok(result)
 }
 #[doc(hidden)]
-#[inline]
 pub fn set_keyboard_coding_system_internal(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    set_keyboard_coding_system_internal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn set_keyboard_coding_system_internal_slice(
-    eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system_internal_slice(
+    neovm_text::emacs_core::coding::builtin_set_keyboard_coding_system_internal(
         &mut eval.coding_systems,
         args,
         mode,
     )
 }
 #[doc(hidden)]
-#[inline]
 pub fn set_safe_terminal_coding_system_internal(
     eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    set_safe_terminal_coding_system_internal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn set_safe_terminal_coding_system_internal_slice(
-    eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_set_safe_terminal_coding_system_internal_slice(
+    neovm_text::emacs_core::coding::builtin_set_safe_terminal_coding_system_internal(
         &mut eval.coding_systems,
         args,
         mode,
     )
 }
 #[doc(hidden)]
-#[inline]
 pub fn set_terminal_coding_system_internal(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    set_terminal_coding_system_internal_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn set_terminal_coding_system_internal_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_set_terminal_coding_system_internal_slice(
+    neovm_text::emacs_core::coding::builtin_set_terminal_coding_system_internal(
         &mut eval.coding_systems,
         args,
         mode,
@@ -1417,13 +1248,7 @@ mod vm_profile_test;
 /// cannot cross its statically linked std into our `catch_unwind`, and no
 /// legitimate Lisp input panics the evaluator on demand.
 #[doc(hidden)]
-#[inline]
-pub fn neovm_internal_panic(_eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    neovm_internal_panic_slice(_eval, &args)
-}
-
-#[doc(hidden)]
-pub fn neovm_internal_panic_slice(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn neovm_internal_panic(_eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let message = args
         .first()
         .and_then(|v| v.as_lisp_string())

@@ -364,7 +364,7 @@ fn refresh_retired_process_ephemeron_unions_the_arm_time_fields() {
     obarray.set_symbol_value_id(owner, arm_time);
 
     // The concurrent driver refreshes before the termination fixpoint
-    // (terminate_concurrent_mark -> refresh_armed_retired_process_fields).
+    // (terminate_concurrent_mark -> refresh_armed_ephemeron_fields).
     heap.refresh_retired_process_ephemeron(process_id, vec![current]);
     let _ = heap.finish_stopped_mark_adapters();
 
@@ -376,5 +376,61 @@ fn refresh_retired_process_ephemeron_unions_the_arm_time_fields() {
         heap.is_value_marked(arm_time),
         "the union keeps the arm-time field: a replace would sweep it though Lisp owns it"
     );
+    heap.complete_collection_for_test();
+}
+
+#[test]
+fn refresh_killed_buffer_and_deleted_frame_window_ephemerons_union_arm_time_fields() {
+    let mut heap = TaggedHeap::new();
+    set_tagged_heap(&mut heap);
+
+    let buf_id = BufferId(0x7762);
+    let buf_obj = heap.alloc_buffer(buf_id);
+    heap.register_buffer_value(buf_id, buf_obj);
+    let buf_arm = heap.alloc_cons(TaggedValue::fixnum(10), TaggedValue::NIL);
+    let buf_cur = heap.alloc_cons(TaggedValue::fixnum(11), TaggedValue::NIL);
+
+    let frame_id = 0x7763u64;
+    let frame_obj = heap.alloc_frame(frame_id);
+    heap.register_frame_value(frame_id, frame_obj);
+    let frame_arm = heap.alloc_cons(TaggedValue::fixnum(20), TaggedValue::NIL);
+    let frame_cur = heap.alloc_cons(TaggedValue::fixnum(21), TaggedValue::NIL);
+
+    let win_id = 0x7764u64;
+    let win_obj = heap.alloc_window(win_id);
+    heap.register_window_value(win_id, win_obj);
+    let win_arm = heap.alloc_cons(TaggedValue::fixnum(30), TaggedValue::NIL);
+    let win_cur = heap.alloc_cons(TaggedValue::fixnum(31), TaggedValue::NIL);
+
+    heap.arm_killed_buffer_ephemerons(vec![(buf_id, vec![buf_arm])]);
+    heap.arm_deleted_frame_ephemerons(vec![(frame_id, vec![frame_arm])]);
+    heap.arm_deleted_window_ephemerons(vec![(win_id, vec![win_arm])]);
+
+    heap.begin_stw_collection_for_test();
+    heap.seed_root(buf_obj);
+    heap.seed_root(frame_obj);
+    heap.seed_root(win_obj);
+    heap.incremental_drain_all();
+
+    // Refresh twice (simulating a retried drain) with pre-allocated white
+    // objects; union must keep both arm-time and current without dropping the
+    // SATB preimage.
+    for _ in 0..2 {
+        heap.refresh_killed_buffer_ephemeron(buf_id, vec![buf_cur]);
+        heap.refresh_deleted_frame_ephemeron(frame_id, vec![frame_cur]);
+        heap.refresh_deleted_window_ephemeron(win_id, vec![win_cur]);
+    }
+    let _ = heap.finish_stopped_mark_adapters();
+
+    for (label, val) in [
+        ("buffer arm-time", buf_arm),
+        ("buffer current", buf_cur),
+        ("frame arm-time", frame_arm),
+        ("frame current", frame_cur),
+        ("window arm-time", win_arm),
+        ("window current", win_cur),
+    ] {
+        assert!(heap.is_value_marked(val), "{label} must stay marked");
+    }
     heap.complete_collection_for_test();
 }

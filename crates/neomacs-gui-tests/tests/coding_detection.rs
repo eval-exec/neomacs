@@ -4,7 +4,7 @@ use neomacs_gui_tests::{
     CommandSpec, DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions,
     GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
 fn assert_detected_files(state: &serde_json::Value, directory: &std::path::Path) {
     let cases = state["cases"].as_array().expect("reported file cases");
@@ -80,9 +80,7 @@ fn preferred_gbk_and_windows_1252_files_match_gnu_in_gui() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

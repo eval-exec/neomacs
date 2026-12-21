@@ -13,7 +13,7 @@ use crate::buffer::{
 use crate::emacs_core::buffer::{
     BufferMultibyteConversionMode, buffer_insert_lisp_string_from_lisp_string,
     buffer_insert_piece_from_string, buffer_slice_value_range, build_multibyte_conversion_byte_map,
-    builtin_narrow_to_region, convert_buffer_string_for_multibyte, current_buffer_multibyte,
+    builtin_narrow_to_region_2, convert_buffer_string_for_multibyte, current_buffer_multibyte,
     decode_chars_with_byte_offsets, eq_fixnum_zero, expect_integer_or_marker_in_buffers,
     is_hidden_buffer, lisp_string_byte_to_char, lisp_string_from_buffer_bytes,
     other_buffer_designator, remap_old_byte_to_new_boundary, remap_text_property_table,
@@ -26,15 +26,7 @@ use crate::emacs_core::error::{
 use crate::emacs_core::value::{Value, ValueKind, VecLikeType};
 use neovm_edit::emacs_core::edit_host::EditHost;
 
-#[inline]
 pub(crate) fn builtin_replace_region_contents(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_replace_region_contents_slice(eval, &args)
-}
-
-pub(crate) fn builtin_replace_region_contents_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -69,7 +61,7 @@ pub(crate) fn builtin_replace_region_contents_slice(
             }
         }
         let narrow_result =
-            builtin_narrow_to_region(eval, vec![Value::fixnum(start), Value::fixnum(end)])
+            builtin_narrow_to_region_2(eval, Value::fixnum(start), Value::fixnum(end))
                 .and_then(|_| eval.funcall_general(source, Vec::<Value>::new()));
         let narrow_result = eval.unbind_to_with_result(count, narrow_result);
         source = narrow_result?;
@@ -310,7 +302,7 @@ pub(crate) fn builtin_replace_region_contents_slice(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_replace_buffer_contents(
     eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args_range("replace-buffer-contents", &args, 1, 3)?;
     // GNU 31's `replace-buffer-contents` (subr.el) is a thin wrapper:
@@ -351,19 +343,10 @@ pub(crate) fn builtin_replace_buffer_contents(
         }
     }
 
-    builtin_replace_region_contents(eval, region_args)
+    builtin_replace_region_contents(eval, &region_args)
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_set_buffer_multibyte(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_set_buffer_multibyte_slice(eval, &args)
-}
-
-pub(crate) fn builtin_set_buffer_multibyte_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -701,16 +684,7 @@ pub(crate) fn builtin_set_buffer_multibyte_slice(
     Ok(flag)
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_buffer_list(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_buffer_list_slice(eval, &args)
-}
-
-pub(crate) fn builtin_buffer_list_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -753,16 +727,7 @@ pub(crate) fn builtin_buffer_list_slice(
     Ok(Value::list(vals))
 }
 
-#[cfg(test)]
-#[inline]
 pub(crate) fn builtin_other_buffer(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_other_buffer_slice(eval, &args)
-}
-
-pub(crate) fn builtin_other_buffer_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

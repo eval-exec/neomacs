@@ -221,11 +221,8 @@ fn set_text(eval: &mut crate::emacs_core::eval::Context, text: &str) {
 }
 
 fn modify(eval: &mut crate::emacs_core::eval::Context, ch: char, descriptor: &str) {
-    builtin_modify_syntax_entry(
-        eval,
-        vec![Value::fixnum(ch as i64), Value::string(descriptor)],
-    )
-    .expect("modify-syntax-entry");
+    builtin_modify_syntax_entry(eval, &[Value::fixnum(ch as i64), Value::string(descriptor)])
+        .expect("modify-syntax-entry");
 }
 
 /// Five comment dialects the scanner treats differently.
@@ -295,7 +292,7 @@ fn backward_comment(
         buf.goto_emacs_byte_pos(byte);
     }
     BACK_COMMENT_SAFE_BYPASS.with(|b| b.set(bypass));
-    let out = builtin_forward_comment(eval, vec![Value::fixnum(-1)]).expect("forward-comment");
+    let out = builtin_forward_comment(eval, &[Value::fixnum(-1)]).expect("forward-comment");
     BACK_COMMENT_SAFE_BYPASS.with(|b| b.set(false));
     let point = eval
         .edit

@@ -168,7 +168,7 @@ fn accept_process_output_drains_a_ready_burst_in_one_call() {
             .unwrap();
         let result = builtin_accept_process_output(
             &mut eval,
-            vec![
+            &[
                 if targeted {
                     Value::make_process(hot)
                 } else {
@@ -195,7 +195,7 @@ fn accept_process_output_drains_a_ready_burst_in_one_call() {
             Some(128),
             "one accept must drain the burst"
         );
-        builtin_delete_process(&mut eval, vec![Value::make_process(hot)]).unwrap();
+        builtin_delete_process(&mut eval, &[Value::make_process(hot)]).unwrap();
         assert_eq!(
             eval.eval_str("(save-current-buffer (set-buffer \"accept-burst\") (buffer-size))")
                 .unwrap()
@@ -245,7 +245,7 @@ fn completed_accept_yields_after_a_bounded_minimum_drain() {
         .unwrap();
     let result = builtin_accept_process_output(
         &mut eval,
-        vec![Value::make_process(hot), Value::NIL, Value::NIL, Value::NIL],
+        &[Value::make_process(hot), Value::NIL, Value::NIL, Value::NIL],
     )
     .unwrap();
 

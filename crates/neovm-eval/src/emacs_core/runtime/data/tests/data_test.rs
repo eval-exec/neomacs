@@ -81,7 +81,7 @@ fn uninterned_value_cells_ignore_buffer_local_namesakes() {
         .expect("current buffer")
         .set_buffer_local("depth-alist", Value::fixnum(7));
 
-    builtin_set(&mut ctx, vec![Value::from_sym_id(uninterned), Value::NIL])
+    builtin_set(&mut ctx, &[Value::from_sym_id(uninterned), Value::NIL])
         .expect("set should bind uninterned symbol");
 
     assert_eq!(
@@ -101,7 +101,7 @@ fn uninterned_value_cells_ignore_buffer_local_namesakes() {
     let value = default_value(&mut ctx, vec![Value::from_sym_id(uninterned)])
         .expect("default-value should read uninterned symbol");
     assert_eq!(value, Value::NIL);
-    let symbol_value = builtin_symbol_value(&mut ctx, vec![Value::from_sym_id(uninterned)])
+    let symbol_value = builtin_symbol_value(&mut ctx, &[Value::from_sym_id(uninterned)])
         .expect("symbol-value should read uninterned symbol");
     assert_eq!(symbol_value, Value::NIL);
 }
@@ -145,7 +145,7 @@ fn set_default_preserves_current_buffer_local_binding() {
         Value::fixnum(99)
     );
     assert_eq!(
-        builtin_symbol_value(&mut ctx, vec![Value::symbol("vm-set-default-local")])
+        builtin_symbol_value(&mut ctx, &[Value::symbol("vm-set-default-local")])
             .expect("symbol-value"),
         Value::fixnum(7)
     );

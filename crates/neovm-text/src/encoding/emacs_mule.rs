@@ -442,7 +442,7 @@ mod tests {
         args[5] = Value::fixnum(65);
         args[7] = Value::fixnum(129);
         args[11] = Value::fixnum(160);
-        crate::emacs_core::charset::builtin_define_charset_internal(args).unwrap();
+        crate::emacs_core::charset::builtin_define_charset_internal(&args).unwrap();
     }
 
     fn internal(codes: &[u32]) -> Vec<u8> {

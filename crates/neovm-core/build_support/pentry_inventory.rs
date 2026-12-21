@@ -4,6 +4,7 @@
 //! syntax fails the architecture gate; installed-catalog tests also check the
 //! active configuration against this all-configuration source inventory.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -159,7 +160,7 @@ impl Scanner<'_> {
             scanner.visit_block(&block);
             if scanner.template_constructors != 1 {
                 scanner.errors.push(format!(
-                    "{}: register_pure_subr expansion must contain exactly one explicitly World-classified SubrSpec::new constructor",
+                    "{}: register_pure_subr expansion must contain exactly one explicitly World-classified SubrSpec::variadic constructor",
                     self.source
                 ));
             }
@@ -237,6 +238,31 @@ fn path_pair(path: &syn::Path) -> Option<(String, String)> {
     Some((owner, method))
 }
 
+/// The `SubrSpec` constructors a primitive registration may use. Anything
+/// else fails closed, so a new constructor must be classified here first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SubrConstructor {
+    /// `SubrSpec::variadic`: the `&[Value]` ABI, the only constructor a
+    /// name-parameter template may use.
+    Variadic,
+    /// `SubrSpec::fixed0` .. `SubrSpec::fixed8`.
+    Fixed,
+    /// `SubrSpec::evaluator`.
+    Evaluator,
+}
+
+impl SubrConstructor {
+    fn parse(method: &str) -> Option<Self> {
+        Some(match method {
+            "variadic" => Self::Variadic,
+            "fixed0" | "fixed1" | "fixed2" | "fixed3" | "fixed4" | "fixed5" | "fixed6"
+            | "fixed7" | "fixed8" => Self::Fixed,
+            "evaluator" => Self::Evaluator,
+            _ => return None,
+        })
+    }
+}
+
 fn literal_name(expression: &Expr) -> Option<String> {
     if let Expr::Lit(literal) = expression
         && let syn::Lit::Str(name) = &literal.lit
@@ -254,10 +280,88 @@ fn contains_ident(tokens: TokenStream, expected: &str) -> bool {
     })
 }
 
+/// The Cargo feature that exposes test support to dependent crates' test
+/// builds. No production build enables it.
+const TEST_SUPPORT_FEATURE: &str = "test-support";
+
+/// What a `cfg` predicate is in the production build this inventory
+/// describes: `test` is off and so is [`TEST_SUPPORT_FEATURE`]. Every other
+/// configuration option (target, other features) can go either way, since
+/// the inventory covers all production configurations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProductionCfg {
+    Enabled,
+    Disabled,
+    Either,
+}
+
+impl ProductionCfg {
+    fn of(predicate: &syn::Meta) -> Self {
+        match predicate {
+            syn::Meta::Path(path) if path.is_ident("test") => Self::Disabled,
+            syn::Meta::NameValue(option) if option.path.is_ident("feature") => {
+                match &option.value {
+                    Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(feature),
+                        ..
+                    }) if feature.value() == TEST_SUPPORT_FEATURE => Self::Disabled,
+                    _ => Self::Either,
+                }
+            }
+            syn::Meta::List(list) => {
+                let Ok(operands) =
+                    list.parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)
+                else {
+                    return Self::Either;
+                };
+                let mut operands = operands.iter().map(Self::of);
+                if list.path.is_ident("not") {
+                    match (operands.next(), operands.next()) {
+                        (Some(operand), None) => operand.not(),
+                        _ => Self::Either,
+                    }
+                } else if list.path.is_ident("all") {
+                    operands.fold(Self::Enabled, Self::and)
+                } else if list.path.is_ident("any") {
+                    operands.fold(Self::Disabled, Self::or)
+                } else {
+                    Self::Either
+                }
+            }
+            syn::Meta::Path(_) | syn::Meta::NameValue(_) => Self::Either,
+        }
+    }
+
+    fn not(self) -> Self {
+        match self {
+            Self::Enabled => Self::Disabled,
+            Self::Disabled => Self::Enabled,
+            Self::Either => Self::Either,
+        }
+    }
+
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Disabled, _) | (_, Self::Disabled) => Self::Disabled,
+            (Self::Enabled, Self::Enabled) => Self::Enabled,
+            (Self::Either, _) | (_, Self::Either) => Self::Either,
+        }
+    }
+
+    fn or(self, other: Self) -> Self {
+        self.not().and(other.not()).not()
+    }
+}
+
+/// Whether the item these attributes decorate is compiled out of every
+/// production build: `#[cfg(test)]`, `#[cfg(any(test, feature =
+/// "test-support"))]` and the like.
 fn test_only(attributes: &[syn::Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         attribute.path().is_ident("cfg")
-            && matches!(&attribute.meta, syn::Meta::List(list) if list.tokens.to_string() == "test")
+            && attribute
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|predicate| ProductionCfg::of(&predicate) == ProductionCfg::Disabled)
     })
 }
 
@@ -283,7 +387,22 @@ fn item_attributes(item: &Item) -> &[syn::Attribute] {
     }
 }
 
+/// The file that defines `SubrSpec`. Its fields are private, so a struct
+/// literal can compile only here and in descendant modules.
+const SUBR_SPEC_DEFINITION: &str = "src/emacs_core/lisp/native/subr/mod.rs";
+/// The shared body of the classified native constructors (`variadic`,
+/// `fixed0` .. `fixed8`): the one place a `SubrSpec` literal is the
+/// constructor itself rather than a registration that bypasses one.
+const SUBR_SPEC_CONSTRUCTOR_BODY: &str = "make_native_subr_spec";
+
 impl<'ast> Visit<'ast> for Scanner<'_> {
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if self.source == SUBR_SPEC_DEFINITION && item.sig.ident == SUBR_SPEC_CONSTRUCTOR_BODY {
+            return;
+        }
+        visit::visit_item_fn(self, item);
+    }
+
     fn visit_item(&mut self, item: &'ast Item) {
         if !test_only(item_attributes(item)) {
             visit::visit_item(self, item);
@@ -365,28 +484,15 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 return;
             }
             if owner == "SubrSpec" {
-                if !matches!(
-                    method.as_str(),
-                    "new"
-                        | "fixed0"
-                        | "fixed1"
-                        | "fixed2"
-                        | "fixed3"
-                        | "fixed4"
-                        | "fixed5"
-                        | "fixed6"
-                        | "fixed7"
-                        | "fixed8"
-                        | "evaluator"
-                ) {
+                let Some(constructor) = SubrConstructor::parse(&method) else {
                     self.errors.push(format!(
                         "{}: unsupported SubrSpec constructor: {method}",
                         self.source
                     ));
                     return;
-                }
+                };
                 if matches!(self.context, ScanContext::PureTemplate) {
-                    if method == "new"
+                    if constructor == SubrConstructor::Variadic
                         && call.args.first().and_then(literal_name).is_none()
                         && matches!(self.mark, DeclarationMark::World)
                     {
@@ -402,7 +508,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 }
                 match call.args.first().and_then(literal_name) {
                     Some(name) => self.record(CatalogKind::Primitive, name, self.mark),
-                    None if method == "evaluator"
+                    None if constructor == SubrConstructor::Evaluator
                         && self.source == "src/emacs_core/runtime/eval/subrs.rs" =>
                     {
                         match self.mark {
@@ -441,6 +547,174 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             return;
         }
         visit::visit_expr_struct(self, expression);
+    }
+}
+
+/// Removes `.` and `..` components without touching the file system, so a
+/// `#[path]` target compares equal to the path the directory walk produced.
+fn lexically_normal(path: &Path) -> PathBuf {
+    let mut normal = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normal.pop();
+            }
+            other => normal.push(other),
+        }
+    }
+    normal
+}
+
+/// The value of a `#[path = "..."]` attribute, if the item carries one.
+fn path_attribute(attributes: &[syn::Attribute]) -> Option<String> {
+    attributes
+        .iter()
+        .find_map(|attribute| match &attribute.meta {
+            syn::Meta::NameValue(option) if option.path.is_ident("path") => match &option.value {
+                Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(path),
+                    ..
+                }) => Some(path.value()),
+                _ => None,
+            },
+            _ => None,
+        })
+}
+
+/// The source files compiled only into test builds. The directory walk finds
+/// every `.rs` file, so without this a module such as `src/test_utils.rs`
+/// (declared `#[cfg(any(test, feature = "test-support"))] pub mod
+/// test_utils;`) and the generated file it `include!`s would be scanned as
+/// production registrations.
+///
+/// A file is test-only when test-only code reaches it: an out-of-line `mod`
+/// or an `include!` inside a test-gated item, or anywhere in a file that is
+/// itself test-only. [`Self::of`] runs that rule to a fixpoint.
+#[derive(Default)]
+struct TestOnlyFiles {
+    files: BTreeSet<PathBuf>,
+    /// The directories of test-only modules' own out-of-line children.
+    directories: BTreeSet<PathBuf>,
+}
+
+impl TestOnlyFiles {
+    fn of<'a>(sources: impl Iterator<Item = (&'a Path, &'a syn::File)> + Clone) -> Self {
+        let mut test_only = Self::default();
+        loop {
+            let known = test_only.files.len() + test_only.directories.len();
+            for (path, file) in sources.clone() {
+                let in_test_file = test_only.contains(path);
+                TestOnlyReach::new(&mut test_only, path, in_test_file).visit_file(file);
+            }
+            if test_only.files.len() + test_only.directories.len() == known {
+                return test_only;
+            }
+        }
+    }
+
+    /// Records a test-only module file and the directory its own `mod`
+    /// children live in.
+    fn module_file(&mut self, target: PathBuf) {
+        let children = if target.file_name().is_some_and(|name| name == "mod.rs") {
+            target.parent().map(Path::to_path_buf)
+        } else {
+            target
+                .parent()
+                .map(|parent| parent.join(target.file_stem().unwrap_or_default()))
+        };
+        self.directories.extend(children);
+        self.files.insert(target);
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        let path = lexically_normal(path);
+        self.files.contains(&path)
+            || self
+                .directories
+                .iter()
+                .any(|directory| path.starts_with(directory))
+    }
+}
+
+/// Walks one file and records what its test-only code reaches, following the
+/// Rust reference's module-path rules.
+struct TestOnlyReach<'a> {
+    found: &'a mut TestOnlyFiles,
+    /// The directory of the scanned file: `include!` and a top-level
+    /// `#[path]` resolve against it.
+    file_directory: PathBuf,
+    /// Where a `#[path]` resolves at the current inline-module depth.
+    path_base: PathBuf,
+    /// Where a plain `mod name;` looks for `name.rs` at the current depth.
+    children: PathBuf,
+    test_scope: bool,
+}
+
+impl<'a> TestOnlyReach<'a> {
+    fn new(found: &'a mut TestOnlyFiles, path: &Path, test_scope: bool) -> Self {
+        let file_directory = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        let mod_rs = path
+            .file_name()
+            .is_some_and(|name| name == "mod.rs" || name == "lib.rs" || name == "main.rs");
+        let children = if mod_rs {
+            file_directory.clone()
+        } else {
+            file_directory.join(path.file_stem().unwrap_or_default())
+        };
+        Self {
+            found,
+            path_base: file_directory.clone(),
+            file_directory,
+            children,
+            test_scope,
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for TestOnlyReach<'_> {
+    fn visit_item(&mut self, item: &'ast Item) {
+        let outer = self.test_scope;
+        self.test_scope |= test_only(item_attributes(item));
+        visit::visit_item(self, item);
+        self.test_scope = outer;
+    }
+
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        let name = module.ident.to_string();
+        if module.content.is_some() {
+            let nested = self.children.join(&name);
+            let outer_path_base = std::mem::replace(&mut self.path_base, nested.clone());
+            let outer_children = std::mem::replace(&mut self.children, nested);
+            visit::visit_item_mod(self, module);
+            self.path_base = outer_path_base;
+            self.children = outer_children;
+        } else if self.test_scope {
+            match path_attribute(&module.attrs) {
+                Some(target) => self
+                    .found
+                    .module_file(lexically_normal(&self.path_base.join(target))),
+                None => {
+                    self.found
+                        .files
+                        .insert(lexically_normal(&self.children.join(format!("{name}.rs"))));
+                    self.found
+                        .directories
+                        .insert(lexically_normal(&self.children.join(&name)));
+                }
+            }
+        }
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if self.test_scope && mac.path.is_ident("include") {
+            if let Ok(target) = mac.parse_body::<syn::LitStr>() {
+                self.found
+                    .files
+                    .insert(lexically_normal(&self.file_directory.join(target.value())));
+            }
+        }
+        visit::visit_macro(self, mac);
     }
 }
 
@@ -1106,12 +1380,18 @@ fn generate_inner(
         }
     }
     files.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-    let mut records = Vec::new();
+    let mut parsed = Vec::with_capacity(files.len());
     for (_, relative, path) in files {
-        let source =
-            fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let file =
-            syn::parse_file(&source).map_err(|error| format!("{}: {error}", path.display()))?;
+        let file = parse_source(&path)?;
+        parsed.push((relative, path, file));
+    }
+    let test_only_files =
+        TestOnlyFiles::of(parsed.iter().map(|(_, path, file)| (path.as_path(), file)));
+    let mut records = Vec::new();
+    for (relative, path, file) in parsed {
+        if test_only_files.contains(&path) {
+            continue;
+        }
         let mut scanner = Scanner {
             records: &mut records,
             source: relative,

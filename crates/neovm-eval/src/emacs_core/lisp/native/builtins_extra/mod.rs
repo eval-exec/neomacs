@@ -169,7 +169,7 @@ fn assoc_string_downcase(codes: &[u32]) -> Vec<u32> {
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn remove_list_equal(args: Vec<Value>) -> EvalResult {
+pub(crate) fn remove_list_equal(args: &[Value]) -> EvalResult {
     expect_args("remove", &args, 2)?;
     let target = &args[0];
     let list_val = &args[1];
@@ -201,7 +201,7 @@ pub(crate) fn remove_list_equal(args: Vec<Value>) -> EvalResult {
 
 /// `(take N LIST)` — first N elements.
 #[doc(hidden)]
-pub fn builtin_take(args: Vec<Value>) -> EvalResult {
+pub fn builtin_take(args: &[Value]) -> EvalResult {
     expect_args("take", &args, 2)?;
     builtin_take_2(args[0], args[1])
 }
@@ -249,12 +249,7 @@ pub fn builtin_take_2(count: Value, list: Value) -> EvalResult {
 /// START is a character position (not byte offset).  The return value
 /// is also a character position, matching GNU Emacs semantics.
 #[doc(hidden)]
-pub fn builtin_string_search(args: Vec<Value>) -> EvalResult {
-    builtin_string_search_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_string_search_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_string_search(args: &[Value]) -> EvalResult {
     expect_min_args("string-search", args, 2)?;
     expect_max_args("string-search", args, 3)?;
     let needle_ls = args[0].as_lisp_string().ok_or_else(|| {
@@ -378,7 +373,7 @@ pub fn builtin_proper_list_p_1(obj: Value) -> EvalResult {
 
 /// `(proper-list-p OBJ)` -> length if OBJ is a proper list, nil otherwise.
 #[doc(hidden)]
-pub fn builtin_proper_list_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_proper_list_p(args: &[Value]) -> EvalResult {
     expect_args("proper-list-p", &args, 1)?;
     builtin_proper_list_p_1(args[0])
 }
@@ -392,7 +387,7 @@ pub fn builtin_subrp(args: &[Value]) -> EvalResult {
 
 /// `(bare-symbol SYMBOL-OR-SYMBOL-WITH-POS)` -> symbol.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_bare_symbol(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_bare_symbol(args: &[Value]) -> EvalResult {
     expect_args("bare-symbol", &args, 1)?;
     bare_symbol_value(args[0])
 }
@@ -430,7 +425,7 @@ pub fn builtin_bare_symbol_p_1(obj: Value) -> EvalResult {
 
 /// `(bare-symbol-p OBJECT)` -> t if symbol (including keyword/nil/t).
 #[doc(hidden)]
-pub fn builtin_bare_symbol_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_bare_symbol_p(args: &[Value]) -> EvalResult {
     expect_args("bare-symbol-p", &args, 1)?;
     builtin_bare_symbol_p_1(args[0])
 }
@@ -449,19 +444,13 @@ pub fn builtin_byteorder_0() -> EvalResult {
 
 /// `(byteorder)` -> `?l` on little-endian, `?B` on big-endian.
 #[doc(hidden)]
-pub fn builtin_byteorder(args: Vec<Value>) -> EvalResult {
+pub fn builtin_byteorder(args: &[Value]) -> EvalResult {
     expect_args("byteorder", &args, 0)?;
     builtin_byteorder_0()
 }
 
 /// `(assoc-string KEY ALIST &optional CASE-FOLD)` -> first matching cell.
-#[cfg(any(test, feature = "test-support"))]
-#[inline]
-pub(crate) fn builtin_assoc_string(args: Vec<Value>) -> EvalResult {
-    builtin_assoc_string_slice(&args)
-}
-
-pub(crate) fn builtin_assoc_string_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_assoc_string(args: &[Value]) -> EvalResult {
     expect_min_args("assoc-string", &args, 2)?;
     expect_max_args("assoc-string", &args, 3)?;
     let key = args[0];
@@ -496,17 +485,8 @@ pub(crate) fn builtin_assoc_string_slice(args: &[Value]) -> EvalResult {
 
 /// GNU assoc-string calls Fcompare_strings for each candidate. Keep the
 /// existing path unless folded comparison and the parity policy both apply.
-#[inline]
 #[doc(hidden)]
 pub fn builtin_assoc_string_in_state(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_assoc_string_in_state_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_assoc_string_in_state_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -515,7 +495,7 @@ pub fn builtin_assoc_string_in_state_slice(
     {
         assoc_string_with_current_case_table(ctx, args)
     } else {
-        builtin_assoc_string_slice(args)
+        builtin_assoc_string(args)
     }
 }
 
@@ -544,7 +524,7 @@ fn assoc_string_with_current_case_table(
         }
         let equal = crate::emacs_core::fns::builtin_compare_strings_in_state(
             ctx,
-            vec![
+            &[
                 entry_key,
                 Value::fixnum(0),
                 Value::NIL,
@@ -573,7 +553,7 @@ pub fn builtin_car_less_than_car_2(a: Value, b: Value) -> EvalResult {
 
 /// `(car-less-than-car A B)` -> t if `(car A) < (car B)`.
 #[doc(hidden)]
-pub fn builtin_car_less_than_car(args: Vec<Value>) -> EvalResult {
+pub fn builtin_car_less_than_car(args: &[Value]) -> EvalResult {
     expect_args("car-less-than-car", &args, 2)?;
     builtin_car_less_than_car_2(args[0], args[1])
 }
@@ -587,7 +567,7 @@ pub fn builtin_byte_code_function_p_1(obj: Value) -> EvalResult {
 
 /// `(byte-code-function-p OBJ)` -> t if compiled.
 #[doc(hidden)]
-pub fn builtin_byte_code_function_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_byte_code_function_p(args: &[Value]) -> EvalResult {
     expect_args("byte-code-function-p", &args, 1)?;
     builtin_byte_code_function_p_1(args[0])
 }
@@ -595,7 +575,7 @@ pub fn builtin_byte_code_function_p(args: Vec<Value>) -> EvalResult {
 /// `(compiled-function-p OBJ)` -> t if compiled function.
 /// `(closurep OBJ)` -> t if closure.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_closurep(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_closurep(args: &[Value]) -> EvalResult {
     expect_args("closurep", &args, 1)?;
     Ok(Value::bool_val(
         args[0].is_lambda() || args[0].is_bytecode(),
@@ -623,14 +603,14 @@ pub fn builtin_natnump_1(obj: Value) -> EvalResult {
 
 /// `(natnump OBJ)` -> t if natural number (>= 0).
 #[doc(hidden)]
-pub fn builtin_natnump(args: Vec<Value>) -> EvalResult {
+pub fn builtin_natnump(args: &[Value]) -> EvalResult {
     expect_args("natnump", &args, 1)?;
     builtin_natnump_1(args[0])
 }
 
 /// `(zerop OBJ)` -> t if zero.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_zerop(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_zerop(args: &[Value]) -> EvalResult {
     expect_args("zerop", &args, 1)?;
     let is_zero = match args[0].kind() {
         ValueKind::Fixnum(0) => true,
@@ -658,13 +638,7 @@ fn expect_uid_arg(val: &Value) -> Result<i64, Flow> {
 
 /// `(user-login-name &optional UID)` -> string or nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_user_login_name(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_user_login_name_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_user_login_name_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_user_login_name(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("user-login-name", &args, 1)?;
     if let Some(uid_arg) = args.first().filter(|uid| !uid.is_nil()) {
         let uid = expect_uid_arg(uid_arg)?;
@@ -686,19 +660,7 @@ pub fn builtin_user_login_name_slice(ctx: &mut super::eval::Context, args: &[Val
 
 /// `(user-real-login-name)` -> string.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_user_real_login_name(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_user_real_login_name_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_user_real_login_name_slice(
-    ctx: &mut super::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_user_real_login_name(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("user-real-login-name", &args, 0)?;
     if ctx
         .builtin_var_value_by_name("user-login-name")
@@ -711,13 +673,7 @@ pub fn builtin_user_real_login_name_slice(
 
 /// `(user-full-name &optional UID-OR-LOGIN)` -> string or nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_user_full_name(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_user_full_name_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_user_full_name_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_user_full_name(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_max_args("user-full-name", &args, 1)?;
     if let Some(target) = args.first() {
         if target.is_nil() {
@@ -769,13 +725,7 @@ pub fn builtin_user_full_name_slice(ctx: &mut super::eval::Context, args: &[Valu
 /// GNU editfns.c:1283 — the zero-argument function observes the same
 /// Lisp-owned runtime identity used by `frame-title-format`.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_system_name(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_system_name_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_system_name_slice(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_system_name(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("system-name", &args, 0)?;
     super::runtime_identity::refresh_system_name(ctx);
     ctx.eval_symbol_by_id(neovm_value::intern::intern("system-name"))
@@ -805,7 +755,7 @@ fn gnu_system_configuration() -> String {
 
 /// `(emacs-version)` -> string.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_emacs_version(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_emacs_version(args: &[Value]) -> EvalResult {
     expect_max_args("emacs-version", &args, 1)?;
     if args.first().is_some_and(|arg| !arg.is_nil()) {
         return Ok(Value::NIL);
@@ -817,13 +767,7 @@ pub(crate) fn builtin_emacs_version(args: Vec<Value>) -> EvalResult {
 
 /// `(emacs-pid)` -> integer.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_emacs_pid(args: Vec<Value>) -> EvalResult {
-    builtin_emacs_pid_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_emacs_pid_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_emacs_pid(args: &[Value]) -> EvalResult {
     expect_args("emacs-pid", &args, 0)?;
     Ok(Value::fixnum(std::process::id() as i64))
 }
@@ -889,13 +833,7 @@ pub(crate) fn builtin_garbage_collect_stats() -> EvalResult {
 /// `(memory-use-counts)` -> list of runtime allocation counters:
 /// `(CONS FLOATS VECTOR-CELLS SYMBOLS STRING-CHARS INTERVALS STRINGS)`.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_memory_use_counts(args: Vec<Value>) -> EvalResult {
-    builtin_memory_use_counts_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_memory_use_counts_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_memory_use_counts(args: &[Value]) -> EvalResult {
     expect_args("memory-use-counts", &args, 0)?;
     let counts = Value::memory_use_counts_snapshot();
     Ok(Value::list(
@@ -941,13 +879,7 @@ fn arena_layout_value(stats: &neovm_value::tagged::gc::ArenaLayoutStats) -> Valu
 /// memory owned by registries, evaluator/display state, allocator metadata,
 /// and nested payloads that do not live in the tagged heap's arenas.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_neomacs_heap_layout_stats(args: Vec<Value>) -> EvalResult {
-    builtin_neomacs_heap_layout_stats_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_heap_layout_stats_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_neomacs_heap_layout_stats(args: &[Value]) -> EvalResult {
     expect_args("neomacs--heap-layout-stats", &args, 0)?;
     // SAFETY: closes open allocation regions and computes read-only arena
     // layout stats; never collects, sweeps, re-enters `with_tagged_heap`,

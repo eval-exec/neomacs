@@ -6,7 +6,7 @@
 
 use crate::emacs_core::eval::*;
 use crate::emacs_core::print::print_value;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::SubrSpec;
 use crate::window::DisplayFrameManagerExt;
 use neovm_value::value::Value;
 use std::cell::Cell;
@@ -165,11 +165,9 @@ fn garbage_selected_frame(
 #[test]
 fn a_frame_garbaged_by_a_worker_mid_call_is_consumed_by_the_marker_holder() {
     let mut eval = fixture(|eval| {
-        eval.register_subr(SubrSpec::new(
-            "r4-garbage-frame",
-            NativeFn::ContextSlice(garbage_selected_frame),
-            SubrArity::new(0, Some(0)),
-        ));
+        eval.register_subr(SubrSpec::fixed0("r4-garbage-frame", |ctx| {
+            garbage_selected_frame(ctx, &[])
+        }));
     });
     GARBAGE_FRAME.store(selected_frame_id(&eval).0, Ordering::SeqCst);
     let passes = Rc::new(Cell::new(0usize));

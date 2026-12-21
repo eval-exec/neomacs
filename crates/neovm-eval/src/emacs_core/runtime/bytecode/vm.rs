@@ -9144,15 +9144,14 @@ impl<'a> Vm<'a> {
                         let start = stk!().len().saturating_sub(n);
                         // GNU bytecode.c:BconcatN passes the stack slice directly
                         // to Fconcat instead of materializing an argument vector.
-                        let result = vm_try_pure!(builtins::builtin_concat_slice(&stk!()[start..]));
+                        let result = vm_try_pure!(builtins::builtin_concat(&stk!()[start..]));
                         stk!().truncate(start);
                         stk_push!(result);
                     }
                     Op::Substring => {
                         unverified_frame_operands!(3, "substring-underflow");
                         let start = stk!().len().saturating_sub(3);
-                        let result =
-                            vm_try_pure!(builtins::builtin_substring_slice(&stk!()[start..]));
+                        let result = vm_try_pure!(builtins::builtin_substring(&stk!()[start..]));
                         stk!().truncate(start);
                         stk_push!(result);
                     }
@@ -11566,10 +11565,9 @@ impl<'a> Vm<'a> {
             ))
         } else {
             // The fixnum fast paths exist only for `+`/`logand`/`logior`/`logxor`,
-            // all registered as slice builtins; skip the four symbol compares for
-            // every fixed-arity call.
+            // all registered as variadic slice builtins (`SubrFn::ManySlice`);
+            // skip the four symbol compares for every fixed-arity call.
             if matches!(function, Some(SubrFn::ManySlice(_)))
-                && crate::emacs_core::eval::subr_abi::fixed_subr_width(max_args).is_none()
                 && let Some(value) =
                     /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
                     unsafe {
@@ -11781,7 +11779,6 @@ impl<'a> Vm<'a> {
             )));
         }
         if matches!(function, Some(SubrFn::ManySlice(_)))
-            && crate::emacs_core::eval::subr_abi::fixed_subr_width(max_args).is_none()
             && let Some(value) =
                 /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
                 unsafe {
@@ -12077,17 +12074,11 @@ impl<'a> Vm<'a> {
                 func(ctx, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7)
             }
             SubrFn::ManySlice(func) => {
-                if let Some(width) = crate::emacs_core::eval::subr_abi::fixed_subr_width(max_args)
-                    && nargs < width
-                {
-                    // Only NIL is added: every non-NIL value stays rooted in
-                    // the caller's original bc_buf span across nested Lisp.
-                    let mut padded = [Value::NIL; 8];
-                    padded[..nargs].copy_from_slice(&args[args_start..args_start + nargs]);
-                    func(ctx, &padded[..width])
-                } else {
-                    Self::call_many_slice_subr_from_stack_args(ctx, func, args_start, nargs)
-                }
+                debug_assert!(
+                    max_args.is_none(),
+                    "SubrFn::ManySlice is variadic-only; fixed-arity subrs must use SubrFn::A0..A8"
+                );
+                Self::call_many_slice_subr_from_stack_args(ctx, func, args_start, nargs)
             }
         }
     }

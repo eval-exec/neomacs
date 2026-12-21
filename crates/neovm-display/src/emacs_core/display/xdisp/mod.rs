@@ -4459,7 +4459,7 @@ fn window_text_pixel_size_chrome_height(
         }
         let measured = match selected {
             WindowLineSelector::ModeLine => {
-                super::window_cmds::builtin_window_mode_line_height(eval, vec![window])?
+                super::window_cmds::builtin_window_mode_line_height(eval, &[window])?
             }
             WindowLineSelector::HeaderLine => {
                 super::window_cmds::builtin_window_header_line_height(eval, &[window])?
@@ -4496,7 +4496,7 @@ fn window_text_pixel_size_chrome_height(
 ///
 /// Batch-compatible behavior: accepts 1..4 args and returns an empty string.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_format_mode_line(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_format_mode_line(args: &[Value]) -> EvalResult {
     expect_args_range("format-mode-line", &args, 1, 4)?;
     if let Some(window) = args.get(2)
         && !window.is_nil()
@@ -4531,7 +4531,7 @@ pub(crate) fn format_mode_line_from_state(
     frames: &crate::window::FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     processes: &neovm_eval::emacs_core::eval::data::process_state::ProcessManager,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> Result<Option<Value>, Flow> {
     expect_args_range("format-mode-line", &args, 1, 4)?;
     validate_optional_window_designator_in_state(
@@ -8400,7 +8400,7 @@ pub(crate) fn invisible_source_run_end_byte(
 
     let next = neovm_eval::emacs_core::builtins::builtin_next_char_property_change(
         eval,
-        vec![Value::fixnum(lisp_pos)],
+        &[Value::fixnum(lisp_pos)],
     )?;
     let next_byte = {
         let Some(buf) = eval.edit.buffers.get(buffer_id) else {
@@ -8419,16 +8419,7 @@ pub(crate) fn invisible_source_run_end_byte(
 
 /// (invisible-p POS-OR-PROP) -> boolean
 #[doc(hidden)]
-#[inline]
 pub fn builtin_invisible_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_invisible_p_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_invisible_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -8526,7 +8517,7 @@ fn selected_line_pixel_height(
 /// Batch-compatible behavior returns `(0 . 0)` and enforces argument
 /// validation for WINDOW / FROM / TO.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_window_text_pixel_size(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_window_text_pixel_size(args: &[Value]) -> EvalResult {
     expect_args_range("window-text-pixel-size", &args, 0, 7)?;
 
     if let Some(window) = args.first()
@@ -8660,7 +8651,13 @@ fn invalid_named_face_diagnostics_in_buffer_region(
     let Some(buf) = eval.edit.buffers.get(buffer_id) else {
         return Vec::new();
     };
-    let face = Value::symbol("face");
+    if from >= to || buf.text_props_is_empty() {
+        return Vec::new();
+    }
+    let face = Value::from_sym_id(neovm_value::intern::WellKnown::Face.id());
+    if !buf.text_props_has_property_anywhere(face) {
+        return Vec::new();
+    }
     let mut pos = buf.emacs_byte_pos_to_char_pos_clamped(from);
     let end = buf.emacs_byte_pos_to_char_pos_clamped(to);
     let mut diagnostics = Vec::new();
@@ -8854,16 +8851,7 @@ fn window_text_pixel_offset_target(
 /// property that replaces its text -- an image -- contributes its own measured
 /// advance and baseline split (see [`region_text_metrics_with_display`]).
 #[doc(hidden)]
-#[inline]
 pub fn builtin_window_text_pixel_size_ctx(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_window_text_pixel_size_ctx_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_window_text_pixel_size_ctx_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -9233,7 +9221,7 @@ fn resolve_live_window_for_text_pixel_size(
 /// Batch-compatible behavior: no window visibility is reported, so this
 /// returns nil.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_pos_visible_in_window_p(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_pos_visible_in_window_p(args: &[Value]) -> EvalResult {
     expect_args_range("pos-visible-in-window-p", &args, 0, 3)?;
     if let Some(window) = args.get(1)
         && !window.is_nil()
@@ -9259,16 +9247,7 @@ pub(crate) fn builtin_pos_visible_in_window_p(args: Vec<Value>) -> EvalResult {
 /// Mirror GNU Emacs using current logical rows, including top/bottom clipping.
 /// The last renderer presentation is not authoritative for a live-state query.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_pos_visible_in_window_p_ctx(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_pos_visible_in_window_p_ctx_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_pos_visible_in_window_p_ctx_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -9361,16 +9340,7 @@ fn pos_visible_in_window_p_impl(
 /// when no row contains POS. A row that carries no bitmaps still answers
 /// `(nil nil nil)` — only an off-window POS gives nil.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_fringe_bitmaps_at_pos(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_fringe_bitmaps_at_pos_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_fringe_bitmaps_at_pos_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -9635,13 +9605,7 @@ fn window_line_height_impl(
 /// Batch semantics: direction is validated as a fixnum and the command
 /// signals `args-out-of-range` in non-window contexts.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_move_point_visually(args: Vec<Value>) -> EvalResult {
-    builtin_move_point_visually_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_move_point_visually_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_move_point_visually(args: &[Value]) -> EvalResult {
     expect_args("move-point-visually", &args, 1)?;
     match args[0].kind() {
         ValueKind::Fixnum(v) => Err(signal(
@@ -9660,13 +9624,7 @@ pub fn builtin_move_point_visually_slice(args: &[Value]) -> EvalResult {
 /// Lookup an image map at coordinates. Stub implementation
 /// returns nil while preserving arity validation.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_lookup_image_map(args: Vec<Value>) -> EvalResult {
-    builtin_lookup_image_map_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_lookup_image_map_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_lookup_image_map(args: &[Value]) -> EvalResult {
     expect_args("lookup-image-map", &args, 3)?;
     if !args[0].is_nil() {
         expect_fixnum_arg("fixnump", &args[1])?;
@@ -9779,16 +9737,7 @@ fn bidi_buffer_var(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_current_bidi_paragraph_direction(
-    ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_current_bidi_paragraph_direction_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_current_bidi_paragraph_direction_slice(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -9899,13 +9848,7 @@ pub fn builtin_current_bidi_paragraph_direction_slice(
 /// Batch compatibility: this currently returns nil and only enforces the
 /// `fixnump` argument contract when PARAGRAPH-DIRECTION is non-nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_bidi_resolved_levels(args: Vec<Value>) -> EvalResult {
-    builtin_bidi_resolved_levels_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bidi_resolved_levels_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_bidi_resolved_levels(args: &[Value]) -> EvalResult {
     expect_args_range("bidi-resolved-levels", &args, 0, 1)?;
     if let Some(direction) = args.first()
         && !direction.is_nil()
@@ -9923,13 +9866,7 @@ pub fn builtin_bidi_resolved_levels_slice(args: &[Value]) -> EvalResult {
 ///   type checks and returns nil;
 /// - when arg3 is nil, arg1 and arg2 must satisfy `integer-or-marker-p`.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_bidi_find_overridden_directionality(args: Vec<Value>) -> EvalResult {
-    builtin_bidi_find_overridden_directionality_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_bidi_find_overridden_directionality_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_bidi_find_overridden_directionality(args: &[Value]) -> EvalResult {
     expect_args_range("bidi-find-overridden-directionality", &args, 3, 4)?;
     let third = &args[2];
     if third.is_nil() {
@@ -9982,16 +9919,7 @@ pub fn builtin_bidi_find_overridden_directionality_slice(args: &[Value]) -> Eval
 /// it is the window's body height in lines; that is what is used here.  A
 /// partially visible last line is not modelled.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_move_to_window_line(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_move_to_window_line_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_move_to_window_line_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -10059,9 +9987,7 @@ pub fn builtin_move_to_window_line_slice(
         lines / 2
     } else {
         let numeric =
-            neovm_eval::emacs_core::builtins::misc_pure::builtin_prefix_numeric_value(vec![
-                args[0],
-            ])?;
+            neovm_eval::emacs_core::builtins::misc_pure::builtin_prefix_numeric_value(&[args[0]])?;
         let value = numeric.as_fixnum().unwrap_or(0);
         if value < 0 { value + lines } else { value }
     };
@@ -10085,7 +10011,7 @@ pub fn builtin_move_to_window_line_slice(
             if let Some(point) = point {
                 super::window_cmds::builtin_set_window_start(
                     eval,
-                    vec![window_value, Value::fixnum(point.as_i64())],
+                    &[window_value, Value::fixnum(point.as_i64())],
                 )?;
             }
         }
@@ -10103,7 +10029,7 @@ pub fn builtin_move_to_window_line_slice(
 ///
 /// Get the height of the tool bar. Returns 0 (no tool bar).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_tool_bar_height(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_tool_bar_height(args: &[Value]) -> EvalResult {
     expect_args_range("tool-bar-height", &args, 0, 2)?;
     // Return 0 (no tool bar)
     Ok(Value::fixnum(0))
@@ -10113,16 +10039,7 @@ pub(crate) fn builtin_tool_bar_height(args: Vec<Value>) -> EvalResult {
 ///
 /// Accepts nil or any frame designator (`decode_any_frame`) for FRAME.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_tool_bar_height_ctx(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_tool_bar_height_ctx_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_tool_bar_height_ctx_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -10153,7 +10070,7 @@ pub fn builtin_tool_bar_height_ctx_slice(
 ///
 /// Get the height of the tab bar. Returns 0 (no tab bar).
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_tab_bar_height(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_tab_bar_height(args: &[Value]) -> EvalResult {
     expect_args_range("tab-bar-height", &args, 0, 2)?;
     // Return 0 (no tab bar)
     Ok(Value::fixnum(0))
@@ -10163,16 +10080,7 @@ pub(crate) fn builtin_tab_bar_height(args: Vec<Value>) -> EvalResult {
 ///
 /// Accepts nil or any frame designator (`decode_any_frame`) for FRAME.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_tab_bar_height_ctx(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_tab_bar_height_ctx_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_tab_bar_height_ctx_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -10206,16 +10114,7 @@ pub fn builtin_tab_bar_height_ctx_slice(
 /// buffer, so the long-line display shortcuts and the
 /// `fontification-functions` narrowing are in effect.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_long_line_optimizations_p(
-    ctx: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_long_line_optimizations_p_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_long_line_optimizations_p_slice(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -12566,14 +12465,25 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
     // function with `dsafe_call1`, which binds `inhibit-redisplay`, mutes
     // ordinary signals so later hooks still run, and propagates non-local exits
     // (including `throw` and `top-level` after a nested redisplay) immediately.
-    let mut call_result: EvalResult = Ok(Value::NIL);
-    for function in functions {
-        observer.callback();
-        if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
-            call_result = Err(flow);
-            break;
-        }
-    }
+    //
+    // Pause any enclosing `CollectionReadScope` while running arbitrary
+    // `fontification-functions` Lisp (issue #1167): transient cons cells,
+    // vectors, and strings created/walked by font-lock or major-mode fontifiers
+    // are not layout-query cache dependencies (marked spans trigger a fresh
+    // layout retry, and declining spans miss via
+    // `snapshot_fontification_status_for_span`), while write journaling stays
+    // active so mutations to previously observed collections still invalidate
+    // enclosing captures and retained certificates.
+    let call_result: EvalResult =
+        neovm_value::tagged::collection_reads::with_paused_capture_observations(|| {
+            for function in functions {
+                observer.callback();
+                if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
+                    return Err(flow);
+                }
+            }
+            Ok(Value::NIL)
+        });
 
     if let Some(narrowing) = narrowed {
         ctx.exit_long_line_narrowing(narrowing);
@@ -13135,16 +13045,7 @@ fn resolve_posn_at_xy_window(
 /// through `posn-at-x-y` over the same visibility snapshot so no second layout
 /// walk is run.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_posn_at_point(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_posn_at_point_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_posn_at_point_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -13201,16 +13102,7 @@ pub fn builtin_posn_at_point_slice(
 
 /// `(posn-at-x-y X Y &optional FRAME-OR-WINDOW WHOLE)` evaluator-backed variant.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_posn_at_x_y(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_posn_at_x_y_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_posn_at_x_y_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -14173,16 +14065,7 @@ fn run_frame_snapshot(
 /// `(neomacs--frame-snapshot &optional FRAME FORMAT)` — force a redisplay
 /// and return what is on screen as a string. See `SnapshotRequest`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_frame_snapshot(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_frame_snapshot_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_frame_snapshot_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -14250,16 +14133,7 @@ pub fn builtin_neomacs_debug_lose_device(
 // ---------------------------------------------------------------------------
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_buffer_text_pixel_size(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_buffer_text_pixel_size_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_buffer_text_pixel_size_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {

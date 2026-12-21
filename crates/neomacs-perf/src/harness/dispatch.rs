@@ -7,24 +7,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use neomacs_melpa_test_support::{MelpaSandbox, PreparedPackageSet};
-use serde::Deserialize;
-use strum::Display;
 
-use crate::catalog::ScenarioFamily;
+use crate::catalog::{
+    BoundedSearchScenario, BuiltinCallScenario, EditorWorkloadScenario, FirstEntryLoop,
+    GreenThreadScenario, MxTabMode, OrgJournalScenario, RustLspScale, ScenarioTarget,
+    ScrollingScenario, SearchShapeScenario, SteadyVmLoop, VmLoopScenario,
+};
 use crate::native_video::{NativeVideoExecutionIdentity, NativeVideoPresentationTarget};
-use crate::{ArtifactFile, ArtifactKind, CorrectnessMismatch, Measurement, RunVerdict, ScenarioId};
+use crate::{ArtifactFile, ArtifactKind, Measurement, RunVerdict, ScenarioId};
 
 use super::RunRequest;
 use super::launcher::relative_artifact_path;
 use super::provenance::sha256_file;
 use super::scenarios;
-use super::scenarios::org_journal_open::{ExternalJournalInput, journal_file_in_directory};
-
-/// The per-keystroke latency budget behind
-/// [`crate::MetricName::InputLatencyOverBudgetCount`]: one millisecond, the
-/// point at which a keystroke stops feeling immediate and past which every GNU
-/// sample in this scenario but a handful lies.
-pub(super) const INPUT_LATENCY_BUDGET_US: u64 = 1_000;
+use super::scenarios::org_journal::{ExternalJournalInput, journal_file_in_directory};
 
 pub(crate) struct PreparedScenario {
     pub(super) fixture: PathBuf,
@@ -48,13 +44,10 @@ pub(super) enum PreparedWorkload {
         grammar_libraries: Vec<PathBuf>,
         packages: Box<PreparedPackageSet>,
     },
-    MxTabCompletion,
-    /// Same fixture and launch shape as `MxTabCompletion`; the fixture reads
-    /// its warm-up count from the environment this variant carries.
-    MxTabCompletionSteady,
+    MxTab(MxTabMode),
     Scrolling,
     BytecodeCallLoop,
-    GreenPingPong,
+    GreenThread,
     VmLoop,
     BuiltinCall,
     SearchShape,
@@ -70,7 +63,7 @@ pub(super) enum PreparedWorkload {
         startup: Option<PathBuf>,
         packages: Option<Box<PreparedPackageSet>>,
     },
-    OrgJournalOpen {
+    OrgJournal {
         startup: PathBuf,
         journal_directory: PathBuf,
         journal_date: String,
@@ -122,7 +115,7 @@ impl PreparedScenario {
     /// works on a copy inside the run directory; this proves the source
     /// file the user pointed at was never written.
     pub(super) fn verify_external_journal_unchanged(&self) -> Result<(), String> {
-        let PreparedWorkload::OrgJournalOpen {
+        let PreparedWorkload::OrgJournal {
             external_journal: Some(journal),
             ..
         } = &self.workload
@@ -156,43 +149,32 @@ impl PreparedScenario {
                 path: relative_artifact_path(&self.provenance),
             },
         ];
-        if let PreparedWorkload::ImagePreview { images, .. } = &self.workload {
-            artifacts.extend(images.iter().map(|path| ArtifactFile {
-                kind: ArtifactKind::GeneratedImage,
-                path: relative_artifact_path(path),
-            }));
-            return artifacts;
-        }
-        if let PreparedWorkload::EditorWorkload {
-            source, startup, ..
-        } = &self.workload
-        {
-            artifacts.push(ArtifactFile {
-                kind: ArtifactKind::SourceFixture,
-                path: relative_artifact_path(source),
-            });
-            if let Some(startup) = startup {
-                artifacts.push(ArtifactFile {
-                    kind: ArtifactKind::PackageStartup,
-                    path: relative_artifact_path(startup),
-                });
+        match &self.workload {
+            PreparedWorkload::ImagePreview { images, .. } => {
+                artifacts.extend(images.iter().map(|path| ArtifactFile {
+                    kind: ArtifactKind::GeneratedImage,
+                    path: relative_artifact_path(path),
+                }));
             }
-            return artifacts;
-        }
-        let PreparedWorkload::RustLspTyping {
-            startup,
-            source,
-            replay,
-            grammar_libraries,
-            ..
-        } = &self.workload
-        else {
-            if let PreparedWorkload::OrgJournalOpen {
+            PreparedWorkload::EditorWorkload {
+                source, startup, ..
+            } => {
+                artifacts.push(ArtifactFile {
+                    kind: ArtifactKind::SourceFixture,
+                    path: relative_artifact_path(source),
+                });
+                if let Some(startup) = startup {
+                    artifacts.push(ArtifactFile {
+                        kind: ArtifactKind::PackageStartup,
+                        path: relative_artifact_path(startup),
+                    });
+                }
+            }
+            PreparedWorkload::OrgJournal {
                 startup,
                 journal_directory,
                 ..
-            } = &self.workload
-            {
+            } => {
                 artifacts.push(ArtifactFile {
                     kind: ArtifactKind::PackageStartup,
                     path: relative_artifact_path(startup),
@@ -204,144 +186,174 @@ impl PreparedScenario {
                     });
                 }
             }
-            return artifacts;
-        };
-        artifacts.extend(
-            [
-                (ArtifactKind::PackageStartup, startup),
-                (ArtifactKind::SourceFixture, source),
-                (ArtifactKind::LspReplay, replay),
-            ]
-            .into_iter()
-            .map(|(kind, path)| ArtifactFile {
-                kind,
-                path: relative_artifact_path(path),
-            }),
-        );
-        artifacts.extend(grammar_libraries.iter().map(|path| {
-            ArtifactFile {
-                kind: ArtifactKind::TreeSitterGrammar,
-                path: PathBuf::from("tree-sitter").join(
-                    path.file_name()
-                        .expect("copied grammar library has a file name"),
-                ),
+            PreparedWorkload::RustLspTyping {
+                startup,
+                source,
+                replay,
+                grammar_libraries,
+                ..
+            } => {
+                for (kind, path) in [
+                    (ArtifactKind::PackageStartup, startup),
+                    (ArtifactKind::SourceFixture, source),
+                    (ArtifactKind::LspReplay, replay),
+                ] {
+                    artifacts.push(ArtifactFile {
+                        kind,
+                        path: relative_artifact_path(path),
+                    });
+                }
+                artifacts.extend(grammar_libraries.iter().map(|path| {
+                    ArtifactFile {
+                        kind: ArtifactKind::TreeSitterGrammar,
+                        path: PathBuf::from("tree-sitter").join(
+                            path.file_name()
+                                .expect("copied grammar library has a file name"),
+                        ),
+                    }
+                }));
             }
-        }));
+            PreparedWorkload::MxTab(_)
+            | PreparedWorkload::Scrolling
+            | PreparedWorkload::BytecodeCallLoop
+            | PreparedWorkload::GreenThread
+            | PreparedWorkload::VmLoop
+            | PreparedWorkload::BuiltinCall
+            | PreparedWorkload::SearchShape
+            | PreparedWorkload::AuditHotPath
+            | PreparedWorkload::BoundedSearch(_)
+            | PreparedWorkload::ElispBenchmarks { .. }
+            | PreparedWorkload::NativeVideo { .. } => {}
+        }
         artifacts
     }
 
     pub(super) fn add_workload_arguments(&self, command: &mut Command) {
-        if let PreparedWorkload::RustLspTyping { startup, .. } = &self.workload {
-            command.arg("--load").arg(startup);
-        }
-        if let PreparedWorkload::EditorWorkload {
-            startup: Some(startup),
-            ..
-        } = &self.workload
-        {
-            command.arg("--load").arg(startup);
-        }
-        if let PreparedWorkload::OrgJournalOpen { startup, .. } = &self.workload {
-            command.arg("--load").arg(startup);
+        match &self.workload {
+            PreparedWorkload::RustLspTyping { startup, .. }
+            | PreparedWorkload::EditorWorkload {
+                startup: Some(startup),
+                ..
+            }
+            | PreparedWorkload::OrgJournal { startup, .. } => {
+                command.arg("--load").arg(startup);
+            }
+            PreparedWorkload::EditorWorkload { startup: None, .. }
+            | PreparedWorkload::MxTab(_)
+            | PreparedWorkload::Scrolling
+            | PreparedWorkload::BytecodeCallLoop
+            | PreparedWorkload::GreenThread
+            | PreparedWorkload::VmLoop
+            | PreparedWorkload::BuiltinCall
+            | PreparedWorkload::SearchShape
+            | PreparedWorkload::AuditHotPath
+            | PreparedWorkload::BoundedSearch(_)
+            | PreparedWorkload::ElispBenchmarks { .. }
+            | PreparedWorkload::ImagePreview { .. }
+            | PreparedWorkload::NativeVideo { .. } => {}
         }
         command.arg("--load").arg(&self.fixture);
     }
 
     pub(super) fn add_workload_environment(&self, command: &mut Command) {
-        if let PreparedWorkload::MxTabCompletionSteady = &self.workload {
-            // Five warm-up completions: enough to cross the JIT and cache
-            // warm-up the cold row's 5 timed calls otherwise absorb. The
-            // fixture owns the semantics; this owns the decision.
-            command.env("NEOMACS_PERF_WARMUP_COMPLETIONS", "5");
-        }
-        if let PreparedWorkload::BoundedSearch(settings) = &self.workload {
-            command
-                .env("NEOMACS_PERF_BUFFER_SIZE", settings.buffer_size.to_string())
-                .env("NEOMACS_PERF_EDIT", if settings.edit { "1" } else { "0" })
-                .env(
-                    "NEOMACS_PERF_SEARCH",
-                    if settings.search { "1" } else { "0" },
-                );
-        }
-        if let PreparedWorkload::ElispBenchmarks {
-            package_dir,
-            report,
-        } = &self.workload
-        {
-            command
-                .env("NEOMACS_PERF_ELB_DIR", package_dir)
-                .env("NEOMACS_PERF_ELB_REPORT", report);
-        }
-        if let PreparedWorkload::RustLspTyping {
-            source,
-            replay,
-            grammar_directory,
-            packages,
-            ..
-        } = &self.workload
-        {
-            command
-                .envs(packages.process_environment())
-                .env("NEOMACS_PERF_SOURCE", source)
-                .env("NEOMACS_PERF_LSP_REPLAY", replay)
-                .env("NEOMACS_PERF_TREE_SITTER_DIR", grammar_directory);
-        }
-        if let PreparedWorkload::EditorWorkload {
-            source,
-            repository,
-            packages,
-            ..
-        } = &self.workload
-        {
-            command.env("NEOMACS_PERF_SOURCE", source);
-            if let Some(repository) = repository {
-                command.env("NEOMACS_PERF_REPOSITORY", repository);
+        match &self.workload {
+            PreparedWorkload::MxTab(MxTabMode::Steady) => {
+                // Five warm-up completions: enough to cross the JIT and cache
+                // warm-up the cold row's 5 timed calls otherwise absorb. The
+                // fixture owns the semantics; this owns the decision.
+                command.env("NEOMACS_PERF_WARMUP_COMPLETIONS", "5");
             }
-            if let Some(packages) = packages {
-                command.envs(packages.process_environment());
+            PreparedWorkload::BoundedSearch(settings) => {
+                command
+                    .env("NEOMACS_PERF_BUFFER_SIZE", settings.buffer_size.to_string())
+                    .env("NEOMACS_PERF_EDIT", if settings.edit { "1" } else { "0" })
+                    .env(
+                        "NEOMACS_PERF_SEARCH",
+                        if settings.search { "1" } else { "0" },
+                    );
             }
-        }
-        if let PreparedWorkload::OrgJournalOpen {
-            journal_directory,
-            journal_date,
-            packages,
-            ..
-        } = &self.workload
-        {
-            command
-                .envs(packages.process_environment())
-                .env("NEOMACS_PERF_JOURNAL_DIR", journal_directory)
-                .env("NEOMACS_PERF_JOURNAL_DATE", journal_date);
-        }
-        if let PreparedWorkload::ImagePreview {
-            image_directory,
-            manifest,
-            ..
-        } = &self.workload
-        {
-            command
-                .env("NEOMACS_PERF_IMAGE_DIR", image_directory)
-                .env("NEOMACS_PERF_IMAGE_MANIFEST", manifest);
-        }
-        if let PreparedWorkload::NativeVideo {
-            video_file,
-            display_environment,
-            presentation_target,
-            ..
-        } = &self.workload
-        {
-            command
-                .envs(display_environment)
-                .env("NEOMACS_PERF_VIDEO_FILE", video_file)
-                .env(
-                    "NEOMACS_PERF_VIDEO_WIDTH",
-                    presentation_target.width().to_string(),
-                )
-                .env(
-                    "NEOMACS_PERF_VIDEO_HEIGHT",
-                    presentation_target.height().to_string(),
-                )
-                .env("NEOMACS_GPU_FRAME_TIMING", "1");
+            PreparedWorkload::ElispBenchmarks {
+                package_dir,
+                report,
+            } => {
+                command
+                    .env("NEOMACS_PERF_ELB_DIR", package_dir)
+                    .env("NEOMACS_PERF_ELB_REPORT", report);
+            }
+            PreparedWorkload::RustLspTyping {
+                source,
+                replay,
+                grammar_directory,
+                packages,
+                ..
+            } => {
+                command
+                    .envs(packages.process_environment())
+                    .env("NEOMACS_PERF_SOURCE", source)
+                    .env("NEOMACS_PERF_LSP_REPLAY", replay)
+                    .env("NEOMACS_PERF_TREE_SITTER_DIR", grammar_directory);
+            }
+            PreparedWorkload::EditorWorkload {
+                source,
+                repository,
+                packages,
+                ..
+            } => {
+                command.env("NEOMACS_PERF_SOURCE", source);
+                if let Some(repository) = repository {
+                    command.env("NEOMACS_PERF_REPOSITORY", repository);
+                }
+                if let Some(packages) = packages {
+                    command.envs(packages.process_environment());
+                }
+            }
+            PreparedWorkload::OrgJournal {
+                journal_directory,
+                journal_date,
+                packages,
+                ..
+            } => {
+                command
+                    .envs(packages.process_environment())
+                    .env("NEOMACS_PERF_JOURNAL_DIR", journal_directory)
+                    .env("NEOMACS_PERF_JOURNAL_DATE", journal_date);
+            }
+            PreparedWorkload::ImagePreview {
+                image_directory,
+                manifest,
+                ..
+            } => {
+                command
+                    .env("NEOMACS_PERF_IMAGE_DIR", image_directory)
+                    .env("NEOMACS_PERF_IMAGE_MANIFEST", manifest);
+            }
+            PreparedWorkload::NativeVideo {
+                video_file,
+                display_environment,
+                presentation_target,
+                ..
+            } => {
+                command
+                    .envs(display_environment)
+                    .env("NEOMACS_PERF_VIDEO_FILE", video_file)
+                    .env(
+                        "NEOMACS_PERF_VIDEO_WIDTH",
+                        presentation_target.width().to_string(),
+                    )
+                    .env(
+                        "NEOMACS_PERF_VIDEO_HEIGHT",
+                        presentation_target.height().to_string(),
+                    )
+                    .env("NEOMACS_GPU_FRAME_TIMING", "1");
+            }
+            PreparedWorkload::MxTab(MxTabMode::Cold)
+            | PreparedWorkload::Scrolling
+            | PreparedWorkload::BytecodeCallLoop
+            | PreparedWorkload::GreenThread
+            | PreparedWorkload::VmLoop
+            | PreparedWorkload::BuiltinCall
+            | PreparedWorkload::SearchShape
+            | PreparedWorkload::AuditHotPath => {}
         }
     }
 
@@ -355,74 +367,86 @@ pub(super) fn prepare_scenario(
     request: &RunRequest,
     run_directory: &Path,
 ) -> Result<PreparedScenario, String> {
-    match request.scenario.family() {
-        ScenarioFamily::RustLsp => {
-            scenarios::rust_lsp::prepare(workspace_root, request, run_directory)
+    match request.scenario.target() {
+        ScenarioTarget::RustLsp(scale) => {
+            scenarios::rust_lsp::prepare(workspace_root, request, scale, run_directory)
         }
-        ScenarioFamily::MxTab => match request.scenario {
-            ScenarioId::MxTabCompletionSteady => {
-                scenarios::mx_tab::prepare_steady(workspace_root, request, run_directory)
-            }
-            _ => scenarios::mx_tab::prepare(workspace_root, request, run_directory),
-        },
-        ScenarioFamily::Scrolling => {
-            scenarios::scrolling::prepare(workspace_root, request, run_directory)
+        ScenarioTarget::MxTab(mode) => {
+            scenarios::mx_tab::prepare(workspace_root, request, mode, run_directory)
         }
-        ScenarioFamily::AuditHotPath => {
+        ScenarioTarget::AuditHotPath(_) => {
             scenarios::audit_hot_path::prepare(workspace_root, request, run_directory)
         }
-        ScenarioFamily::BoundedSearch => {
-            scenarios::bounded_search::prepare(workspace_root, request, run_directory)
+        ScenarioTarget::Scrolling(scrolling) => {
+            scenarios::scrolling::prepare(workspace_root, request, scrolling, run_directory)
         }
-        ScenarioFamily::VmLoop => {
-            scenarios::vm_loop::prepare(workspace_root, request, run_directory)
+        ScenarioTarget::BoundedSearch(bounded) => {
+            scenarios::bounded_search::prepare(workspace_root, request, bounded, run_directory)
         }
-        ScenarioFamily::BuiltinCall => {
+        ScenarioTarget::VmLoop(vm_loop) => {
+            scenarios::vm_loop::prepare(workspace_root, request, vm_loop, run_directory)
+        }
+        ScenarioTarget::BuiltinCall(_) => {
             scenarios::builtin_call::prepare(workspace_root, request, run_directory)
         }
-        ScenarioFamily::SearchShape => {
+        ScenarioTarget::SearchShape(_) => {
             scenarios::search_shape::prepare(workspace_root, request, run_directory)
         }
-        ScenarioFamily::GreenPingPong => {
-            scenarios::green_ping_pong::prepare(workspace_root, request, run_directory)
+        ScenarioTarget::GreenThread(variant) => {
+            scenarios::green_thread::prepare(workspace_root, request, variant, run_directory)
         }
-        ScenarioFamily::Bytecode => {
+        ScenarioTarget::Bytecode => {
             scenarios::bytecode::prepare(workspace_root, request, run_directory)
         }
-        ScenarioFamily::ElispBenchmarks => {
+        ScenarioTarget::ElispBenchmarks => {
             scenarios::elisp_benchmarks::prepare(workspace_root, request, run_directory)
         }
-        ScenarioFamily::EditorWorkload => {
-            scenarios::editor_workload::prepare(workspace_root, request, run_directory)
+        ScenarioTarget::EditorWorkload(workload) => {
+            scenarios::editor_workload::prepare(workspace_root, request, workload, run_directory)
         }
-        ScenarioFamily::OrgJournalOpen => {
-            scenarios::org_journal_open::prepare(workspace_root, request, run_directory)
+        ScenarioTarget::OrgJournal(journal) => {
+            scenarios::org_journal::prepare(workspace_root, request, journal, run_directory)
         }
-        ScenarioFamily::ImagePreview => {
+        ScenarioTarget::ImagePreview => {
             scenarios::image_preview::prepare(workspace_root, request, run_directory)
         }
-        ScenarioFamily::SustainedNativeVideo => {
+        ScenarioTarget::SustainedNativeVideo => {
             scenarios::sustained_native_video::prepare(workspace_root, request, run_directory)
         }
     }
 }
 
 pub(super) enum ScenarioResult {
-    RustLspTyping(scenarios::rust_lsp::RustLspTypingResult),
+    RustLspTyping(RustLspScale, scenarios::rust_lsp::RustLspTypingResult),
     MxTabCompletion(scenarios::mx_tab::MxTabCompletionResult),
     MxTabCompletionSteady(scenarios::mx_tab::MxTabCompletionSteadyResult),
-    Scrolling(scenarios::scrolling::ScrollingResult),
+    Scrolling(ScrollingScenario, scenarios::scrolling::ScrollingResult),
     BytecodeCallLoop(scenarios::bytecode::BytecodeCallLoopResult),
-    GreenPingPong(scenarios::green_ping_pong::PingPongResult),
-    VmLoop(scenarios::vm_loop::VmLoopResult),
-    BuiltinCall(scenarios::builtin_call::BuiltinCallResult),
-    SearchShape(scenarios::search_shape::SearchShapeResult),
-    FirstHotLoop(scenarios::vm_loop::first_entry::FirstHotLoopResult),
+    GreenThread(GreenThreadScenario, scenarios::green_thread::PingPongResult),
+    VmLoop(SteadyVmLoop, scenarios::vm_loop::VmLoopResult),
+    BuiltinCall(
+        BuiltinCallScenario,
+        scenarios::builtin_call::BuiltinCallResult,
+    ),
+    SearchShape(
+        SearchShapeScenario,
+        scenarios::search_shape::SearchShapeResult,
+    ),
+    FirstHotLoop(
+        FirstEntryLoop,
+        scenarios::vm_loop::first_entry::FirstHotLoopResult,
+    ),
     AuditHotPath(scenarios::audit_hot_path::AuditHotPathResult),
-    BoundedSearch(scenarios::bounded_search::BoundedSearchResult),
+    BoundedSearch(
+        BoundedSearchScenario,
+        scenarios::bounded_search::BoundedSearchResult,
+    ),
     ElispBenchmarks(scenarios::elisp_benchmarks::ElispBenchmarksResult),
-    EditorWorkload(scenarios::editor_workload::EditorWorkloadResult),
-    OrgJournalOpen(scenarios::org_journal_open::OrgJournalOpenResult),
+    EditorWorkload(
+        EditorWorkloadScenario,
+        scenarios::editor_workload::EditorWorkloadResult,
+    ),
+    OrgJournal(OrgJournalScenario, scenarios::org_journal::OrgJournalResult),
     ImagePreview(scenarios::image_preview::ImagePreviewResult),
     SustainedNativeVideo(scenarios::sustained_native_video::SustainedNativeVideoResult),
 }
@@ -440,102 +464,55 @@ pub(super) fn parse_scenario_result(
     scenario: ScenarioId,
     raw: &str,
 ) -> Result<ScenarioResult, serde_json::Error> {
-    match scenario.family() {
-        ScenarioFamily::RustLsp => serde_json::from_str(raw).map(ScenarioResult::RustLspTyping),
-        ScenarioFamily::MxTab => match scenario {
-            ScenarioId::MxTabCompletionSteady => {
-                serde_json::from_str(raw).map(ScenarioResult::MxTabCompletionSteady)
-            }
-            _ => serde_json::from_str(raw).map(ScenarioResult::MxTabCompletion),
-        },
-        ScenarioFamily::Scrolling => serde_json::from_str(raw).map(ScenarioResult::Scrolling),
-        ScenarioFamily::AuditHotPath => serde_json::from_str(raw).map(ScenarioResult::AuditHotPath),
-        ScenarioFamily::BoundedSearch => {
-            serde_json::from_str(raw).map(ScenarioResult::BoundedSearch)
+    match scenario.target() {
+        ScenarioTarget::AuditHotPath(_) => {
+            serde_json::from_str(raw).map(ScenarioResult::AuditHotPath)
         }
-        ScenarioFamily::BuiltinCall => serde_json::from_str(raw).map(ScenarioResult::BuiltinCall),
-        ScenarioFamily::SearchShape => serde_json::from_str(raw).map(ScenarioResult::SearchShape),
-        ScenarioFamily::VmLoop => {
-            if scenario.first_hot_loop_iterations().is_some() {
-                serde_json::from_str(raw).map(ScenarioResult::FirstHotLoop)
-            } else {
-                serde_json::from_str(raw).map(ScenarioResult::VmLoop)
-            }
+        ScenarioTarget::RustLsp(scale) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::RustLspTyping(scale, result))
         }
-        ScenarioFamily::GreenPingPong => {
-            serde_json::from_str(raw).map(ScenarioResult::GreenPingPong)
+        ScenarioTarget::MxTab(MxTabMode::Cold) => {
+            serde_json::from_str(raw).map(ScenarioResult::MxTabCompletion)
         }
-        ScenarioFamily::Bytecode => serde_json::from_str(raw).map(ScenarioResult::BytecodeCallLoop),
-        ScenarioFamily::ElispBenchmarks => {
+        ScenarioTarget::MxTab(MxTabMode::Steady) => {
+            serde_json::from_str(raw).map(ScenarioResult::MxTabCompletionSteady)
+        }
+        ScenarioTarget::Scrolling(scrolling) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::Scrolling(scrolling, result))
+        }
+        ScenarioTarget::BoundedSearch(bounded) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::BoundedSearch(bounded, result))
+        }
+        ScenarioTarget::BuiltinCall(builtin) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::BuiltinCall(builtin, result))
+        }
+        ScenarioTarget::SearchShape(shape) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::SearchShape(shape, result))
+        }
+        ScenarioTarget::VmLoop(VmLoopScenario::FirstEntry(first_entry)) => {
+            serde_json::from_str(raw)
+                .map(|result| ScenarioResult::FirstHotLoop(first_entry, result))
+        }
+        ScenarioTarget::VmLoop(VmLoopScenario::Steady(steady)) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::VmLoop(steady, result))
+        }
+        ScenarioTarget::GreenThread(variant) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::GreenThread(variant, result))
+        }
+        ScenarioTarget::Bytecode => serde_json::from_str(raw).map(ScenarioResult::BytecodeCallLoop),
+        ScenarioTarget::ElispBenchmarks => {
             serde_json::from_str(raw).map(ScenarioResult::ElispBenchmarks)
         }
-        ScenarioFamily::EditorWorkload => {
-            serde_json::from_str(raw).map(ScenarioResult::EditorWorkload)
+        ScenarioTarget::EditorWorkload(workload) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::EditorWorkload(workload, result))
         }
-        ScenarioFamily::OrgJournalOpen => {
-            serde_json::from_str(raw).map(ScenarioResult::OrgJournalOpen)
+        ScenarioTarget::OrgJournal(journal) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::OrgJournal(journal, result))
         }
-        ScenarioFamily::ImagePreview => serde_json::from_str(raw).map(ScenarioResult::ImagePreview),
-        ScenarioFamily::SustainedNativeVideo => {
+        ScenarioTarget::ImagePreview => serde_json::from_str(raw).map(ScenarioResult::ImagePreview),
+        ScenarioTarget::SustainedNativeVideo => {
             serde_json::from_str(raw).map(ScenarioResult::SustainedNativeVideo)
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum ScenarioStatus {
-    Ok,
-    Error,
-}
-
-#[derive(Debug, Display, Eq, PartialEq)]
-pub(super) enum ScenarioOutcome {
-    #[strum(to_string = "ok")]
-    Ok,
-    #[strum(to_string = "error: {0}")]
-    Error(String),
-}
-
-pub(super) fn scenario_outcome(
-    status: ScenarioStatus,
-    error: Option<String>,
-) -> Result<ScenarioOutcome, String> {
-    match (status, error) {
-        (ScenarioStatus::Ok, None) => Ok(ScenarioOutcome::Ok),
-        (ScenarioStatus::Ok, Some(_)) => Err("status `ok` requires a null error".to_string()),
-        (ScenarioStatus::Error, Some(message)) if !message.trim().is_empty() => {
-            Ok(ScenarioOutcome::Error(message))
-        }
-        (ScenarioStatus::Error, Some(_)) => {
-            Err("status `error` requires a non-empty error".to_string())
-        }
-        (ScenarioStatus::Error, None) => {
-            Err("status `error` requires a non-null error".to_string())
-        }
-    }
-}
-
-pub(super) fn deserialize_optional_error<'de, D>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<String>::deserialize(deserializer)
-}
-
-pub(super) fn require_positive_phase(
-    mismatches: &mut Vec<CorrectnessMismatch>,
-    invariant: &str,
-    actual: u64,
-) {
-    if actual == 0 {
-        mismatches.push(CorrectnessMismatch {
-            invariant: invariant.to_string(),
-            expected: "positive".to_string(),
-            actual: actual.to_string(),
-        });
     }
 }
 
@@ -545,25 +522,29 @@ pub(super) fn result_verdict(
     process_wall_us: u128,
 ) -> RunVerdict {
     let mismatches = match result {
-        ScenarioResult::BuiltinCall(result) => scenarios::builtin_call::validate(request, result),
-        ScenarioResult::GreenPingPong(result) => {
-            scenarios::green_ping_pong::validate(request, result)
+        ScenarioResult::BuiltinCall(builtin, result) => {
+            scenarios::builtin_call::validate(request, *builtin, result)
         }
-        ScenarioResult::SearchShape(result) => scenarios::search_shape::validate(request, result),
-        ScenarioResult::FirstHotLoop(result) => {
-            scenarios::vm_loop::first_entry::validate(request, result)
+        ScenarioResult::GreenThread(variant, result) => {
+            scenarios::green_thread::validate(request, *variant, result)
         }
-        ScenarioResult::VmLoop(result) => {
-            scenarios::vm_loop::validate_vm_loop_result(request, result)
+        ScenarioResult::SearchShape(shape, result) => {
+            scenarios::search_shape::validate(request, *shape, result)
         }
         ScenarioResult::AuditHotPath(result) => {
             scenarios::audit_hot_path::validate(request, result)
         }
-        ScenarioResult::BoundedSearch(result) => {
-            scenarios::bounded_search::validate_bounded_search_result(request, result)
+        ScenarioResult::FirstHotLoop(first_entry, result) => {
+            scenarios::vm_loop::first_entry::validate(request, *first_entry, result)
         }
-        ScenarioResult::RustLspTyping(result) => {
-            scenarios::rust_lsp::validate_rust_lsp_typing_result(request, result)
+        ScenarioResult::VmLoop(steady, result) => {
+            scenarios::vm_loop::validate_vm_loop_result(request, *steady, result)
+        }
+        ScenarioResult::BoundedSearch(bounded, result) => {
+            scenarios::bounded_search::validate_bounded_search_result(request, *bounded, result)
+        }
+        ScenarioResult::RustLspTyping(scale, result) => {
+            scenarios::rust_lsp::validate_rust_lsp_typing_result(request, *scale, result)
         }
         ScenarioResult::MxTabCompletion(result) => {
             scenarios::mx_tab::validate_mx_tab_completion_result(request, result)
@@ -571,8 +552,8 @@ pub(super) fn result_verdict(
         ScenarioResult::MxTabCompletionSteady(result) => {
             scenarios::mx_tab::validate_mx_tab_completion_steady_result(request, result)
         }
-        ScenarioResult::Scrolling(result) => {
-            scenarios::scrolling::validate_scrolling_result(request, result)
+        ScenarioResult::Scrolling(scrolling, result) => {
+            scenarios::scrolling::validate_scrolling_result(request, *scrolling, result)
         }
         ScenarioResult::BytecodeCallLoop(result) => {
             scenarios::bytecode::validate_bytecode_call_loop_result(request, result)
@@ -580,11 +561,11 @@ pub(super) fn result_verdict(
         ScenarioResult::ElispBenchmarks(result) => {
             scenarios::elisp_benchmarks::validate_elisp_benchmarks_result(request, result)
         }
-        ScenarioResult::EditorWorkload(result) => {
-            scenarios::editor_workload::validate_editor_workload_result(request, result)
+        ScenarioResult::EditorWorkload(workload, result) => {
+            scenarios::editor_workload::validate_editor_workload_result(request, *workload, result)
         }
-        ScenarioResult::OrgJournalOpen(result) => {
-            scenarios::org_journal_open::validate_org_journal_open_result(request, result)
+        ScenarioResult::OrgJournal(journal, result) => {
+            scenarios::org_journal::validate_org_journal_result(request, *journal, result)
         }
         ScenarioResult::ImagePreview(result) => {
             scenarios::image_preview::validate_image_preview_result(request, result)
@@ -604,50 +585,33 @@ pub(super) fn result_verdict(
     }
 }
 
-pub(super) fn mismatch<T>(
-    mismatches: &mut Vec<CorrectnessMismatch>,
-    invariant: &str,
-    expected: T,
-    actual: T,
-) where
-    T: PartialEq + std::fmt::Display,
-{
-    if expected != actual {
-        mismatches.push(CorrectnessMismatch {
-            invariant: invariant.to_string(),
-            expected: expected.to_string(),
-            actual: actual.to_string(),
-        });
-    }
-}
-
 pub(super) fn valid_measurements(
     result: &ScenarioResult,
     wall_elapsed_us: u128,
 ) -> Vec<Measurement> {
     match result {
-        ScenarioResult::BuiltinCall(result) => {
+        ScenarioResult::BuiltinCall(_, result) => {
             scenarios::builtin_call::measurements(result, wall_elapsed_us)
         }
-        ScenarioResult::GreenPingPong(result) => {
-            scenarios::green_ping_pong::measurements(result, wall_elapsed_us)
+        ScenarioResult::GreenThread(_, result) => {
+            scenarios::green_thread::measurements(result, wall_elapsed_us)
         }
-        ScenarioResult::SearchShape(result) => {
+        ScenarioResult::SearchShape(_, result) => {
             scenarios::search_shape::measurements(result, wall_elapsed_us)
         }
-        ScenarioResult::FirstHotLoop(result) => {
+        ScenarioResult::FirstHotLoop(_, result) => {
             scenarios::vm_loop::first_entry::measurements(result, wall_elapsed_us)
         }
-        ScenarioResult::VmLoop(result) => {
+        ScenarioResult::VmLoop(_, result) => {
             scenarios::vm_loop::valid_vm_loop_measurements(result, wall_elapsed_us)
         }
         ScenarioResult::AuditHotPath(result) => {
             scenarios::audit_hot_path::measurements(result, wall_elapsed_us)
         }
-        ScenarioResult::BoundedSearch(result) => {
+        ScenarioResult::BoundedSearch(_, result) => {
             scenarios::bounded_search::valid_bounded_search_measurements(result, wall_elapsed_us)
         }
-        ScenarioResult::RustLspTyping(result) => {
+        ScenarioResult::RustLspTyping(_, result) => {
             scenarios::rust_lsp::valid_rust_lsp_typing_measurements(result, wall_elapsed_us)
         }
         ScenarioResult::MxTabCompletion(result) => {
@@ -656,7 +620,7 @@ pub(super) fn valid_measurements(
         ScenarioResult::MxTabCompletionSteady(result) => {
             scenarios::mx_tab::valid_mx_tab_completion_steady_measurements(result, wall_elapsed_us)
         }
-        ScenarioResult::Scrolling(result) => {
+        ScenarioResult::Scrolling(_, result) => {
             scenarios::scrolling::valid_scrolling_measurements(result, wall_elapsed_us)
         }
         ScenarioResult::BytecodeCallLoop(result) => {
@@ -668,11 +632,16 @@ pub(super) fn valid_measurements(
                 wall_elapsed_us,
             )
         }
-        ScenarioResult::EditorWorkload(result) => {
-            scenarios::editor_workload::valid_editor_workload_measurements(result, wall_elapsed_us)
+        ScenarioResult::EditorWorkload(workload, result) => {
+            scenarios::editor_workload::valid_editor_workload_measurements(
+                *workload,
+                result,
+                wall_elapsed_us,
+            )
         }
-        ScenarioResult::OrgJournalOpen(result) => {
-            scenarios::org_journal_open::valid_org_journal_open_measurements(
+        ScenarioResult::OrgJournal(journal, result) => {
+            scenarios::org_journal::valid_org_journal_measurements(
+                *journal,
                 result,
                 wall_elapsed_us,
             )
@@ -687,9 +656,4 @@ pub(super) fn valid_measurements(
             )
         }
     }
-}
-
-pub(super) fn nearest_rank(sorted_samples: &[u64], percentile: f64) -> u64 {
-    let rank = (percentile * sorted_samples.len() as f64).ceil() as usize;
-    sorted_samples[rank.saturating_sub(1).min(sorted_samples.len() - 1)]
 }

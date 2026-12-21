@@ -218,11 +218,11 @@ fn compare_case_table_off_and_case_sensitive_paths_keep_legacy_result() {
     let mut input = args(Value::string("A"), Value::string("z"));
     assert_eq!(
         compare_strings_in_state_with_parity(&mut ctx, input.clone(), false).unwrap(),
-        builtin_compare_strings(input.clone()).unwrap()
+        builtin_compare_strings(&input.clone()).unwrap()
     );
     input[6] = Value::NIL;
     assert_eq!(
         compare_strings_in_state_with_parity(&mut ctx, input.clone(), true).unwrap(),
-        builtin_compare_strings(input).unwrap()
+        builtin_compare_strings(&input).unwrap()
     );
 }

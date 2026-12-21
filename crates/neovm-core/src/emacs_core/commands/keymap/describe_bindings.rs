@@ -47,16 +47,7 @@ fn call_help_describe_map_tree(
     )
 }
 
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_describe_buffer_bindings(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_describe_buffer_bindings_slice(eval, &args)
-}
-
-pub(crate) fn builtin_describe_buffer_bindings_slice(
-    eval: &mut Context,
-    args: &[Value],
-) -> EvalResult {
+pub(crate) fn builtin_describe_buffer_bindings(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args_range("describe-buffer-bindings", &args, 1, 3)?;
     if !args[0].is_buffer() {
@@ -194,13 +185,7 @@ enum RowShadowing {
 /// `self-insert-command` across the printable range, every `C-x 8` composition,
 /// the whole of `key-translation-map` -- was silently missing from
 /// `describe-bindings` and `describe-mode`.
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_help_describe_vector(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_help_describe_vector_slice(eval, &args)
-}
-
-pub(crate) fn builtin_help_describe_vector_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_help_describe_vector(eval: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("help--describe-vector", &args, 7)?;
     let vector = args[0];
@@ -398,13 +383,13 @@ fn shadow_lookup_for_describe(eval: &mut Context, shadow: Value, key: Value) -> 
 }
 
 fn insert_describe_text(eval: &mut Context, text: &str) -> EvalResult {
-    crate::emacs_core::buffer::builtin_insert(eval, vec![Value::string(text)])
+    crate::emacs_core::buffer::builtin_insert(eval, &[Value::string(text)])
 }
 
 /// GNU `describe_key_maybe_fontify` with `keymap_p` true: the key description,
 /// carrying the `help-key-binding` face that `*Help*` renders keys in.
 fn insert_fontified_key(eval: &mut Context, key: Value, prefix: Value) -> EvalResult {
-    let description = builtin_key_description(vec![key, prefix], eval.symbol_mode())?;
+    let description = builtin_key_description(&vec![key, prefix], eval.symbol_mode())?;
     let length = eval.apply(Value::symbol("length"), vec![description])?;
     eval.apply(
         Value::symbol("add-text-properties"),
@@ -418,7 +403,7 @@ fn insert_fontified_key(eval: &mut Context, key: Value, prefix: Value) -> EvalRe
             description,
         ],
     )?;
-    crate::emacs_core::buffer::builtin_insert(eval, vec![description])
+    crate::emacs_core::buffer::builtin_insert(eval, &[description])
 }
 
 /// How one `describe-bindings` section participates in shadowing, which is the

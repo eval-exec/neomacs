@@ -2505,17 +2505,19 @@ impl InputEvent {
     pub fn quit_input_source(&self) -> Option<neovm_value::quit::QuitInputSource> {
         use neovm_value::quit::QuitInputSource;
 
+        use neovm_value::display_vocab::{DisplayTerminalId, FrameId};
+
         Some(match self.lockable_input()?.source {
-            KeyboardInputSource::Tty(TtyInputTarget::SelectedFrame) => {
-                QuitInputSource::Terminal(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID)
-            }
+            KeyboardInputSource::Tty(TtyInputTarget::SelectedFrame) => QuitInputSource::Terminal(
+                DisplayTerminalId::new(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID),
+            ),
             KeyboardInputSource::Tty(TtyInputTarget::Frame(frame)) => {
-                QuitInputSource::Frame(frame.0)
+                QuitInputSource::Frame(FrameId(frame.0))
             }
             KeyboardInputSource::Tty(TtyInputTarget::Terminal(terminal)) => {
-                QuitInputSource::Terminal(terminal)
+                QuitInputSource::Terminal(DisplayTerminalId::new(terminal))
             }
-            KeyboardInputSource::Frame(frame) => QuitInputSource::Frame(frame),
+            KeyboardInputSource::Frame(frame) => QuitInputSource::Frame(FrameId(frame)),
         })
     }
 
@@ -2536,9 +2538,10 @@ impl InputEvent {
         }
     }
 
-    /// Whether this typed input is the quit character, which replaces what a
-    /// locked-out keyboard had queued (`src/keyboard.c:3794-3812`).
-    fn is_quit_input(&self, quit_char: i64) -> bool {
+    /// Whether this typed input carries the quit character, which replaces
+    /// what a locked-out keyboard had queued (`src/keyboard.c:3786-3811`).
+    /// GNU compares only keystrokes (`ASCII_KEYSTROKE_EVENT`).
+    pub fn is_quit_input(&self, quit_char: i64) -> bool {
         match self {
             Self::Tracked { event, .. }
             | Self::Observed { event, .. }
@@ -2549,7 +2552,52 @@ impl InputEvent {
             Self::TtyByte { byte, .. } => i64::from(*byte) == quit_char,
             Self::TtyCharacter { character, .. } => i64::from(character.code()) == quit_char,
             Self::KeyPress { key, .. } => key.is_quit_char(quit_char),
-            _ => false,
+            Self::NativeNonKey { .. }
+            | Self::MousePress { .. }
+            | Self::MouseRelease { .. }
+            | Self::MouseMove { .. }
+            | Self::PresentedRegion { .. }
+            | Self::MouseScroll { .. }
+            | Self::PixelScroll { .. }
+            | Self::Pinch { .. }
+            | Self::TouchEnd { .. }
+            | Self::LayoutInvalidated
+            | Self::ImageStateChanged { .. }
+            | Self::MenuSelection { .. }
+            | Self::FileDrop { .. }
+            | Self::ToolBarClick { .. }
+            | Self::PresentedPointer { .. }
+            | Self::PresentationActivated { .. }
+            | Self::PresentationDiscarded { .. }
+            | Self::PresentationRetired { .. }
+            | Self::MenuBarClick { .. }
+            | Self::NativeMenuBarSelection { .. }
+            | Self::NativeMenuBarEvent { .. }
+            | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
+            | Self::NativeMenuBarItemsDiscarded { .. }
+            | Self::NativeToolBarSelection { .. }
+            | Self::Resize { .. }
+            | Self::ResizeRequestCompleted { .. }
+            | Self::WindowMoved { .. }
+            | Self::WindowFullscreenChanged { .. }
+            | Self::WindowFrameInsetsChanged { .. }
+            | Self::Focus { .. }
+            | Self::MonitorsChanged { .. }
+            | Self::SystemFontsChanged { .. }
+            | Self::SystemFontRenderingChanged { .. }
+            | Self::SelectWindow { .. }
+            | Self::WindowClose { .. }
+            | Self::TtyHangup { .. }
+            | Self::ThreadEvent { .. }
+            | Self::DisplayReset
+            | Self::WebView(_)
+            | Self::SurfaceCreateFailed { .. }
+            | Self::FrameShaderFailed { .. }
+            | Self::TerminalCreateFailed { .. }
+            | Self::TerminalExited { .. }
+            | Self::TerminalTitleChanged { .. } => false,
         }
     }
 
@@ -2803,6 +2851,63 @@ fn mouse_button_slot(button: MouseButton) -> usize {
 // Prefix argument
 // ---------------------------------------------------------------------------
 
+const FRAME_SCALE_CHANGE_EPSILON: f64 = 1e-6;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FrameResizeOutcome {
+    frame_id: neovm_value::display_vocab::FrameId,
+    bounds_changed: bool,
+    rescaled_child_frames: Vec<neovm_value::display_vocab::FrameId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FrameResizePublication {
+    frame_id: neovm_value::display_vocab::FrameId,
+    window_bounds_changed: bool,
+}
+
+fn push_resize_outcome_publications(
+    outcome: FrameResizeOutcome,
+    publications: &mut Vec<FrameResizePublication>,
+) {
+    publications.push(FrameResizePublication {
+        frame_id: outcome.frame_id,
+        window_bounds_changed: outcome.bounds_changed,
+    });
+    for child_fid in outcome.rescaled_child_frames {
+        publications.push(FrameResizePublication {
+            frame_id: child_fid,
+            window_bounds_changed: false,
+        });
+    }
+}
+
+fn collect_descendant_child_frames(
+    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
+    root_fid: neovm_value::display_vocab::FrameId,
+) -> Vec<neovm_value::display_vocab::FrameId> {
+    let all_frames = frames.frame_list();
+    let max_depth = all_frames.len();
+    let mut descendants = Vec::new();
+    for candidate in all_frames {
+        if candidate == root_fid {
+            continue;
+        }
+        let mut current = candidate;
+        for _ in 0..max_depth {
+            let Some(parent) = frames.frame_parent_id(current) else {
+                break;
+            };
+            if parent == root_fid {
+                descendants.push(candidate);
+                break;
+            }
+            current = parent;
+        }
+    }
+    descendants
+}
+
 fn apply_resize_input_event_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
@@ -2810,21 +2915,25 @@ fn apply_resize_input_event_in_keyboard_runtime(
     height: u32,
     scale_factor: f64,
     emacs_frame_id: u64,
-) -> Option<neovm_value::display_vocab::FrameId> {
+) -> Option<FrameResizeOutcome> {
     let target_fid = if emacs_frame_id == 0 {
         frames.selected_frame().map(|frame| frame.id)
     } else {
         Some(neovm_value::display_vocab::FrameId(emacs_frame_id))
     };
 
-    if let Some(fid) = target_fid
-        && let Some(frame) = frames.get_mut(fid)
-    {
-        frame.device_scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
-            scale_factor
-        } else {
-            1.0
-        };
+    let fid = target_fid?;
+    let new_scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+
+    let (bounds_changed, scale_changed) = {
+        let frame = frames.get_mut(fid)?;
+        let old_scale = frame.device_scale_factor;
+        let scale_changed = (old_scale - new_scale).abs() > FRAME_SCALE_CHANGE_EPSILON;
+        frame.device_scale_factor = new_scale;
         let old_root_bounds = *frame.root_window().bounds();
         let pending = frame.pending_gui_resize;
         crate::emacs_core::eval::lifecycle::resize_frame_pixelwise_with_buffer_constraints(
@@ -2842,10 +2951,29 @@ fn apply_resize_input_event_in_keyboard_runtime(
                 committed_text_height,
             )
         });
-        (old_root_bounds != *frame.root_window().bounds()).then_some(fid)
-    } else {
-        None
+        (
+            old_root_bounds != *frame.root_window().bounds(),
+            scale_changed,
+        )
+    };
+
+    let mut rescaled_child_frames = Vec::new();
+    if scale_changed {
+        for child_fid in collect_descendant_child_frames(frames, fid) {
+            if let Some(child) = frames.get_mut(child_fid)
+                && (child.device_scale_factor - new_scale).abs() > FRAME_SCALE_CHANGE_EPSILON
+            {
+                child.device_scale_factor = new_scale;
+                rescaled_child_frames.push(child_fid);
+            }
+        }
     }
+
+    (bounds_changed || scale_changed).then_some(FrameResizeOutcome {
+        frame_id: fid,
+        bounds_changed,
+        rescaled_child_frames,
+    })
 }
 
 fn apply_gui_resize_request_completion(
@@ -3022,7 +3150,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     buffers: &neovm_edit::buffer::BufferManager,
     input_rx: Option<crossbeam_channel::Receiver<InputEvent>>,
     keyboard: &mut KeyboardRuntime,
-    publications: &mut Vec<neovm_value::display_vocab::FrameId>,
+    publications: &mut Vec<FrameResizePublication>,
 ) -> (bool, bool) {
     let mut applied_resize = false;
     let mut size_changed = false;
@@ -3065,7 +3193,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                 scale_factor,
                 emacs_frame_id,
             } => {
-                if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
+                if let Some(outcome) = apply_resize_input_event_in_keyboard_runtime(
                     frames,
                     buffers,
                     width,
@@ -3074,7 +3202,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                     emacs_frame_id,
                 ) {
                     size_changed = true;
-                    publications.push(frame);
+                    push_resize_outcome_publications(outcome, publications);
                 }
                 applied_resize = true;
             }
@@ -3915,7 +4043,7 @@ impl crate::emacs_core::eval::Context {
     ) -> Option<LispString> {
         let key_vec = Value::vector(translated_events.to_vec());
         let desc = crate::emacs_core::builtins::keymaps::builtin_key_description(
-            vec![key_vec],
+            &vec![key_vec],
             self.symbol_mode(),
         )
         .ok()?;
@@ -3978,7 +4106,7 @@ impl crate::emacs_core::eval::Context {
                 continue;
             }
             let desc = crate::emacs_core::builtins::keymaps::builtin_key_description(
-                vec![Value::vector(vec![event])],
+                &vec![Value::vector(vec![event])],
                 self.symbol_mode(),
             )
             .ok()?;
@@ -4091,7 +4219,7 @@ impl crate::emacs_core::eval::Context {
         let current = self
             .eval_symbol_by_id(UNREAD_POST_INPUT_METHOD_EVENTS.id())
             .unwrap_or(Value::NIL);
-        let new_list = crate::emacs_core::builtins::builtin_nconc(vec![events, current])?;
+        let new_list = crate::emacs_core::builtins::builtin_nconc(self, &[events, current])?;
         self.assign_by_id(UNREAD_POST_INPUT_METHOD_EVENTS.id(), new_list);
         Ok(())
     }
@@ -4344,7 +4472,7 @@ impl crate::emacs_core::eval::Context {
                         .fixed_parameter(neovm_value::display_vocab::FrameQueryParam::WindowSystem)
                 );
             }
-            if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
+            if let Some(outcome) = apply_resize_input_event_in_keyboard_runtime(
                 &mut self.frames,
                 &self.edit.buffers,
                 width,
@@ -4352,13 +4480,13 @@ impl crate::emacs_core::eval::Context {
                 scale_factor,
                 emacs_frame_id,
             ) {
-                super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-                self.gnu_mark_frame_redisplay(frame);
-                self.gnu_mark_frame_window_change(frame);
-                // A child frame's size lives in its own geometry, which no
-                // parent redisplay signature covers, and a child frame's
-                // pixelwise resize arrives here as a host acknowledgement.
-                // Bump the legacy generation so the new size is published.
+                let mut publications = Vec::new();
+                push_resize_outcome_publications(outcome, &mut publications);
+                self.publish_frame_resize_outcomes(&publications);
+                // A child frame's size or scale lives in its own geometry,
+                // which no parent redisplay signature covers, and a pure DPI
+                // scale transition keeps logical bounds unchanged while still
+                // requiring a fresh device-scaled presentation.
                 self.invalidate_redisplay();
             }
             if let Some(frame) = self.frames.get(fid) {
@@ -4484,6 +4612,16 @@ impl crate::emacs_core::eval::Context {
         };
         apply_opening_gui_frame_size_in_keyboard_runtime(&mut self.frames, &self.edit.buffers, size)
     }
+    fn publish_frame_resize_outcomes(&mut self, publications: &[FrameResizePublication]) {
+        for publication in publications {
+            super::redisplay_hooks::adjust_gui_glyph_matrices(self, publication.frame_id, false);
+            self.gnu_mark_frame_redisplay(publication.frame_id);
+            if publication.window_bounds_changed {
+                self.gnu_mark_frame_window_change(publication.frame_id);
+            }
+        }
+    }
+
     fn sync_pending_resize_events_inner(&mut self) -> (bool, bool) {
         if self.command_loop.keyboard.pending_input_events.is_empty()
             && !self.has_host_input()
@@ -4509,13 +4647,12 @@ impl crate::emacs_core::eval::Context {
         );
         if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
             size_changed = true;
-            publications.push(frame);
+            publications.push(FrameResizePublication {
+                frame_id: frame,
+                window_bounds_changed: true,
+            });
         }
-        for frame in publications {
-            super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-            self.gnu_mark_frame_redisplay(frame);
-            self.gnu_mark_frame_window_change(frame);
-        }
+        self.publish_frame_resize_outcomes(&publications);
         if applied_resize {
             // Same reason as `apply_resize_input_event`: the legacy policy
             // has no publication queue, and a child's geometry is not part
@@ -6451,9 +6588,11 @@ impl crate::emacs_core::eval::Context {
         } else {
             event
         };
-        self.command_loop
-            .keyboard
-            .defer_locked_out_input(kb.terminal(), event, replaces_queue);
+        self.command_loop.keyboard.defer_locked_out_input(
+            kb.terminal().get(),
+            event,
+            replaces_queue,
+        );
         // GNU deposits a quit character on its keyboard at store time,
         // before `read_event_from_main_queue` could announce it.
         match (input.notice, frame) {
@@ -6970,7 +7109,7 @@ impl crate::emacs_core::eval::Context {
                         // effect for other frames.
                         crate::emacs_core::builtins::symbols::builtin_internal_handle_focus_in(
                             self,
-                            vec![event],
+                            &[event],
                         )?;
                     }
                     return Ok(ReadCharInputOutcome::Consumed);
@@ -7445,12 +7584,12 @@ impl crate::emacs_core::eval::Context {
                 let head_id = intern(&symbol);
                 let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
                     self,
-                    vec![Value::from_sym_id(base_id)],
+                    &[Value::from_sym_id(base_id)],
                 );
                 if head_id != base_id {
                     let _ = crate::emacs_core::builtins::symbols::builtin_internal_event_symbol_parse_modifiers(
                         self,
-                        vec![Value::from_sym_id(head_id)],
+                        &[Value::from_sym_id(head_id)],
                     );
                 }
                 let position = Self::make_mouse_position(x, y, target_frame_id, self);
@@ -8521,17 +8660,78 @@ impl crate::emacs_core::eval::Context {
             });
         let (window_id, buffer_position) = if let Some(observation) = observation {
             let hit = observation.hit?;
-            if hit.region().kind() != neomacs_display_protocol::PresentedRegionKind::TextBody {
-                return None;
+            match hit.region().kind() {
+                neomacs_display_protocol::PresentedRegionKind::TextBody => {
+                    let window = hit.region().window()?;
+                    let window_id =
+                        neovm_edit::emacs_core::display_metrics::WindowId(window.get() as u64);
+                    match frame.active_window_presentation(window_id)? {
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
+                    }
+                    let position = hit.text_position()?;
+                    (window_id, position.buffer_position())
+                }
+                neomacs_display_protocol::PresentedRegionKind::HeaderLine
+                | neomacs_display_protocol::PresentedRegionKind::ModeLine
+                | neomacs_display_protocol::PresentedRegionKind::TabLine => {
+                    // GNU `note_line_or_margin_highlight` (`src/xdisp.c:36549-36575`)
+                    // reads `help-echo` from `mode_line_string`'s returned `(STRING . POS)`
+                    // for header-line, mode-line, and tab-line glyphs (including images
+                    // and stretches carrying `'help-echo`), clamping the lookup index to
+                    // `min(charpos, SCHARS(string) - 1)` while preserving `charpos` in
+                    // the emitted `help-echo` event.
+                    let window = hit.region().window()?;
+                    let window_id =
+                        neovm_edit::emacs_core::display_metrics::WindowId(window.get() as u64);
+                    match frame.active_window_presentation(window_id)? {
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
+                        crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
+                    }
+                    let window_ref = frame.find_window(window_id)?;
+                    if window_ref
+                        .display()
+                        .and_then(|display| display.redisplay_output())
+                        .is_some_and(|output| output.generation.get() != observation.presentation)
+                    {
+                        return None;
+                    }
+                    let posn_string =
+                        Self::presented_string_position_value(self, frame, window_id, hit)?;
+                    if !posn_string.is_cons() {
+                        return None;
+                    }
+                    let object = posn_string.cons_car();
+                    let pos = posn_string.cons_cdr();
+                    let Some(lisp_str) = object.as_lisp_string() else {
+                        return None;
+                    };
+                    let schars = lisp_str.schars();
+                    if schars == 0 {
+                        return None;
+                    }
+                    let charpos = pos.as_fixnum()?;
+                    let lookup_pos = Value::fixnum(charpos.clamp(0, (schars - 1) as i64));
+                    let help_echo =
+                        neovm_edit::emacs_core::textprop::builtin_get_text_property_in_state(
+                            self.variables(),
+                            &self.edit.buffers,
+                            &[lookup_pos, Value::symbol("help-echo"), object],
+                        )
+                        .ok()?;
+                    if help_echo.is_nil() {
+                        return None;
+                    }
+                    return Some(Self::make_help_echo_event(
+                        Value::make_frame(frame_id.0),
+                        help_echo,
+                        Value::make_window(window_id.0),
+                        object,
+                        pos,
+                    ));
+                }
+                _ => return None,
             }
-            let window = hit.region().window()?;
-            let window_id = neovm_edit::emacs_core::display_metrics::WindowId(window.get() as u64);
-            match frame.active_window_presentation(window_id)? {
-                crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
-                crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
-            }
-            let position = hit.text_position()?;
-            (window_id, position.buffer_position())
         } else if frame.effective_window_system().is_some() && frame.active_presentation().is_some()
         {
             // GUI pointer observations are delivered from the renderer's exact
@@ -8576,7 +8776,7 @@ impl crate::emacs_core::eval::Context {
             neovm_edit::emacs_core::textprop::builtin_get_char_property_and_overlay_in_state(
                 self.variables(),
                 &self.edit.buffers,
-                vec![
+                &[
                     Value::fixnum(buffer_position),
                     Value::symbol("help-echo"),
                     Value::make_buffer(buffer_id),

@@ -42,15 +42,28 @@ pub(crate) enum MinWidthSourceScope {
     /// text-row nested strings (`role == GlyphRowRole::Text`), not top-level chrome
     /// end-of-stream (`src/xdisp.c:9213`).
     LispString,
+    /// The string's producer already padded its `min-width` runs as text, so
+    /// the row renderer neither tracks nor flushes them.  The mode-line
+    /// formatter is that producer for mode, header and tab lines: GNU keeps a
+    /// run open across the `display_string` calls of one `display_mode_element`
+    /// walk (`it->min_width_property`, `src/xdisp.c:5773-5875`), and only the
+    /// formatter still sees those string boundaries.
+    RealizedByProducer,
 }
 
 impl MinWidthSourceScope {
     pub(crate) const fn tracks_transitions(self) -> bool {
-        matches!(self, Self::Buffer | Self::LispString)
+        match self {
+            Self::Buffer | Self::LispString => true,
+            Self::External | Self::RealizedByProducer => false,
+        }
     }
 
     pub(crate) const fn flushes_at_source_end(self, role: GlyphRowRole) -> bool {
-        matches!((self, role), (Self::LispString, GlyphRowRole::Text))
+        match self {
+            Self::LispString => matches!(role, GlyphRowRole::Text),
+            Self::External | Self::Buffer | Self::RealizedByProducer => false,
+        }
     }
 }
 

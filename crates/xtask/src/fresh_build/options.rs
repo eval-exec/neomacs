@@ -533,7 +533,7 @@ Usage: cargo xtask [fresh-build] (--release | --profile NAME | --check) [--bin-d
        cargo xtask gc-stress [--editor PATH] [--probe-dir DIR] [--filter SUBSTR]
                              [--address-limit-kb N] [--list]
 
-gc-stress runs crates/xtask/gc-stress/*.el against the release-fast test runtime with
+gc-stress runs crates/xtask/gc-stress/*.el against target/release/neomacs (or --editor) with
 NEOVM_GC_STRESS=1 (collect at every allocation-bearing safe point) and a
 `ulimit -v` cap, and requires exit 0 plus each probe's `;;; expect:` line. It
 is the standing detector for the missing-GC-root class: this collector is

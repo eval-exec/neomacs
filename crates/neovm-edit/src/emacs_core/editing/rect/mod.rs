@@ -257,7 +257,7 @@ fn delete_extract_rectangle_from_text(
 /// - without LINE, returns an empty string (legacy stub path)
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_extract_rectangle_line(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_extract_rectangle_line(args: &[Value]) -> EvalResult {
     expect_min_args("extract-rectangle-line", &args, 2)?;
     expect_max_args("extract-rectangle-line", &args, 3)?;
     let start_col = expect_int(&args[0])?;

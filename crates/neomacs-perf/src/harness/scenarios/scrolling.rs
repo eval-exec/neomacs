@@ -9,6 +9,7 @@ use std::path::Path;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::ScrollingScenario;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName, MetricUnit,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -30,13 +31,10 @@ enum ScrollingFontificationMode {
 }
 
 impl ScrollingFontificationMode {
-    fn for_scenario(scenario: ScenarioId) -> Result<Self, String> {
+    const fn for_scenario(scenario: ScrollingScenario) -> Self {
         match scenario {
-            ScenarioId::Scrolling | ScenarioId::ScrollingLongLines => Ok(Self::PrePropertized),
-            ScenarioId::ScrollingLongLinesJitlock => Ok(Self::JitLock),
-            other => Err(format!(
-                "scrolling scenario handler received unexpected scenario {other}"
-            )),
+            ScrollingScenario::Standard | ScrollingScenario::LongLines => Self::PrePropertized,
+            ScrollingScenario::LongLinesJitlock => Self::JitLock,
         }
     }
 }
@@ -54,31 +52,27 @@ enum ObservedFontification {
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
+    scenario: ScrollingScenario,
     run_directory: &Path,
 ) -> Result<PreparedScenario, String> {
     let sandbox = MelpaSandbox::new(&format!("perf-{}", request.scenario))?;
     let editor = collect_editor_provenance(request.editor(), &sandbox)?;
-    let (fixture_rel, fixture_name, content_rel) = match request.scenario {
-        ScenarioId::Scrolling => (
+    let (fixture_rel, fixture_name, content_rel) = match scenario {
+        ScrollingScenario::Standard => (
             "crates/neomacs-perf/fixtures/scrolling.el",
             "scrolling.el",
             Some("crates/neomacs-perf/fixtures/scrolling-content.el"),
         ),
-        ScenarioId::ScrollingLongLines => (
+        ScrollingScenario::LongLines => (
             "crates/neomacs-perf/fixtures/scrolling-long-lines.el",
             "scrolling-long-lines.el",
             None,
         ),
-        ScenarioId::ScrollingLongLinesJitlock => (
+        ScrollingScenario::LongLinesJitlock => (
             "crates/neomacs-perf/fixtures/scrolling-long-lines-jitlock.el",
             "scrolling-long-lines-jitlock.el",
             None,
         ),
-        other => {
-            return Err(format!(
-                "scrolling scenario handler received unexpected scenario {other}"
-            ));
-        }
     };
     let fixture_source = workspace_root.join(fixture_rel);
     if !fixture_source.is_file() {
@@ -267,6 +261,7 @@ struct ScrollingInputProvenanceManifest<'a> {
 
 pub(crate) fn validate_scrolling_result(
     request: &RunRequest,
+    scenario: ScrollingScenario,
     result: &ScrollingResult,
 ) -> Vec<CorrectnessMismatch> {
     let mut mismatches = Vec::new();
@@ -362,8 +357,8 @@ pub(crate) fn validate_scrolling_result(
             actual: "0".to_string(),
         });
     }
-    match ScrollingFontificationMode::for_scenario(request.scenario) {
-        Ok(ScrollingFontificationMode::PrePropertized) => {
+    match ScrollingFontificationMode::for_scenario(scenario) {
+        ScrollingFontificationMode::PrePropertized => {
             if let ObservedFontification::Recorded {
                 fontify_calls,
                 fontify_chars,
@@ -376,7 +371,7 @@ pub(crate) fn validate_scrolling_result(
                 });
             }
         }
-        Ok(ScrollingFontificationMode::JitLock) => match result.fontification {
+        ScrollingFontificationMode::JitLock => match result.fontification {
             ObservedFontification::Absent => {
                 mismatches.push(CorrectnessMismatch {
                     invariant: "jit-lock-fontification".to_string(),
@@ -402,11 +397,6 @@ pub(crate) fn validate_scrolling_result(
                 );
             }
         },
-        Err(reason) => mismatches.push(CorrectnessMismatch {
-            invariant: "scrolling-fontification-mode".to_string(),
-            expected: "known scrolling scenario".to_string(),
-            actual: reason,
-        }),
     }
     mismatches
 }

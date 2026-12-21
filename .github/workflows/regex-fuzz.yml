@@ -170,7 +170,7 @@ jobs:
           set +e
           python3 scripts/ci/regex-fuzz-gnu.py \
             --editor "$GITHUB_WORKSPACE/target/release-fast/neomacs" \
-            --oracle "$NEOVM_FORCE_ORACLE_PATH" \
+            --oracle "$GNU_EMACS_ORACLE_BIN" \
             --manifest /opt/gnu-emacs-oracle/share/gnu-emacs-oracle/build-manifest \
             --runtime-root "$GITHUB_WORKSPACE" \
             --output-dir "$TMPDIR/regex-fuzz/gnu-comparison" \

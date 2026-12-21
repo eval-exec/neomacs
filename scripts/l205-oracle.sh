@@ -8,9 +8,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root" || exit 1
 mkdir -p "$(dirname "$log")"
 export RUST_LOG=error
-export NEOVM_FORCE_ORACLE_PATH="$(command -v emacs)"
-echo "oracle emacs = $NEOVM_FORCE_ORACLE_PATH" > "$log"
-"$NEOVM_FORCE_ORACLE_PATH" --version | head -1 >> "$log"
+export GNU_EMACS_ORACLE_BIN="${GNU_EMACS_ORACLE_BIN:-$root/tmp/gnu-emacs-oracle/bin/emacs}"
+echo "oracle emacs = $GNU_EMACS_ORACLE_BIN" > "$log"
+"$GNU_EMACS_ORACLE_BIN" --version | head -1 >> "$log"
 cargo nextest run -p neovm-oracle-tests --no-fail-fast >> "$log" 2>&1
 status=$?
 echo "nextest exit=$status"

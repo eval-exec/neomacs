@@ -73,8 +73,8 @@ pub fn assert_neomacs_dumped_runtime(program: &Path) {
         .unwrap_or_else(|error| {
             panic!(
                 "could not run the Neomacs binary {} to check its pdump: \
-                 {error}\nSet NEOMACS_TUI_NEOMACS_BIN to a runtime produced by \
-                 cargo xtask fresh-build --profile release-fast.",
+                 {error}\nSet NEOMACS_BIN to a runtime produced by \
+                 cargo xtask fresh-build --release.",
                 program.display()
             )
         });
@@ -96,8 +96,8 @@ pub fn assert_neomacs_dumped_runtime(program: &Path) {
          observables differ from the shipped runtime (lazy doc references \
          become absolute paths, preloaded dump state is absent) and the TUI \
          oracle would compare the bootstrap, not the product.\n\
-         Point NEOMACS_TUI_NEOMACS_BIN at a runtime produced by \
-         cargo xtask fresh-build --profile release-fast (binary plus its pdump).\n\
+         Point NEOMACS_BIN at a runtime produced by \
+         cargo xtask fresh-build --release (binary plus its pdump).\n\
          stdout tail:\n{}\nstderr tail:\n{}",
         program.display(),
         output.status.code(),

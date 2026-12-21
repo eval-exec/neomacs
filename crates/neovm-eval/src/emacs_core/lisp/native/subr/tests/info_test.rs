@@ -44,7 +44,7 @@ fn make_bytecode(required: Vec<&str>, rest: Option<&str>) -> Value {
 // Arity pairs and error data belong to the caller's heap. Keep its Context
 // alive from input construction through the final result assertion.
 fn func_arity(ctx: &mut crate::emacs_core::eval::Context, function: Value) -> EvalResult {
-    builtin_func_arity_ctx(ctx, vec![function])
+    builtin_func_arity_ctx(ctx, &[function])
 }
 
 // -- subr-name --
@@ -52,14 +52,14 @@ fn func_arity(ctx: &mut crate::emacs_core::eval::Context, function: Value) -> Ev
 #[test]
 fn subr_name_returns_string() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_subr_name(vec![Value::subr(intern("cons"))]).unwrap();
+    let result = builtin_subr_name(&[Value::subr(intern("cons"))]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("cons"));
 }
 
 #[test]
 fn subr_name_error_for_non_subr() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_subr_name(vec![Value::fixnum(1)]);
+    let result = builtin_subr_name(&[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -72,7 +72,7 @@ fn assert_subr_arity(name: &str, min: i64, max: Option<i64>) {
         .symbol_function(name)
         .unwrap_or_else(|| panic!("{name} must have a registered function cell"));
     assert!(function.is_subr(), "{name} must be registered as a subr");
-    let result = builtin_subr_arity(&mut ctx, vec![function]).unwrap();
+    let result = builtin_subr_arity(&mut ctx, &[function]).unwrap();
     if result.is_cons() {
         let pair_car = result.cons_car();
         let pair_cdr = result.cons_cdr();
@@ -176,7 +176,7 @@ fn subr_arity_returns_cons() {
 fn subr_arity_error_for_non_subr() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_subr_arity(&mut ctx, vec![Value::NIL]);
+    let result = builtin_subr_arity(&mut ctx, &[Value::NIL]);
     assert!(result.is_err());
 }
 
@@ -192,7 +192,7 @@ fn subr_arity_message_is_one_or_more() {
 fn subr_arity_if_is_unevalled() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_subr_arity(&mut ctx, vec![Value::subr(intern("if"))]).unwrap();
+    let result = builtin_subr_arity(&mut ctx, &[Value::subr(intern("if"))]).unwrap();
     if result.is_cons() {
         let pair_car = result.cons_car();
         let pair_cdr = result.cons_cdr();
@@ -217,7 +217,7 @@ fn subr_arity_core_special_forms_match_oracle_unevalled_shapes() {
         ("unwind-protect", 1),
     ] {
         let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-        let result = builtin_subr_arity(&mut ctx, vec![Value::subr(intern(name))]).unwrap();
+        let result = builtin_subr_arity(&mut ctx, &[Value::subr(intern(name))]).unwrap();
         if result.is_cons() {
             let pair_car = result.cons_car();
             let pair_cdr = result.cons_cdr();
@@ -1636,7 +1636,7 @@ fn subr_arity_window_frame_primitives_match_oracle() {
 fn interpreted_function_p_true_for_lambda() {
     crate::test_utils::init_test_tracing();
     let lam = make_lambda(vec!["x"], vec![], None);
-    let result = builtin_interpreted_function_p(vec![lam]).unwrap();
+    let result = builtin_interpreted_function_p(&[lam]).unwrap();
     assert!(result.is_truthy());
 }
 
@@ -1644,14 +1644,14 @@ fn interpreted_function_p_true_for_lambda() {
 fn interpreted_function_p_false_for_bytecode() {
     crate::test_utils::init_test_tracing();
     let bc = make_bytecode(vec![], None);
-    let result = builtin_interpreted_function_p(vec![bc]).unwrap();
+    let result = builtin_interpreted_function_p(&[bc]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn interpreted_function_p_false_for_subr() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_interpreted_function_p(vec![Value::subr(intern("car"))]).unwrap();
+    let result = builtin_interpreted_function_p(&[Value::subr(intern("car"))]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1661,7 +1661,7 @@ fn interpreted_function_p_false_for_subr() {
 fn special_form_p_true_for_if() {
     crate::test_utils::init_test_tracing();
     let result = builtin_special_form_p(
-        vec![Value::symbol("if")],
+        &[Value::symbol("if")],
         neovm_value::tagged::SymbolMode::Bare,
     )
     .unwrap();
@@ -1672,7 +1672,7 @@ fn special_form_p_true_for_if() {
 fn special_form_p_true_for_quote() {
     crate::test_utils::init_test_tracing();
     let result = builtin_special_form_p(
-        vec![Value::symbol("quote")],
+        &[Value::symbol("quote")],
         neovm_value::tagged::SymbolMode::Bare,
     )
     .unwrap();
@@ -1683,7 +1683,7 @@ fn special_form_p_true_for_quote() {
 fn special_form_p_true_for_setq() {
     crate::test_utils::init_test_tracing();
     let result = builtin_special_form_p(
-        vec![Value::symbol("setq")],
+        &[Value::symbol("setq")],
         neovm_value::tagged::SymbolMode::Bare,
     )
     .unwrap();
@@ -1694,7 +1694,7 @@ fn special_form_p_true_for_setq() {
 fn special_form_p_false_for_car() {
     crate::test_utils::init_test_tracing();
     let result = builtin_special_form_p(
-        vec![Value::symbol("car")],
+        &[Value::symbol("car")],
         neovm_value::tagged::SymbolMode::Bare,
     )
     .unwrap();
@@ -1705,7 +1705,7 @@ fn special_form_p_false_for_car() {
 fn special_form_p_false_for_when() {
     crate::test_utils::init_test_tracing();
     let result = builtin_special_form_p(
-        vec![Value::symbol("when")],
+        &[Value::symbol("when")],
         neovm_value::tagged::SymbolMode::Bare,
     )
     .unwrap();
@@ -1716,7 +1716,7 @@ fn special_form_p_false_for_when() {
 fn special_form_p_false_for_throw() {
     crate::test_utils::init_test_tracing();
     let result = builtin_special_form_p(
-        vec![Value::symbol("throw")],
+        &[Value::symbol("throw")],
         neovm_value::tagged::SymbolMode::Bare,
     )
     .unwrap();
@@ -1726,11 +1726,9 @@ fn special_form_p_false_for_throw() {
 #[test]
 fn special_form_p_false_for_int() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_special_form_p(
-        vec![Value::fixnum(42)],
-        neovm_value::tagged::SymbolMode::Bare,
-    )
-    .unwrap();
+    let result =
+        builtin_special_form_p(&[Value::fixnum(42)], neovm_value::tagged::SymbolMode::Bare)
+            .unwrap();
     assert!(result.is_nil());
 }
 
@@ -1748,7 +1746,7 @@ fn special_form_p_false_for_int() {
 #[test]
 fn commandp_true_for_subr() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_commandp(vec![Value::subr(intern("car"))]).unwrap();
+    let result = builtin_commandp(&[Value::subr(intern("car"))]).unwrap();
     assert!(result.is_truthy());
 }
 
@@ -1756,28 +1754,28 @@ fn commandp_true_for_subr() {
 fn commandp_true_for_lambda() {
     crate::test_utils::init_test_tracing();
     let lam = make_lambda(vec![], vec![], None);
-    let result = builtin_commandp(vec![lam]).unwrap();
+    let result = builtin_commandp(&[lam]).unwrap();
     assert!(result.is_truthy());
 }
 
 #[test]
 fn commandp_false_for_int() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_commandp(vec![Value::fixnum(42)]).unwrap();
+    let result = builtin_commandp(&[Value::fixnum(42)]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn commandp_false_for_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_commandp(vec![Value::NIL]).unwrap();
+    let result = builtin_commandp(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn commandp_rejects_overflow_arity() {
     crate::test_utils::init_test_tracing();
-    let err = builtin_commandp(vec![Value::symbol("car"), Value::NIL, Value::NIL])
+    let err = builtin_commandp(&[Value::symbol("car"), Value::NIL, Value::NIL])
         .expect_err("commandp should reject more than two arguments");
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
@@ -1856,7 +1854,7 @@ fn func_arity_subr() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let function = ctx.obarray().symbol_function("+").unwrap();
-    let result = builtin_func_arity_ctx(&mut ctx, vec![function]).unwrap();
+    let result = builtin_func_arity_ctx(&mut ctx, &[function]).unwrap();
     if result.is_cons() {
         let pair_car = result.cons_car();
         let pair_cdr = result.cons_cdr();
@@ -1872,7 +1870,7 @@ fn func_arity_subr_uses_registered_metadata() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let message_function = ctx.obarray().symbol_function("message").unwrap();
-    let message = builtin_func_arity_ctx(&mut ctx, vec![message_function]).unwrap();
+    let message = builtin_func_arity_ctx(&mut ctx, &[message_function]).unwrap();
     if message.is_cons() {
         let pair_car = message.cons_car();
         let pair_cdr = message.cons_cdr();
@@ -1883,7 +1881,7 @@ fn func_arity_subr_uses_registered_metadata() {
     }
 
     let car_function = ctx.obarray().symbol_function("car").unwrap();
-    let car = builtin_func_arity_ctx(&mut ctx, vec![car_function]).unwrap();
+    let car = builtin_func_arity_ctx(&mut ctx, &[car_function]).unwrap();
     if car.is_cons() {
         let pair_car = car.cons_car();
         let pair_cdr = car.cons_cdr();
@@ -1972,7 +1970,7 @@ fn func_arity_autoload_object_signals_wrong_type_argument_symbolp() {
 #[test]
 fn subr_name_wrong_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_subr_name(vec![]);
+    let result = builtin_subr_name(&[]);
     assert!(result.is_err());
 }
 
@@ -1980,6 +1978,6 @@ fn subr_name_wrong_args() {
 fn func_arity_wrong_args() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let result = builtin_func_arity_ctx(&mut ctx, vec![]);
+    let result = builtin_func_arity_ctx(&mut ctx, &[]);
     assert!(result.is_err());
 }

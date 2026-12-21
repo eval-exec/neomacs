@@ -11,13 +11,7 @@ use crate::emacs_core::eval::Context;
 use crate::emacs_core::value::{Value, eq_value_swp};
 use crate::tagged::SymbolMode;
 
-#[cfg(test)]
-#[inline]
-pub(crate) fn builtin_menu_bar_menu_at_x_y(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_menu_bar_menu_at_x_y_slice(eval, &args)
-}
-
-pub(crate) fn builtin_menu_bar_menu_at_x_y_slice(eval: &mut Context, args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_menu_bar_menu_at_x_y(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args_range("menu-bar-menu-at-x-y", &args, 2, 3)?;
     // GNU `Fmenu_bar_menu_at_x_y` (src/menu.c:1072-1075): decode_any_frame,
     // then `if (!FRAME_LIVE_P (f)) return Qnil;`.

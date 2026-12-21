@@ -34,6 +34,17 @@ use neovm_value::symbol::Obarray;
 use neovm_value::tagged::SymbolMode;
 use neovm_value::value::Value;
 
+/// Outcome of GNU `Fget_file_buffer`'s expansion and file-name-handler check
+/// (`src/buffer.c:498-513`).
+pub enum FileBufferLookup {
+    /// A matching `file-name-handler-alist` entry handled `get-file-buffer`;
+    /// GNU returns the handler result only when it is a buffer, else `nil`.
+    Handled(Value),
+    /// No handler intercepted the lookup; compare live buffers'
+    /// `buffer-file-name` strings directly against this expanded name.
+    Search(LispString),
+}
+
 /// The variable reads one owner's edit phase may perform: the read
 /// surface of the evaluator's variable view by pure `#[inline(always)]`
 /// delegation, with no semantic change (PEER-RULING-STAGE3 addendum
@@ -444,6 +455,14 @@ pub trait EditHost {
     /// Resolve FILENAME against the host's default directory
     /// (GNU `expand-file-name`'s default-directory walk). C15.
     fn resolve_filename(&self, filename: &LispString) -> LispString;
+
+    /// Expand FILENAME via GNU `Fexpand_file_name (filename, Qnil)` and consult
+    /// `Ffind_file_name_handler (filename, 'get-file-buffer)` once before
+    /// scanning live buffers (`src/buffer.c:498-521`).
+    fn prepare_get_file_buffer(&mut self, filename: Value) -> Result<FileBufferLookup, Flow> {
+        let raw = self.expect_lisp_string(filename)?;
+        Ok(FileBufferLookup::Search(self.resolve_filename(raw)))
+    }
 
     /// Take the file lock for FILENAME through file-name handler
     /// dispatch and prompting (GNU `Flock_file`). Preserve this original Lisp

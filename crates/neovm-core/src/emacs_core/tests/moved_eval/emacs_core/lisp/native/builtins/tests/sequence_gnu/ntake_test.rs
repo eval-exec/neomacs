@@ -14,7 +14,7 @@ fn ntake_dotted() {
 fn ntake_error_retains_original_dotted_list() {
     crate::test_utils::init_test_tracing();
     let head = Value::cons(Value::fixnum(1), Value::fixnum(2));
-    let error = builtin_ntake(vec![Value::fixnum(2), head]).expect_err("dotted list");
+    let error = builtin_ntake(&[Value::fixnum(2), head]).expect_err("dotted list");
     let FlowKind::Signal(signal) = error.into_kind() else {
         panic!("ntake must signal");
     };

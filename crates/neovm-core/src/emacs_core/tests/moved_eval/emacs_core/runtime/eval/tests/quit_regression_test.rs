@@ -342,7 +342,7 @@ fn discard_specpdl_restores_bindings_without_lisp_callbacks() {
     ]);
     crate::emacs_core::advice::builtin_add_variable_watcher(
         &mut ctx,
-        vec![Value::from_sym_id(symbol), watcher],
+        &[Value::from_sym_id(symbol), watcher],
     )
     .expect("register trapped watcher");
     let lexenv = ctx.lexenv_for_test();

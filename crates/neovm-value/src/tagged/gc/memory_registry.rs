@@ -8,6 +8,17 @@
 
 use super::*;
 
+/// Reclaimed ids across all four manager-backed ephemeron domains from one
+/// completed major collection, taken atomically so callers cannot drift.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct ReclaimedEphemeronIds {
+    pub frames: Vec<u64>,
+    pub windows: Vec<u64>,
+    pub processes: Vec<crate::heap_types::ProcessId>,
+    pub buffers: Vec<crate::value::buffer_vocab::BufferId>,
+}
+
 impl TaggedHeap {
     #[inline]
     pub(crate) fn add_memory_use_count(&mut self, slot: MemoryUseCountSlot, delta: u64) {
@@ -124,6 +135,32 @@ impl TaggedHeap {
         self.ephemeron_records.killed_buffer_ephemerons = killed.into_iter().collect();
     }
 
+    /// Append `fields` into `slot` without adding duplicate bit patterns so
+    /// retried refreshes stay bounded and idempotent while preserving the
+    /// arm-time SATB preimage union.
+    fn union_ephemeron_fields(slot: &mut Vec<TaggedValue>, fields: Vec<TaggedValue>) {
+        for value in fields {
+            let bits = value.bits();
+            if !slot.iter().any(|existing| existing.bits() == bits) {
+                slot.push(value);
+            }
+        }
+    }
+
+    /// Union the termination's current fields into a killed buffer's armed
+    /// ephemeron snapshot (SATB preimage union, matching
+    /// [`Self::refresh_retired_process_ephemeron`]).
+    #[doc(hidden)]
+    pub fn refresh_killed_buffer_ephemeron(
+        &mut self,
+        id: crate::value::buffer_vocab::BufferId,
+        fields: Vec<TaggedValue>,
+    ) {
+        if let Some(slot) = self.ephemeron_records.killed_buffer_ephemerons.get_mut(&id) {
+            Self::union_ephemeron_fields(slot, fields);
+        }
+    }
+
     /// Take the buffer ids reclaimed by the last full collection.
     #[doc(hidden)]
     pub fn take_reclaimed_buffer_ids(&mut self) -> Vec<crate::value::buffer_vocab::BufferId> {
@@ -191,7 +228,7 @@ impl TaggedHeap {
             .retired_process_ephemerons
             .get_mut(&id)
         {
-            slot.extend(fields);
+            Self::union_ephemeron_fields(slot, fields);
         }
     }
 
@@ -219,6 +256,15 @@ impl TaggedHeap {
         self.ephemeron_records.deleted_frame_ephemerons = deleted.into_iter().collect();
     }
 
+    /// Union the termination's current fields into a deleted frame's armed
+    /// ephemeron snapshot (SATB preimage union).
+    #[doc(hidden)]
+    pub fn refresh_deleted_frame_ephemeron(&mut self, id: u64, fields: Vec<TaggedValue>) {
+        if let Some(slot) = self.ephemeron_records.deleted_frame_ephemerons.get_mut(&id) {
+            Self::union_ephemeron_fields(slot, fields);
+        }
+    }
+
     /// Take the frame ids reclaimed by the last full collection.
     #[doc(hidden)]
     pub fn take_reclaimed_frame_ids(&mut self) -> Vec<u64> {
@@ -232,19 +278,45 @@ impl TaggedHeap {
         self.ephemeron_records.deleted_window_ephemerons = deleted.into_iter().collect();
     }
 
+    /// Union the termination's current fields into a deleted window's armed
+    /// ephemeron snapshot (SATB preimage union, preserving any
+    /// `set-window-parameter` mutations made during concurrent mark).
+    #[doc(hidden)]
+    pub fn refresh_deleted_window_ephemeron(&mut self, id: u64, fields: Vec<TaggedValue>) {
+        if let Some(slot) = self
+            .ephemeron_records
+            .deleted_window_ephemerons
+            .get_mut(&id)
+        {
+            Self::union_ephemeron_fields(slot, fields);
+        }
+    }
+
     /// Take the window ids reclaimed by the last full collection.
     #[doc(hidden)]
     pub fn take_reclaimed_window_ids(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.ephemeron_records.reclaimed_window_ids)
     }
 
-    /// Drop an uncommitted explicit-collection arm.
+    /// Take all four reclaimed-ephemeron id lists atomically so no caller can
+    /// settle a subset and leave stale ids behind.
+    #[doc(hidden)]
+    pub fn take_reclaimed_ephemeron_ids(&mut self) -> ReclaimedEphemeronIds {
+        ReclaimedEphemeronIds {
+            frames: self.take_reclaimed_frame_ids(),
+            windows: self.take_reclaimed_window_ids(),
+            processes: self.take_reclaimed_process_ids(),
+            buffers: self.take_reclaimed_buffer_ids(),
+        }
+    }
+
+    /// Drop an uncommitted explicit or automatic ephemeron arm.
     ///
-    /// A collection that panics before its restore commits must not leave
-    /// killed buffers, retired processes, deleted frames, or deleted windows
-    /// unrooted, and must not leave reclaimed ids for a later cycle to apply.
-    /// Registry entries are left as they are. One function clears every kind
-    /// so the disarms cannot drift.
+    /// A collection that panics or abandons before its settlement commits must
+    /// not leave killed buffers, retired processes, deleted frames, or deleted
+    /// windows unrooted, and must not leave reclaimed ids for a later cycle to
+    /// apply. Registry entries are left as they are. One function clears every
+    /// kind so the disarms cannot drift.
     #[doc(hidden)]
     pub fn abandon_explicit_ephemerons(&mut self) {
         self.ephemeron_records.retired_process_ephemerons.clear();
@@ -257,11 +329,10 @@ impl TaggedHeap {
         self.ephemeron_records.reclaimed_window_ids.clear();
     }
 
-    /// True when no explicit-collection ephemeron map or reclaimed-id list
+    /// True when no explicit or automatic ephemeron map or reclaimed-id list
     /// is armed. A pure reader: it writes nothing.
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn explicit_ephemeron_arm_is_clear(&self) -> bool {
+    #[doc(hidden)]
+    pub fn explicit_ephemeron_arm_is_clear(&self) -> bool {
         let records = &self.ephemeron_records;
         records.retired_process_ephemerons.is_empty()
             && records.reclaimed_process_ids.is_empty()

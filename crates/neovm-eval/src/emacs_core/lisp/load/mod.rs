@@ -522,6 +522,73 @@ pub(crate) const TRANSIENT_RUNTIME_FEATURES: &[&str] = &[
     "cl-lib", "cl-macs", "cl-seq", "cl-extra", "gv", "icons", "pcase", "rx",
 ];
 
+fn load_history_entry_provides_stripped_feature(
+    entry: Value,
+    stripped_features: &std::collections::BTreeSet<String>,
+) -> bool {
+    if !entry.is_cons() {
+        return false;
+    }
+    let mut items = entry.cons_cdr();
+    while items.is_cons() {
+        let item = items.cons_car();
+        if item.is_cons()
+            && item.cons_car().is_bare_symbol_named("provide")
+            && item
+                .cons_cdr()
+                .as_bare_symbol_name()
+                .is_some_and(|feature| stripped_features.contains(feature))
+        {
+            return true;
+        }
+        items = items.cons_cdr();
+    }
+    false
+}
+
+/// Remove `load-history` entries belonging to transient bootstrap features
+/// (`rx`, `pcase`, `icons`, `cl-*`, `gv`, etc.) before scanning obarray
+/// references, so stripped transient files cannot pin their private internal
+/// symbols in the dumped image.
+fn prune_stripped_features_from_load_history(
+    eval: &mut super::eval::Context,
+    stripped_features: &std::collections::BTreeSet<String>,
+) {
+    if stripped_features.is_empty() {
+        return;
+    }
+    let history = eval
+        .builtin_var_value_by_name("load-history")
+        .unwrap_or(Value::NIL);
+    if !history.is_cons() {
+        return;
+    }
+    let roots = eval.save_specpdl_roots();
+    eval.push_specpdl_root(history);
+    let mut tail = history;
+    let mut filtered_reversed = Value::NIL;
+    let mut removed_any = false;
+    while tail.is_cons() {
+        let existing = tail.cons_car();
+        if load_history_entry_provides_stripped_feature(existing, stripped_features) {
+            removed_any = true;
+        } else {
+            let iter_roots = eval.save_specpdl_roots();
+            eval.push_specpdl_root(filtered_reversed);
+            filtered_reversed = Value::cons(existing, filtered_reversed);
+            eval.restore_specpdl_roots(iter_roots);
+        }
+        tail = tail.cons_cdr();
+    }
+    if removed_any {
+        eval.push_specpdl_root(filtered_reversed);
+        let filtered = reverse_copy_rooted_list(eval, filtered_reversed);
+        eval.push_specpdl_root(filtered);
+        eval.set_variable("load-history", filtered);
+    }
+    eval.restore_specpdl_roots(roots);
+}
+
 fn clear_transient_runtime_features(eval: &mut super::eval::Context) {
     for feature in TRANSIENT_RUNTIME_FEATURES {
         eval.remove_feature(feature);
@@ -566,7 +633,7 @@ fn generated_defalias(eval: &mut super::eval::Context, args: &[Value]) -> Result
     if let Some(doc) = values.get(2).copied().filter(|value| !value.is_nil()) {
         super::builtins::builtin_put(
             eval,
-            vec![values[0], Value::symbol("function-documentation"), doc],
+            &[values[0], Value::symbol("function-documentation"), doc],
         )
         .map_err(map_flow)?;
     }
@@ -600,20 +667,20 @@ fn try_eval_generated_loaddefs_form(
         "autoload" => {
             let values = eval_generated_form_args(eval, tail)?;
             Ok(Some(
-                super::autoload::builtin_autoload(eval, values).map_err(map_flow)?,
+                super::autoload::builtin_autoload(eval, &values).map_err(map_flow)?,
             ))
         }
         "put" | "function-put" => {
             let values = eval_generated_form_args(eval, tail)?;
             Ok(Some(
-                super::builtins::builtin_put(eval, values).map_err(map_flow)?,
+                super::builtins::builtin_put(eval, &values).map_err(map_flow)?,
             ))
         }
         "defalias" => Ok(Some(generated_defalias(eval, tail)?)),
         "defvaralias" => {
             let values = eval_generated_form_args(eval, tail)?;
             Ok(Some(
-                super::builtins::builtin_defvaralias(eval, values).map_err(map_flow)?,
+                super::builtins::builtin_defvaralias(eval, &values).map_err(map_flow)?,
             ))
         }
         _ => Ok(None),
@@ -733,7 +800,7 @@ impl LoadSuffixPlan {
                 // modules when the representation comes from jka-compr.
                 if !representation.is_empty()
                     && module_suffixes.matches(suffix)
-                    && super::builtins::builtin_member(vec![
+                    && super::builtins::builtin_member(&[
                         Value::heap_string(LispString::from_unibyte(representation.clone())),
                         compressed_representations,
                     ])?
@@ -5414,7 +5481,7 @@ pub(crate) fn restore_gnu_stale_preloaded_face_doc_refs(eval: &mut super::eval::
     // loadup path return nil.
     let face = Value::symbol("blink-matching-paren-offscreen");
     let prop = Value::symbol("face-documentation");
-    let Ok(current) = super::builtins::builtin_get(eval, vec![face, prop]) else {
+    let Ok(current) = super::builtins::builtin_get(eval, &[face, prop]) else {
         return;
     };
     if !current.is_cons() {
@@ -5431,7 +5498,7 @@ pub(crate) fn restore_gnu_stale_preloaded_face_doc_refs(eval: &mut super::eval::
         return;
     };
     let normalized_ref = Value::cons(Value::string("simple.elc"), Value::fixnum(position));
-    let _ = super::builtins::builtin_put(eval, vec![face, prop, normalized_ref]);
+    let _ = super::builtins::builtin_put(eval, &[face, prop, normalized_ref]);
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -5570,6 +5637,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
     // Keep the transient helper list authoritative even if the parsed source
     // surface misses a provide edge.
     clear_transient_runtime_features(eval);
+    prune_stripped_features_from_load_history(eval, &stripped_features);
     // GNU's dumped runtime starts `gensym-counter` at 0.  Source bootstrap
     // expands many macros while loading core Lisp, so NeoVM must explicitly
     // drop that transient expansion count from the runtime surface.
@@ -5587,7 +5655,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         }
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::from_sym_id(intern((prop).as_ref())),
                 Value::NIL,
@@ -5600,7 +5668,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5615,7 +5683,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5632,7 +5700,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
         // GNU's image has no trace of a file it never loaded.
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("variable-documentation"),
                 Value::NIL,
@@ -5676,7 +5744,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
             eval.autoloads.remove(name);
             let _ = super::builtins::builtin_put(
                 eval,
-                vec![
+                &[
                     Value::from_sym_id(intern((name).as_ref())),
                     Value::symbol("autoload-macro"),
                     Value::NIL,
@@ -5738,7 +5806,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
             .iter()
             .chain(runtime_loaddefs_state.autoload_args.iter())
         {
-            super::autoload::builtin_autoload(eval, args.clone()).map_err(map_flow)?;
+            super::autoload::builtin_autoload(eval, &args.clone()).map_err(map_flow)?;
         }
         if replay_ldefs_boot_keymaps {
             for form in runtime_loaded_state
@@ -5807,6 +5875,7 @@ pub fn normalize_final_dump_runtime_surface(
         eval.remove_feature(feature);
     }
     clear_transient_runtime_features(eval);
+    prune_stripped_features_from_load_history(eval, &stripped_features);
 
     for (name, prop) in runtime_loaddefs_state
         .property_keys
@@ -5818,7 +5887,7 @@ pub fn normalize_final_dump_runtime_surface(
         }
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::from_sym_id(intern((prop).as_ref())),
                 Value::NIL,
@@ -5831,7 +5900,7 @@ pub fn normalize_final_dump_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5846,7 +5915,7 @@ pub fn normalize_final_dump_runtime_surface(
         eval.autoloads.remove(name);
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("autoload-macro"),
                 Value::NIL,
@@ -5863,7 +5932,7 @@ pub fn normalize_final_dump_runtime_surface(
         // GNU's image has no trace of a file it never loaded.
         let _ = super::builtins::builtin_put(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(intern((name).as_ref())),
                 Value::symbol("variable-documentation"),
                 Value::NIL,
@@ -5884,7 +5953,7 @@ pub fn normalize_final_dump_runtime_surface(
             eval.autoloads.remove(name);
             let _ = super::builtins::builtin_put(
                 eval,
-                vec![
+                &[
                     Value::from_sym_id(intern((name).as_ref())),
                     Value::symbol("autoload-macro"),
                     Value::NIL,
@@ -5938,7 +6007,7 @@ pub fn normalize_final_dump_runtime_surface(
 
     let result: Result<(), EvalError> = (|| {
         for args in &runtime_loaddefs_state.autoload_args {
-            super::autoload::builtin_autoload(eval, args.clone()).map_err(map_flow)?;
+            super::autoload::builtin_autoload(eval, &args.clone()).map_err(map_flow)?;
         }
         for form in &runtime_loaddefs_state.property_forms {
             eval_runtime_form(eval, *form)?;
@@ -6658,7 +6727,7 @@ pub fn apply_runtime_startup_state(eval: &mut super::eval::Context) -> Result<()
 fn install_bootstrap_x_window_system_vars(
     eval: &mut super::eval::Context,
 ) -> Result<(), EvalError> {
-    let keysym_table = builtin_make_hash_table(vec![
+    let keysym_table = builtin_make_hash_table(&[
         Value::keyword(":test"),
         Value::symbol("eql"),
         Value::keyword(":size"),
@@ -7674,6 +7743,9 @@ mod bootstrap_error_tests;
 #[cfg(test)]
 #[path = "tests/eager_failure_test.rs"]
 mod eager_failure_tests;
+#[cfg(test)]
+#[path = "tests/load_history_prune_test.rs"]
+mod load_history_prune_tests;
 
 /// Carrier park: fresh eager-expansion failure policy.
 pub(crate) fn reset_carrier_tls() {

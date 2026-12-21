@@ -657,8 +657,8 @@ where
         );
 
         // Phase 2 pure-scroll: lay ONLY the newly-exposed rows. Start the body
-        // walk at the exposed region (`text_y` + first row index); the unchanged
-        // `visibility_bottom_y` caps it at the window bottom — exactly the
+        // walk at the exposed region (`walk_origin` + first row index); the
+        // unchanged `walk_bottom_y` caps it at the walk stop — exactly the
         // newly-exposed row count. Chrome geometry is left intact (the mode-line
         // re-walks at the full-window bottom). The source reads from
         // `walk_start` so its text slice + byte indices align with the
@@ -687,7 +687,11 @@ where
         }
 
         let source_request = if let Some(scroll) = &scroll {
-            geometry.text_y = params.bounds.y + scroll.exposed_text_y;
+            // `scroll.exposed_text_y` is already the window-relative origin of
+            // the first regenerated row (including any active `vscroll`). Keep
+            // physical `geometry.text_y` immutable so EOB fillers, retry bounds,
+            // and physical visibility checks stay anchored to the real text area.
+            geometry.set_partial_replay_origin(params.bounds.y + scroll.exposed_text_y);
             geometry.display_text_row_base = scroll.exposed_row_base;
             // Phase 3 below-reuse: BOUND the walk to the edited line only — the
             // rows below it are reused (charpos-shifted) and supplied as reused

@@ -59,7 +59,7 @@ fn div_h7_ucs_normalize_nfkc_compat() {
 #[test]
 fn div_h7_ucs_normalize_canonical() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    let expect = expect_test::expect![[r#""OK (\"ﾊ\u{ff9e}\" \"カ\u{3099}\" 2)""#]];
+    let expect = expect_test::expect![[r#""OK (\"ﾊﾞ\" \"カ\u{3099}\" 2)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK ("ﾊﾞ" "ガ" 2)
     // Neomacs:   OK ("ﾊﾞ" "ガ" 1)

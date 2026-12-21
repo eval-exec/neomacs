@@ -1,9 +1,10 @@
 #[cfg(target_os = "linux")]
 use super::wayland_display_socket_reachable;
 use super::{
-    ExplicitDisplayRequest, LateDaemonDisplayPlan, LinuxDisplayBackend, LinuxDisplayEnv,
-    LinuxEventLoopPlan, ResolvedLinuxBackend, classify_explicit_display, is_x11_display_name,
-    plan_late_daemon_display, plan_linux_event_loop, resolve_linux_event_loop_backend,
+    DaemonGuiHostingPlan, ExplicitDisplayRequest, LateDaemonDisplayPlan, LinuxDisplayBackend,
+    LinuxDisplayEnv, LinuxEventLoopPlan, ResolvedLinuxBackend, classify_explicit_display,
+    is_x11_display_name, plan_late_daemon_display, plan_linux_daemon_gui_hosting,
+    plan_linux_event_loop, resolve_linux_event_loop_backend,
 };
 
 #[test]
@@ -388,5 +389,82 @@ fn plan_late_daemon_display_validates_explicit_names_before_opening_winit() {
     assert_eq!(
         plan_late_daemon_display(None, &inherited_socket, true),
         LateDaemonDisplayPlan::NoDisplayAvailable
+    );
+}
+
+#[test]
+fn plan_linux_daemon_gui_hosting_separates_startup_deferred_and_headless_modes() {
+    let no_displays = LinuxDisplayEnv::default();
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&no_displays, false),
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    );
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&no_displays, true),
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    );
+
+    let desktop_env = LinuxDisplayEnv {
+        wayland_display: Some("wayland-0".to_owned()),
+        wayland_socket: None,
+        x11_display: Some(":0".to_owned()),
+    };
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&desktop_env, false),
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    );
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&desktop_env, true),
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    );
+
+    let inherited_socket = LinuxDisplayEnv {
+        wayland_display: Some("wayland-0".to_owned()),
+        wayland_socket: Some("7".to_owned()),
+        x11_display: Some(":0".to_owned()),
+    };
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&inherited_socket, true),
+        DaemonGuiHostingPlan::OpenAtStartup
+    );
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&inherited_socket, false),
+        DaemonGuiHostingPlan::HeadlessOnly
+    );
+
+    let socket_only = LinuxDisplayEnv {
+        wayland_display: None,
+        wayland_socket: Some("9".to_owned()),
+        x11_display: None,
+    };
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&socket_only, true),
+        DaemonGuiHostingPlan::OpenAtStartup
+    );
+    assert_eq!(
+        plan_linux_daemon_gui_hosting(&socket_only, false),
+        DaemonGuiHostingPlan::HeadlessOnly
+    );
+}
+
+#[cfg(feature = "neo-term")]
+#[test]
+fn render_loop_terminals_clone_preserves_shared_registry_identity() {
+    let id = crate::terminal::TerminalId::new(1).expect("nonzero terminal id");
+    let host_side = crate::render_thread::RenderLoopTerminals::new().into_shared();
+    let render_side = crate::render_thread::RenderLoopTerminals::new();
+    let render_clone = render_side.clone().into_shared();
+    let render_orig = render_side.into_shared();
+
+    let _reservation = render_orig
+        .reserve(id)
+        .expect("initial reservation on original RenderLoopTerminals");
+    assert!(
+        render_clone.reserve(id).is_err(),
+        "cloning RenderLoopTerminals for host and render loop must share one registry"
+    );
+    assert!(
+        host_side.reserve(id).is_ok(),
+        "distinct RenderLoopTerminals instances stay isolated"
     );
 }

@@ -130,10 +130,10 @@ impl MeasuredPositionChrome {
                 input_state: ChromeInputState::Unchanged,
             });
         }
-        resolver.set_current_window_parameters(
+        let _window_face_scope = resolver.enter_window_scope(
             evaluator.frame_manager().window_parameters_pairs(window),
+            Some(window.0),
         );
-        resolver.set_current_window_id(Some(window.0));
         let (plan, name) = {
             let source = evaluator
                 .buffer_manager()
@@ -494,30 +494,30 @@ impl<'run> UnmeasuredQueryRun<'run> {
         let fonts = self
             .engine
             .realize_frame_fonts(self.evaluator, frame, &font_inputs);
-        let paths = self
+        let path = self
             .evaluator
             .frame_manager()
-            .leaf_window_paths(frame)
-            .ok_or(MeasurementFailure::SourceChanged)?;
-        let path = paths
-            .iter()
-            .find_map(|(id, path)| (*id == window).then_some(path))
+            .leaf_window_path(frame, window)
             .ok_or(MeasurementFailure::SourceChanged)?;
         let purpose = WindowLayoutWalkPurpose::SynchronousQuery(
             neovm_core::window::WindowLayoutQueryScope::Position { target },
         );
-        let accepted = &self.engine.retained_window_chrome_metrics;
+        let accepted = WindowChromeMetricsScope::for_mode(
+            FramePresentationMode::InertQuery { window_id: window },
+            &self.engine.retained_window_chrome_metrics,
+        );
         let inputs = collect_live_window_layout_inputs(
             self.evaluator,
             frame,
             window,
-            path,
+            &path,
             fonts.default_metrics.map(|metrics| metrics.ascent),
             self.engine.font_sizing,
-            accepted,
+            &accepted,
             None,
             purpose,
-            fonts.resolver.gui_distant_cache(),
+            crate::neovm_bridge::WindowParamsFaceResolver::PreparedFrame(&fonts.resolver),
+            Some(&font_inputs.bootstrap),
             Some(&self.engine.pending_sync_images),
         )
         .ok_or(MeasurementFailure::SourceChanged)?;
@@ -565,6 +565,8 @@ impl<'run> UnmeasuredQueryRun<'run> {
         if input_state == ChromeInputState::Unchanged
             && chrome.position_metrics().metrics() == layout.chrome()
         {
+            self.engine
+                .park_prepared_gui_fonts(fonts.resolver, fonts.park_slot);
             return Ok((chrome, inputs, layout));
         }
         // Any Lisp edits or chrome height shifts precede the body observation.
@@ -574,16 +576,19 @@ impl<'run> UnmeasuredQueryRun<'run> {
             self.evaluator,
             frame,
             window,
-            path,
+            &path,
             fonts.default_metrics.map(|metrics| metrics.ascent),
             self.engine.font_sizing,
-            &self.engine.retained_window_chrome_metrics,
+            &accepted,
             Some(chrome.position_metrics()),
             purpose,
-            fonts.resolver.gui_distant_cache(),
+            crate::neovm_bridge::WindowParamsFaceResolver::VerifyShared(&fonts.resolver),
+            None,
             Some(&self.engine.pending_sync_images),
         )
         .ok_or(MeasurementFailure::SourceChanged)?;
+        self.engine
+            .park_prepared_gui_fonts(fonts.resolver, fonts.park_slot);
         chrome.validate_owner(frame, &inputs.window)?;
         let geometry = WindowFrameGeometryRequest::new(
             &inputs.window,
@@ -646,6 +651,19 @@ impl<'run> MeasuredQueryRun<'run> {
                     chrome.partition(self.evaluator, &inputs.window, *layout, self.face_sync)
                 {
                     if let Some(query) = self.engine.query_cache.get_position(partition, target) {
+                        self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
+                        return Some(query);
+                    }
+                    if let Some(query) = self.engine.query_published_motion_snapshot(
+                        self.evaluator,
+                        frame,
+                        window,
+                        super::retained_rows_query::PublishedMotionSnapshotScope::Position {
+                            target,
+                            params: &inputs.window,
+                            layout: *layout,
+                        },
+                    ) {
                         self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
                         return Some(query);
                     }

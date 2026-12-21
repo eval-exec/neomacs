@@ -29,31 +29,28 @@ fn workspace_temp_dir() -> tempfile::TempDir {
 fn subr_call(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     name: &str,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
-    eval.funcall_general(Value::from_sym_id(intern(name)), args)
+    eval.funcall_general(Value::from_sym_id(intern(name)), args.to_vec())
 }
 
 #[cfg(target_os = "macos")]
 fn kqueue_add_watch(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     subr_call(eval, "kqueue-add-watch", args)
 }
 
 #[cfg(target_os = "macos")]
-fn kqueue_rm_watch(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+fn kqueue_rm_watch(eval: &mut neovm_eval::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     subr_call(eval, "kqueue-rm-watch", args)
 }
 
 #[cfg(target_os = "windows")]
 fn w32notify_add_watch(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     subr_call(eval, "w32notify-add-watch", args)
 }
@@ -61,7 +58,7 @@ fn w32notify_add_watch(
 #[cfg(target_os = "windows")]
 fn w32notify_rm_watch(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     subr_call(eval, "w32notify-rm-watch", args)
 }
@@ -71,7 +68,7 @@ fn native_watch_is_valid(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     descriptor: Value,
 ) -> bool {
-    subr_call(eval, "w32notify-valid-p", vec![descriptor]).expect("query Windows watch validity")
+    subr_call(eval, "w32notify-valid-p", &[descriptor]).expect("query Windows watch validity")
         == Value::T
 }
 
@@ -146,7 +143,7 @@ fn kqueue_directory_rename_reports_both_relative_names() {
         .expect("create kqueue rename callback");
     let descriptor = kqueue_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(directory.path().display().to_string()),
             Value::list(vec![Value::symbol("rename"), Value::symbol("write")]),
             callback,
@@ -169,7 +166,7 @@ fn kqueue_directory_rename_reports_both_relative_names() {
     assert_eq!(rename[0], descriptor);
     assert_eq!(rename[2], Value::string("rename-from.txt"));
     assert_eq!(rename[3], Value::string("rename-to.txt"));
-    kqueue_rm_watch(&mut eval, vec![descriptor]).expect("remove kqueue rename watch");
+    kqueue_rm_watch(&mut eval, &[descriptor]).expect("remove kqueue rename watch");
     reset_file_notify_thread_locals_for_test();
 }
 
@@ -199,7 +196,7 @@ fn windows_recursive_watch_delivers_an_ordered_rename_pair() {
         .expect("create Windows rename callback");
     let descriptor = w32notify_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(directory.path().display().to_string()),
             Value::list(vec![Value::symbol("file-name"), Value::symbol("subtree")]),
             callback,
@@ -251,7 +248,7 @@ fn windows_recursive_watch_delivers_an_ordered_rename_pair() {
         ),
         PathBuf::from("nested").join("rename-to.txt")
     );
-    w32notify_rm_watch(&mut eval, vec![descriptor]).expect("remove Windows rename watch");
+    w32notify_rm_watch(&mut eval, &[descriptor]).expect("remove Windows rename watch");
     reset_file_notify_thread_locals_for_test();
 }
 
@@ -284,7 +281,7 @@ fn windows_file_watch_preserves_a_rename_to_a_different_name() {
         .expect("create Windows file-rename callback");
     let descriptor = w32notify_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(from.display().to_string()),
             Value::list(vec![Value::symbol("file-name")]),
             callback,
@@ -320,7 +317,7 @@ fn windows_file_watch_preserves_a_rename_to_a_different_name() {
     assert_eq!(pair[1][1], Value::symbol("renamed-to"));
     assert_eq!(pair[0][2], Value::string("visited.txt"));
     assert_eq!(pair[1][2], Value::string("visited.txt~"));
-    w32notify_rm_watch(&mut eval, vec![descriptor]).expect("remove Windows file watch");
+    w32notify_rm_watch(&mut eval, &[descriptor]).expect("remove Windows file watch");
     reset_file_notify_thread_locals_for_test();
 }
 
@@ -359,7 +356,7 @@ fn windows_callback_change_is_observed_by_an_already_rearmed_watch() {
         .expect("create callback that immediately changes the watched file");
     let descriptor = w32notify_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(file.display().to_string()),
             Value::list(vec![Value::symbol("last-write-time")]),
             callback,
@@ -384,7 +381,7 @@ fn windows_callback_change_is_observed_by_an_already_rearmed_watch() {
         "the callback's immediate timestamp change was not observed"
     );
 
-    w32notify_rm_watch(&mut eval, vec![descriptor]).expect("remove Windows rearm watch");
+    w32notify_rm_watch(&mut eval, &[descriptor]).expect("remove Windows rearm watch");
     reset_file_notify_thread_locals_for_test();
 }
 
@@ -412,7 +409,7 @@ fn add_windows_attribute_watch(
 ) -> Value {
     w32notify_add_watch(
         eval,
-        vec![
+        &[
             Value::string(file.display().to_string()),
             Value::list(vec![Value::symbol("attributes")]),
             callback,
@@ -466,7 +463,7 @@ fn windows_attribute_watch_observes_set_file_modes() {
         "changing the read-only attribute did not notify the watcher"
     );
 
-    w32notify_rm_watch(&mut eval, vec![descriptor]).expect("remove Windows attribute watch");
+    w32notify_rm_watch(&mut eval, &[descriptor]).expect("remove Windows attribute watch");
     set_windows_readonly(&file, false);
     reset_file_notify_thread_locals_for_test();
 }
@@ -490,7 +487,7 @@ fn windows_deleted_directory_invalidates_watch_without_a_lisp_error() {
         .expect("create Windows watch callback");
     let descriptor = w32notify_add_watch(
         &mut eval,
-        vec![
+        &[
             Value::string(watched.display().to_string()),
             Value::list(vec![Value::symbol("file-name")]),
             callback,

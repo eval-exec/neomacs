@@ -45,6 +45,12 @@ use crate::encoding::{CodingEncoderState, RuntimeCodingSystem};
 pub use neovm_value::display_vocab::GlyphTextMetrics;
 
 pub trait TextHost: EditHost {
+    /// The host's memo for one automatic-composition resolution pass. The
+    /// caller that runs the pass owns it and threads it down explicitly; text
+    /// bodies only carry it to [`Self::composition_font_or_frame_at`] and
+    /// [`Self::invalidate_composition_font_pass`]. TEXT-HOST row.
+    type CompositionFontPass;
+
     /// The text phase opener: the owner's variable-read view, from DISJOINT
     /// field borrows. It is [`EditHost::Vars`] — there is no second view type
     /// (T6.0). Open it in the narrowest scope the body allows; while it
@@ -85,6 +91,58 @@ pub trait TextHost: EditHost {
     /// TEXT-HOST row.
     fn eval_sub(&mut self, form: Value) -> EvalResult;
 
+    /// Invoke GNU `autocmp_chars`'s `auto-composition-function` callback
+    /// (`src/composite.c:941, 976-982`) directly via `apply` with preserved
+    /// match data and (for buffer compositions) saved excursion, avoiding
+    /// per-call Lisp form allocation and `eval_sub`.  TEXT-HOST row.
+    fn call_auto_composition_function(
+        &mut self,
+        auto_composition: Value,
+        func: Value,
+        start: i64,
+        end: i64,
+        font: Value,
+        string: Value,
+    ) -> Option<Value> {
+        let quote = |value: Value| {
+            Value::list(vec![
+                Value::symbol(neovm_value::intern::intern("quote")),
+                value,
+            ])
+        };
+        let call = Value::list(vec![
+            Value::symbol(neovm_value::intern::intern("save-match-data")),
+            Value::list(vec![
+                Value::symbol(neovm_value::intern::intern("save-excursion")),
+                Value::list(vec![
+                    Value::symbol(neovm_value::intern::intern("funcall")),
+                    quote(auto_composition),
+                    quote(func),
+                    Value::fixnum(start),
+                    Value::fixnum(end),
+                    quote(font),
+                    quote(string),
+                    Value::NIL,
+                ]),
+            ]),
+        ]);
+        self.eval_sub(call).ok().filter(|v| !v.is_nil())
+    }
+
+    /// Acquire the reusable `gstring_work` vector populated with its header
+    /// slot (`[header, nil, ...]`), matching GNU `fill_gstring_header` +
+    /// `Fcomposition_get_gstring` (`src/composite.c:844-865, 1990-1995`).
+    fn acquire_gstring_scratch(&mut self, header_head: Value, codes: &[u32]) -> Value {
+        let mut encoded = Vec::with_capacity(1 + codes.len());
+        encoded.push(header_head);
+        encoded.extend(codes.iter().map(|&code| Value::fixnum(i64::from(code))));
+        let header = Value::vector(encoded);
+        let needed_len = (codes.len() + 2).max(10);
+        let mut work = vec![Value::NIL; needed_len];
+        work[0] = header;
+        Value::vector(work)
+    }
+
     /// GNU `composition_gstring_lookup_cache` (src/composite.c): the shaped
     /// gstring cached for HEADER, when one exists.  A hit carries a fixnum
     /// LGSTRING_ID, so the automatic-composition search can skip the rule
@@ -94,28 +152,25 @@ pub trait TextHost: EditHost {
         None
     }
 
-    /// Allocation-free `composition_gstring_lookup_cache` probe keyed by an
-    /// opened font object and raw character codes, avoiding a throwaway Lisp
-    /// header vector on cache hits.  TEXT-HOST row.
-    fn composition_gstring_cache_lookup_font_codes(
+    /// Allocation-free `composition_gstring_lookup_cache` probe keyed by a
+    /// header slot-0 value (opened font object or coding-system symbol) and
+    /// raw character codes, avoiding a throwaway Lisp header vector on cache
+    /// hits.  TEXT-HOST row.
+    fn composition_gstring_cache_lookup_header_codes(
         &mut self,
-        font: Value,
+        header_head: Value,
         codes: &[u32],
     ) -> Option<Value> {
         let mut encoded = Vec::with_capacity(1 + codes.len());
-        encoded.push(if font.is_font_object() {
-            font
-        } else {
-            Value::symbol("utf-8-unix")
-        });
+        encoded.push(header_head);
         encoded.extend(codes.iter().map(|&code| Value::fixnum(i64::from(code))));
         self.composition_gstring_cache_lookup(Value::vector(encoded))
     }
 
-    /// Invalidate any active scoped composition font-resolution pass before
-    /// executing a Lisp automatic-composition rule that could mutate faces,
-    /// overlays, variables, or buffer state.  TEXT-HOST row.
-    fn invalidate_composition_font_pass(&mut self) {}
+    /// Invalidate PASS before executing a Lisp automatic-composition rule
+    /// that could mutate faces, overlays, variables, or buffer state.
+    /// TEXT-HOST row.
+    fn invalidate_composition_font_pass(pass: &mut Self::CompositionFontPass);
 
     /// GNU `clear-composition-cache`: reset the gstring table, then clear the
     /// face cache (GNU returns `(clear-face-cache t)`).  TEXT-HOST row.
@@ -133,11 +188,14 @@ pub trait TextHost: EditHost {
     /// without invoking Lisp `font-at`.  Returns the displaying window's frame
     /// on non-window (TTY/batch) frames, the resolved font object on graphical
     /// frames, or `None` when automatic composition is inhibited or no font
-    /// object can be resolved.  TEXT-HOST row.
-    fn composition_font_or_frame_at(&mut self, pos: i64, string: Value) -> Option<Value> {
-        let _ = (pos, string);
-        None
-    }
+    /// object can be resolved.  PASS, when the caller runs one, memoizes
+    /// buffer positions; every answer equals the unmemoized one.  TEXT-HOST row.
+    fn composition_font_or_frame_at(
+        &mut self,
+        pass: Option<&mut Self::CompositionFontPass>,
+        pos: i64,
+        string: Value,
+    ) -> Option<Value>;
 
     /// GNU `font->driver->text_extents` for character CH of FONT-OBJECT,
     /// with the driver's encoded font code.  `composition-get-gstring` fills

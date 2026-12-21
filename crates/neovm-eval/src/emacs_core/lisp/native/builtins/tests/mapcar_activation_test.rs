@@ -147,7 +147,7 @@ fn mapcar_activation_mapcan_retains_generic_callback_and_nconc_semantics() {
             let second = Value::list(vec![Value::fixnum(22)]);
             let input = sequence(vector, vec![first, second]);
             ctx.push_vm_frame_root(input);
-            let output = builtin_mapcan(&mut ctx, vec![function, input]).unwrap();
+            let output = builtin_mapcan(&mut ctx, &[function, input]).unwrap();
             assert_eq!(output, first, "nconc reuses the first callback result");
             assert_eq!(print_value(&output), "(11 22)", "{kind:?}, vector={vector}");
         }
@@ -166,7 +166,7 @@ fn mapcar_activation_mapconcat_preserves_all_callback_kinds_and_separator() {
             let input = sequence(vector, vec![Value::string("one"), Value::string("two")]);
             ctx.push_vm_frame_root(input);
             let output =
-                builtin_mapconcat(&mut ctx, vec![function, input, Value::string("-")]).unwrap();
+                builtin_mapconcat(&mut ctx, &[function, input, Value::string("-")]).unwrap();
             assert_eq!(
                 output.as_utf8_str(),
                 Some("one-two"),
@@ -208,7 +208,7 @@ fn mapcar_activation_copied_bytecode_uses_existing_entry_with_jit_disabled() {
         let strings = sequence(vector, vec![Value::string("one"), Value::string("two")]);
         ctx.push_vm_frame_root(strings);
         assert_eq!(
-            builtin_mapconcat(&mut ctx, vec![function, strings, Value::string("-")])
+            builtin_mapconcat(&mut ctx, &[function, strings, Value::string("-")])
                 .unwrap()
                 .as_utf8_str(),
             Some("one-two")
@@ -222,7 +222,7 @@ fn mapcar_activation_copied_bytecode_uses_existing_entry_with_jit_disabled() {
         );
         ctx.push_vm_frame_root(lists);
         assert_eq!(
-            print_value(&builtin_mapcan(&mut ctx, vec![function, lists]).unwrap()),
+            print_value(&builtin_mapcan(&mut ctx, &[function, lists]).unwrap()),
             "(11 22)"
         );
     }
@@ -481,8 +481,7 @@ fn mapcar_activation_gc_preserves_independent_fresh_completed_results() {
         "(\"fresh-0\" \"fresh-1\" \"fresh-2\")"
     );
     // mapconcat uses the distinct Collect sink rather than mapcar's RootSlots.
-    let concatenated =
-        builtin_mapconcat(&mut ctx, vec![function, input, Value::string("|")]).unwrap();
+    let concatenated = builtin_mapconcat(&mut ctx, &[function, input, Value::string("|")]).unwrap();
     assert_eq!(concatenated.as_utf8_str(), Some("fresh-0|fresh-1|fresh-2"));
     assert_eq!((ctx.depth, ctx.specpdl.len()), before);
     ctx.restore_vm_roots(roots);

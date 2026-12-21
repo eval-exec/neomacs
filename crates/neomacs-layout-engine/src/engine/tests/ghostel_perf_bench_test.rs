@@ -1,0 +1,2349 @@
+//! Headless 1500-line ghostel-like GUI layout microbenchmark.
+//!
+//! Run with:
+//! `cargo test --profile release-fast -p neomacs-layout-engine --lib ghostel_perf_bench -- --ignored --nocapture`
+
+use super::*;
+use std::time::Instant;
+
+fn build_ghostel_1500_lines() -> (String, Vec<usize>) {
+    let mut text = String::with_capacity(1500 * 96);
+    let mut line_starts = Vec::with_capacity(1501);
+    let mut char_pos = 1usize;
+    for i in 0..1500 {
+        line_starts.push(char_pos);
+        let line = format!(
+            "[11:{:02}:{:02}] kw@mac ~/code/neomacs (main) 输出行#{:04}: status=ok latency=12ms 汉字对齐\n",
+            (i / 60) % 60,
+            i % 60,
+            i
+        );
+        char_pos += line.chars().count();
+        text.push_str(&line);
+    }
+    line_starts.push(char_pos);
+    (text, line_starts)
+}
+
+fn apply_ghostel_props(eval: &mut neovm_core::emacs_core::Context) {
+    // Apply realistic ghostel properties on the bottom 120 lines (viewport + scroll window):
+    // - multiple colored `face` spans per line
+    // - `display` `((min-width ((16))) (height 0.85))` on each CJK char
+    eval.eval_str(
+        r##"(save-excursion
+             (goto-char (point-max))
+             (forward-line -120)
+             (let ((disp '((min-width ((16))) (height 0.85)))
+                   (f1 '(:foreground "#89b4fa"))
+                   (f2 '(:foreground "#a6e3a1" :weight bold))
+                   (f3 '(:foreground "#f9e2af")))
+               (while (null (eobp))
+                 (let ((bol (point))
+                       (eol (line-end-position)))
+                   (if (< (+ bol 10) eol)
+                       (put-text-property bol (+ bol 10) 'face f1))
+                   (if (< (+ bol 28) eol)
+                       (put-text-property (+ bol 11) (+ bol 28) 'face f2))
+                   (if (< (+ bol 45) eol)
+                       (put-text-property (+ bol 29) (+ bol 45) 'face f3))
+                   (goto-char bol)
+                   (while (< (point) eol)
+                     (let ((ch (char-after)))
+                       (if (and ch (>= ch #x4e00))
+                           (put-text-property (point) (1+ (point)) 'display disp)))
+                     (forward-char 1)))
+                 (forward-line 1))))"##,
+    )
+    .expect("apply ghostel props");
+}
+
+#[test]
+#[ignore = "manual headless performance benchmark for 1500-line ghostel workload"]
+fn ghostel_perf_bench_1500_lines() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let mut line_starts = line_starts;
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    let start_line = 1455usize;
+    let start_pos = line_starts[start_line];
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {start_pos}) (goto-char (point-max)))"
+    ))
+    .expect("position viewport");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    // Warm up caches
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // 1. Cold full layout (fresh engine each time, 10 iters)
+    let t0 = Instant::now();
+    for _ in 0..10 {
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+    }
+    let full_ms = t0.elapsed().as_secs_f64() * 1000.0 / 10.0;
+
+    // 2. Bottom-line edit with vscroll = 0 (20 iters)
+    eval.eval_str("(set-window-vscroll (selected-window) 0 t)")
+        .expect("vscroll 0");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for i in 0..20 {
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char (point-max)) (insert \"{}\"))",
+            if i % 2 == 0 { "x" } else { "y" }
+        ))
+        .expect("insert");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    let edit_v0_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let edit_v0_stats = engine.last_layout_stats().clone();
+
+    // 3. Bottom-line edit with vscroll = 7 preserved (ghostel bottom-anchor typical state, 20 iters)
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {}) (goto-char {}))",
+        line_starts[1400], line_starts[1430]
+    ))
+    .expect("position mid-buffer for vscroll 7");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 7.0, true, true)
+        .expect("vscroll 7");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for i in 0..20 {
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char {}) (insert \"{}\"))",
+            line_starts[1430],
+            if i % 2 == 0 { "a" } else { "b" }
+        ))
+        .expect("insert");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("preserve vscroll 7");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    // Account for the 20 characters inserted at `line_starts[1430]` so later
+    // scroll steps use accurate line-start positions.
+    for pos in &mut line_starts[1431..] {
+        *pos += 20;
+    }
+    let edit_v7_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let edit_v7_stats = engine.last_layout_stats().clone();
+
+    // 4. Continuous 3-line scroll UP across unseen lines with vscroll = 0 (20 iters)
+    eval.eval_str("(set-window-vscroll (selected-window) 0 t)")
+        .expect("vscroll 0");
+    let mut cur_line = start_line;
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {})",
+        line_starts[cur_line]
+    ))
+    .expect("set start");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for _ in 0..20 {
+        cur_line -= 3;
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {})",
+            line_starts[cur_line]
+        ))
+        .expect("scroll");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    let scroll_v0_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let scroll_v0_stats = engine.last_layout_stats().clone();
+
+    // 5. Continuous 3-line scroll DOWN across unseen lines with vscroll = 7 (20 iters)
+    eval.eval_str("(set-window-vscroll (selected-window) 7 t)")
+        .expect("vscroll 7");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for _ in 0..20 {
+        cur_line += 3;
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {})",
+            line_starts[cur_line]
+        ))
+        .expect("scroll");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    let scroll_v7_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let scroll_v7_stats = engine.last_layout_stats().clone();
+
+    // 6. TextExtent query (ghostel--pixel-anchor window-text-pixel-size, 20 iters)
+    let end_pos = eval
+        .edit
+        .buffers
+        .get(buf_id)
+        .unwrap()
+        .point_max_lisp_char_pos();
+    let scope = neovm_core::window::WindowLayoutQueryScope::TextExtent {
+        buffer: buf_id,
+        start: neovm_edit::buffer::LispCharPos1::new(start_pos as i64),
+        end: end_pos,
+        width: Some(1200),
+        height: None,
+    };
+    let t0 = Instant::now();
+    for _ in 0..20 {
+        let _ = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("TextExtent query");
+    }
+    let text_extent_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+
+    // 6b. TextExtentGeometry query over visible viewport (window-text-pixel-size fast path, 20 iters)
+    let visible_start = neovm_edit::buffer::LispCharPos1::new(line_starts[1475] as i64);
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {}) (goto-char (point-max)))",
+        visible_start.as_i64()
+    ))
+    .expect("position visible viewport for TextExtentGeometry");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let geom_scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: visible_start,
+        end: end_pos,
+        width: Some(1200),
+        height: None,
+    };
+    let t0 = Instant::now();
+    for _ in 0..20 {
+        let _ = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                geom_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("TextExtentGeometry query");
+    }
+    let text_extent_geom_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+
+    // 7. Off-screen append strictly below viewport (scrolled up reading history, 20 iters)
+    eval.eval_str(&format!(
+        "(progn (set-window-vscroll (selected-window) 0 t)
+                (set-window-start (selected-window) {})
+                (goto-char {}))",
+        line_starts[1000], line_starts[1010]
+    ))
+    .expect("scroll up to history");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let t0 = Instant::now();
+    for i in 0..20 {
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char (point-max)) (insert \"stream output #{i}\\n\"))"
+        ))
+        .expect("append offscreen output");
+        engine.layout_frame_rust(&mut eval, frame_id);
+    }
+    let offscreen_edit_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let offscreen_edit_stats = engine.last_layout_stats().clone();
+    eprintln!("\n=== Ghostel 1500-line Headless Layout Benchmark ===");
+    eprintln!("1. Full cold layout (50 rows):       {full_ms:7.3} ms/frame");
+    eprintln!(
+        "2. Bottom-line edit (vscroll = 0):   {edit_v0_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        edit_v0_stats.relaid_body_rows,
+        edit_v0_stats.reused_rows,
+        edit_v0_stats.reused_shifted_rows,
+        edit_v0_stats.window_classes.values().collect::<Vec<_>>(),
+    );
+    eprintln!(
+        "3. Bottom-line edit (vscroll = 7):   {edit_v7_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        edit_v7_stats.relaid_body_rows,
+        edit_v7_stats.reused_rows,
+        edit_v7_stats.reused_shifted_rows,
+        edit_v7_stats.window_classes.values().collect::<Vec<_>>(),
+    );
+    eprintln!(
+        "4. 3-line scroll UP (vscroll = 0):   {scroll_v0_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        scroll_v0_stats.relaid_body_rows,
+        scroll_v0_stats.reused_rows,
+        scroll_v0_stats.reused_shifted_rows,
+        scroll_v0_stats.window_classes.values().collect::<Vec<_>>(),
+    );
+    eprintln!(
+        "5. 3-line scroll DN (vscroll = 7):   {scroll_v7_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        scroll_v7_stats.relaid_body_rows,
+        scroll_v7_stats.reused_rows,
+        scroll_v7_stats.reused_shifted_rows,
+        scroll_v7_stats.window_classes.values().collect::<Vec<_>>(),
+    );
+    eprintln!("6. TextExtent query (50 rows):       {text_extent_ms:7.3} ms/query");
+    eprintln!("6b. TextExtentGeometry (visible):    {text_extent_geom_ms:7.3} ms/query");
+    eprintln!(
+        "7. Off-screen edit below viewport:   {offscreen_edit_ms:7.3} ms/frame  (relaid={}, reused={}, shifted={}, class={:?})",
+        offscreen_edit_stats.relaid_body_rows,
+        offscreen_edit_stats.reused_rows,
+        offscreen_edit_stats.reused_shifted_rows,
+        offscreen_edit_stats
+            .window_classes
+            .values()
+            .collect::<Vec<_>>(),
+    );
+    eprintln!("===================================================\n");
+}
+
+#[test]
+fn preserved_nonzero_vscroll_reuses_rows_with_exact_parity() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    let set_vscroll = |eval: &mut neovm_core::emacs_core::Context, px: f64| {
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, px, true, true)
+            .expect("set_window_vscroll");
+    };
+    let get_vscroll = |eval: &neovm_core::emacs_core::Context| -> i32 {
+        match eval
+            .frame_manager()
+            .get(frame_id)
+            .and_then(|f| f.find_window(win_id))
+        {
+            Some(neovm_core::window::Window::Leaf { vscroll, .. }) => *vscroll,
+            _ => 0,
+        }
+    };
+
+    // Position window-start at line 1400 and point at line 1430 (mid-buffer, well
+    // inside the 823px viewport) with preserved vscroll = 7px (stored as -7, row0.y == -7.0).
+    let start_pos = line_starts[1400];
+    let edit_pos = line_starts[1430];
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {start_pos})
+                (goto-char {edit_pos}))"
+    ))
+    .expect("position viewport");
+    set_vscroll(&mut eval, 7.0);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        get_vscroll(&eval),
+        -7,
+        "vscroll must remain -7 when point is inside the viewport"
+    );
+
+    // 1. Edit on line 1430 while keeping vscroll = 7px preserved.
+    eval.eval_str(&format!(
+        "(save-excursion (goto-char {edit_pos}) (insert \"Z\"))"
+    ))
+    .expect("insert on line 1430");
+    set_vscroll(&mut eval, 7.0);
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let edit_stats = engine.last_layout_stats().clone();
+    assert!(
+        edit_stats.reused_rows > 25,
+        "expected edit replay to reuse rows with unchanged vscroll=7, got stats: {edit_stats:?}"
+    );
+    let incremental_edit = selected_window_layout_trace(&eval, &engine, frame_id);
+    assert_eq!(
+        f32::from_bits(incremental_edit.matrix_rows[0].pixel_y_bits),
+        -7.0,
+        "row 0 must be shifted by -vscroll (-7.0)"
+    );
+    set_vscroll(&mut eval, 7.0);
+    let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+    fresh.layout_frame_rust(&mut eval, frame_id);
+    let reference_edit = selected_window_layout_trace(&eval, &fresh, frame_id);
+    assert_eq!(
+        incremental_edit, reference_edit,
+        "edit replay with unchanged vscroll=7 must match full layout exactly"
+    );
+
+    // 2. Scroll down 2 lines while keeping vscroll = 7px preserved.
+    let next_start = line_starts[1402];
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {next_start})"
+    ))
+    .expect("scroll down");
+    set_vscroll(&mut eval, 7.0);
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let scroll_stats = engine.last_layout_stats().clone();
+    assert!(
+        scroll_stats.reused_shifted_rows > 30,
+        "expected scroll replay to shift-reuse rows with unchanged vscroll=7, got stats: {scroll_stats:?}"
+    );
+    let incremental_scroll = selected_window_layout_trace(&eval, &engine, frame_id);
+    assert_eq!(
+        f32::from_bits(incremental_scroll.matrix_rows[0].pixel_y_bits),
+        -7.0,
+        "scrolled row 0 must still be shifted by -vscroll (-7.0)"
+    );
+    set_vscroll(&mut eval, 7.0);
+    let mut fresh2 = crate::font::metrics::test_catalog::layout_engine();
+    fresh2.layout_frame_rust(&mut eval, frame_id);
+    let reference_scroll = selected_window_layout_trace(&eval, &fresh2, frame_id);
+    assert_eq!(
+        incremental_scroll, reference_scroll,
+        "scroll replay with unchanged vscroll=7 must match full layout exactly"
+    );
+
+    // 3. Scroll UP 4 lines onto unseen lines (line 1398) while keeping vscroll = 7px preserved.
+    let back_start = line_starts[1398];
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {back_start})"
+    ))
+    .expect("scroll up");
+    set_vscroll(&mut eval, 7.0);
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let back_stats = engine.last_layout_stats().clone();
+    assert!(
+        back_stats.reused_shifted_rows > 30,
+        "expected backward scroll replay to shift-reuse rows with unchanged vscroll=7, got stats: {back_stats:?}"
+    );
+    let incremental_back = selected_window_layout_trace(&eval, &engine, frame_id);
+    assert_eq!(
+        f32::from_bits(incremental_back.matrix_rows[0].pixel_y_bits),
+        -7.0,
+        "backward-scrolled row 0 must still be shifted by -vscroll (-7.0)"
+    );
+    set_vscroll(&mut eval, 7.0);
+    let mut fresh3 = crate::font::metrics::test_catalog::layout_engine();
+    fresh3.layout_frame_rust(&mut eval, frame_id);
+    let reference_back = selected_window_layout_trace(&eval, &fresh3, frame_id);
+    assert_eq!(
+        incremental_back, reference_back,
+        "backward scroll replay with unchanged vscroll=7 must match full layout exactly"
+    );
+}
+
+#[test]
+fn preserved_vscroll_replay_matches_full_layout_on_clipped_cursor_and_eob_fillers() {
+    // Build a 120-line buffer; each sub-scenario runs incremental replay and
+    // fresh reference in SEPARATE Contexts so `reset_unchanged_region()` from
+    // the fresh pass never clears the dirty span before incremental replay runs.
+    let mut text = String::new();
+    let mut line_starts = Vec::new();
+    let mut pos = 1usize;
+    for i in 0..120 {
+        line_starts.push(pos);
+        let line = format!("line-{i:03} abcdefghijklmnopqrstuvwxyz\n");
+        pos += line.chars().count();
+        text.push_str(&line);
+    }
+
+    // 1. Bottom-clipped cursor row under `vscroll = 7` must trigger the same
+    //    visibility scroll in incremental replay as in full layout.
+    let (bottom_charpos, saved_start_pos, inc_bottom_start, inc_bottom) = {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {}) (goto-char {}))",
+            line_starts[20], line_starts[25]
+        ))
+        .expect("setup mid viewport");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let initial = selected_window_layout_trace(&eval, &engine, frame_id);
+        assert_eq!(f32::from_bits(initial.matrix_rows[0].pixel_y_bits), -7.0);
+
+        let clipped_bottom_row = initial
+            .matrix_rows
+            .iter()
+            .rev()
+            .find(|row| row.role == GlyphRowRole::Text && row.start_charpos >= line_starts[20] - 1)
+            .expect("bottom text row");
+        let bottom_row_bottom = f32::from_bits(clipped_bottom_row.pixel_y_bits)
+            + f32::from_bits(clipped_bottom_row.height_px_bits);
+        let mode_line_y = initial
+            .matrix_rows
+            .iter()
+            .find(|row| row.role == GlyphRowRole::ModeLine)
+            .map(|row| f32::from_bits(row.pixel_y_bits))
+            .expect("mode line");
+        assert!(
+            bottom_row_bottom > mode_line_y + 0.5,
+            "bottom text row must actually be partially clipped ({bottom_row_bottom} > {mode_line_y})"
+        );
+        let bottom_charpos = clipped_bottom_row.start_charpos + 1;
+        let saved_start_pos = eval
+            .eval_str("(window-start (selected-window))")
+            .expect("window-start")
+            .as_fixnum()
+            .expect("fixnum");
+
+        eval.eval_str(&format!(
+            "(progn (goto-char {bottom_charpos}) (insert \"B\"))"
+        ))
+        .expect("edit on clipped bottom row");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("preserve vscroll 7");
+        assert!(
+            eval.buffer_manager()
+                .get(buf_id)
+                .unwrap()
+                .changed_char_range()
+                .is_some(),
+            "dirty span must still be live when incremental replay runs"
+        );
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let inc_start = eval
+            .eval_str("(window-start (selected-window))")
+            .expect("inc window-start")
+            .as_fixnum()
+            .expect("fixnum");
+        let inc_trace = selected_window_layout_trace(&eval, &engine, frame_id);
+        (bottom_charpos, saved_start_pos, inc_start, inc_trace)
+    };
+    let (ref_bottom_start, ref_bottom) = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {saved_start_pos} t) (goto-char {bottom_charpos}) (insert \"B\"))"
+        ))
+        .expect("setup fresh bottom-clip state");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        let ref_start = eval
+            .eval_str("(window-start (selected-window))")
+            .expect("ref window-start")
+            .as_fixnum()
+            .expect("fixnum");
+        let ref_trace = selected_window_layout_trace(&eval, &fresh, frame_id);
+        (ref_start, ref_trace)
+    };
+    assert_ne!(
+        ref_bottom_start, saved_start_pos,
+        "clipped bottom cursor row must actually trigger visibility scrolling"
+    );
+    assert_eq!(
+        inc_bottom_start, ref_bottom_start,
+        "edit on partially clipped bottom row with vscroll=7 must match full layout window-start"
+    );
+    assert_eq!(
+        inc_bottom, ref_bottom,
+        "edit on partially clipped bottom row with vscroll=7 must match full layout trace"
+    );
+
+    // 2. Top-clipped row 0 under `vscroll = 7`: moving point onto row 0 and
+    //    editing must match full layout rather than accepting a top-clipped cursor.
+    let (inc_top_vscroll, inc_top) = {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {}) (goto-char {}))",
+            line_starts[20], line_starts[25]
+        ))
+        .expect("setup top-clip viewport");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        eval.eval_str(&format!(
+            "(progn (goto-char {}) (insert \"T\"))",
+            line_starts[20]
+        ))
+        .expect("edit on top-clipped row 0");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("preserve vscroll 7");
+        assert!(
+            eval.buffer_manager()
+                .get(buf_id)
+                .unwrap()
+                .changed_char_range()
+                .is_some(),
+            "dirty span must still be live when top-clip incremental replay runs"
+        );
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let vscroll_after = match eval
+            .frame_manager()
+            .get(frame_id)
+            .and_then(|f| f.find_window(win_id))
+        {
+            Some(neovm_core::window::Window::Leaf { vscroll, .. }) => *vscroll,
+            _ => 0,
+        };
+        let trace = selected_window_layout_trace(&eval, &engine, frame_id);
+        (vscroll_after, trace)
+    };
+    let (ref_top_vscroll, ref_top) = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {} t) (goto-char {}) (insert \"T\"))",
+            line_starts[20], line_starts[20]
+        ))
+        .expect("setup fresh top-clip state");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        let vscroll_after = match eval
+            .frame_manager()
+            .get(frame_id)
+            .and_then(|f| f.find_window(win_id))
+        {
+            Some(neovm_core::window::Window::Leaf { vscroll, .. }) => *vscroll,
+            _ => 0,
+        };
+        let trace = selected_window_layout_trace(&eval, &fresh, frame_id);
+        (vscroll_after, trace)
+    };
+    assert_eq!(
+        inc_top_vscroll, ref_top_vscroll,
+        "top-clipped row 0 edit must leave identical vscroll to full layout"
+    );
+    assert_eq!(
+        inc_top, ref_top,
+        "edit on top-clipped row 0 with vscroll=7 must match full layout trace"
+    );
+
+    // 3. `indicate-empty-lines = t` near EOB with vscroll = 7: edit last line
+    //    via edit replay and verify empty-line fillers stop at physical bottom.
+    let short_text = "alpha\nbeta\ngamma\ndelta\nepsilon\n";
+    let inc_eob = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(short_text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str("(progn (setq indicate-empty-lines t) (goto-char (point-max)))")
+            .expect("enable indicate-empty-lines");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str("(progn (goto-char (point-max)) (insert \"!\"))")
+            .expect("edit last line near EOB");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("preserve vscroll 7");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let stats = engine.last_layout_stats().clone();
+        assert_eq!(
+            stats.edit_windows, 1,
+            "EOB edit must exercise edit replay, got stats: {stats:?}"
+        );
+        selected_window_layout_trace(&eval, &engine, frame_id)
+    };
+    let ref_eob = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(short_text, 800, 320);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(
+            "(progn (setq indicate-empty-lines t) (goto-char (point-max)) (insert \"!\"))",
+        )
+        .expect("setup fresh EOB state");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("vscroll 7");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        selected_window_layout_trace(&eval, &fresh, frame_id)
+    };
+    let mode_line_y = inc_eob
+        .matrix_rows
+        .iter()
+        .find(|row| row.role == GlyphRowRole::ModeLine)
+        .map(|row| f32::from_bits(row.pixel_y_bits))
+        .expect("EOB mode line");
+    let filler_rows: Vec<_> = inc_eob
+        .matrix_rows
+        .iter()
+        .filter(|row| row.role == GlyphRowRole::Text && row.ends_at_zv && !row.displays_text)
+        .collect();
+    assert!(
+        filler_rows.len() >= 2,
+        "expected empty-line filler rows below EOB, got {}",
+        filler_rows.len()
+    );
+    for filler in &filler_rows {
+        let bottom = f32::from_bits(filler.pixel_y_bits) + f32::from_bits(filler.height_px_bits);
+        assert!(
+            bottom <= mode_line_y + 0.5,
+            "empty-line filler row must stop at physical viewport bottom ({bottom} <= {mode_line_y})"
+        );
+    }
+    assert_eq!(
+        inc_eob, ref_eob,
+        "indicate-empty-lines fillers on EOB replay with vscroll=7 must match full layout"
+    );
+}
+#[test]
+fn published_gui_text_extent_matches_canonical_with_cjk_display_and_vscroll() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    // Position window-start so the last 25 lines (including EOB) fit inside the viewport.
+    let start_pos = neovm_edit::buffer::LispCharPos1::new(line_starts[1475] as i64);
+    let mid_end = neovm_edit::buffer::LispCharPos1::new(line_starts[1490] as i64);
+    let eob_pos = eval
+        .edit
+        .buffers
+        .get(buf_id)
+        .unwrap()
+        .point_max_lisp_char_pos();
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {}) (goto-char (point-max)))",
+        start_pos.as_i64()
+    ))
+    .expect("position viewport near EOB");
+
+    for vscroll in [0.0f64, 7.0f64] {
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, vscroll, true, true)
+            .expect("set vscroll");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        let cases = [
+            (
+                "full-eob-geometry",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: eob_pos,
+                    width: Some(1200),
+                    height: None,
+                },
+                true,
+            ),
+            (
+                "full-eob-geometry-unbounded-width",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: eob_pos,
+                    width: None,
+                    height: None,
+                },
+                true,
+            ),
+            (
+                "interior-end-geometry",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: mid_end,
+                    width: Some(1200),
+                    height: None,
+                },
+                true,
+            ),
+            (
+                "y-limit-geometry",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: eob_pos,
+                    width: Some(1200),
+                    height: std::num::NonZeroUsize::new(200),
+                },
+                true,
+            ),
+            (
+                "narrow-width-declines-to-canonical",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: mid_end,
+                    width: Some(40),
+                    height: None,
+                },
+                false,
+            ),
+        ];
+
+        for (label, scope, expect_published_hit) in cases {
+            let published = warm.query_published_gui_rows(&eval, frame_id, win_id, scope);
+            assert_eq!(
+                published.is_some(),
+                expect_published_hit,
+                "vscroll={vscroll} case={label}: unexpected published hit={}",
+                published.is_some()
+            );
+
+            let fast = warm
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    scope,
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("fast TextExtent query");
+            let mut cold = crate::font::metrics::test_catalog::layout_engine();
+            let canonical = cold
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    scope,
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("canonical TextExtent query");
+
+            let fast_rows = &fast.geometry().expect("fast geometry").rows;
+            let canonical_rows = &canonical.geometry().expect("canonical geometry").rows;
+            let summarize = |rows: &[neovm_core::window::DisplayRowSnapshot]| {
+                rows.iter()
+                    .map(|r| {
+                        (
+                            r.row,
+                            r.y,
+                            r.height,
+                            r.end_x,
+                            r.start_buffer_pos,
+                            r.end_buffer_pos,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                summarize(fast_rows),
+                summarize(canonical_rows),
+                "vscroll={vscroll} case={label}: published TextExtent rows must match canonical"
+            );
+            assert_eq!(
+                fast.end(),
+                canonical.end(),
+                "vscroll={vscroll} case={label}: query end must match canonical"
+            );
+        }
+    }
+}
+
+#[test]
+fn append_at_eob_on_nonempty_last_line_uses_edit_replay_with_exact_parity() {
+    let (mut text, line_starts) = build_ghostel_1500_lines();
+    // Ensure the final line is non-empty without a trailing newline (e.g. a live shell prompt).
+    text.push_str("$ ");
+    let start_pos = line_starts[1470];
+
+    let (inc_trace, stats) = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char (point-max)))"
+        ))
+        .expect("position at EOB");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str("(progn (goto-char (point-max)) (insert \"ls\"))")
+            .expect("append at EOB");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let stats = engine.last_layout_stats().clone();
+        (
+            selected_window_layout_trace(&eval, &engine, frame_id),
+            stats,
+        )
+    };
+    let ref_trace = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char (point-max))
+                    (insert \"ls\"))"
+        ))
+        .expect("fresh EOB state");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        selected_window_layout_trace(&eval, &fresh, frame_id)
+    };
+    assert_eq!(
+        stats.edit_windows, 1,
+        "appending on a non-empty ends_at_zv last row must use edit replay, got stats: {stats:?}"
+    );
+    assert!(
+        stats.relaid_body_rows <= 2 && stats.reused_rows >= 25,
+        "expected only the last EOB line to be relaid and all rows above reused, got stats: {stats:?}"
+    );
+    assert_eq!(
+        inc_trace, ref_trace,
+        "EOB append edit replay must match fresh full layout exactly"
+    );
+}
+
+#[test]
+fn offscreen_edit_strictly_below_viewport_reuses_all_rows_with_exact_parity() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start_pos = line_starts[1000];
+    let point_pos = line_starts[1010];
+
+    let (inc_trace, stats) = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos}))"
+        ))
+        .expect("position in scrollback");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str(
+            "(save-excursion
+               (goto-char (point-max))
+               (insert \"new terminal line 1\\nnew terminal line 2\\n\"))",
+        )
+        .expect("append strictly below viewport");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let stats = engine.last_layout_stats().clone();
+        (
+            selected_window_layout_trace(&eval, &engine, frame_id),
+            stats,
+        )
+    };
+    let ref_trace = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos})
+                    (save-excursion
+                      (goto-char (point-max))
+                      (insert \"new terminal line 1\\nnew terminal line 2\\n\")))"
+        ))
+        .expect("fresh off-screen edit state");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        selected_window_layout_trace(&eval, &fresh, frame_id)
+    };
+    assert_eq!(
+        stats.relaid_body_rows, 0,
+        "edit strictly below viewport must relayout 0 body rows, got stats: {stats:?}"
+    );
+    assert_eq!(
+        stats.cursor_only_windows, 0,
+        "off-screen below-viewport edit must classify as LayoutClass::Edit, not CursorOnly: {stats:?}"
+    );
+    assert_eq!(
+        stats.edit_windows, 1,
+        "off-screen below-viewport edit must record edit_windows = 1, got stats: {stats:?}"
+    );
+    assert!(
+        stats.reused_rows >= 30,
+        "edit strictly below viewport must reuse all visible rows, got stats: {stats:?}"
+    );
+    assert_eq!(
+        inc_trace, ref_trace,
+        "off-screen edit strictly below viewport must match fresh full layout exactly (including window_end_pos and mode-line)"
+    );
+}
+
+#[test]
+fn offscreen_below_edit_declines_when_damage_baseline_was_reset_by_other_frame() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start_pos = line_starts[1000];
+    let point_pos = line_starts[1010];
+    let visible_edit_pos = line_starts[1005];
+
+    let (inc_trace, stats) = {
+        let (mut eval, frame_id, buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos}))"
+        ))
+        .expect("position in scrollback");
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        // 1. Edit visible text inside frame A's viewport.
+        eval.eval_str(&format!(
+            "(save-excursion (goto-char {visible_edit_pos}) (insert \"VISIBLE_EDIT \"))"
+        ))
+        .expect("visible edit");
+        // 2. Simulate another frame rendering the same buffer and resetting
+        //    its buffer-global unchanged-region accumulator.
+        eval.buffer_manager()
+            .get(buf_id)
+            .expect("buffer")
+            .reset_unchanged_region();
+        // 3. Subsequent edit strictly below frame A's viewport.
+        eval.eval_str("(save-excursion (goto-char (point-max)) (insert \"below viewport\\n\"))")
+            .expect("below edit");
+
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let stats = engine.last_layout_stats().clone();
+        (
+            selected_window_layout_trace(&eval, &engine, frame_id),
+            stats,
+        )
+    };
+    let ref_trace = {
+        let (mut eval, frame_id, _buf_id, _win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start_pos})
+                    (goto-char {point_pos})
+                    (save-excursion (goto-char {visible_edit_pos}) (insert \"VISIBLE_EDIT \"))
+                    (save-excursion (goto-char (point-max)) (insert \"below viewport\\n\")))"
+        ))
+        .expect("fresh state");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        fresh.layout_frame_rust(&mut eval, frame_id);
+        selected_window_layout_trace(&eval, &fresh, frame_id)
+    };
+    assert!(
+        stats.relaid_body_rows > 0,
+        "stale damage baseline after another frame's reset must decline off-screen reuse, got stats: {stats:?}"
+    );
+    assert_eq!(
+        inc_trace, ref_trace,
+        "declining stale damage baseline must render the intervening visible edit with exact parity"
+    );
+}
+
+#[test]
+fn published_gui_text_extent_declines_width_zero_stretch_and_boundary_font_lock_face() {
+    let text = "hello world\nsecond line\nthird line\n";
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(text, 800, 400);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    // Put a display stretch (:align-to right) on line 1 and a tall
+    // font-lock-face (with char-property-alias-alist mapping face -> font-lock-face)
+    // on line 3's boundary so the fast path must decline and match canonical.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'char-property-alias-alist) '((face font-lock-face)))
+           (put-text-property 6 7 'display '(space :align-to right))
+           (put-text-property 25 35 'font-lock-face '(:height 2.0)))",
+    )
+    .expect("install stretch and boundary font-lock-face");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let cases = [
+        (
+            "width_zero",
+            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer: buf_id,
+                start: neovm_edit::buffer::LispCharPos1::new(1),
+                end: neovm_edit::buffer::LispCharPos1::new(13),
+                width: Some(0),
+                height: None,
+            },
+        ),
+        (
+            "stretch_with_different_width",
+            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer: buf_id,
+                start: neovm_edit::buffer::LispCharPos1::new(1),
+                end: neovm_edit::buffer::LispCharPos1::new(13),
+                width: Some(300),
+                height: None,
+            },
+        ),
+        (
+            "stretch_with_unbounded_width",
+            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer: buf_id,
+                start: neovm_edit::buffer::LispCharPos1::new(1),
+                end: neovm_edit::buffer::LispCharPos1::new(13),
+                width: None,
+                height: None,
+            },
+        ),
+        (
+            "boundary_font_lock_face",
+            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer: buf_id,
+                start: neovm_edit::buffer::LispCharPos1::new(13),
+                end: neovm_edit::buffer::LispCharPos1::new(25),
+                width: None,
+                height: None,
+            },
+        ),
+    ];
+
+    for (label, scope) in cases {
+        assert!(
+            engine
+                .query_published_gui_rows(&eval, frame_id, win_id, scope)
+                .is_none(),
+            "{label}: published GUI text extent must decline to canonical walk"
+        );
+        let actual = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("query actual");
+        let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+        let canonical = fresh
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("query canonical");
+        assert_eq!(actual.end(), canonical.end(), "{label}: end mismatch");
+        assert_eq!(
+            actual.geometry().map(|g| g.rows.clone()),
+            canonical.geometry().map(|g| g.rows.clone()),
+            "{label}: geometry mismatch"
+        );
+    }
+}
+
+#[test]
+fn published_gui_text_extent_declines_after_direct_text_prop_mutation_on_verbatim_replay() {
+    let text = "line one\nline two\nline three\n";
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(text, 800, 400);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // Mutate text property directly without advancing props_modified_tick
+    // (simulating an internal property write) and run a cursor-only frame.
+    {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::new(
+                neovm_edit::buffer::EmacsBytePos::new(0),
+                neovm_edit::buffer::EmacsBytePos::new(8),
+            ),
+            Value::symbol("display"),
+            Value::string("REPLACED"),
+        );
+    }
+    eval.eval_str("(goto-char 2)").expect("move point");
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: neovm_edit::buffer::LispCharPos1::new(1),
+        end: neovm_edit::buffer::LispCharPos1::new(10),
+        width: None,
+        height: None,
+    };
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_none(),
+        "verbatim replay must carry forward prior text_props_mutation_tick so silent property mutations invalidate published GUI text extent"
+    );
+}
+
+#[test]
+fn copy_mode_position_and_viewport_queries_reuse_published_snapshot_with_vscroll_and_eval_mode_line()
+ {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start_pos = line_starts[1400];
+    let p1 = line_starts[1410];
+    let p2 = line_starts[1415];
+    let target = neovm_edit::buffer::LispCharPos1::new(p2 as i64);
+    let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
+    let vp_scope = neovm_core::window::WindowLayoutQueryScope::Viewport;
+
+    let summarize = |q: &neovm_core::window::WindowLayoutQuery| {
+        q.geometry()
+            .expect("geometry")
+            .rows
+            .iter()
+            .map(|r| {
+                (
+                    r.row,
+                    r.y,
+                    r.height,
+                    r.end_x,
+                    r.start_buffer_pos,
+                    r.end_buffer_pos,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // 1. Warm published-snapshot reuse path + negative cursor-property overlay check.
+    let (fast_pos_rows, fast_pos_pt, fast_vp_end, fast_vp_body, cursor_ov_rows) = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+
+        // Simulate ghostel copy mode:
+        // - dynamic `:eval` mode-line (causes `chrome_is_point_independent` to return false)
+        // - preserved non-zero `vscroll = 7`
+        // - `ghostel--fake-cursor-overlay` with `after-string` near EOB
+        eval.eval_str(&format!(
+            "(progn
+               (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+               (let ((ov (make-overlay (point-max) (point-max))))
+                 (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+               (set-window-start (selected-window) {start_pos})
+               (goto-char {p1}))"
+        ))
+        .expect("setup copy mode");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("set vscroll 7");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        // Move point inside the viewport without redisplaying (as `line-move` does
+        // before querying `pos-visible-in-window-p` / `posn-at-point`).
+        eval.eval_str(&format!("(goto-char {p2})"))
+            .expect("move point");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("keep vscroll 7");
+
+        let fast_pos = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("fast Position query");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Reused,
+            "Position query after point move with unchanged :eval mode-line height and vscroll=7 must reuse published snapshot"
+        );
+
+        warm.query_body_cache_state = QueryBodyCacheState::Produced;
+        let fast_vp = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                vp_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("fast Viewport query");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Reused,
+            "Viewport query after point move with unchanged :eval mode-line height and vscroll=7 must reuse published snapshot"
+        );
+
+        let fast_pos_rows = summarize(&fast_pos);
+        let fast_pos_pt = fast_pos
+            .geometry()
+            .expect("fast pos geom")
+            .point_for_buffer_pos(target);
+        let fast_vp_end = fast_vp.end();
+        let fast_vp_body: Vec<_> = summarize(&fast_vp)
+            .into_iter()
+            .filter(|r| r.4.is_some())
+            .collect();
+
+        // Negative check: an `after-string` overlay with an explicit `cursor`
+        // property must NOT reuse the published snapshot when point moves, because
+        // cursor-string geometry depends on point.
+        eval.eval_str(&format!(
+            "(progn
+               (let ((ov (make-overlay {p2} {p2})))
+                 (overlay-put ov 'after-string (propertize \"X\" 'cursor 1)))
+               (goto-char {p1}))"
+        ))
+        .expect("add cursor-property overlay");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("keep vscroll 7");
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str(&format!("(goto-char {p2})"))
+            .expect("move point to cursor overlay");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 7.0, true, true)
+            .expect("keep vscroll 7");
+        let cursor_ov_pos = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("Position query with cursor-property overlay");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "after-string overlay with explicit `cursor` property must fail closed"
+        );
+
+        (
+            fast_pos_rows,
+            fast_pos_pt,
+            fast_vp_end,
+            fast_vp_body,
+            summarize(&cursor_ov_pos),
+        )
+    };
+
+    // 2. Canonical reference on a fresh evaluator with no published
+    // `redisplay_snapshot`, guaranteeing `ref_pos` and `ref_vp` bypass
+    // published-snapshot reuse and run canonical layout.
+    let (ref_pos_rows, ref_pos_pt, ref_vp_end, ref_vp_body, ref_cursor_ov_rows) = {
+        let (mut ref_eval, ref_frame_id, _ref_buf_id, ref_win_id) =
+            incr_editing_frame(&text, 1200, 823);
+        ref_eval
+            .frame_manager_mut()
+            .get_mut(ref_frame_id)
+            .expect("ref frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut ref_eval);
+        ref_eval
+            .eval_str(&format!(
+                "(progn
+                   (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+                   (let ((ov (make-overlay (point-max) (point-max))))
+                     (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+                   (set-window-start (selected-window) {start_pos})
+                   (goto-char {p2}))"
+            ))
+            .expect("setup canonical copy mode");
+        ref_eval
+            .frame_manager_mut()
+            .set_window_vscroll(ref_win_id, 7.0, true, true)
+            .expect("set ref vscroll 7");
+
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let ref_pos = cold
+            .query_window_layout_with_policy(
+                &mut ref_eval,
+                ref_frame_id,
+                ref_win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("canonical Position query");
+        assert_eq!(
+            cold.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "canonical Position reference must bypass published-snapshot reuse"
+        );
+        let ref_vp = cold
+            .query_window_layout_with_policy(
+                &mut ref_eval,
+                ref_frame_id,
+                ref_win_id,
+                vp_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("canonical Viewport query");
+        assert_eq!(
+            cold.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "canonical Viewport reference must bypass published-snapshot reuse"
+        );
+
+        ref_eval
+            .eval_str(&format!(
+                "(let ((ov (make-overlay {p2} {p2})))
+                   (overlay-put ov 'after-string (propertize \"X\" 'cursor 1)))"
+            ))
+            .expect("add ref cursor-property overlay");
+        let mut cold2 = crate::font::metrics::test_catalog::layout_engine();
+        let ref_cursor_ov = cold2
+            .query_window_layout_with_policy(
+                &mut ref_eval,
+                ref_frame_id,
+                ref_win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("canonical Position query with cursor-property overlay");
+        assert_eq!(
+            cold2.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "canonical cursor-overlay reference must bypass published-snapshot reuse"
+        );
+
+        (
+            summarize(&ref_pos),
+            ref_pos
+                .geometry()
+                .expect("ref pos geom")
+                .point_for_buffer_pos(target),
+            ref_vp.end(),
+            summarize(&ref_vp)
+                .into_iter()
+                .filter(|r| r.4.is_some())
+                .collect::<Vec<_>>(),
+            summarize(&ref_cursor_ov),
+        )
+    };
+
+    assert!(
+        fast_pos_rows.len() >= ref_pos_rows.len(),
+        "reused Position snapshot must cover at least canonical prefix rows"
+    );
+    assert_eq!(
+        &fast_pos_rows[..ref_pos_rows.len()],
+        &ref_pos_rows[..],
+        "reused Position query prefix rows must match canonical exactly"
+    );
+    assert_eq!(
+        fast_pos_pt, ref_pos_pt,
+        "reused Position query point_for_buffer_pos(target) must match canonical exactly"
+    );
+    assert_eq!(
+        fast_vp_end, ref_vp_end,
+        "reused Viewport query end() must match canonical exactly"
+    );
+    assert_eq!(
+        fast_vp_body, ref_vp_body,
+        "reused Viewport query body rows must match canonical exactly"
+    );
+    assert_eq!(
+        cursor_ov_rows, ref_cursor_ov_rows,
+        "cursor-property overlay Position query must match canonical"
+    );
+}
+
+#[test]
+fn published_motion_reuse_fails_closed_on_show_trailing_whitespace_point_move() {
+    let text = "hello   \nworld   \nthird\n";
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(text, 640, 240);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'show-trailing-whitespace) t)
+           (goto-char 9))",
+    )
+    .expect("setup show-trailing-whitespace");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // Unmoved point with `show-trailing-whitespace = t` can still reuse.
+    let same_pos = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(9),
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position query at unmoved point");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "Position query at unmoved point may still reuse when show-trailing-whitespace is t"
+    );
+    assert!(same_pos.geometry().is_some());
+
+    // Move point off line 1 so line 1's trailing spaces change highlight state.
+    // Both Position and Viewport must fail closed (`Produced`).
+    eval.eval_str("(goto-char 18)")
+        .expect("move point off line 1");
+    let pos_target = neovm_edit::buffer::LispCharPos1::new(18);
+    let pos_query = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position { target: pos_target },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position query");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Position query must fail closed when show-trailing-whitespace is t and point moved"
+    );
+
+    let vp_query = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Viewport,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Viewport query");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Viewport query must fail closed when show-trailing-whitespace is t and point moved"
+    );
+    assert_eq!(
+        vp_query.geometry().expect("vp geom").rows[0].height,
+        pos_query.geometry().expect("pos geom").rows[0].height
+    );
+}
+
+#[test]
+fn published_motion_reuse_fails_closed_on_in_place_mutated_display_cons_spec() {
+    let text = "ab\ncd\nef\n";
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(text, 640, 240);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str(
+        "(progn
+           (setq test-mut-space-spec (list 'space :width 2))
+           (put-text-property 1 2 'display test-mut-space-spec)
+           (goto-char 1))",
+    )
+    .expect("install mutable display spec");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let before_end_x = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .redisplay_snapshot(win_id)
+        .expect("published snapshot")
+        .rows[0]
+        .end_x;
+
+    // Mutate the cons cell in place without touching buffer modification ticks.
+    eval.eval_str("(progn (setcar (cdr (cdr test-mut-space-spec)) 12) (goto-char 4))")
+        .expect("mutate cons display spec in place");
+
+    let pos_query = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(4),
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position query after cons mutation");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Position query must fail closed when a cons display spec was mutated in place"
+    );
+    let after_end_x = pos_query.geometry().expect("pos geom").rows[0].end_x;
+    assert!(
+        after_end_x > before_end_x,
+        "Position row 0 width ({after_end_x}) must reflect mutated :width 12 (was {before_end_x})"
+    );
+
+    let vp_query = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Viewport,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Viewport query after cons mutation");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Viewport query must fail closed when a cons display spec was mutated in place"
+    );
+    assert_eq!(
+        vp_query.geometry().expect("vp geom").rows[0].end_x,
+        after_end_x
+    );
+}
+
+#[test]
+fn published_motion_reuse_position_uses_prefix_fontification_and_rejects_nonzero_hscroll() {
+    let text = "line01-abcdefghij\nline02-abcdefghij\nline03-abcdefghij\nline04-abcdefghij\n";
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(text, 640, 240);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    // First two lines are fontified, lines 3-4 are not; fontification-functions is active.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'fontification-functions) (list (lambda (_pos) nil)))
+           (put-text-property 1 37 'fontified t)
+           (goto-char 1))",
+    )
+    .expect("setup partial fontification");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // Move point inside the fontified prefix (line 2).
+    // Position uses PrefixThrough(target) and reuses; Viewport uses EntireSnapshot and fails closed.
+    eval.eval_str("(goto-char 19)").expect("move to line 2");
+    let _pos = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(19),
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position in fontified prefix");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "Position query targeting fontified prefix must reuse under FontificationSpan::PrefixThrough"
+    );
+
+    let _vp = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Viewport,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Viewport with unfontified tail");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Viewport query must fail closed when tail rows remain unfontified"
+    );
+
+    // Non-zero hscroll must fail closed for Position published-snapshot reuse.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'fontification-functions) nil)
+           (set (make-local-variable 'truncate-lines) t)
+           (set-window-hscroll (selected-window) 4)
+           (goto-char 1))",
+    )
+    .expect("enable hscroll");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    eval.eval_str("(goto-char 19)").expect("move with hscroll");
+    let _hscroll_pos = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(19),
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position with nonzero hscroll");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "Position query must fail closed when window hscroll is non-zero"
+    );
+}
+
+#[test]
+fn published_motion_reuse_fails_closed_on_nested_expr_prefix_face_and_line_spacing_mutations() {
+    // Regression tests covering nested expression cons cells in `(space :width EXPR)`
+    // and `(min-width EXPR)`, `line-prefix` cons `(space ...)`, buffer cons `face`
+    // plists, and cons `line-spacing` `(FACE . FACTOR)` mutated in place without
+    // bumping buffer ticks.
+    struct Case {
+        name: &'static str,
+        setup: &'static str,
+        mutate: &'static str,
+        check_height: bool,
+    }
+    let cases = [
+        Case {
+            name: "space-nested-expr",
+            setup: "(progn (setq test-expr (list 20)) (put-text-property 1 2 'display (list 'space :width test-expr)) (goto-char 1))",
+            mutate: "(progn (setcar test-expr 200) (goto-char 4))",
+            check_height: false,
+        },
+        Case {
+            name: "min-width-nested-expr",
+            setup: "(progn (setq test-mw (list 20)) (put-text-property 1 2 'display (list 'min-width test-mw)) (goto-char 1))",
+            mutate: "(progn (setcar test-mw 200) (goto-char 4))",
+            check_height: false,
+        },
+        Case {
+            name: "line-prefix-space-cons",
+            setup: "(progn (setq test-lp (list 'space :width 2)) (put-text-property 1 4 'line-prefix test-lp) (goto-char 1))",
+            mutate: "(progn (setcar (cdr (cdr test-lp)) 14) (goto-char 4))",
+            check_height: false,
+        },
+        Case {
+            name: "buffer-face-plist-cons",
+            setup: "(progn (setq test-face (list :box (list :line-width 1))) (put-text-property 1 3 'face test-face) (goto-char 1))",
+            mutate: "(progn (setcar (cdr (car (cdr test-face))) 12) (goto-char 4))",
+            check_height: true,
+        },
+        Case {
+            name: "line-spacing-cons",
+            setup: "(progn (setq test-ls (cons nil 0.0)) (put-text-property 1 4 'line-spacing test-ls) (goto-char 1))",
+            mutate: "(progn (setcdr test-ls 2.0) (goto-char 4))",
+            check_height: true,
+        },
+    ];
+
+    for case in cases {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame("ab\ncd\nef\n", 640, 240);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        eval.eval_str(case.setup).expect(case.name);
+
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let before = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .redisplay_snapshot(win_id)
+            .expect("published snapshot")
+            .rows[0]
+            .clone();
+
+        eval.eval_str(case.mutate).expect(case.name);
+
+        let pos_query = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::Position {
+                    target: neovm_edit::buffer::LispCharPos1::new(4),
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect(case.name);
+        assert_eq!(
+            engine.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "case {}: Position must fail closed after in-place cons mutation",
+            case.name
+        );
+        let after = &pos_query.geometry().expect(case.name).rows[0];
+        if case.check_height {
+            assert!(
+                after.height > before.height,
+                "case {}: row 0 height ({}) must increase over published ({})",
+                case.name,
+                after.height,
+                before.height
+            );
+        } else {
+            assert!(
+                after.end_x > before.end_x,
+                "case {}: row 0 end_x ({}) must increase over published ({})",
+                case.name,
+                after.end_x,
+                before.end_x
+            );
+        }
+
+        let vp_query = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::Viewport,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect(case.name);
+        assert_eq!(
+            engine.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "case {}: Viewport must fail closed after in-place cons mutation",
+            case.name
+        );
+        let vp_row0 = &vp_query.geometry().expect(case.name).rows[0];
+        assert_eq!(vp_row0.height, after.height, "case {}", case.name);
+        assert_eq!(vp_row0.end_x, after.end_x, "case {}", case.name);
+    }
+}
+
+#[test]
+fn pixel_scroll_vscroll_changes_use_scroll_replay_with_exact_parity() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let cases = [
+        (
+            "pure_vscroll_down",
+            1400usize,
+            0.0f64,
+            1400usize,
+            14.0f64,
+            1410usize,
+        ),
+        (
+            "forward_with_vscroll",
+            1400usize,
+            14.0f64,
+            1402usize,
+            5.0f64,
+            1412usize,
+        ),
+        (
+            "backward_with_vscroll",
+            1402usize,
+            5.0f64,
+            1400usize,
+            16.0f64,
+            1410usize,
+        ),
+        (
+            "pure_vscroll_up",
+            1400usize,
+            16.0f64,
+            1400usize,
+            3.0f64,
+            1410usize,
+        ),
+    ];
+
+    for (label, start0, vs0, start1, vs1, pt_line) in cases {
+        let s0 = line_starts[start0];
+        let s1 = line_starts[start1];
+        let pt = line_starts[pt_line];
+
+        let (inc_trace, stats, post_pos_rows, post_vp_end) = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("neo")));
+            apply_ghostel_props(&mut eval);
+            eval.eval_str(&format!(
+                "(progn
+                   (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+                   (let ((ov (make-overlay (point-max) (point-max))))
+                     (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+                   (set-window-start (selected-window) {s0})
+                   (goto-char {pt}))"
+            ))
+            .expect("setup initial scroll state");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs0, true, true)
+                .expect("set initial vscroll");
+            let mut engine = crate::font::metrics::test_catalog::layout_engine();
+            engine.layout_frame_rust(&mut eval, frame_id);
+
+            eval.eval_str(&format!(
+                "(progn (set-window-start (selected-window) {s1}) (goto-char {pt}))"
+            ))
+            .expect("apply pixel scroll");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set target vscroll");
+            engine.layout_frame_rust(&mut eval, frame_id);
+            let stats = engine.last_layout_stats().clone();
+            let trace = selected_window_layout_trace(&eval, &engine, frame_id);
+
+            // Verify #1242 published-snapshot Position & Viewport queries agree
+            // immediately after a vscroll ScrollReplay.
+            let target = neovm_edit::buffer::LispCharPos1::new(pt as i64);
+            let pos = engine
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    neovm_core::window::WindowLayoutQueryScope::Position { target },
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("post-scroll Position query");
+            let vp = engine
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    neovm_core::window::WindowLayoutQueryScope::Viewport,
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("post-scroll Viewport query");
+            let pos_rows: Vec<_> = pos
+                .geometry()
+                .expect("pos geom")
+                .rows
+                .iter()
+                .map(|r| (r.row, r.y, r.height, r.start_buffer_pos, r.end_buffer_pos))
+                .collect();
+            (trace, stats, pos_rows, vp.end())
+        };
+
+        let (ref_trace, ref_pos_rows, ref_vp_end) = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("neo")));
+            apply_ghostel_props(&mut eval);
+            eval.eval_str(&format!(
+                "(progn
+                   (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+                   (let ((ov (make-overlay (point-max) (point-max))))
+                     (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+                   (set-window-start (selected-window) {s1})
+                   (goto-char {pt}))"
+            ))
+            .expect("setup ref state");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set ref vscroll");
+            let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+            fresh.layout_frame_rust(&mut eval, frame_id);
+            let trace = selected_window_layout_trace(&eval, &fresh, frame_id);
+
+            let target = neovm_edit::buffer::LispCharPos1::new(pt as i64);
+            let mut cold = crate::font::metrics::test_catalog::layout_engine();
+            let pos = cold
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    neovm_core::window::WindowLayoutQueryScope::Position { target },
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("ref Position query");
+            let vp = cold
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    neovm_core::window::WindowLayoutQueryScope::Viewport,
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("ref Viewport query");
+            let pos_rows: Vec<_> = pos
+                .geometry()
+                .expect("ref pos geom")
+                .rows
+                .iter()
+                .map(|r| (r.row, r.y, r.height, r.start_buffer_pos, r.end_buffer_pos))
+                .collect();
+            (trace, pos_rows, vp.end())
+        };
+
+        assert_eq!(
+            stats.scroll_windows, 1,
+            "{label}: pixel-scroll vscroll transition must classify as LayoutClass::Scroll, got {stats:?}"
+        );
+        assert!(
+            stats.relaid_body_rows <= 3 && stats.reused_shifted_rows >= 30,
+            "{label}: expected <=3 relaid rows and >=30 reused_shifted_rows, got {stats:?}"
+        );
+        assert_eq!(
+            inc_trace, ref_trace,
+            "{label}: pixel-scroll ScrollReplay must match full layout bit-for-bit"
+        );
+        assert_eq!(
+            &post_pos_rows[..ref_pos_rows.len()],
+            &ref_pos_rows[..],
+            "{label}: post-ScrollReplay Position query must match canonical"
+        );
+        assert_eq!(
+            post_vp_end, ref_vp_end,
+            "{label}: post-ScrollReplay Viewport end must match canonical"
+        );
+    }
+
+    // Near EOB with `indicate-empty-lines` enabled, shifting `vscroll` up and down
+    // must never leave overhanging filler rows and must match full layout bit-for-bit.
+    let eob_start = line_starts[1482];
+    let eob_pt = line_starts[1488];
+    for (label, vs0, vs1) in [
+        ("eob_vscroll_down", 0.0f64, 12.0f64),
+        ("eob_vscroll_up", 12.0f64, 3.0f64),
+    ] {
+        let (inc_trace, stats) = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("neo")));
+            eval.eval_str(&format!(
+                "(progn
+                   (setq indicate-empty-lines t)
+                   (set-window-start (selected-window) {eob_start})
+                   (goto-char {eob_pt}))"
+            ))
+            .expect("setup eob vscroll");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs0, true, true)
+                .expect("set vs0");
+            let mut engine = crate::font::metrics::test_catalog::layout_engine();
+            engine.layout_frame_rust(&mut eval, frame_id);
+
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set vs1");
+            engine.layout_frame_rust(&mut eval, frame_id);
+            (
+                selected_window_layout_trace(&eval, &engine, frame_id),
+                engine.last_layout_stats().clone(),
+            )
+        };
+        let ref_trace = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("neo")));
+            eval.eval_str(&format!(
+                "(progn
+                   (setq indicate-empty-lines t)
+                   (set-window-start (selected-window) {eob_start})
+                   (goto-char {eob_pt}))"
+            ))
+            .expect("setup ref eob vscroll");
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set ref vs1");
+            let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+            fresh.layout_frame_rust(&mut eval, frame_id);
+            selected_window_layout_trace(&eval, &fresh, frame_id)
+        };
+        assert_eq!(
+            stats.scroll_windows, 1,
+            "{label}: expected ScrollReplay near EOB with indicate-empty-lines, got {stats:?}"
+        );
+        assert_eq!(
+            inc_trace, ref_trace,
+            "{label}: indicate-empty-lines vscroll replay must match full layout bit-for-bit"
+        );
+    }
+}
+
+#[test]
+fn pixel_scroll_vscroll_hardening_edge_cases_match_full_layout_bit_for_bit() {
+    // 1. EOB after-string overlay visible on screen + indicate-empty-lines + vscroll change
+    //    must NOT duplicate the EOB overlay onto a second row.
+    // 2. Buffer without a trailing newline + indicate-empty-lines + vscroll change
+    //    must NOT emit a phantom extra EOB row.
+    // 3. Backward scroll + vscroll change near EOB with indicate-empty-lines
+    //    must NOT leave overhanging filler rows.
+    // 4. Header-line + tab-line + vscroll change must preserve exact chrome offsets.
+    // 5. TTY window + vscroll change must fail closed (`ShrinkViewport`) with exact parity.
+    // 6. `display-line-numbers` + vscroll + point motion must fail closed with exact parity.
+    let run_pair = |label: &str,
+                    text: &str,
+                    gui: bool,
+                    setup_lisp: &str,
+                    vs0: f64,
+                    step_lisp: &str,
+                    vs1: f64,
+                    expect_scroll: Option<usize>| {
+        let (inc_trace, stats) = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(text, 800, 320);
+            if gui {
+                eval.frame_manager_mut()
+                    .get_mut(frame_id)
+                    .expect("frame")
+                    .set_window_system(Some(Value::symbol("neo")));
+            }
+            eval.eval_str(setup_lisp).expect(label);
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs0, true, true)
+                .expect("set vs0");
+            let mut engine = crate::font::metrics::test_catalog::layout_engine();
+            engine.layout_frame_rust(&mut eval, frame_id);
+
+            eval.eval_str(step_lisp).expect(label);
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set vs1");
+            engine.layout_frame_rust(&mut eval, frame_id);
+            (
+                selected_window_layout_trace(&eval, &engine, frame_id),
+                engine.last_layout_stats().clone(),
+            )
+        };
+        let ref_trace = {
+            let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(text, 800, 320);
+            if gui {
+                eval.frame_manager_mut()
+                    .get_mut(frame_id)
+                    .expect("frame")
+                    .set_window_system(Some(Value::symbol("neo")));
+            }
+            eval.eval_str(setup_lisp).expect(label);
+            eval.eval_str(step_lisp).expect(label);
+            eval.frame_manager_mut()
+                .set_window_vscroll(win_id, vs1, true, true)
+                .expect("set ref vs1");
+            let mut fresh = crate::font::metrics::test_catalog::layout_engine();
+            fresh.layout_frame_rust(&mut eval, frame_id);
+            selected_window_layout_trace(&eval, &fresh, frame_id)
+        };
+        if let Some(expected_scroll) = expect_scroll {
+            assert_eq!(
+                stats.scroll_windows, expected_scroll,
+                "{label}: unexpected scroll_windows count, stats={stats:?}"
+            );
+        }
+        assert_eq!(
+            inc_trace, ref_trace,
+            "{label}: vscroll transition must match full layout bit-for-bit"
+        );
+    };
+
+    // Case 1: EOB after-string overlay visible on screen + indicate-empty-lines.
+    run_pair(
+        "eob_overlay_visible_vscroll",
+        "line1\nline2\nline3\nline4\nline5\n",
+        true,
+        "(progn
+           (setq indicate-empty-lines t)
+           (let ((ov (make-overlay (point-max) (point-max))))
+             (overlay-put ov 'after-string (propertize \"EOF\" 'face '(:inverse-video t))))
+           (goto-char 7))",
+        0.0,
+        "(goto-char 13)",
+        10.0,
+        Some(0),
+    );
+
+    // Case 2: No trailing newline + indicate-empty-lines + vscroll change.
+    run_pair(
+        "no_trailing_newline_vscroll",
+        "alpha\nbeta\ngamma\ndelta",
+        true,
+        "(progn (setq indicate-empty-lines t) (goto-char 7))",
+        0.0,
+        "(goto-char 7)",
+        10.0,
+        Some(0),
+    );
+
+    // Case 3: Backward scroll + vscroll change near EOB with indicate-empty-lines.
+    run_pair(
+        "backward_eob_indicate_empty_lines_vscroll",
+        "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n",
+        true,
+        "(progn (setq indicate-empty-lines t) (set-window-start (selected-window) 7) (goto-char 10))",
+        10.0,
+        "(progn (set-window-start (selected-window) 1) (goto-char 10))",
+        4.0,
+        Some(0),
+    );
+
+    // Case 4: Header-line + tab-line + vscroll change on a tall buffer.
+    let mut tall = String::new();
+    for i in 0..40 {
+        tall.push_str(&format!("row-{i:02} content line\n"));
+    }
+    run_pair(
+        "header_and_tab_line_vscroll",
+        &tall,
+        true,
+        "(progn
+           (setq header-line-format \" Header \")
+           (setq tab-line-format \" Tab \")
+           (goto-char 80))",
+        0.0,
+        "(goto-char 80)",
+        12.0,
+        Some(1),
+    );
+
+    // Case 5: TTY window (`VscrollMode::ShrinkViewport`) must never shift rows.
+    run_pair(
+        "tty_vscroll_fails_closed",
+        &tall,
+        false,
+        "(goto-char 80)",
+        0.0,
+        "(goto-char 80)",
+        1.0,
+        Some(0),
+    );
+
+    // Case 6: `display-line-numbers` ('relative and t) + vscroll + point motion must fail closed.
+    run_pair(
+        "display_line_numbers_relative_vscroll_fails_closed",
+        &tall,
+        true,
+        "(progn
+           (set (make-local-variable 'display-line-numbers) 'relative)
+           (goto-char 80))",
+        0.0,
+        "(goto-char 100)",
+        10.0,
+        Some(0),
+    );
+    run_pair(
+        "display_line_numbers_absolute_vscroll_fails_closed",
+        &tall,
+        true,
+        "(progn
+           (set (make-local-variable 'display-line-numbers) t)
+           (goto-char 80))",
+        0.0,
+        "(goto-char 100)",
+        10.0,
+        Some(0),
+    );
+
+    // Case 7: `line-prefix` (both buffer-local and text-property) near EOB with
+    // `indicate-empty-lines` + vscroll change must preserve `beyond_accessible_end_line_prefix`.
+    run_pair(
+        "line_prefix_var_near_eob_vscroll",
+        "l1\nl2\nl3\nl4\n",
+        true,
+        "(progn
+           (setq indicate-empty-lines t)
+           (set (make-local-variable 'line-prefix) \">> \")
+           (goto-char 4))",
+        0.0,
+        "(goto-char 4)",
+        10.0,
+        Some(0),
+    );
+    run_pair(
+        "line_prefix_text_prop_near_eob_vscroll",
+        "l1\nl2\nl3\nl4\n",
+        true,
+        "(progn
+           (setq indicate-empty-lines t)
+           (put-text-property 1 (point-max) 'line-prefix \">> \")
+           (goto-char 4))",
+        0.0,
+        "(goto-char 4)",
+        10.0,
+        None,
+    );
+}
+
+#[test]
+#[ignore = "manual headless benchmark for pixel-scroll-precision in ghostel copy mode"]
+fn pixel_scroll_copy_mode_bench() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    let mut cur_line = 1420usize;
+    let mut cur_vscroll = 0i32;
+    let row_h = 23i32;
+    let init_start = line_starts[cur_line];
+    let init_pt = line_starts[cur_line + 10];
+    eval.eval_str(&format!(
+        "(progn
+           (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+           (let ((ov (make-overlay (point-max) (point-max))))
+             (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+           (set-window-start (selected-window) {init_start})
+           (goto-char {init_pt}))"
+    ))
+    .expect("setup copy mode");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let steps = 40usize;
+    let mut scroll_wins = 0usize;
+    let mut full_wins = 0usize;
+    let mut total_relaid = 0usize;
+    let mut total_reused = 0usize;
+    let t0 = Instant::now();
+    for step in 0..steps {
+        let delta_px = if step < 20 { -14 } else { 14 };
+        cur_vscroll += delta_px;
+        while cur_vscroll < 0 {
+            cur_line = cur_line.saturating_sub(1);
+            cur_vscroll += row_h;
+        }
+        while cur_vscroll >= row_h {
+            cur_line += 1;
+            cur_vscroll -= row_h;
+        }
+        let s = line_starts[cur_line];
+        let pt = line_starts[cur_line + 10];
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {s}) (goto-char {pt}))"
+        ))
+        .expect("scroll step");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, f64::from(cur_vscroll), true, true)
+            .expect("set vscroll");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let st = engine.last_layout_stats();
+        scroll_wins += st.scroll_windows;
+        full_wins += st.full_windows;
+        total_relaid += st.relaid_body_rows;
+        total_reused += st.reused_rows + st.reused_shifted_rows;
+    }
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    eprintln!(
+        "pixel_scroll_copy_mode_bench ({steps} frames): total={elapsed_ms:.2} ms ({:.3} ms/frame), scroll_windows={scroll_wins}, full_windows={full_wins}, relaid_rows={total_relaid}, reused_rows={total_reused}",
+        elapsed_ms / steps as f64
+    );
+}

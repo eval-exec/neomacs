@@ -108,13 +108,7 @@ pub(super) fn menu_tooltips(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_show_tip_eval(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_x_show_tip_eval_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_show_tip_eval_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_x_show_tip_eval(ctx: &mut Context, args: &[Value]) -> EvalResult {
     let symbol_mode = ctx.symbol_mode();
     expect_args_range("x-show-tip", &args, 1, 6)?;
     let text = args[0]
@@ -324,13 +318,7 @@ fn text_runs(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_x_hide_tip_eval(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_x_hide_tip_eval_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_x_hide_tip_eval_slice(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_x_hide_tip_eval(ctx: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("x-hide-tip", &args, 0)?;
     let Some(result) = ctx.hide_tooltip_host()? else {
         return Ok(Value::NIL);

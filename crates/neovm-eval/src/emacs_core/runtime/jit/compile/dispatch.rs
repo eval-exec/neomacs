@@ -172,8 +172,8 @@ pub(crate) type JitBuiltinSlice = fn(&[Value]) -> Result<Value, Flow>;
 
 pub(crate) static JIT_BUILTIN_SLICE: [JitBuiltinSlice; 3] = [
     b::builtin_nconc_slice_values, // 0
-    b::builtin_concat_slice,       // 1
-    b::builtin_substring_slice,    // 2
+    b::builtin_concat,             // 1
+    b::builtin_substring,          // 2
 ];
 
 /// `(nargs, table_index)` for ops lowered through the slice-builtin shim.
@@ -3924,7 +3924,7 @@ unsafe fn cbsym_read_contained(
             CBSYM_A_BOBP => navigation::builtin_bobp_0(&ctx.edit.buffers),
             CBSYM_A_EOBP => navigation::builtin_eobp_0(&ctx.edit.buffers),
             CBSYM_A_FOLLOWING_CHAR => editfns::builtin_following_char_0(ctx),
-            CBSYM_A_PRECEDING_CHAR => editfns::builtin_preceding_char(ctx, Vec::new()),
+            CBSYM_A_PRECEDING_CHAR => editfns::builtin_preceding_char(ctx),
             CBSYM_A_CHAR_AFTER => neovm_edit::emacs_core::buffer::builtin_char_after_1(
                 &mut ctx.edit.buffers,
                 Value::NIL,

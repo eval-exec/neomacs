@@ -13,12 +13,7 @@ use neomacs_gui_tests::{
     start_weston_with_desktop,
 };
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-    time::Duration,
-};
+use std::{fs, path::Path, process::Command, time::Duration};
 
 #[test]
 fn desktop_text_scale_one_matches_gnu_font_dpi() {
@@ -142,9 +137,7 @@ fn check_text_scale(_name: &str, factor: &str, dpi: u32, point_pixels: u32) {
         WestonDesktop::Solid,
     )
     .unwrap();
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut native_plan = GuiTestPlan::new(
         GuiBackend::LinuxWayland,
         &root,

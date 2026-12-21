@@ -51,7 +51,7 @@ pub(crate) fn usage_text() -> &'static str {
                              [--timeout-secs N] [--list]
 
   --editor PATH is the ONLY way to point this at a binary other than
-  target/release-fast/neomacs. NEOVM_BINARY_PATH (which the oracle harness reads)
+  target/release/neomacs. NEOMACS_BIN (which the test harnesses read)
   is not consulted here; the 'against <path>' line printed at startup is the
   authoritative statement of what is being stressed.
   Probe stdout/stderr and the child's TMPDIR all land under --out-dir
@@ -101,7 +101,7 @@ pub(crate) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) ->
 
     if !options.editor.exists() {
         return Err(format!(
-            "editor not found: {}\n\nBuild it first:\n    cargo xtask fresh-build --profile release-fast",
+            "editor not found: {}\n\nBuild it first:\n    cargo xtask fresh-build --release",
             options.editor.display()
         )
         .into());
@@ -143,7 +143,7 @@ pub(crate) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) ->
 }
 
 fn parse(repo_root: &Path, args: impl IntoIterator<Item = OsString>) -> Result<Options> {
-    let mut editor = repo_root.join("target/release-fast/neomacs");
+    let mut editor = neomacs_test_env::default_neomacs_binary_path(repo_root);
     let mut probe_dir = repo_root.join("crates/xtask/gc-stress");
     let mut filter = None;
     let mut out_dir = repo_root.join("tmp/gc-stress");

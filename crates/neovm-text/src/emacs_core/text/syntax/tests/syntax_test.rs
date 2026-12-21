@@ -161,12 +161,12 @@ fn string_to_syntax_prefix_class() {
 #[test]
 fn string_to_syntax_reuses_gnu_shared_bare_syntax_objects() {
     crate::test_utils::init_test_tracing();
-    let word_one = builtin_string_to_syntax(vec![Value::string("w")]).unwrap();
-    let word_two = builtin_string_to_syntax(vec![Value::string("w")]).unwrap();
+    let word_one = builtin_string_to_syntax(&[Value::string("w")]).unwrap();
+    let word_two = builtin_string_to_syntax(&[Value::string("w")]).unwrap();
     assert!(eq_value(&word_one, &word_two));
 
-    let flagged_one = builtin_string_to_syntax(vec![Value::string("w1")]).unwrap();
-    let flagged_two = builtin_string_to_syntax(vec![Value::string("w1")]).unwrap();
+    let flagged_one = builtin_string_to_syntax(&[Value::string("w1")]).unwrap();
+    let flagged_two = builtin_string_to_syntax(&[Value::string("w1")]).unwrap();
     assert!(!eq_value(&flagged_one, &flagged_two));
 }
 
@@ -656,17 +656,17 @@ fn syntax_entry_to_value_with_flags() {
 #[test]
 fn make_syntax_table_returns_syntax_char_table() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_make_syntax_table(vec![]).unwrap();
-    let is_ct = crate::emacs_core::chartable::builtin_char_table_p(vec![table]).unwrap();
+    let table = builtin_make_syntax_table(&[]).unwrap();
+    let is_ct = crate::emacs_core::chartable::builtin_char_table_p(table).unwrap();
     assert_eq!(is_ct, Value::T);
-    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(vec![table]).unwrap();
+    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(table).unwrap();
     assert_eq!(subtype, Value::symbol("syntax-table"));
 }
 
 #[test]
 fn make_syntax_table_parent_must_be_char_table() {
     crate::test_utils::init_test_tracing();
-    match builtin_make_syntax_table(vec![Value::fixnum(1)]).kinded() {
+    match builtin_make_syntax_table(&[Value::fixnum(1)]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data.first(), Some(&Value::symbol("char-table-p")));
@@ -678,22 +678,22 @@ fn make_syntax_table_parent_must_be_char_table() {
 #[test]
 fn standard_syntax_table_returns_char_table() {
     crate::test_utils::init_test_tracing();
-    let table = builtin_standard_syntax_table(vec![]).unwrap();
-    let is_ct = crate::emacs_core::chartable::builtin_char_table_p(vec![table]).unwrap();
+    let table = builtin_standard_syntax_table(&[]).unwrap();
+    let is_ct = crate::emacs_core::chartable::builtin_char_table_p(table).unwrap();
     assert_eq!(is_ct, Value::T);
-    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(vec![table]).unwrap();
+    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(table).unwrap();
     assert_eq!(subtype, Value::symbol("syntax-table"));
 }
 
 #[test]
 fn copy_syntax_table_returns_fresh_syntax_table() {
     crate::test_utils::init_test_tracing();
-    let source = builtin_make_syntax_table(vec![]).unwrap();
-    let copied = builtin_copy_syntax_table(vec![source]).unwrap();
+    let source = builtin_make_syntax_table(&[]).unwrap();
+    let copied = builtin_copy_syntax_table(&[source]).unwrap();
 
-    let is_ct = crate::emacs_core::chartable::builtin_char_table_p(vec![copied]).unwrap();
+    let is_ct = crate::emacs_core::chartable::builtin_char_table_p(copied).unwrap();
     assert_eq!(is_ct, Value::T);
-    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(vec![copied]).unwrap();
+    let subtype = crate::emacs_core::chartable::builtin_char_table_subtype(copied).unwrap();
     assert_eq!(subtype, Value::symbol("syntax-table"));
 
     assert!(
@@ -701,9 +701,9 @@ fn copy_syntax_table_returns_fresh_syntax_table() {
         "expected fresh allocation, got identity-equal"
     );
 
-    let parent = crate::emacs_core::chartable::builtin_char_table_parent(vec![copied]).unwrap();
+    let parent = crate::emacs_core::chartable::builtin_char_table_parent(&[copied]).unwrap();
     assert!(
-        crate::emacs_core::chartable::builtin_char_table_p(vec![parent])
+        crate::emacs_core::chartable::builtin_char_table_p(parent)
             .unwrap()
             .is_truthy()
     );
@@ -712,7 +712,7 @@ fn copy_syntax_table_returns_fresh_syntax_table() {
 #[test]
 fn copy_syntax_table_validates_arity_and_type() {
     crate::test_utils::init_test_tracing();
-    match builtin_copy_syntax_table(vec![Value::fixnum(1)]).kinded() {
+    match builtin_copy_syntax_table(&[Value::fixnum(1)]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data.first(), Some(&Value::symbol("syntax-table-p")));
@@ -720,7 +720,7 @@ fn copy_syntax_table_validates_arity_and_type() {
         other => panic!("expected wrong-type-argument signal, got {other:?}"),
     }
 
-    match builtin_copy_syntax_table(vec![Value::NIL, Value::NIL]).kinded() {
+    match builtin_copy_syntax_table(&[Value::NIL, Value::NIL]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");
             assert_eq!(sig.data.first(), Some(&Value::symbol("copy-syntax-table")));
@@ -733,15 +733,15 @@ fn copy_syntax_table_validates_arity_and_type() {
 fn syntax_class_to_char_basics_and_errors() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        builtin_syntax_class_to_char(vec![Value::fixnum(0)]).unwrap(),
+        builtin_syntax_class_to_char(&[Value::fixnum(0)]).unwrap(),
         Value::char(' ')
     );
     assert_eq!(
-        builtin_syntax_class_to_char(vec![Value::fixnum(15)]).unwrap(),
+        builtin_syntax_class_to_char(&[Value::fixnum(15)]).unwrap(),
         Value::char('|')
     );
 
-    match builtin_syntax_class_to_char(vec![Value::fixnum(-1)]).kinded() {
+    match builtin_syntax_class_to_char(&[Value::fixnum(-1)]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
             assert_eq!(sig.data, vec![Value::fixnum(15), Value::fixnum(-1)]);
@@ -749,7 +749,7 @@ fn syntax_class_to_char_basics_and_errors() {
         other => panic!("expected args-out-of-range signal, got {other:?}"),
     }
 
-    match builtin_syntax_class_to_char(vec![Value::fixnum(0x1_0002)]).kinded() {
+    match builtin_syntax_class_to_char(&[Value::fixnum(0x1_0002)]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "args-out-of-range");
             assert_eq!(sig.data, vec![Value::fixnum(15), Value::fixnum(0x1_0002)]);
@@ -757,7 +757,7 @@ fn syntax_class_to_char_basics_and_errors() {
         other => panic!("expected args-out-of-range signal, got {other:?}"),
     }
 
-    match builtin_syntax_class_to_char(vec![Value::string("x")]).kinded() {
+    match builtin_syntax_class_to_char(&[Value::string("x")]).kinded() {
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data.first(), Some(&Value::symbol("fixnump")));
@@ -769,16 +769,16 @@ fn syntax_class_to_char_basics_and_errors() {
 #[test]
 fn syntax_table_p_recognizes_syntax_tables() {
     crate::test_utils::init_test_tracing();
-    let syntax_table = builtin_make_syntax_table(vec![]).unwrap();
-    let is_syntax = builtin_syntax_table_p(vec![syntax_table]).unwrap();
+    let syntax_table = builtin_make_syntax_table(&[]).unwrap();
+    let is_syntax = builtin_syntax_table_p(&[syntax_table]).unwrap();
     assert_eq!(is_syntax, Value::T);
 
     let char_table =
         crate::emacs_core::chartable::make_char_table_value(Value::symbol("foo"), Value::NIL);
-    let not_syntax = builtin_syntax_table_p(vec![char_table]).unwrap();
+    let not_syntax = builtin_syntax_table_p(&[char_table]).unwrap();
     assert_eq!(not_syntax, Value::NIL);
 
-    let atom = builtin_syntax_table_p(vec![Value::fixnum(1)]).unwrap();
+    let atom = builtin_syntax_table_p(&[Value::fixnum(1)]).unwrap();
     assert_eq!(atom, Value::NIL);
 }
 

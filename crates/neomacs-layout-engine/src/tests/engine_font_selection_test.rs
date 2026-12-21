@@ -109,7 +109,7 @@ fn install_test_charset(name: &'static str) {
     args[1] = Value::fixnum(1);
     args[2] = Value::vector(vec![Value::fixnum(0), Value::fixnum(255)]);
     args[11] = Value::fixnum(0);
-    neovm_core::emacs_core::charset::builtin_define_charset_internal(args)
+    neovm_core::emacs_core::charset::builtin_define_charset_internal(&args)
         .expect("define test charset");
 }
 

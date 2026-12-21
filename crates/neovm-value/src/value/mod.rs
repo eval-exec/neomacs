@@ -6785,7 +6785,86 @@ fn try_closure_equal(
 // List iteration helpers
 // ---------------------------------------------------------------------------
 
-/// Collect a proper list into a Vec.
+/// Pointer-identity token for a Lisp cons cell (GNU `EQ` / `XCONS` address).
+///
+/// Wraps the raw tagged word so `PartialEq`, `Eq`, and `Hash` compare O(1)
+/// cell identity rather than [`Value`]'s structural `equal` semantics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ConsIdentity(usize);
+
+impl ConsIdentity {
+    /// Extract the pointer identity of a cons cell, or `None` for non-cons values.
+    #[inline]
+    pub fn from_value(value: Value) -> Option<Self> {
+        value.is_cons().then_some(Self(value.bits()))
+    }
+}
+
+enum ConsVisitedStorage<const N: usize> {
+    Inline {
+        entries: [ConsIdentity; N],
+        len: usize,
+    },
+    Overflow(rustc_hash::FxHashSet<ConsIdentity>),
+}
+
+/// Small-buffer-optimized visited set for cons graphs keyed strictly by
+/// [`ConsIdentity`], avoiding heap allocation up to `N` cells and preventing
+/// accidental structural `Value` equality/hashing.
+pub struct ConsVisitedSet<const N: usize = 16>(ConsVisitedStorage<N>);
+
+impl<const N: usize> Default for ConsVisitedSet<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> ConsVisitedSet<N> {
+    #[inline]
+    pub fn new() -> Self {
+        Self(ConsVisitedStorage::Inline {
+            entries: [ConsIdentity(0); N],
+            len: 0,
+        })
+    }
+
+    /// Record `id` as visited. Returns `true` if newly inserted, `false` if
+    /// already seen.
+    #[inline]
+    pub fn insert(&mut self, id: ConsIdentity) -> bool {
+        match &mut self.0 {
+            ConsVisitedStorage::Overflow(set) => set.insert(id),
+            ConsVisitedStorage::Inline { entries, len } => {
+                if entries[..*len].contains(&id) {
+                    return false;
+                }
+                if *len < N {
+                    entries[*len] = id;
+                    *len += 1;
+                    return true;
+                }
+                let mut set = rustc_hash::FxHashSet::default();
+                set.reserve(N.saturating_mul(2).max(16));
+                set.extend(entries[..*len].iter().copied());
+                let inserted = set.insert(id);
+                self.0 = ConsVisitedStorage::Overflow(set);
+                inserted
+            }
+        }
+    }
+}
+
+/// How a [`ListIter`] traversal terminated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListTermination {
+    /// Ended cleanly at `nil`.
+    Proper,
+    /// Ended at a non-`nil`, non-cons atom (improper / dotted list).
+    Dotted(Value),
+    /// Detected a cycle via Floyd's tortoise-and-hare (`ConsIdentity`).
+    Cyclic,
+}
+
 /// Walk a Lisp list without materializing it.
 ///
 /// The safe thing and the cheap thing should be the same thing. Before this
@@ -6796,13 +6875,40 @@ fn try_closure_equal(
 /// question once per character of the whole buffer and paid a 16-element
 /// malloc/free for every character that had no answer.
 ///
-/// Circular lists TERMINATE the iteration rather than reporting an error; a
-/// caller that must distinguish a proper list from an improper or circular
-/// one wants [`list_to_vec`], which keeps that contract.
+/// Circular lists TERMINATE the iteration cleanly; callers that need to
+/// distinguish a proper list from a dotted or cyclic list can inspect
+/// [`ListIter::termination`] or [`ListIter::finish_termination`] without
+/// allocating.
 pub struct ListIter {
     hare: Value,
     tortoise: Value,
     step: u64,
+    cyclic: bool,
+}
+
+impl ListIter {
+    /// Return the termination kind once the iterator has finished, or `None`
+    /// while more cons cells remain.
+    #[inline]
+    pub fn termination(&self) -> Option<ListTermination> {
+        if self.cyclic {
+            Some(ListTermination::Cyclic)
+        } else if self.hare.is_cons() {
+            None
+        } else if self.hare.is_nil() {
+            Some(ListTermination::Proper)
+        } else {
+            Some(ListTermination::Dotted(self.hare))
+        }
+    }
+
+    /// Consume any remaining cons cells and return how the list terminated.
+    #[inline]
+    pub fn finish_termination(mut self) -> ListTermination {
+        while self.next().is_some() {}
+        self.termination()
+            .expect("exhausted ListIter always has a termination state")
+    }
 }
 
 impl Iterator for ListIter {
@@ -6816,12 +6922,17 @@ impl Iterator for ListIter {
         self.hare = self.hare.cons_cdr();
         self.step += 1;
         // Floyd, exactly as `list_to_vec` does it: advance the tortoise every
-        // other step and stop if the hare laps it.
-        if self.step.is_multiple_of(2) {
-            if self.tortoise.is_cons() {
-                self.tortoise = self.tortoise.cons_cdr();
-            }
-            if self.tortoise.bits() == self.hare.bits() {
+        // other step and stop if the hare laps it (O(1) ConsIdentity equality,
+        // only comparing live cons cells so in-place truncation to `nil` can
+        // never falsely flag a cycle).
+        if self.step.is_multiple_of(2) && self.tortoise.is_cons() {
+            self.tortoise = self.tortoise.cons_cdr();
+            if let (Some(tortoise_id), Some(hare_id)) = (
+                ConsIdentity::from_value(self.tortoise),
+                ConsIdentity::from_value(self.hare),
+            ) && tortoise_id == hare_id
+            {
+                self.cyclic = true;
                 self.hare = Value::NIL;
             }
         }
@@ -6835,6 +6946,7 @@ pub fn list_iter(value: Value) -> ListIter {
         hare: value,
         tortoise: value,
         step: 0,
+        cyclic: false,
     }
 }
 

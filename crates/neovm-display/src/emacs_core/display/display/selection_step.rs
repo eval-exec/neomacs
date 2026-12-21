@@ -49,7 +49,7 @@ impl<T> SelectionStep<T> {
 )]
 pub(crate) fn gui_get_selection(
     installer: SelectionInstaller,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         SelectionInstaller::InlineSerialMain => {
@@ -64,7 +64,7 @@ pub(crate) fn gui_get_selection(
 )]
 pub(crate) fn gui_set_selection(
     installer: SelectionInstaller,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> SelectionStep<EvalResult> {
     match installer {
         SelectionInstaller::InlineSerialMain => {
@@ -168,14 +168,14 @@ mod tests {
 
     #[test]
     fn inline_serial_get_matches_the_direct_body() {
-        let samples = [
-            vec![],
-            vec![Value::symbol("PRIMARY")],
-            vec![Value::symbol("PRIMARY"), Value::symbol("STRING")],
-            vec![Value::NIL, Value::NIL, Value::NIL],
+        let samples: [&[Value]; 4] = [
+            &[],
+            &[Value::symbol("PRIMARY")],
+            &[Value::symbol("PRIMARY"), Value::symbol("STRING")],
+            &[Value::NIL, Value::NIL, Value::NIL],
         ];
         for args in samples {
-            let direct = super::super::builtin_gui_get_selection(args.clone());
+            let direct = super::super::builtin_gui_get_selection(args);
             let via = gui_get_selection(SelectionInstaller::InlineSerialMain, args).into_direct();
             assert_same_batch(direct, via);
         }
@@ -183,14 +183,14 @@ mod tests {
 
     #[test]
     fn inline_serial_set_matches_the_direct_body() {
-        let samples = [
-            vec![],
-            vec![Value::symbol("PRIMARY")],
-            vec![Value::symbol("PRIMARY"), Value::symbol("x")],
-            vec![Value::NIL, Value::NIL, Value::NIL],
+        let samples: [&[Value]; 4] = [
+            &[],
+            &[Value::symbol("PRIMARY")],
+            &[Value::symbol("PRIMARY"), Value::symbol("x")],
+            &[Value::NIL, Value::NIL, Value::NIL],
         ];
         for args in samples {
-            let direct = super::super::builtin_gui_set_selection(args.clone());
+            let direct = super::super::builtin_gui_set_selection(args);
             let via = gui_set_selection(SelectionInstaller::InlineSerialMain, args).into_direct();
             assert_same_batch(direct, via);
         }

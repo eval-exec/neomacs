@@ -160,9 +160,7 @@ fn run_ink_matrix(family: FamilyCase, cases: &[(&str, DisplayResources)]) {
     eprintln!("{stdout}");
 
     let fonts = pinned_fonts(&artifacts, family);
-    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let binary = neomacs_test_env::neomacs_binary_path(&root);
     let mut case_scratch = Vec::new();
     let mut matrix = Vec::new();
     for (index, &(policy, resources)) in cases.iter().enumerate() {

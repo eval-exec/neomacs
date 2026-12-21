@@ -1131,6 +1131,14 @@ fn lisp_string_quote(value: &str) -> String {
     quoted
 }
 
+pub mod binary;
+pub use binary::{
+    GNU_EMACS_EXE_NAME, GNU_EMACS_ORACLE_BIN_ENV, GnuOracleBinarySource, NEOMACS_BIN_ENV,
+    NEOMACS_EXE_NAME, NeomacsBinarySource, ResolvedGnuOracleBinary, ResolvedNeomacsBinary,
+    default_gnu_oracle_binary_path, default_neomacs_binary_path, gnu_oracle_binary_path,
+    neomacs_binary_path, resolve_gnu_oracle_binary, resolve_gnu_oracle_binary_from_override,
+    resolve_neomacs_binary, resolve_neomacs_binary_from_override,
+};
 pub mod fresh_build_stamp;
 pub mod gated_sigstop;
 
@@ -1150,3 +1158,7 @@ mod spawn_architecture;
 #[cfg(test)]
 #[path = "pin_bypass_test.rs"]
 mod pin_bypass;
+
+#[cfg(test)]
+#[path = "binary_env_architecture_test.rs"]
+mod binary_env_architecture;

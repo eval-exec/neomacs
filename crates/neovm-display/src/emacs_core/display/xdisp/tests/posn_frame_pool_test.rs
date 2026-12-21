@@ -208,7 +208,7 @@ fn tty_posn_split_without_local_output_reads_the_accepted_frame_pool() {
         neovm_value::value::list_to_vec(
             &builtin_posn_at_x_y(
                 eval,
-                vec![
+                &[
                     Value::fixnum(x),
                     Value::fixnum(y),
                     Value::make_window(child.0),

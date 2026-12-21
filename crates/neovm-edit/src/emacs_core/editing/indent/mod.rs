@@ -21,9 +21,7 @@ use crate::emacs_core::edit_host::{EditHost, EditVariableRead};
 use crate::emacs_core::word_wrap::{WordWrapDirection, WordWrapOpportunity, WordWrapPolicy};
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
-use neovm_value::error::{
-    expect_args, expect_args_range, expect_fixnum, expect_max_args, expect_min_args,
-};
+use neovm_value::error::{expect_args, expect_args_range, expect_fixnum};
 use neovm_value::heap_types::LispString;
 use neovm_value::value::ValueKind;
 use neovm_value::value::*;
@@ -3345,14 +3343,7 @@ fn insert_inheriting_indentation<H: EditHost>(
 ///
 /// Return indentation columns for the current line.
 #[doc(hidden)]
-#[inline]
-pub fn current_indentation<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    current_indentation_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn current_indentation_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
-    expect_args("current-indentation", &args, 0)?;
+pub fn current_indentation<H: EditHost>(host: &mut H) -> EvalResult {
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::fixnum(0));
     };
@@ -3414,14 +3405,7 @@ pub fn current_indentation_slice<H: EditHost>(host: &mut H, args: &[Value]) -> E
 ///
 /// Return the display column at point on the current line.
 #[doc(hidden)]
-#[inline]
-pub fn current_column<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    current_column_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn current_column_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
-    expect_args("current-column", &args, 0)?;
+pub fn current_column<H: EditHost>(host: &mut H) -> EvalResult {
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::fixnum(0));
     };
@@ -3575,17 +3559,8 @@ fn goto_current_buffer_char_pos(buffers: &mut BufferManager, char_pos: crate::bu
 ///
 /// Move point on the current line according to display columns.
 #[doc(hidden)]
-#[inline]
-pub fn move_to_column<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    move_to_column_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn move_to_column_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
-    expect_min_args("move-to-column", &args, 1)?;
-    expect_max_args("move-to-column", &args, 2)?;
-    let target = expect_wholenump(&args[0])?;
-    let force_arg = args.get(1).copied().unwrap_or(Value::NIL);
+pub fn move_to_column<H: EditHost>(host: &mut H, column: Value, force_arg: Value) -> EvalResult {
+    let target = expect_wholenump(&column)?;
     let force_non_nil = force_arg.is_truthy();
     let force_is_t = force_arg == Value::T;
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
@@ -3653,7 +3628,7 @@ pub fn move_to_column_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalRe
             super::editfns::delete_text_range(host, tab, super::editfns::DeletedText::Discard)?;
         }
         let goal_point = current_point_char_pos(&host.edit_and_vars().0.buffers);
-        let _ = indent_to(host, vec![Value::fixnum(col_after_tab as i64), Value::NIL])?;
+        let _ = indent_to(host, Value::fixnum(col_after_tab as i64), Value::NIL)?;
         if let Some(goal_point) = goal_point {
             goto_current_buffer_char_pos(&mut host.edit_and_vars().0.buffers, goal_point);
         }
@@ -3673,7 +3648,7 @@ pub fn move_to_column_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalRe
         // GNU Fmove_to_column delegates short-line padding to Findent_to
         // (src/indent.c:1176-1177), keeping indentation construction and
         // inheriting insertion in one path.
-        let _ = indent_to(host, vec![Value::fixnum(target as i64), Value::NIL])?;
+        let _ = indent_to(host, Value::fixnum(target as i64), Value::NIL)?;
         reached = target;
     }
 
@@ -3684,18 +3659,10 @@ pub fn move_to_column_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalRe
 ///
 /// GNU Emacs `Findent_to` primitive from `src/indent.c`.
 #[doc(hidden)]
-#[inline]
-pub fn indent_to<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    indent_to_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn indent_to_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
-    expect_min_args("indent-to", &args, 1)?;
-    expect_max_args("indent-to", &args, 2)?;
-    let column = expect_fixnump(&args[0])?.max(0) as usize;
-    let minimum = if args.len() > 1 && !args[1].is_nil() {
-        expect_fixnump(&args[1])?.max(0) as usize
+pub fn indent_to<H: EditHost>(host: &mut H, col: Value, minimum_arg: Value) -> EvalResult {
+    let column = expect_fixnump(&col)?.max(0) as usize;
+    let minimum = if !minimum_arg.is_nil() {
+        expect_fixnump(&minimum_arg)?.max(0) as usize
     } else {
         0
     };
@@ -3711,7 +3678,7 @@ pub fn indent_to_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
                 vec![Value::string("No current buffer")],
             )
         })?;
-    let fromcol = expect_fixnump(&current_column(host, vec![])?)? as usize;
+    let fromcol = expect_fixnump(&current_column(host)?)? as usize;
     // One edit phase covers every pre-insertion buffer read: `tab-width`,
     // `buffer-read-only`, the buffer's name and byte length, and
     // `indent-tabs-mode`. All are pure reads inside the no-Lisp window
@@ -3831,13 +3798,7 @@ pub fn init_indent_vars(obarray: &mut neovm_value::symbol::Obarray) {
 // ---------------------------------------------------------------------------
 
 #[doc(hidden)]
-#[inline]
-pub fn compute_motion<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    compute_motion_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn compute_motion_slice<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
+pub fn compute_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
     expect_args("compute-motion", &args, 7)?;
 
     let from = crate::emacs_core::position::fix_position_with_buffers(

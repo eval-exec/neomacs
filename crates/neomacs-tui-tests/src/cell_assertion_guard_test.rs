@@ -194,13 +194,17 @@ struct CellAssertionPin {
 /// After adding the H1 reset oracle `issue_140_tty_hscroll_reset2_matches_gnu`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1222, min_text_and_cells = 1004, text_and_face = 2, text_only = 216, blocked_chrome_divergence = 0`.
+/// After classifying the three `tty_relay.rs` keyboard-lock routing oracles
+/// (`EventOrProcessRouting`) and the two `issue_1057_nested_redisplay_prompt_oracle.rs`
+/// prompt workflows (`BufferTextOrWorkflow`):
+/// `min_total = 1227, min_text_and_cells = 1004, text_and_face = 2, text_only = 221, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1222,
+        min_total: 1227,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 216,
+        text_only: 221,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1503,6 +1507,36 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "busy_lisp_quits_from_raw_cg",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
         reason: "auxiliary TTY input relay, C-g quit, and post-resize width",
+    },
+    NonCellAllowance {
+        file: "tests/tty_relay.rs",
+        test: "auxiliary_command_waits_for_primary_minibuffer_like_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "GNU single-kboard lock: an auxiliary TTY command waits for the primary minibuffer read (keyboard routing markers)",
+    },
+    NonCellAllowance {
+        file: "tests/tty_relay.rs",
+        test: "auxiliary_quit_waits_for_primary_busy_command_like_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "GNU single-kboard lock: a locked-out auxiliary C-g is queued for its own keyboard (keyboard routing markers)",
+    },
+    NonCellAllowance {
+        file: "tests/tty_relay.rs",
+        test: "quit_from_terminal_opened_during_minibuffer_read_waits_like_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "GNU store-time FRAME_KBOARD check: C-g on a terminal opened during the lock is queued (keyboard routing markers)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_1057_nested_redisplay_prompt_oracle.rs",
+        test: "y_or_n_p_from_jit_lock_paints_prompt_and_renders_buffer_after_y",
+        kind: NonCellAssertionKind::BufferTextOrWorkflow,
+        reason: "paired GNU/Neomacs workflow: nested y-or-n-p prompt text appears, then buffer text after y (#1057)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_1057_nested_redisplay_prompt_oracle.rs",
+        test: "y_or_n_p_from_jit_lock_paints_prompt_and_recovers_after_quit",
+        kind: NonCellAssertionKind::BufferTextOrWorkflow,
+        reason: "paired GNU/Neomacs workflow: nested y-or-n-p prompt text appears, then recovery after C-g (#1057)",
     },
     NonCellAllowance {
         file: "tests/wrapped_line_recenter_oracle.rs",

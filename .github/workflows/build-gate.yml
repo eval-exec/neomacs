@@ -423,8 +423,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          NEOMACS_GUI_TEST_BINARY="$(pwd -W)/target/release-fast/neomacs.exe"
-          export NEOMACS_GUI_TEST_BINARY
+          NEOMACS_BIN="$(pwd -W)/target/release-fast/neomacs.exe"
+          export NEOMACS_BIN
           cargo nextest run --binaries-metadata "$RUNNER_TEMP/network-client-binaries.json" --cargo-metadata "$RUNNER_TEMP/network-cargo.json" -E 'test(real_tcp_server_auth_file_accepts_native_client_eval) | test(neomacsclient_sends_gnu_auth_for_tcp_server_file) | test(neomacsclient_tcp_config_) | test(neomacsclient_windows_tcp_config_) | test(neomacsclient_print_)' --no-tests=fail 2>&1 | tee nextest-network-client.txt
           scripts/ci/assert-nextest-summary.sh nextest-network-client.txt 8
           sha256sum --check network-runtime.sha256 | tee network-runtime-after.txt

@@ -21,7 +21,7 @@ fn compose_region_internal_min_args() {
             .expect("current buffer");
         buffer.insert("0123456789");
     }
-    let result = compose_region_internal(&mut eval, vec![Value::fixnum(1), Value::fixnum(10)]);
+    let result = compose_region_internal(&mut eval, &[Value::fixnum(1), Value::fixnum(10)]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
 }
@@ -40,7 +40,7 @@ fn compose_region_internal_max_args() {
     }
     let result = compose_region_internal(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(10), Value::NIL, Value::NIL],
+        &[Value::fixnum(1), Value::fixnum(10), Value::NIL, Value::NIL],
     );
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
@@ -62,13 +62,15 @@ fn compose_region_internal_sets_composition_property() {
 
     compose_region_internal(
         &mut eval,
-        vec![Value::fixnum(2), Value::fixnum(5), components, Value::NIL],
+        &[Value::fixnum(2), Value::fixnum(5), components, Value::NIL],
     )
     .expect("compose region");
 
-    let prop = neovm_edit::emacs_core::textprop::builtin_get_text_property(
+    let prop = neovm_edit::emacs_core::textprop::builtin_get_text_property_3(
         &mut eval,
-        vec![Value::fixnum(2), Value::symbol("composition")],
+        Value::fixnum(2),
+        Value::symbol("composition"),
+        Value::NIL,
     )
     .expect("get composition property");
     assert!(prop.is_cons());
@@ -82,7 +84,7 @@ fn compose_region_internal_sets_composition_property() {
 fn compose_region_internal_too_few_args() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = compose_region_internal(&mut eval, vec![Value::fixnum(1)]);
+    let result = compose_region_internal(&mut eval, &[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -92,7 +94,7 @@ fn compose_region_internal_too_many_args() {
     let mut eval = crate::test_utils::new_context();
     let result = compose_region_internal(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(10),
             Value::NIL,
@@ -107,9 +109,9 @@ fn compose_region_internal_too_many_args() {
 fn compose_region_internal_rejects_non_integer_positions() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = compose_region_internal(&mut eval, vec![Value::symbol("x"), Value::fixnum(10)]);
+    let result = compose_region_internal(&mut eval, &[Value::symbol("x"), Value::fixnum(10)]);
     assert!(result.is_err());
-    let result = compose_region_internal(&mut eval, vec![Value::fixnum(1), Value::symbol("y")]);
+    let result = compose_region_internal(&mut eval, &[Value::fixnum(1), Value::symbol("y")]);
     assert!(result.is_err());
 }
 
@@ -125,10 +127,10 @@ fn compose_region_internal_eval_range_checks() {
             .expect("current buffer");
         buffer.insert("abc");
     }
-    let ok = compose_region_internal(&mut eval, vec![Value::fixnum(1), Value::fixnum(3)]);
+    let ok = compose_region_internal(&mut eval, &[Value::fixnum(1), Value::fixnum(3)]);
     assert!(ok.is_ok());
 
-    let out_of_range = compose_region_internal(&mut eval, vec![Value::fixnum(0), Value::fixnum(0)]);
+    let out_of_range = compose_region_internal(&mut eval, &[Value::fixnum(0), Value::fixnum(0)]);
     assert!(out_of_range.is_err());
 }
 
@@ -146,7 +148,7 @@ fn find_composition_internal_returns_nil_when_no_composition() {
     }
     let result = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(6), Value::NIL, Value::NIL],
+        &[Value::fixnum(1), Value::fixnum(6), Value::NIL, Value::NIL],
     );
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
@@ -166,7 +168,7 @@ fn find_composition_internal_finds_automatic_combining_sequence_in_string() {
 
     let found = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(0), Value::fixnum(1), string, Value::NIL],
+        &[Value::fixnum(0), Value::fixnum(1), string, Value::NIL],
     )
     .expect("find automatic composition");
     let items = list_to_vec(&found).expect("composition result");
@@ -183,7 +185,7 @@ fn find_composition_internal_finds_automatic_combining_sequence_in_string() {
         .set_symbol_value("auto-composition-function", Value::NIL);
     let no_func = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(0), Value::fixnum(1), string, Value::NIL],
+        &[Value::fixnum(0), Value::fixnum(1), string, Value::NIL],
     )
     .expect("nil auto-composition-function lookup");
     assert!(
@@ -197,7 +199,7 @@ fn find_composition_internal_finds_automatic_combining_sequence_in_string() {
         .set_symbol_value("auto-composition-mode", Value::NIL);
     let inhibited = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(0), Value::fixnum(1), string, Value::NIL],
+        &[Value::fixnum(0), Value::fixnum(1), string, Value::NIL],
     )
     .expect("inhibited automatic composition lookup");
     assert!(
@@ -221,7 +223,7 @@ fn automatic_composition_spans_honor_rule_lookback_and_match_extent() {
         Value::symbol("font-shape-gstring"),
     ]);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![table, Value::fixnum(0xA9B6), Value::list(vec![rule])],
+        &[table, Value::fixnum(0xA9B6), Value::list(vec![rule])],
         Some(eval.variables()),
         eval.symbol_mode(),
     )
@@ -253,7 +255,7 @@ fn automatic_composition_spans_match_default_base_mark_category_rule() {
         Value::symbol("compose-gstring-for-graphic"),
     ]);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![
+        &[
             table,
             Value::fixnum(0x1733),
             Value::list(vec![base_and_marks, orphan_mark]),
@@ -262,12 +264,12 @@ fn automatic_composition_spans_match_default_base_mark_category_rule() {
         eval.symbol_mode(),
     )
     .expect("install GNU's default combining-mark rules");
-    let category_table = neovm_text::emacs_core::category::builtin_make_category_table(vec![])
+    let category_table = neovm_text::emacs_core::category::builtin_make_category_table(&[])
         .expect("make category table");
     for category in ['.', '^'] {
         neovm_text::emacs_core::category::builtin_define_category(
             &mut eval,
-            vec![
+            &[
                 Value::char(category),
                 Value::string("automatic-composition test category"),
                 category_table,
@@ -278,11 +280,11 @@ fn automatic_composition_spans_match_default_base_mark_category_rule() {
     for (ch, category) in [('ᜨ', '.'), ('ᜳ', '^')] {
         neovm_text::emacs_core::category::builtin_modify_category_entry(
             &mut eval,
-            vec![Value::char(ch), Value::char(category), category_table],
+            &[Value::char(ch), Value::char(category), category_table],
         )
         .expect("classify automatic-composition character");
     }
-    neovm_text::emacs_core::category::builtin_set_category_table(&mut eval, vec![category_table])
+    neovm_text::emacs_core::category::builtin_set_category_table(&mut eval, &[category_table])
         .expect("select category table");
 
     let buffer = eval.edit.buffers.current_buffer().expect("current buffer");
@@ -306,7 +308,7 @@ fn automatic_composition_spans_keep_tai_tham_syllable_whole() {
         Value::symbol("font-shape-gstring"),
     ]);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![table, Value::char('ᩈ'), Value::list(vec![rule])],
+        &[table, Value::char('ᩈ'), Value::list(vec![rule])],
         Some(eval.variables()),
         eval.symbol_mode(),
     )
@@ -342,7 +344,7 @@ fn automatic_composition_spans_match_gnu_tai_tham_hello_samples() {
         Value::symbol("font-shape-gstring"),
     ]);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![
+        &[
             table,
             Value::cons(Value::fixnum(0x1A20), Value::fixnum(0x1A54)),
             Value::list(vec![rule]),
@@ -429,7 +431,7 @@ fn find_composition_internal_reports_composed_region() {
     // (compose-region 2 4 "") => find-composition detail (2 4 [] t nil 0)
     compose_region_internal(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(4),
             Value::string(""),
@@ -441,7 +443,7 @@ fn find_composition_internal_reports_composed_region() {
     // Without DETAIL-P: (FROM TO VALID-P).
     let plain_val = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(2), Value::NIL, Value::NIL, Value::NIL],
+        &[Value::fixnum(2), Value::NIL, Value::NIL, Value::NIL],
     )
     .expect("find-composition plain");
     let plain = neovm_value::value::list_to_vec(&plain_val).expect("list result");
@@ -453,7 +455,7 @@ fn find_composition_internal_reports_composed_region() {
     // With DETAIL-P: (FROM TO COMPONENTS RELATIVE-P MOD-FUNC WIDTH).
     let detail_val = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(2), Value::NIL, Value::NIL, Value::T],
+        &[Value::fixnum(2), Value::NIL, Value::NIL, Value::T],
     )
     .expect("find-composition detail");
     let detail = neovm_value::value::list_to_vec(&detail_val).expect("list result");
@@ -468,7 +470,7 @@ fn find_composition_internal_reports_composed_region() {
     // A position outside the composed region returns nil.
     let outside = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(1), Value::NIL, Value::NIL, Value::T],
+        &[Value::fixnum(1), Value::NIL, Value::NIL, Value::T],
     )
     .expect("find-composition outside");
     assert!(outside.is_nil());
@@ -478,7 +480,7 @@ fn find_composition_internal_reports_composed_region() {
 fn find_composition_internal_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = find_composition_internal(&mut eval, vec![Value::fixnum(1)]);
+    let result = find_composition_internal(&mut eval, &[Value::fixnum(1)]);
     assert!(result.is_err());
 }
 
@@ -488,7 +490,7 @@ fn find_composition_internal_type_checks() {
     let mut eval = crate::test_utils::new_context();
     let bad_pos = find_composition_internal(
         &mut eval,
-        vec![
+        &[
             Value::symbol("x"),
             Value::fixnum(10),
             Value::NIL,
@@ -499,13 +501,13 @@ fn find_composition_internal_type_checks() {
 
     let bad_limit = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(1), Value::symbol("y"), Value::NIL, Value::NIL],
+        &[Value::fixnum(1), Value::symbol("y"), Value::NIL, Value::NIL],
     );
     assert!(bad_limit.is_err());
 
     let bad_string = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(1), Value::NIL, Value::fixnum(1), Value::NIL],
+        &[Value::fixnum(1), Value::NIL, Value::fixnum(1), Value::NIL],
     );
     assert!(bad_string.is_err());
 }
@@ -516,13 +518,13 @@ fn find_composition_internal_position_range_checks() {
     let mut eval = crate::test_utils::new_context();
     let zero = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(0), Value::NIL, Value::NIL, Value::NIL],
+        &[Value::fixnum(0), Value::NIL, Value::NIL, Value::NIL],
     );
     assert!(zero.is_err());
 
     let negative = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(-1), Value::NIL, Value::NIL, Value::NIL],
+        &[Value::fixnum(-1), Value::NIL, Value::NIL, Value::NIL],
     );
     assert!(negative.is_err());
 }
@@ -533,7 +535,7 @@ fn composition_get_gstring_returns_vector_shape() {
     let mut eval = crate::test_utils::new_context();
     let result = composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(1),
             Value::NIL,
@@ -555,7 +557,7 @@ fn composition_get_gstring_glyphs_carry_gnu_from_to_indices() {
     let mut eval = crate::test_utils::new_context();
     let result = composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(3),
             Value::NIL,
@@ -588,7 +590,7 @@ fn composition_get_gstring_uses_gnu_subarray_bounds() {
     let mut eval = crate::test_utils::new_context();
     let result = composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(-2),
             Value::fixnum(-1),
             Value::NIL,
@@ -610,7 +612,7 @@ fn composition_get_gstring_nil_bounds_default_like_gnu() {
     let mut eval = crate::test_utils::new_context();
     let result = composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::fixnum(2),
             Value::NIL,
@@ -639,7 +641,7 @@ fn composition_get_gstring_rejects_non_ascii_unibyte_like_gnu() {
     ]));
     let result = composition_get_gstring(
         &mut eval,
-        vec![Value::fixnum(0), Value::fixnum(1), Value::NIL, raw],
+        &[Value::fixnum(0), Value::fixnum(1), Value::NIL, raw],
     );
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -657,7 +659,7 @@ fn composition_get_gstring_rejects_non_ascii_unibyte_like_gnu() {
 fn composition_get_gstring_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = composition_get_gstring(&mut eval, vec![Value::fixnum(0)]);
+    let result = composition_get_gstring(&mut eval, &[Value::fixnum(0)]);
     assert!(result.is_err());
 }
 
@@ -667,7 +669,7 @@ fn composition_get_gstring_type_checks() {
     let mut eval = crate::test_utils::new_context();
     let bad_from = composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::symbol("x"),
             Value::fixnum(5),
             Value::NIL,
@@ -678,7 +680,7 @@ fn composition_get_gstring_type_checks() {
 
     let bad_to = composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::symbol("y"),
             Value::NIL,
@@ -689,7 +691,7 @@ fn composition_get_gstring_type_checks() {
 
     let bad_string = composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(5),
             Value::NIL,
@@ -705,7 +707,7 @@ fn composition_get_gstring_range_errors() {
     let mut eval = crate::test_utils::new_context();
     let from_gt_to = composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(1),
             Value::NIL,
@@ -716,7 +718,7 @@ fn composition_get_gstring_range_errors() {
 
     let zero_length = composition_get_gstring(
         &mut eval,
-        vec![
+        &[
             Value::fixnum(0),
             Value::fixnum(0),
             Value::NIL,
@@ -738,7 +740,7 @@ fn composition_get_gstring_nil_string_uses_current_buffer_region() {
 
     let result = composition_get_gstring(
         &mut eval,
-        vec![Value::fixnum(2), Value::fixnum(4), Value::NIL, Value::NIL],
+        &[Value::fixnum(2), Value::fixnum(4), Value::NIL, Value::NIL],
     )
     .unwrap();
 
@@ -766,7 +768,7 @@ fn composition_get_gstring_nil_string_accepts_reversed_buffer_region() {
 
     let result = composition_get_gstring(
         &mut eval,
-        vec![Value::fixnum(4), Value::fixnum(2), Value::NIL, Value::NIL],
+        &[Value::fixnum(4), Value::fixnum(2), Value::NIL, Value::NIL],
     )
     .unwrap();
 
@@ -798,7 +800,7 @@ fn composition_get_gstring_nil_string_rejects_unibyte_buffer() {
 
     let result = composition_get_gstring(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(2), Value::NIL, Value::NIL],
+        &[Value::fixnum(1), Value::fixnum(2), Value::NIL, Value::NIL],
     );
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
@@ -830,12 +832,12 @@ fn compose_region_internal_swaps_out_of_order_bounds() {
         buffer.insert("hello");
     }
     // compose-region-internal 4 2 -- must swap to compose [2,4), not signal.
-    compose_region_internal(&mut eval, vec![Value::fixnum(4), Value::fixnum(2)])
+    compose_region_internal(&mut eval, &[Value::fixnum(4), Value::fixnum(2)])
         .expect("compose-region-internal must swap, not signal args-out-of-range");
 
     let detail = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(2), Value::NIL, Value::NIL, Value::NIL],
+        &[Value::fixnum(2), Value::NIL, Value::NIL, Value::NIL],
     )
     .expect("find-composition");
     // Expect (2 4 t).
@@ -870,13 +872,13 @@ fn find_composition_internal_rejects_even_length_components() {
     let components = Value::list(vec![Value::fixnum('X' as i64), Value::fixnum('Y' as i64)]);
     compose_region_internal(
         &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(3), components, Value::NIL],
+        &[Value::fixnum(1), Value::fixnum(3), components, Value::NIL],
     )
     .expect("compose-region-internal");
 
     let detail = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(1), Value::NIL, Value::NIL, Value::T],
+        &[Value::fixnum(1), Value::NIL, Value::NIL, Value::T],
     )
     .expect("find-composition detail");
     // Even-length rule vector is invalid -> only (FROM TO) = (1 3).
@@ -911,7 +913,7 @@ fn find_composition_internal_rule_based_width_is_geometry() {
         Value::fixnum('C' as i64),
     ]);
     let s = Value::string("hello");
-    let composed = compose_string_internal(vec![
+    let composed = compose_string_internal(&[
         s,
         Value::fixnum(0),
         Value::fixnum(3),
@@ -922,7 +924,7 @@ fn find_composition_internal_rule_based_width_is_geometry() {
 
     let detail = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(0), Value::NIL, composed, Value::T],
+        &[Value::fixnum(0), Value::NIL, composed, Value::T],
     )
     .expect("find-composition detail");
     // (0 3 [65 19 66 19 67] nil nil 1)
@@ -976,7 +978,7 @@ fn bounded_scan_finds_the_same_spans_as_the_whole_text_scan() {
         Value::symbol("font-shape-gstring"),
     ]);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![table, Value::fixnum(0xA9B6), Value::list(vec![rule])],
+        &[table, Value::fixnum(0xA9B6), Value::list(vec![rule])],
         Some(eval.variables()),
         eval.symbol_mode(),
     )
@@ -1020,7 +1022,7 @@ fn visible_scan_fast_path_matches_the_full_scan() {
         Value::symbol("font-shape-gstring"),
     ]);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![table, Value::fixnum(0xA9B6), Value::list(vec![javanese])],
+        &[table, Value::fixnum(0xA9B6), Value::list(vec![javanese])],
         Some(eval.variables()),
         eval.symbol_mode(),
     )
@@ -1081,7 +1083,7 @@ fn visible_scan_fast_path_matches_the_full_scan() {
         Value::symbol("font-shape-gstring"),
     ]);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![
+        &[
             table,
             Value::fixnum('>' as i64),
             Value::list(vec![ligature]),
@@ -1126,7 +1128,7 @@ fn visible_scan_fast_path_matches_the_full_scan() {
     // Removing the rule changes no buffer tick: the memo must notice the
     // char-table write.
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![table, Value::fixnum('>' as i64), Value::NIL],
+        &[table, Value::fixnum('>' as i64), Value::NIL],
         Some(eval.variables()),
         eval.symbol_mode(),
     )
@@ -1186,7 +1188,7 @@ fn find_composition_internal_automatic_skips_lisp_font_at_and_passes_tty_frame()
 
     let found = find_composition_internal(
         &mut eval,
-        vec![Value::fixnum(4), Value::NIL, Value::NIL, Value::T],
+        &[Value::fixnum(4), Value::NIL, Value::NIL, Value::T],
     )
     .expect("find-composition-internal");
 
@@ -1309,7 +1311,7 @@ fn narrow_visible_query_hits_wider_cached_composition_spans_without_rescanning()
         Value::symbol("font-shape-gstring"),
     ]);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![
+        &[
             table,
             Value::cons(Value::fixnum(0x0300), Value::fixnum(0x036F)),
             Value::list(vec![combining]),
@@ -1438,7 +1440,7 @@ fn visible_composition_cache_invalidates_on_narrow_and_widen_for_anchored_rules(
         Value::symbol("compose-gstring-for-graphic"),
     ]);
     neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
-        vec![
+        &[
             table,
             Value::fixnum(0x0301),
             Value::list(vec![end_anchored]),

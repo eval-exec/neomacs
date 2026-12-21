@@ -31,7 +31,8 @@ impl PreparedViewports {
             | WindowLayoutQueryScope::PixelsGeometryUntil { start, .. } => start,
             WindowLayoutQueryScope::Viewport
             | WindowLayoutQueryScope::Position { .. }
-            | WindowLayoutQueryScope::TextExtent { .. } => {
+            | WindowLayoutQueryScope::TextExtent { .. }
+            | WindowLayoutQueryScope::TextExtentGeometry { .. } => {
                 return None;
             }
         };
@@ -168,7 +169,8 @@ pub(in crate::engine) fn measure_retained_rows(
         }
         WindowLayoutQueryScope::Viewport
         | WindowLayoutQueryScope::Position { .. }
-        | WindowLayoutQueryScope::TextExtent { .. } => {
+        | WindowLayoutQueryScope::TextExtent { .. }
+        | WindowLayoutQueryScope::TextExtentGeometry { .. } => {
             return None;
         }
     };

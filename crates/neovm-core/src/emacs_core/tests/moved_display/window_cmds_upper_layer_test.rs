@@ -122,7 +122,8 @@ fn graphical_recenter_context(
                     ((target.as_i64() - viewport_start.as_i64()).max(0) / 5 + 1) as usize;
                 (viewport_start, through_target.min(viewport_count))
             }
-            WindowLayoutQueryScope::TextExtent { .. } => {
+            WindowLayoutQueryScope::TextExtent { .. }
+            | WindowLayoutQueryScope::TextExtentGeometry { .. } => {
                 return WindowLayoutQueryOutcome::Unavailable;
             }
         };
@@ -1188,7 +1189,7 @@ fn live_default_font_change_on_child_frame_skips_top_level_geometry_hints() {
     neovm_display::test_utils::window_cmds_host::register_startup_minibuffer_frame(
         &mut ev, parent_id,
     );
-    let child = crate::emacs_core::window_cmds::builtin_x_create_frame(&mut ev, vec![params])
+    let child = crate::emacs_core::window_cmds::builtin_x_create_frame(&mut ev, &[params])
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(
         child
@@ -1198,7 +1199,7 @@ fn live_default_font_change_on_child_frame_skips_top_level_geometry_hints() {
 
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::string("Noto Sans Mono-16"),
@@ -1306,7 +1307,7 @@ fn live_default_font_change_updates_gui_geometry_hints() {
 
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::string("Noto Sans Mono-16"),
@@ -1363,7 +1364,7 @@ fn a_pixelwise_frame_sends_one_pixel_resize_increments() {
         .expect("setq");
     crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
         &mut ev,
-        vec![
+        &[
             Value::symbol("default"),
             Value::keyword("font"),
             Value::string("Noto Sans Mono-16"),
@@ -1906,7 +1907,7 @@ fn deleting_a_window_crosses_the_menu_bar_rebuild_boundary() {
     let initial = ev.menu_bar_rebuild_generation();
     crate::emacs_core::window_cmds::builtin_delete_window_internal(
         &mut ev,
-        vec![crate::emacs_core::window_cmds::window_value(deleted_window)],
+        &[crate::emacs_core::window_cmds::window_value(deleted_window)],
     )
     .expect("delete second window");
 

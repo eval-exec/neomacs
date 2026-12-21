@@ -144,12 +144,12 @@ fn an_abbrev_hook_stamps_its_table_symbol() {
     let _on = StampsOn::new();
     let mut ev = crate::test_utils::new_context();
     let other = bystander(&mut ev);
-    let table = crate::emacs_core::abbrev::builtin_make_abbrev_table(&mut ev, vec![])
-        .expect("abbrev table");
+    let table =
+        crate::emacs_core::abbrev::builtin_make_abbrev_table(&mut ev, &[]).expect("abbrev table");
     let before = ev.obarray().function_epoch();
     crate::emacs_core::abbrev::builtin_define_abbrev(
         &mut ev,
-        vec![
+        &[
             table,
             Value::string("neovm--fs-abbrev"),
             Value::string("expanded"),
@@ -159,7 +159,7 @@ fn an_abbrev_hook_stamps_its_table_symbol() {
     .expect("abbrev hook");
     let sym = crate::emacs_core::abbrev::builtin_abbrev_symbol(
         &mut ev,
-        vec![Value::string("neovm--fs-abbrev"), table],
+        &[Value::string("neovm--fs-abbrev"), table],
     )
     .expect("abbrev symbol")
     .as_bare_symbol_id()
@@ -179,17 +179,17 @@ fn naming_a_keyboard_macro_stamps_its_symbol() {
     let _on = StampsOn::new();
     let mut ev = crate::test_utils::new_context();
     let other = bystander(&mut ev);
-    crate::emacs_core::kmacro::builtin_start_kbd_macro(&mut ev, vec![]).expect("start");
+    crate::emacs_core::kmacro::builtin_start_kbd_macro(&mut ev, &[]).expect("start");
     crate::emacs_core::kmacro::builtin_store_kbd_macro_event(
         &mut ev,
-        vec![Value::symbol("forward-char")],
+        &[Value::symbol("forward-char")],
     )
     .expect("record");
     ev.finalize_kbd_macro_runtime_chars();
-    crate::emacs_core::kmacro::builtin_end_kbd_macro(&mut ev, vec![]).expect("end");
+    crate::emacs_core::kmacro::builtin_end_kbd_macro(&mut ev, &[]).expect("end");
     let sym = intern("neovm--fs-kmacro");
     let before = ev.obarray().function_epoch();
-    crate::emacs_core::kmacro::builtin_name_last_kbd_macro(&mut ev, vec![Value::from_sym_id(sym)])
+    crate::emacs_core::kmacro::builtin_name_last_kbd_macro(&mut ev, &[Value::from_sym_id(sym)])
         .expect("name macro");
     let after = ev.obarray().function_epoch();
     assert_eq!(after, before + 1);

@@ -1461,6 +1461,55 @@ pub fn parse_font_encoding_charset_alist(alist: Value) -> Vec<(SymId, Option<Sym
     pairs
 }
 
+/// Compare a live `font-encoding-charset-alist` value against a previously
+/// parsed [`parse_font_encoding_charset_alist`] snapshot without allocating.
+///
+/// Mirrors [`parse_font_encoding_charset_alist`] exactly: first-entry-wins per
+/// source symbol (including invalid targets recorded as `None`), with Floyd's
+/// tortoise-and-hare cycle detection on the outer list spine.
+pub fn font_encoding_charset_alist_matches_pairs(
+    alist: Value,
+    pairs: &[(SymId, Option<SymId>)],
+) -> bool {
+    let mut matched = 0usize;
+    let mut slow = alist;
+    let mut fast = alist;
+    let mut advance_slow = false;
+    while fast.is_cons() {
+        let entry = fast.cons_car();
+        if entry.is_cons()
+            && let Some(key) = entry.cons_car().as_bare_symbol_id()
+            && !pairs[..matched]
+                .iter()
+                .any(|(existing, _)| *existing == key)
+        {
+            let Some(&(expected_key, expected_target)) = pairs.get(matched) else {
+                return false;
+            };
+            if expected_key != key {
+                return false;
+            }
+            let target = entry
+                .cons_cdr()
+                .as_bare_symbol_id()
+                .filter(|mapped| charset_exists(resolve_sym(*mapped)));
+            if expected_target != target {
+                return false;
+            }
+            matched += 1;
+        }
+        fast = fast.cons_cdr();
+        if advance_slow {
+            slow = slow.cons_cdr();
+        }
+        advance_slow = !advance_slow;
+        if fast.is_cons() && fast.bits() == slow.bits() {
+            break;
+        }
+    }
+    matched == pairs.len()
+}
+
 /// Resolve an explicit `charset` text/overlay property value using a
 /// pre-parsed [`parse_font_encoding_charset_alist`] snapshot.
 pub fn preferred_charset_from_property_with_pairs(
@@ -1825,7 +1874,7 @@ fn ascii_fontname_for_spec(font_spec: &Value) -> Option<FontNameSpelling> {
     match font_spec.kind() {
         ValueKind::String => font_spec.as_lisp_string().map(FontNameSpelling::from),
         ValueKind::Veclike(VecLikeType::Vector) => {
-            let rendered = crate::emacs_core::font::font_xlfd_name(vec![*font_spec, Value::NIL])
+            let rendered = crate::emacs_core::font::font_xlfd_name(&[*font_spec, Value::NIL])
                 .ok()
                 .filter(|value| value.is_string())
                 .and_then(|value| crate::emacs_core::font::font_string_text(&value))?;
@@ -1833,7 +1882,7 @@ fn ascii_fontname_for_spec(font_spec: &Value) -> Option<FontNameSpelling> {
         }
         ValueKind::Cons => {
             let spec = font_spec_vector_from_cons(font_spec);
-            let rendered = crate::emacs_core::font::font_xlfd_name(vec![spec, Value::NIL])
+            let rendered = crate::emacs_core::font::font_xlfd_name(&[spec, Value::NIL])
                 .ok()
                 .filter(|value| value.is_string())
                 .and_then(|value| crate::emacs_core::font::font_string_text(&value))?;
@@ -2874,16 +2923,7 @@ pub fn fontset_arg_for_set_fontset_font(
         // GNU reaches this through `error()`, which formats the message
         // with `format-message`, so the literal apostrophe is requoted by
         // the effective `text-quoting-style` before it becomes signal data.
-        let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
-            eval.variables(),
-            eval.edit.buffers.current_buffer(),
-            eval.symbol_mode(),
-        );
-        let message = neovm_text::emacs_core::coding::requote_c_error_message(
-            "Can't use fontsets in non-GUI frames",
-            quoting,
-        );
-        return Err(signal("error", vec![Value::string(message)]));
+        return Err(eval.signal_c_error("Can't use fontsets in non-GUI frames"));
     }
     Ok(match ensure_frame_fontset(eval, frame_id) {
         Some(name) => Value::string(name),

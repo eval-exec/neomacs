@@ -194,7 +194,7 @@ fn prepared_mule_order_preserves_definition_chronology_through_restore() {
     reset_charset_registry();
     restore_charset_registry(snapshot);
     assert_eq!(EmacsMuleEncoder::new().encode_char(ch), Some(older_result));
-    builtin_set_charset_priority(vec![Value::from_sym_id(newer_name)])
+    builtin_set_charset_priority(&[Value::from_sym_id(newer_name)])
         .expect("explicitly prefer the newer fixture");
     assert_eq!(EmacsMuleEncoder::new().encode_char(ch), Some(newer_result));
     let reordered = snapshot_charset_registry();
@@ -203,11 +203,8 @@ fn prepared_mule_order_preserves_definition_chronology_through_restore() {
     assert_eq!(EmacsMuleEncoder::new().encode_char(ch), Some(newer_result));
     let alias = intern("neovm-mule-older-alias");
     CHARSET_REGISTRY.with(|slot| slot.borrow_mut().define_alias(alias, older_name));
-    builtin_set_charset_priority(vec![
-        Value::from_sym_id(alias),
-        Value::from_sym_id(older_name),
-    ])
-    .expect("prefer canonical older member through alias");
+    builtin_set_charset_priority(&[Value::from_sym_id(alias), Value::from_sym_id(older_name)])
+        .expect("prefer canonical older member through alias");
     assert_eq!(EmacsMuleEncoder::new().encode_char(ch), Some(older_result));
     let snapshot = snapshot_charset_registry();
     assert_eq!(

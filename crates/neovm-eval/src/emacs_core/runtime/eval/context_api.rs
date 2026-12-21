@@ -2133,7 +2133,7 @@ impl Context {
             .get(frame_id)
             .zip(selected_frame.and_then(|selected_id| self.frames.get(selected_id)))
             .is_some_and(|(input_frame, selected_frame)| {
-                input_frame.terminal_id != selected_frame.terminal_id
+                input_frame.terminal_id() != selected_frame.terminal_id()
             });
         let switching = Some(frame_id) != selected_frame
             && (Some(frame_id) != last_event_frame || selected_terminal_differs);

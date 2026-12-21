@@ -987,7 +987,7 @@ fn presentation_identity_rejects_zero() {
 }
 
 #[test]
-fn presented_child_placement_uses_immediate_parent_coordinates_without_chrome_or_desktop_offsets() {
+fn presented_child_placement_applies_external_bar_insets_without_desktop_offsets() {
     crate::test_utils::init_test_tracing();
     use super::geometry::PresentationId;
 
@@ -1034,12 +1034,14 @@ fn presented_child_placement_uses_immediate_parent_coordinates_without_chrome_or
         ),
         (100.0, 80.0)
     );
+    // GNU positions child frames below their parent's external menu and tool
+    // bars (30 + 40 = 70), while ignoring desktop coordinates (900, 700).
     assert_eq!(
         (
             child_place.root_relative().x(),
             child_place.root_relative().y()
         ),
-        (100.0, 80.0)
+        (100.0, 150.0)
     );
     let nested_place = manager
         .place_active_frame(nested, PresentationId::new(42))
@@ -1056,7 +1058,7 @@ fn presented_child_placement_uses_immediate_parent_coordinates_without_chrome_or
             nested_place.root_relative().x(),
             nested_place.root_relative().y()
         ),
-        (115.0, 92.0)
+        (115.0, 162.0)
     );
     assert!(matches!(
         manager.place_active_frame(nested, PresentationId::new(41)),
@@ -5513,7 +5515,7 @@ fn whole_scroll_inhibits_fontification_functions_for_long_lines_and_fast_scroll(
     // `scroll-down` at BOB signals `beginning-of-buffer`; verify it still
     // binds `fontification-functions` to nil during the scroll and restores
     // the buffer-local value on unwind.
-    let err = crate::emacs_core::window_cmds::builtin_scroll_down(&mut eval, vec![]);
+    let err = crate::emacs_core::window_cmds::builtin_scroll_down(&mut eval, &[]);
     assert!(err.is_err(), "scroll-down at BOB must signal error");
     assert!(
         observed_called.load(std::sync::atomic::Ordering::SeqCst),
@@ -5624,7 +5626,7 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
     observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_font_non_nil.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_cur_buf_is_a.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![Value::fixnum(1)])
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, &[Value::fixnum(1)])
         .expect("scroll-up 1 from buf_b");
     assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
     assert!(
@@ -5658,7 +5660,7 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
     observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_font_non_nil.store(true, std::sync::atomic::Ordering::SeqCst);
     observed_cur_buf_is_a.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![])
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, &[])
         .expect("whole scroll-up with fast-but-imprecise-scrolling from buf_b");
     assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
     assert!(observed_cur_buf_is_a.load(std::sync::atomic::Ordering::SeqCst));
@@ -5676,7 +5678,7 @@ fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
         .expect("uninterned minus");
     observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
     observed_font_non_nil.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![uninterned_minus])
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, &[uninterned_minus])
         .expect("scroll-up with uninterned minus");
     assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
     assert!(

@@ -132,11 +132,9 @@ fn command_loop_uses_selected_buffers_map_after_async_switch() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-async-map-test",
-        NativeFn::ContextSlice(stop),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-async-map-test", |ctx| {
+        stop(ctx, &[])
+    }));
     ev.eval_str(
         r#"(progn
              (setq timer-list nil timer-idle-list nil neo-old-map-count 0)
@@ -181,11 +179,9 @@ fn command_loop_first_key_after_nested_timer_key_sequence_starts_fresh() {
         ctx.command_loop_mut().running = false;
         Ok(Value::NIL)
     }
-    ev.register_subr(SubrSpec::new(
-        "neo-stop-nested-read-test",
-        NativeFn::ContextSlice(stop),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("neo-stop-nested-read-test", |ctx| {
+        stop(ctx, &[])
+    }));
     if let Err(err) = ev.eval_str(
         r#"(progn
              (setq timer-list nil timer-idle-list nil
@@ -282,21 +278,15 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
         Ok(Value::NIL)
     }
 
-    ev.register_subr(SubrSpec::new(
-        "e7p2-test-arm",
-        NativeFn::ContextSlice(arm_and_probe),
-        SubrArity::new(0, Some(0)),
-    ));
-    ev.register_subr(SubrSpec::new(
-        "e7p2-test-probe",
-        NativeFn::ContextSlice(probe_active),
-        SubrArity::new(0, Some(0)),
-    ));
-    ev.register_subr(SubrSpec::new(
-        "e7p2-test-stop",
-        NativeFn::ContextSlice(stop_loop),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev.register_subr(SubrSpec::fixed0("e7p2-test-arm", |ctx| {
+        arm_and_probe(ctx, &[])
+    }));
+    ev.register_subr(SubrSpec::fixed0("e7p2-test-probe", |ctx| {
+        probe_active(ctx, &[])
+    }));
+    ev.register_subr(SubrSpec::fixed0("e7p2-test-stop", |ctx| {
+        stop_loop(ctx, &[])
+    }));
 
     // Start Green on Main after registering subrs and before attaching the
     // thread-affine input host (E4 hosted Green startup order).
@@ -375,21 +365,15 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     ev2.edit.buffers.set_current(scratch2);
     let frame2 = ev2.frame_manager_mut().create_frame("F2", 80, 24, scratch2);
     assert!(ev2.frame_manager_mut().select_frame(frame2));
-    ev2.register_subr(SubrSpec::new(
-        "e7p2-test-arm",
-        NativeFn::ContextSlice(arm_and_probe),
-        SubrArity::new(0, Some(0)),
-    ));
-    ev2.register_subr(SubrSpec::new(
-        "e7p2-test-probe",
-        NativeFn::ContextSlice(probe_active),
-        SubrArity::new(0, Some(0)),
-    ));
-    ev2.register_subr(SubrSpec::new(
-        "e7p2-test-stop",
-        NativeFn::ContextSlice(stop_loop),
-        SubrArity::new(0, Some(0)),
-    ));
+    ev2.register_subr(SubrSpec::fixed0("e7p2-test-arm", |ctx| {
+        arm_and_probe(ctx, &[])
+    }));
+    ev2.register_subr(SubrSpec::fixed0("e7p2-test-probe", |ctx| {
+        probe_active(ctx, &[])
+    }));
+    ev2.register_subr(SubrSpec::fixed0("e7p2-test-stop", |ctx| {
+        stop_loop(ctx, &[])
+    }));
     neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev2)
         .expect("start Green runtime before attaching input host");
     let _input_owner2 = InputGateOwner::install(&mut ev2);

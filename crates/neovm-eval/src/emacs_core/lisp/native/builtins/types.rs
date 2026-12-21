@@ -116,7 +116,7 @@ pub fn builtin_integer_or_marker_p_1(val: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_integer_or_marker_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_integer_or_marker_p(args: &[Value]) -> EvalResult {
     expect_args("integer-or-marker-p", &args, 1)?;
     builtin_integer_or_marker_p_1(args[0])
 }
@@ -132,7 +132,7 @@ pub fn builtin_number_or_marker_p_1(val: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_number_or_marker_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_number_or_marker_p(args: &[Value]) -> EvalResult {
     expect_args("number-or-marker-p", &args, 1)?;
     builtin_number_or_marker_p_1(args[0])
 }
@@ -146,7 +146,7 @@ pub fn builtin_vector_or_char_table_p_1(val: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_vector_or_char_table_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_vector_or_char_table_p(args: &[Value]) -> EvalResult {
     expect_args("vector-or-char-table-p", &args, 1)?;
     builtin_vector_or_char_table_p_1(args[0])
 }
@@ -165,7 +165,7 @@ pub fn builtin_characterp_1(val: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_characterp(args: Vec<Value>) -> EvalResult {
+pub fn builtin_characterp(args: &[Value]) -> EvalResult {
     expect_args_range("characterp", &args, 1, 2)?;
     builtin_characterp_1(args[0])
 }
@@ -217,7 +217,7 @@ fn is_runtime_function_object(value: &Value) -> bool {
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_functionp(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_functionp(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("functionp", &args, 1)?;
     builtin_functionp_1(eval, args[0])
 }
@@ -288,7 +288,7 @@ pub fn builtin_hash_table_p_1(arg: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_hash_table_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_hash_table_p(args: &[Value]) -> EvalResult {
     expect_args("hash-table-p", &args, 1)?;
     builtin_hash_table_p_1(args[0])
 }
@@ -431,7 +431,7 @@ pub fn builtin_sequencep_1(val: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_sequencep(args: Vec<Value>) -> EvalResult {
+pub fn builtin_sequencep(args: &[Value]) -> EvalResult {
     expect_args("sequencep", &args, 1)?;
     builtin_sequencep_1(args[0])
 }
@@ -463,7 +463,7 @@ pub fn builtin_eql_2(eval: &mut super::eval::Context, a: Value, b: Value) -> Eva
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_equal(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_equal(args: &[Value]) -> EvalResult {
     expect_args("equal", &args, 2)?;
     Ok(Value::bool_val(try_equal_value_swp(
         &args[0], &args[1], 0, false,
@@ -488,7 +488,7 @@ pub fn builtin_function_equal_2(a: Value, b: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_function_equal(args: Vec<Value>) -> EvalResult {
+pub fn builtin_function_equal(args: &[Value]) -> EvalResult {
     expect_args("function-equal", &args, 2)?;
     builtin_function_equal_2(args[0], args[1])
 }
@@ -500,7 +500,7 @@ pub fn builtin_module_function_p_1(val: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_module_function_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_module_function_p(args: &[Value]) -> EvalResult {
     expect_args("module-function-p", &args, 1)?;
     builtin_module_function_p_1(args[0])
 }
@@ -512,7 +512,7 @@ pub fn builtin_user_ptrp_1(val: Value) -> EvalResult {
 }
 
 #[doc(hidden)]
-pub fn builtin_user_ptrp(args: Vec<Value>) -> EvalResult {
+pub fn builtin_user_ptrp(args: &[Value]) -> EvalResult {
     expect_args("user-ptrp", &args, 1)?;
     builtin_user_ptrp_1(args[0])
 }
@@ -540,7 +540,7 @@ fn builtin_symbol_with_pos_pos_1_value(arg: Value) -> EvalResult {
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_char_equal(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_char_equal(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_value::error::expect_args("char-equal", &args, 2)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
     builtin_char_equal_2(eval, arg(0), arg(1))

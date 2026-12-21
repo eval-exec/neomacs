@@ -2705,7 +2705,7 @@ impl Context {
             frame_and_buffer_state: None,
             retained_frame_pins: Vec::new(),
             condition_snapshots: super::ConditionSnapshotAdmission::Dormant,
-            automatic_retired_processes: None,
+            automatic_ephemerons: None,
         }
     }
 
@@ -2907,7 +2907,7 @@ impl Context {
         );
 
         let standard_syntax_table =
-            neovm_text::emacs_core::syntax::builtin_standard_syntax_table(Vec::new())
+            neovm_text::emacs_core::syntax::builtin_standard_syntax_table(&[])
                 .expect("startup seeding requires standard syntax table");
         let syntax_code_objects = neovm_text::emacs_core::syntax::snapshot_syntax_code_objects()
             .unwrap_or_else(neovm_text::emacs_core::syntax::ensure_syntax_code_objects);

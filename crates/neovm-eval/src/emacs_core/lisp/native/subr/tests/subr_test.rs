@@ -1,5 +1,5 @@
 #[doc(hidden)]
-pub(crate) use super::{FixedMin2, NativeFn, NoEvalPolicy, SubrArity, SubrSpec, no_eval_policy};
+pub(crate) use super::{FixedMin2, NoEvalPolicy, SubrArity, SubrSpec, no_eval_policy};
 use super::{FixedMin7, FixedMin8};
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::subr_abi::SubrFn;
@@ -61,15 +61,11 @@ fn crate_private_batch_form_is_crate_visible_and_installable() {
 }
 
 #[test]
-fn slice_abi_does_not_imply_unbounded_lisp_arity() {
-    let spec = SubrSpec::new(
-        "test-fixed-slice",
-        NativeFn::ContextSlice(slice),
-        SubrArity::new(1, Some(2)),
-    );
+fn variadic_slice_abi_always_has_unbounded_lisp_arity() {
+    let spec = SubrSpec::variadic("test-variadic-slice", slice, 1);
 
     assert!(matches!(spec.function(), Some(SubrFn::ManySlice(_))));
-    assert_eq!(spec.arity(), SubrArity::new(1, Some(2)));
+    assert_eq!(spec.arity(), SubrArity::new(1, None));
 }
 
 #[test]

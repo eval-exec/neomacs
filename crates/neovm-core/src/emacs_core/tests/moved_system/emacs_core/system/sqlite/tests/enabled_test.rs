@@ -65,25 +65,25 @@ fn sqlite_symbol_domains_match_gnu_symbols() {
 #[test]
 fn version_and_capability_report_bundled_sqlite() {
     crate::test_utils::init_test_tracing();
-    assert!(version(vec![]).unwrap().is_string());
-    assert_eq!(available_p(vec![]).unwrap(), Value::T);
+    assert!(version(&[]).unwrap().is_string());
+    assert_eq!(available_p(&[]).unwrap(), Value::T);
 }
 
 #[test]
 fn open_and_close_round_trip() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    let db = open(&mut eval, vec![]).unwrap();
-    assert_eq!(is_sqlite_object(vec![db]).unwrap(), Value::T);
-    assert_eq!(close(vec![db]).unwrap(), Value::T);
-    assert_eq!(close(vec![db]).unwrap(), Value::T);
+    let db = open(&mut eval, &[]).unwrap();
+    assert_eq!(is_sqlite_object(&[db]).unwrap(), Value::T);
+    assert_eq!(close(&[db]).unwrap(), Value::T);
+    assert_eq!(close(&[db]).unwrap(), Value::T);
 }
 
 #[test]
 fn execute_rejects_non_handle() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    let err = execute(&mut eval, vec![Value::NIL, Value::string("select 1")]).unwrap_err();
+    let err = execute(&mut eval, &[Value::NIL, Value::string("select 1")]).unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),
@@ -94,11 +94,11 @@ fn execute_rejects_non_handle() {
 fn execute_values_validation_signals_sqlite_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    let db = open(&mut eval, vec![]).unwrap();
+    let db = open(&mut eval, &[]).unwrap();
 
     let err = execute(
         &mut eval,
-        vec![db, Value::string("select ?"), Value::fixnum(9)],
+        &[db, Value::string("select ?"), Value::fixnum(9)],
     )
     .unwrap_err();
     match err.into_kind() {
@@ -108,7 +108,7 @@ fn execute_values_validation_signals_sqlite_error() {
 
     let err = execute(
         &mut eval,
-        vec![
+        &[
             db,
             Value::string("select ?"),
             Value::vector(vec![Value::cons(Value::fixnum(1), Value::fixnum(2))]),
@@ -125,10 +125,10 @@ fn execute_values_validation_signals_sqlite_error() {
 fn select_values_validation_signals_sqlite_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    let db = open(&mut eval, vec![]).unwrap();
+    let db = open(&mut eval, &[]).unwrap();
     let err = select(
         &mut eval,
-        vec![db, Value::string("select ?"), Value::fixnum(9)],
+        &[db, Value::string("select ?"), Value::fixnum(9)],
     )
     .unwrap_err();
     match err.into_kind() {
@@ -141,11 +141,11 @@ fn select_values_validation_signals_sqlite_error() {
 fn materialized_select_discards_terminal_step_errors_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
-    let db = open(&mut eval, vec![]).unwrap();
+    let db = open(&mut eval, &[]).unwrap();
 
     let rows = select(
         &mut eval,
-        vec![db, Value::string("select abs(-9223372036854775808)")],
+        &[db, Value::string("select abs(-9223372036854775808)")],
     )
     .unwrap();
 

@@ -149,13 +149,7 @@ pub(crate) fn dispatch_subr_arity_value(name: &str) -> Value {
 
 /// `(subr-name SUBR)` -- return the name of a subroutine as a string.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_subr_name(args: Vec<Value>) -> EvalResult {
-    builtin_subr_name_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_subr_name_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_subr_name(args: &[Value]) -> EvalResult {
     expect_args("subr-name", &args, 1)?;
     match args[0].kind() {
         ValueKind::Subr(id) => Ok(Value::string(resolve_sym(id))),
@@ -174,7 +168,7 @@ pub fn builtin_subr_name_slice(args: &[Value]) -> EvalResult {
 ///
 /// Reads arity from the canonical static subr registry (single source of truth).
 #[cfg(test)]
-pub(crate) fn builtin_subr_arity(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_subr_arity(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     neovm_value::error::expect_args("subr-arity", &args, 1)?;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
     builtin_subr_arity_1(ctx, arg(0))
@@ -217,13 +211,7 @@ fn subr_arity_from_registry(_ctx: &super::eval::Context, sym_id: SymId) -> Value
 /// NeoVM does not currently model native-compiled function objects, so this
 /// always returns nil.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_native_comp_function_p(args: Vec<Value>) -> EvalResult {
-    builtin_native_comp_function_p_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_native_comp_function_p_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_native_comp_function_p(args: &[Value]) -> EvalResult {
     expect_args("native-comp-function-p", &args, 1)?;
     Ok(Value::NIL)
 }
@@ -234,13 +222,7 @@ pub fn builtin_native_comp_function_p_slice(args: &[Value]) -> EvalResult {
 /// In our VM, any `Value::Lambda` is interpreted (as opposed to
 /// `Value::ByteCode`).
 #[doc(hidden)]
-#[inline]
-pub fn builtin_interpreted_function_p(args: Vec<Value>) -> EvalResult {
-    builtin_interpreted_function_p_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_interpreted_function_p_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_interpreted_function_p(args: &[Value]) -> EvalResult {
     expect_args("interpreted-function-p", &args, 1)?;
     Ok(Value::bool_val(args[0].is_lambda()))
 }
@@ -251,7 +233,7 @@ pub fn builtin_interpreted_function_p_slice(args: &[Value]) -> EvalResult {
 /// contains a subr with max_args == UNEVALLED.  NeoVM checks the symbol
 /// name against the evaluator's special-form table.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_special_form_p(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
+pub(crate) fn builtin_special_form_p(args: &[Value], symbol_mode: SymbolMode) -> EvalResult {
     expect_args("special-form-p", &args, 1)?;
     let result = match symbol_mode.unwrap(args[0]).kind() {
         ValueKind::Symbol(id) => {
@@ -297,7 +279,7 @@ pub(crate) fn subr_is_callable_function_value(value: &Value) -> bool {
 /// treated as a potential command.  A more complete implementation would
 /// check for an `interactive` declaration.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_commandp(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_commandp(args: &[Value]) -> EvalResult {
     expect_min_args("commandp", &args, 1)?;
     expect_max_args("commandp", &args, 2)?;
     Ok(Value::bool_val(args[0].is_function()))
@@ -307,10 +289,7 @@ pub(crate) fn builtin_commandp(args: Vec<Value>) -> EvalResult {
 ///
 /// Works for lambdas (reads `LambdaParams`), byte-code (reads `params`),
 /// and subrs (reads from the canonical static `SymId` registry entry).
-pub(crate) fn builtin_func_arity_ctx(
-    ctx: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
+pub(crate) fn builtin_func_arity_ctx(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = ctx.symbol_mode();
     expect_args("func-arity", &args, 1)?;
     let original = args[0];

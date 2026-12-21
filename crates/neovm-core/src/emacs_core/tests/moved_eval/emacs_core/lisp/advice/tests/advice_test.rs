@@ -241,17 +241,17 @@ fn builtin_get_variable_watchers_tracks_runtime_registry() {
     let mut eval = crate::test_utils::new_context();
     builtin_add_variable_watcher(
         &mut eval,
-        vec![Value::symbol("vm-watched-var"), Value::symbol("watch-a")],
+        &[Value::symbol("vm-watched-var"), Value::symbol("watch-a")],
     )
     .unwrap();
     builtin_add_variable_watcher(
         &mut eval,
-        vec![Value::symbol("vm-watched-var"), Value::symbol("watch-b")],
+        &[Value::symbol("vm-watched-var"), Value::symbol("watch-b")],
     )
     .unwrap();
 
     let watchers =
-        builtin_get_variable_watchers(&mut eval, vec![Value::symbol("vm-watched-var")]).unwrap();
+        builtin_get_variable_watchers(&mut eval, &[Value::symbol("vm-watched-var")]).unwrap();
     let watchers_vec = neovm_value::value::list_to_vec(&watchers).expect("watcher list");
     assert_eq!(
         watchers_vec,
@@ -260,17 +260,17 @@ fn builtin_get_variable_watchers_tracks_runtime_registry() {
 
     builtin_remove_variable_watcher(
         &mut eval,
-        vec![Value::symbol("vm-watched-var"), Value::symbol("watch-a")],
+        &[Value::symbol("vm-watched-var"), Value::symbol("watch-a")],
     )
     .unwrap();
     let remaining =
-        builtin_get_variable_watchers(&mut eval, vec![Value::symbol("vm-watched-var")]).unwrap();
+        builtin_get_variable_watchers(&mut eval, &[Value::symbol("vm-watched-var")]).unwrap();
     assert_eq!(
         neovm_value::value::list_to_vec(&remaining).expect("watcher list"),
         vec![Value::symbol("watch-b")]
     );
 
-    let wrong_type = builtin_get_variable_watchers(&mut eval, vec![Value::fixnum(1)]).unwrap_err();
+    let wrong_type = builtin_get_variable_watchers(&mut eval, &[Value::fixnum(1)]).unwrap_err();
     match wrong_type.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
         other => panic!("expected signal, got {other:?}"),
@@ -283,7 +283,7 @@ fn variable_watcher_builtins_follow_runtime_alias_resolution() {
     let mut eval = crate::test_utils::new_context();
     neovm_eval::emacs_core::builtins::builtin_defvaralias(
         &mut eval,
-        vec![
+        &[
             Value::symbol("vm-watch-alias"),
             Value::symbol("vm-watch-base"),
         ],
@@ -292,18 +292,18 @@ fn variable_watcher_builtins_follow_runtime_alias_resolution() {
 
     builtin_add_variable_watcher(
         &mut eval,
-        vec![Value::symbol("vm-watch-alias"), Value::symbol("watch-a")],
+        &[Value::symbol("vm-watch-alias"), Value::symbol("watch-a")],
     )
     .expect("add-variable-watcher should resolve alias");
 
-    let via_alias = builtin_get_variable_watchers(&mut eval, vec![Value::symbol("vm-watch-alias")])
+    let via_alias = builtin_get_variable_watchers(&mut eval, &[Value::symbol("vm-watch-alias")])
         .expect("get-variable-watchers should resolve alias");
     assert_eq!(
         neovm_value::value::list_to_vec(&via_alias).expect("watcher list"),
         vec![Value::symbol("watch-a")]
     );
 
-    let via_base = builtin_get_variable_watchers(&mut eval, vec![Value::symbol("vm-watch-base")])
+    let via_base = builtin_get_variable_watchers(&mut eval, &[Value::symbol("vm-watch-base")])
         .expect("get-variable-watchers should resolve base");
     assert_eq!(
         neovm_value::value::list_to_vec(&via_base).expect("watcher list"),
@@ -312,10 +312,10 @@ fn variable_watcher_builtins_follow_runtime_alias_resolution() {
 
     builtin_remove_variable_watcher(
         &mut eval,
-        vec![Value::symbol("vm-watch-alias"), Value::symbol("watch-a")],
+        &[Value::symbol("vm-watch-alias"), Value::symbol("watch-a")],
     )
     .expect("remove-variable-watcher should resolve alias");
-    let remaining = builtin_get_variable_watchers(&mut eval, vec![Value::symbol("vm-watch-base")])
+    let remaining = builtin_get_variable_watchers(&mut eval, &[Value::symbol("vm-watch-base")])
         .expect("get-variable-watchers should return empty after removal");
     assert!(remaining.is_nil());
 }
@@ -359,9 +359,9 @@ fn remove_variable_watcher_accepts_non_symbol_callbacks() {
         interactive: None,
     });
 
-    builtin_add_variable_watcher(&mut eval, vec![Value::symbol("vm-watch-nonsym"), callback])
+    builtin_add_variable_watcher(&mut eval, &[Value::symbol("vm-watch-nonsym"), callback])
         .expect("add-variable-watcher should accept lambda callbacks");
-    let before = builtin_get_variable_watchers(&mut eval, vec![Value::symbol("vm-watch-nonsym")])
+    let before = builtin_get_variable_watchers(&mut eval, &[Value::symbol("vm-watch-nonsym")])
         .expect("get-variable-watchers should return lambda callback");
     assert_eq!(
         neovm_value::value::list_to_vec(&before).expect("watcher list"),
@@ -370,10 +370,10 @@ fn remove_variable_watcher_accepts_non_symbol_callbacks() {
 
     builtin_remove_variable_watcher(
         &mut eval,
-        vec![Value::symbol("vm-watch-nonsym"), equivalent_callback],
+        &[Value::symbol("vm-watch-nonsym"), equivalent_callback],
     )
     .expect("remove-variable-watcher should remove equivalent lambda callbacks");
-    let after = builtin_get_variable_watchers(&mut eval, vec![Value::symbol("vm-watch-nonsym")])
+    let after = builtin_get_variable_watchers(&mut eval, &[Value::symbol("vm-watch-nonsym")])
         .expect("get-variable-watchers should be empty after removal");
     assert!(after.is_nil());
 }

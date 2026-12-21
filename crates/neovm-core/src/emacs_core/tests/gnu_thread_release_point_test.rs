@@ -15,32 +15,7 @@
 //! GNU worker does not see the main thread's dynamic `let` bindings
 //! (`Fmake_thread` gives the new thread an empty specpdl, :913-919).
 
-use neovm_value::value::{Value, list_to_vec};
-
-fn sim_eval(form: &str) -> Value {
-    let mut eval = crate::test_utils::new_context();
-    eval.eval_str(form)
-        .unwrap_or_else(|flow| panic!("Neomacs rejected the GNU oracle form: {flow:?}"))
-}
-
-fn green_eval(form: &str) -> Value {
-    let mut eval = crate::test_utils::new_context();
-    eval.set_green_threading_mode_at_construction_for_test();
-    eval.eval_str(form)
-        .unwrap_or_else(|flow| panic!("Neomacs Green rejected the GNU oracle form: {flow:?}"))
-}
-
-fn items(value: &Value) -> Vec<Value> {
-    list_to_vec(value).expect("oracle result is a proper list")
-}
-
-fn t() -> Value {
-    Value::T
-}
-
-fn nil() -> Value {
-    Value::NIL
-}
+use neovm_value::value::Value;
 
 // ---------------------------------------------------------------------------
 // Forms (GNU batch probes, verbatim)
@@ -295,6 +270,11 @@ const SIGNAL_BLOCKED_CONDITION_FORM: &str = r#"
               (list gnu-rp-state (thread-live-p gnu-rp-w) joined (thread-last-error))))))
 "#;
 
+/// Evaluate FORM and print the result while its evaluator is still alive.
+///
+/// A returned `Value` points into the evaluator's heap, and dropping the
+/// `Context` releases that heap, so a result must be printed (or otherwise
+/// inspected) before the evaluator goes out of scope.
 fn sim_printed(form: &str) -> String {
     let mut eval = crate::test_utils::new_context();
     let value = eval
@@ -318,79 +298,49 @@ fn green_printed(form: &str) -> String {
 
 #[test]
 fn gnu_sleep_for_is_a_thread_release_point() {
-    assert_eq!(
-        items(&sim_eval(SLEEP_FOR_RELEASE_FORM)),
-        vec![nil(), t(), t()]
-    );
+    assert_eq!(sim_printed(SLEEP_FOR_RELEASE_FORM), "(nil t t)");
 }
 
 #[test]
 fn gnu_accept_process_output_is_a_thread_release_point() {
-    assert_eq!(
-        items(&sim_eval(ACCEPT_OUTPUT_RELEASE_FORM)),
-        vec![nil(), t()]
-    );
+    assert_eq!(sim_printed(ACCEPT_OUTPUT_RELEASE_FORM), "(nil t)");
 }
 
 #[test]
 fn gnu_read_event_wait_is_a_thread_release_point() {
-    assert_eq!(items(&sim_eval(READ_EVENT_RELEASE_FORM)), vec![nil(), t()]);
+    assert_eq!(sim_printed(READ_EVENT_RELEASE_FORM), "(nil t)");
 }
 
 #[test]
 fn gnu_contended_mutex_lock_parks_the_worker_and_wakes_it() {
     assert_eq!(
-        items(&sim_eval(MUTEX_CONTENTION_FORM)),
-        vec![
-            t(),
-            nil(),
-            t(),
-            nil(),
-            Value::symbol("worker"),
-            nil(),
-            nil()
-        ]
+        sim_printed(MUTEX_CONTENTION_FORM),
+        "(t nil t nil worker nil nil)"
     );
 }
 
 #[test]
 fn gnu_main_mutex_lock_waits_for_the_owner() {
     assert_eq!(
-        items(&sim_eval(MAIN_MUTEX_CONTENTION_FORM)),
-        vec![
-            t(),
-            t(),
-            nil(),
-            Value::symbol("inner-done"),
-            nil(),
-            Value::symbol("inner-done")
-        ]
+        sim_printed(MAIN_MUTEX_CONTENTION_FORM),
+        "(t t nil inner-done nil inner-done)"
     );
 }
 
 #[test]
 fn gnu_condition_wait_handoff_resumes_the_worker() {
-    let result = sim_eval(WORKER_CONDITION_WAIT_FORM);
-    let outer = items(&result);
-    assert_eq!(outer.len(), 4);
-    assert_eq!(items(&outer[0]), vec![t(), t(), nil()]);
-    assert_eq!(outer[1], Value::symbol("woken"));
-    assert_eq!(outer[2], nil());
-    assert_eq!(outer[3], nil());
+    assert_eq!(
+        sim_printed(WORKER_CONDITION_WAIT_FORM),
+        "((t t nil) woken nil nil)"
+    );
 }
 
 #[test]
 fn gnu_main_condition_wait_is_notified_by_a_worker() {
-    let result = sim_eval(MAIN_CONDITION_WAIT_FORM);
-    let outer = items(&result);
-    assert_eq!(outer.len(), 4);
-    assert_eq!(outer[0], Value::symbol("yes"));
     assert_eq!(
-        items(&outer[1]),
-        vec![Value::symbol("main"), Value::symbol("worker")]
+        sim_printed(MAIN_CONDITION_WAIT_FORM),
+        "(yes (main worker) nil yes)"
     );
-    assert_eq!(outer[2], nil());
-    assert_eq!(outer[3], Value::symbol("yes"));
 }
 
 #[test]
@@ -416,68 +366,41 @@ fn gnu_signal_interrupts_a_worker_parked_on_a_condition() {
 
 #[test]
 fn green_sleep_for_is_a_thread_release_point() {
-    assert_eq!(
-        items(&green_eval(SLEEP_FOR_RELEASE_FORM)),
-        vec![nil(), t(), t()]
-    );
+    assert_eq!(green_printed(SLEEP_FOR_RELEASE_FORM), "(nil t t)");
 }
 
 #[test]
 fn green_accept_process_output_is_a_thread_release_point() {
-    assert_eq!(
-        items(&green_eval(ACCEPT_OUTPUT_RELEASE_FORM)),
-        vec![nil(), t()]
-    );
+    assert_eq!(green_printed(ACCEPT_OUTPUT_RELEASE_FORM), "(nil t)");
 }
 
 #[test]
 fn green_read_event_wait_is_a_thread_release_point() {
-    assert_eq!(
-        items(&green_eval(READ_EVENT_RELEASE_FORM)),
-        vec![nil(), t()]
-    );
+    assert_eq!(green_printed(READ_EVENT_RELEASE_FORM), "(nil t)");
 }
 
 #[test]
 fn green_contended_mutex_lock_parks_the_worker_and_wakes_it() {
     assert_eq!(
-        items(&green_eval(MUTEX_CONTENTION_FORM)),
-        vec![
-            t(),
-            nil(),
-            t(),
-            nil(),
-            Value::symbol("worker"),
-            nil(),
-            nil()
-        ]
+        green_printed(MUTEX_CONTENTION_FORM),
+        "(t nil t nil worker nil nil)"
     );
 }
 
 #[test]
 fn green_main_mutex_lock_waits_for_the_owner() {
     assert_eq!(
-        items(&green_eval(MAIN_MUTEX_CONTENTION_FORM)),
-        vec![
-            t(),
-            t(),
-            nil(),
-            Value::symbol("inner-done"),
-            nil(),
-            Value::symbol("inner-done")
-        ]
+        green_printed(MAIN_MUTEX_CONTENTION_FORM),
+        "(t t nil inner-done nil inner-done)"
     );
 }
 
 #[test]
 fn green_condition_wait_handoff_resumes_the_worker() {
-    let result = green_eval(WORKER_CONDITION_WAIT_FORM);
-    let outer = items(&result);
-    assert_eq!(outer.len(), 4);
-    assert_eq!(items(&outer[0]), vec![t(), t(), nil()]);
-    assert_eq!(outer[1], Value::symbol("woken"));
-    assert_eq!(outer[2], nil());
-    assert_eq!(outer[3], nil());
+    assert_eq!(
+        green_printed(WORKER_CONDITION_WAIT_FORM),
+        "((t t nil) woken nil nil)"
+    );
 }
 
 #[test]
@@ -498,16 +421,10 @@ fn green_signal_interrupts_a_worker_parked_on_a_condition() {
 
 #[test]
 fn green_main_condition_wait_is_notified_by_a_worker() {
-    let result = green_eval(MAIN_CONDITION_WAIT_FORM);
-    let outer = items(&result);
-    assert_eq!(outer.len(), 4);
-    assert_eq!(outer[0], Value::symbol("yes"));
     assert_eq!(
-        items(&outer[1]),
-        vec![Value::symbol("main"), Value::symbol("worker")]
+        green_printed(MAIN_CONDITION_WAIT_FORM),
+        "(yes (main worker) nil yes)"
     );
-    assert_eq!(outer[2], nil());
-    assert_eq!(outer[3], Value::symbol("yes"));
 }
 
 // ---------------------------------------------------------------------------

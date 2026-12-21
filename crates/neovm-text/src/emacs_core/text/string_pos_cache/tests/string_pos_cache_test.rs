@@ -106,7 +106,7 @@ fn clear_string_invalidates_cached_pair_after_shape_change() {
         3
     );
     assert!(cached_pair(value, value.as_lisp_string().unwrap()).is_some());
-    neovm_edit::emacs_core::buffer::builtin_clear_string(vec![value]).unwrap();
+    neovm_edit::emacs_core::buffer::builtin_clear_string(&[value]).unwrap();
     let cleared = value.as_lisp_string().unwrap();
     assert!(
         cached_pair(value, cleared).is_none(),
@@ -123,7 +123,7 @@ fn clear_string_invalidates_cached_pair_after_shape_change() {
         3
     );
     assert!(cached_pair(other, other.as_lisp_string().unwrap()).is_some());
-    neovm_edit::emacs_core::buffer::builtin_clear_string(vec![value]).unwrap();
+    neovm_edit::emacs_core::buffer::builtin_clear_string(&[value]).unwrap();
     assert!(cached_pair(other, other.as_lisp_string().unwrap()).is_none());
     assert_eq!(
         string_char_to_byte(other, other.as_lisp_string().unwrap(), 2),

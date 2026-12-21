@@ -186,7 +186,7 @@ fn elb_interval_runs_all_eight_fixture_protocol_regressions_with_forced_gnu() {
     use std::process::{Command, Output};
     use std::time::Duration;
 
-    // The workspace's one resolver: NEOVM_FORCE_ORACLE_PATH when set, else the
+    // The workspace's one resolver: GNU_EMACS_ORACLE_BIN when set, else the
     // pinned reference on PATH, attested either way.  It canonicalizes to an
     // absolute path and fails loudly when no attested oracle is available.
     let oracle = neomacs_test_oracle::gnu::gnu_oracle().executable_path();

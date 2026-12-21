@@ -9,7 +9,7 @@ use neovm_value::value::ValueKind;
 fn seq_reverse_list() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]);
-    let result = builtin_seq_reverse(vec![list]).unwrap();
+    let result = builtin_seq_reverse(&[list]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items[0].as_int(), Some(3));
     assert_eq!(items[2].as_int(), Some(1));
@@ -19,7 +19,7 @@ fn seq_reverse_list() {
 fn seq_reverse_string() {
     crate::test_utils::init_test_tracing();
     let s = Value::string("abc");
-    let result = builtin_seq_reverse(vec![s]).unwrap();
+    let result = builtin_seq_reverse(&[s]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("cba"));
 }
 
@@ -29,7 +29,7 @@ fn seq_reverse_raw_unibyte_string() {
     let s = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF, b'A', 0x80,
     ]));
-    let result = builtin_seq_reverse(vec![s]).unwrap();
+    let result = builtin_seq_reverse(&[s]).unwrap();
     let reversed = result.as_lisp_string().expect("seq-reverse string result");
     assert!(!reversed.is_multibyte());
     assert_eq!(reversed.as_bytes(), &[0x80, b'A', 0xFF]);
@@ -41,7 +41,7 @@ fn seq_take_raw_unibyte_string() {
     let s = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF, b'A', 0x80,
     ]));
-    let result = builtin_seq_take(vec![s, Value::fixnum(2)]).unwrap();
+    let result = builtin_seq_take(&[s, Value::fixnum(2)]).unwrap();
     let taken = result.as_lisp_string().expect("seq-take string result");
     assert!(!taken.is_multibyte());
     assert_eq!(taken.as_bytes(), &[0xFF, b'A']);
@@ -53,7 +53,7 @@ fn seq_drop_raw_unibyte_string() {
     let s = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF, b'A', 0x80,
     ]));
-    let result = builtin_seq_drop(vec![s, Value::fixnum(1)]).unwrap();
+    let result = builtin_seq_drop(&[s, Value::fixnum(1)]).unwrap();
     let dropped = result.as_lisp_string().expect("seq-drop string result");
     assert!(!dropped.is_multibyte());
     assert_eq!(dropped.as_bytes(), &[b'A', 0x80]);
@@ -62,7 +62,7 @@ fn seq_drop_raw_unibyte_string() {
 #[test]
 fn seq_concatenate_string_preserves_raw_byte_character_codes() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_seq_concatenate(vec![
+    let result = builtin_seq_concatenate(&[
         Value::symbol("string"),
         Value::list(vec![Value::fixnum(0x3F_FFFF)]),
     ])
@@ -81,42 +81,42 @@ fn seq_concatenate_string_preserves_raw_byte_character_codes() {
 fn cl_first_list() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::symbol("a"), Value::symbol("b")]);
-    let result = builtin_cl_first(vec![list]).unwrap();
+    let result = builtin_cl_first(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("a"));
 }
 
 #[test]
 fn cl_first_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_first(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_first(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_first_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_first(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_first(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
 fn cl_second_list() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::symbol("a"), Value::symbol("b")]);
-    let result = builtin_cl_second(vec![list]).unwrap();
+    let result = builtin_cl_second(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("b"));
 }
 
 #[test]
 fn cl_second_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_second(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_second(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_second_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_second(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_second(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -127,21 +127,21 @@ fn cl_third_list() {
         Value::symbol("b"),
         Value::symbol("c"),
     ]);
-    let result = builtin_cl_third(vec![list]).unwrap();
+    let result = builtin_cl_third(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("c"));
 }
 
 #[test]
 fn cl_third_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_third(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_third(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_third_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_third(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_third(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -153,21 +153,21 @@ fn cl_fourth_list() {
         Value::symbol("c"),
         Value::symbol("d"),
     ]);
-    let result = builtin_cl_fourth(vec![list]).unwrap();
+    let result = builtin_cl_fourth(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("d"));
 }
 
 #[test]
 fn cl_fourth_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_fourth(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_fourth(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_fourth_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_fourth(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_fourth(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -180,21 +180,21 @@ fn cl_fifth_list() {
         Value::symbol("d"),
         Value::symbol("e"),
     ]);
-    let result = builtin_cl_fifth(vec![list]).unwrap();
+    let result = builtin_cl_fifth(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("e"));
 }
 
 #[test]
 fn cl_fifth_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_fifth(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_fifth(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_fifth_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_fifth(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_fifth(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -208,21 +208,21 @@ fn cl_sixth_list() {
         Value::symbol("e"),
         Value::symbol("f"),
     ]);
-    let result = builtin_cl_sixth(vec![list]).unwrap();
+    let result = builtin_cl_sixth(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("f"));
 }
 
 #[test]
 fn cl_sixth_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_sixth(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_sixth(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_sixth_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_sixth(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_sixth(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -237,21 +237,21 @@ fn cl_seventh_list() {
         Value::symbol("f"),
         Value::symbol("g"),
     ]);
-    let result = builtin_cl_seventh(vec![list]).unwrap();
+    let result = builtin_cl_seventh(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("g"));
 }
 
 #[test]
 fn cl_seventh_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_seventh(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_seventh(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_seventh_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_seventh(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_seventh(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -267,21 +267,21 @@ fn cl_eighth_list() {
         Value::symbol("g"),
         Value::symbol("h"),
     ]);
-    let result = builtin_cl_eighth(vec![list]).unwrap();
+    let result = builtin_cl_eighth(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("h"));
 }
 
 #[test]
 fn cl_eighth_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_eighth(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_eighth(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_eighth_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_eighth(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_eighth(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -298,21 +298,21 @@ fn cl_ninth_list() {
         Value::symbol("h"),
         Value::symbol("i"),
     ]);
-    let result = builtin_cl_ninth(vec![list]).unwrap();
+    let result = builtin_cl_ninth(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("i"));
 }
 
 #[test]
 fn cl_ninth_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_ninth(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_ninth(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_ninth_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_ninth(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_ninth(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -330,21 +330,21 @@ fn cl_tenth_list() {
         Value::symbol("i"),
         Value::symbol("j"),
     ]);
-    let result = builtin_cl_tenth(vec![list]).unwrap();
+    let result = builtin_cl_tenth(&[list]).unwrap();
     assert!(result.is_bare_symbol_named("j"));
 }
 
 #[test]
 fn cl_tenth_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_tenth(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_tenth(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_tenth_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_tenth(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_tenth(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
@@ -355,7 +355,7 @@ fn cl_rest_list() {
         Value::symbol("b"),
         Value::symbol("c"),
     ]);
-    let result = builtin_cl_rest(vec![list]).unwrap();
+    let result = builtin_cl_rest(&[list]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 2);
     assert!(items[0].is_bare_symbol_named("b"));
@@ -364,100 +364,100 @@ fn cl_rest_list() {
 #[test]
 fn cl_rest_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_rest(vec![Value::NIL]).unwrap();
+    let result = builtin_cl_rest(&[Value::NIL]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_rest_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_rest(vec![Value::fixnum(1)]).is_err());
+    assert!(builtin_cl_rest(&[Value::fixnum(1)]).is_err());
 }
 
 #[test]
 fn cl_evenp_true() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_evenp(vec![Value::fixnum(2)]).unwrap();
+    let result = builtin_cl_evenp(&[Value::fixnum(2)]).unwrap();
     assert!(result.is_truthy());
 }
 
 #[test]
 fn cl_evenp_false() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_evenp(vec![Value::fixnum(3)]).unwrap();
+    let result = builtin_cl_evenp(&[Value::fixnum(3)]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_evenp_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_evenp(vec![Value::string("x")]).is_err());
+    assert!(builtin_cl_evenp(&[Value::string("x")]).is_err());
 }
 
 #[test]
 fn cl_oddp_true() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_oddp(vec![Value::fixnum(3)]).unwrap();
+    let result = builtin_cl_oddp(&[Value::fixnum(3)]).unwrap();
     assert!(result.is_truthy());
 }
 
 #[test]
 fn cl_oddp_false() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_oddp(vec![Value::fixnum(2)]).unwrap();
+    let result = builtin_cl_oddp(&[Value::fixnum(2)]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_oddp_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_oddp(vec![Value::string("x")]).is_err());
+    assert!(builtin_cl_oddp(&[Value::string("x")]).is_err());
 }
 
 #[test]
 fn cl_plusp_true() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_plusp(vec![Value::fixnum(1)]).unwrap();
+    let result = builtin_cl_plusp(&[Value::fixnum(1)]).unwrap();
     assert!(result.is_truthy());
 }
 
 #[test]
 fn cl_plusp_false() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_plusp(vec![Value::fixnum(0)]).unwrap();
+    let result = builtin_cl_plusp(&[Value::fixnum(0)]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_plusp_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_plusp(vec![Value::string("x")]).is_err());
+    assert!(builtin_cl_plusp(&[Value::string("x")]).is_err());
 }
 
 #[test]
 fn cl_minusp_true() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_minusp(vec![Value::fixnum(-1)]).unwrap();
+    let result = builtin_cl_minusp(&[Value::fixnum(-1)]).unwrap();
     assert!(result.is_truthy());
 }
 
 #[test]
 fn cl_minusp_false() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_minusp(vec![Value::fixnum(0)]).unwrap();
+    let result = builtin_cl_minusp(&[Value::fixnum(0)]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn cl_minusp_wrong_type() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_minusp(vec![Value::string("x")]).is_err());
+    assert!(builtin_cl_minusp(&[Value::string("x")]).is_err());
 }
 
 #[test]
 fn cl_member_found_tail() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_member(vec![
+    let result = builtin_cl_member(&[
         Value::symbol("b"),
         Value::list(vec![
             Value::symbol("a"),
@@ -475,7 +475,7 @@ fn cl_member_found_tail() {
 #[test]
 fn cl_member_not_found() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_member(vec![
+    let result = builtin_cl_member(&[
         Value::symbol("z"),
         Value::list(vec![Value::symbol("a"), Value::symbol("b")]),
     ])
@@ -486,13 +486,13 @@ fn cl_member_not_found() {
 #[test]
 fn cl_member_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_member(vec![Value::symbol("a")]).is_err());
+    assert!(builtin_cl_member(&[Value::symbol("a")]).is_err());
 }
 
 #[test]
 fn cl_coerce_list_to_vector() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_coerce(vec![
+    let result = builtin_cl_coerce(&[
         Value::list(vec![Value::symbol("a"), Value::symbol("b")]),
         Value::symbol("vector"),
     ])
@@ -506,13 +506,13 @@ fn cl_coerce_list_to_vector() {
 #[test]
 fn cl_coerce_wrong_type_name() {
     let _harness = crate::test_utils::unit_harness();
-    assert!(builtin_cl_coerce(vec![Value::NIL, Value::fixnum(0)]).is_err());
+    assert!(builtin_cl_coerce(&[Value::NIL, Value::fixnum(0)]).is_err());
 }
 
 #[test]
 fn cl_adjoin_prepends_when_missing() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_adjoin(vec![
+    let result = builtin_cl_adjoin(&[
         Value::symbol("a"),
         Value::list(vec![Value::symbol("b"), Value::symbol("c")]),
     ])
@@ -531,20 +531,20 @@ fn cl_adjoin_prepends_when_missing() {
 fn cl_adjoin_keeps_existing() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::symbol("a"), Value::symbol("b")]);
-    let result = builtin_cl_adjoin(vec![Value::symbol("a"), list]).unwrap();
+    let result = builtin_cl_adjoin(&[Value::symbol("a"), list]).unwrap();
     assert_eq!(result, list);
 }
 
 #[test]
 fn cl_adjoin_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_adjoin(vec![Value::symbol("a")]).is_err());
+    assert!(builtin_cl_adjoin(&[Value::symbol("a")]).is_err());
 }
 
 #[test]
 fn cl_remove_filters_equal_items() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_remove(vec![
+    let result = builtin_cl_remove(&[
         Value::symbol("a"),
         Value::list(vec![
             Value::symbol("a"),
@@ -559,14 +559,14 @@ fn cl_remove_filters_equal_items() {
 #[test]
 fn cl_remove_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_remove(vec![Value::symbol("a")]).is_err());
+    assert!(builtin_cl_remove(&[Value::symbol("a")]).is_err());
 }
 
 #[test]
 fn seq_drop_test() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]);
-    let result = builtin_seq_drop(vec![list, Value::fixnum(2)]).unwrap();
+    let result = builtin_seq_drop(&[list, Value::fixnum(2)]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].as_int(), Some(3));
@@ -576,7 +576,7 @@ fn seq_drop_test() {
 fn seq_take_test() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]);
-    let result = builtin_seq_take(vec![list, Value::fixnum(2)]).unwrap();
+    let result = builtin_seq_take(&[list, Value::fixnum(2)]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 2);
 }
@@ -590,7 +590,7 @@ fn seq_subseq_test() {
         Value::fixnum(30),
         Value::fixnum(40),
     ]);
-    let result = builtin_seq_subseq(vec![vec, Value::fixnum(1), Value::fixnum(3)]).unwrap();
+    let result = builtin_seq_subseq(&[vec, Value::fixnum(1), Value::fixnum(3)]).unwrap();
     if result.is_vector() {
         let v = result.as_vector_data().unwrap().clone();
         assert_eq!(v.len(), 2);
@@ -606,7 +606,7 @@ fn seq_concatenate_test() {
     crate::test_utils::init_test_tracing();
     let l1 = Value::list(vec![Value::fixnum(1)]);
     let l2 = Value::list(vec![Value::fixnum(2)]);
-    let result = builtin_seq_concatenate(vec![Value::symbol("list"), l1, l2]).unwrap();
+    let result = builtin_seq_concatenate(&[Value::symbol("list"), l1, l2]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 2);
 }
@@ -614,10 +614,10 @@ fn seq_concatenate_test() {
 #[test]
 fn seq_empty_p_test() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_seq_empty_p(vec![Value::NIL]).unwrap().is_t());
-    assert!(builtin_seq_empty_p(vec![Value::string("")]).unwrap().is_t());
+    assert!(builtin_seq_empty_p(&[Value::NIL]).unwrap().is_t());
+    assert!(builtin_seq_empty_p(&[Value::string("")]).unwrap().is_t());
     assert!(
-        builtin_seq_empty_p(vec![Value::list(vec![Value::fixnum(1)])])
+        builtin_seq_empty_p(&[Value::list(vec![Value::fixnum(1)])])
             .unwrap()
             .is_nil()
     );
@@ -627,8 +627,8 @@ fn seq_empty_p_test() {
 fn seq_min_max_test() {
     crate::test_utils::init_test_tracing();
     let list = Value::list(vec![Value::fixnum(3), Value::fixnum(1), Value::fixnum(2)]);
-    assert_eq!(builtin_seq_min(vec![list]).unwrap().as_int(), Some(1));
-    assert_eq!(builtin_seq_max(vec![list]).unwrap().as_int(), Some(3));
+    assert_eq!(builtin_seq_min(&[list]).unwrap().as_int(), Some(1));
+    assert_eq!(builtin_seq_max(&[list]).unwrap().as_int(), Some(3));
 }
 
 // --- Eval-dependent tests (using Context) ---
@@ -639,7 +639,7 @@ fn seq_reduce_with_eval() {
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let func = Value::subr(intern("+"));
     let seq = Value::list(vec![Value::fixnum(10), Value::fixnum(20)]);
-    let result = builtin_seq_reduce(&mut evaluator, vec![func, seq, Value::fixnum(0)]).unwrap();
+    let result = builtin_seq_reduce(&mut evaluator, &[func, seq, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(30));
 }
 
@@ -649,7 +649,7 @@ fn seq_count_with_eval() {
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let func = Value::subr(intern("numberp"));
     let seq = Value::list(vec![Value::fixnum(1), Value::string("a"), Value::fixnum(2)]);
-    let result = builtin_seq_count(&mut evaluator, vec![func, seq]).unwrap();
+    let result = builtin_seq_count(&mut evaluator, &[func, seq]).unwrap();
     assert_eq!(result.as_int(), Some(2));
 }
 
@@ -662,7 +662,7 @@ fn cl_position_with_eval() {
         Value::symbol("b"),
         Value::symbol("c"),
     ]);
-    let result = builtin_cl_position(&mut evaluator, vec![Value::symbol("b"), seq]).unwrap();
+    let result = builtin_cl_position(&mut evaluator, &[Value::symbol("b"), seq]).unwrap();
     assert_eq!(result.as_int(), Some(1));
 }
 
@@ -670,7 +670,7 @@ fn cl_position_with_eval() {
 fn cl_position_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
-    assert!(builtin_cl_position(&mut evaluator, vec![Value::symbol("a")]).is_err());
+    assert!(builtin_cl_position(&mut evaluator, &[Value::symbol("a")]).is_err());
 }
 
 #[test]
@@ -679,7 +679,7 @@ fn cl_notany_with_eval() {
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let func = Value::subr(intern("numberp"));
     let seq = Value::list(vec![Value::string("x"), Value::string("y")]);
-    let result = builtin_cl_notany(&mut evaluator, vec![func, seq]).unwrap();
+    let result = builtin_cl_notany(&mut evaluator, &[func, seq]).unwrap();
     assert!(result.is_truthy());
 }
 
@@ -689,14 +689,14 @@ fn cl_notevery_with_eval() {
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let func = Value::subr(intern("numberp"));
     let seq = Value::list(vec![Value::fixnum(1), Value::string("x")]);
-    let result = builtin_cl_notevery(&mut evaluator, vec![func, seq]).unwrap();
+    let result = builtin_cl_notevery(&mut evaluator, &[func, seq]).unwrap();
     assert!(result.is_truthy());
 }
 
 #[test]
 fn cl_gensym_default_prefix() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_gensym(vec![]).unwrap();
+    let result = builtin_cl_gensym(&[]).unwrap();
     match result.kind() {
         ValueKind::Symbol(id) => {
             let name = resolve_sym(id);
@@ -714,7 +714,7 @@ fn cl_gensym_default_prefix() {
 #[test]
 fn cl_gensym_custom_prefix() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_gensym(vec![Value::string("vm-gensym-")]).unwrap();
+    let result = builtin_cl_gensym(&[Value::string("vm-gensym-")]).unwrap();
     match result.kind() {
         ValueKind::Symbol(id) => {
             let name = resolve_sym(id);
@@ -729,7 +729,7 @@ fn cl_gensym_custom_prefix() {
 #[test]
 fn cl_gensym_integer_uses_explicit_suffix_without_interning() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_gensym(vec![Value::fixnum(9)]).unwrap();
+    let result = builtin_cl_gensym(&[Value::fixnum(9)]).unwrap();
     match result.kind() {
         ValueKind::Symbol(id) => {
             let name = resolve_sym(id);
@@ -744,7 +744,7 @@ fn cl_gensym_integer_uses_explicit_suffix_without_interning() {
 #[test]
 fn cl_gensym_non_string_non_integer_uses_default_prefix_and_counter() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_gensym(vec![Value::symbol("vm-gensym-marker")]).unwrap();
+    let result = builtin_cl_gensym(&[Value::symbol("vm-gensym-marker")]).unwrap();
     match result.kind() {
         ValueKind::Symbol(id) => assert!(resolve_sym(id).starts_with('G')),
         other => panic!("expected symbol, got {other:?}"),
@@ -754,7 +754,7 @@ fn cl_gensym_non_string_non_integer_uses_default_prefix_and_counter() {
 #[test]
 fn cl_find_found() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_find(vec![
+    let result = builtin_cl_find(&[
         Value::symbol("b"),
         Value::list(vec![
             Value::symbol("a"),
@@ -769,7 +769,7 @@ fn cl_find_found() {
 #[test]
 fn cl_find_not_found() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_find(vec![
+    let result = builtin_cl_find(&[
         Value::symbol("z"),
         Value::list(vec![
             Value::symbol("a"),
@@ -784,7 +784,7 @@ fn cl_find_not_found() {
 #[test]
 fn cl_find_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_find(vec![Value::symbol("a")]).is_err());
+    assert!(builtin_cl_find(&[Value::symbol("a")]).is_err());
 }
 
 #[test]
@@ -793,7 +793,7 @@ fn cl_find_if_with_eval() {
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let result = builtin_cl_find_if(
         &mut evaluator,
-        vec![
+        &[
             Value::subr(intern("numberp")),
             Value::list(vec![Value::string("x"), Value::fixnum(2)]),
         ],
@@ -806,13 +806,13 @@ fn cl_find_if_with_eval() {
 fn cl_find_if_wrong_arity() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
-    assert!(builtin_cl_find_if(&mut evaluator, vec![Value::subr(intern("numberp"))]).is_err());
+    assert!(builtin_cl_find_if(&mut evaluator, &[Value::subr(intern("numberp"))]).is_err());
 }
 
 #[test]
 fn cl_subsetp_true() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_subsetp(vec![
+    let result = builtin_cl_subsetp(&[
         Value::list(vec![Value::symbol("a"), Value::symbol("b")]),
         Value::list(vec![
             Value::symbol("b"),
@@ -827,7 +827,7 @@ fn cl_subsetp_true() {
 #[test]
 fn cl_subsetp_false() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_subsetp(vec![
+    let result = builtin_cl_subsetp(&[
         Value::list(vec![Value::symbol("a"), Value::symbol("z")]),
         Value::list(vec![Value::symbol("a"), Value::symbol("b")]),
     ])
@@ -838,13 +838,13 @@ fn cl_subsetp_false() {
 #[test]
 fn cl_subsetp_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_subsetp(vec![Value::NIL]).is_err());
+    assert!(builtin_cl_subsetp(&[Value::NIL]).is_err());
 }
 
 #[test]
 fn cl_intersection_basic() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_intersection(vec![
+    let result = builtin_cl_intersection(&[
         Value::list(vec![
             Value::symbol("a"),
             Value::symbol("b"),
@@ -866,7 +866,7 @@ fn cl_intersection_basic() {
 #[test]
 fn cl_intersection_no_overlap() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_intersection(vec![
+    let result = builtin_cl_intersection(&[
         Value::list(vec![Value::symbol("a")]),
         Value::list(vec![Value::symbol("z")]),
     ])
@@ -877,13 +877,13 @@ fn cl_intersection_no_overlap() {
 #[test]
 fn cl_intersection_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_intersection(vec![Value::NIL]).is_err());
+    assert!(builtin_cl_intersection(&[Value::NIL]).is_err());
 }
 
 #[test]
 fn cl_set_difference_basic() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_set_difference(vec![
+    let result = builtin_cl_set_difference(&[
         Value::list(vec![
             Value::symbol("a"),
             Value::symbol("b"),
@@ -902,7 +902,7 @@ fn cl_set_difference_basic() {
 #[test]
 fn cl_set_difference_all_removed() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_set_difference(vec![
+    let result = builtin_cl_set_difference(&[
         Value::list(vec![Value::symbol("a")]),
         Value::list(vec![Value::symbol("a"), Value::symbol("b")]),
     ])
@@ -913,13 +913,13 @@ fn cl_set_difference_all_removed() {
 #[test]
 fn cl_set_difference_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_set_difference(vec![Value::NIL]).is_err());
+    assert!(builtin_cl_set_difference(&[Value::NIL]).is_err());
 }
 
 #[test]
 fn cl_union_basic() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_union(vec![
+    let result = builtin_cl_union(&[
         Value::list(vec![Value::symbol("a"), Value::symbol("b")]),
         Value::list(vec![Value::symbol("b"), Value::symbol("c")]),
     ])
@@ -937,20 +937,20 @@ fn cl_union_basic() {
 #[test]
 fn cl_union_empty_left() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_union(vec![Value::NIL, Value::list(vec![Value::symbol("c")])]).unwrap();
+    let result = builtin_cl_union(&[Value::NIL, Value::list(vec![Value::symbol("c")])]).unwrap();
     assert_eq!(result, Value::list(vec![Value::symbol("c")]));
 }
 
 #[test]
 fn cl_union_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_union(vec![Value::NIL]).is_err());
+    assert!(builtin_cl_union(&[Value::NIL]).is_err());
 }
 
 #[test]
 fn cl_substitute_basic() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_cl_substitute(vec![
+    let result = builtin_cl_substitute(&[
         Value::symbol("x"),
         Value::symbol("b"),
         Value::list(vec![
@@ -975,7 +975,7 @@ fn cl_substitute_basic() {
 #[test]
 fn cl_substitute_wrong_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_cl_substitute(vec![Value::NIL]).is_err());
+    assert!(builtin_cl_substitute(&[Value::NIL]).is_err());
 }
 
 #[test]
@@ -983,7 +983,7 @@ fn cl_sort_with_eval() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let seq = Value::list(vec![Value::fixnum(3), Value::fixnum(1), Value::fixnum(2)]);
-    let result = builtin_cl_sort(&mut evaluator, vec![seq, Value::subr(intern("<"))]).unwrap();
+    let result = builtin_cl_sort(&mut evaluator, &[seq, Value::subr(intern("<"))]).unwrap();
     assert_eq!(
         result,
         Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)])
@@ -995,8 +995,7 @@ fn cl_stable_sort_with_eval() {
     crate::test_utils::init_test_tracing();
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let seq = Value::list(vec![Value::fixnum(3), Value::fixnum(1), Value::fixnum(2)]);
-    let result =
-        builtin_cl_stable_sort(&mut evaluator, vec![seq, Value::subr(intern("<"))]).unwrap();
+    let result = builtin_cl_stable_sort(&mut evaluator, &[seq, Value::subr(intern("<"))]).unwrap();
     assert_eq!(
         result,
         Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)])
@@ -1009,7 +1008,7 @@ fn cl_remove_if_with_eval() {
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let result = builtin_cl_remove_if(
         &mut evaluator,
-        vec![
+        &[
             Value::subr(intern("numberp")),
             Value::list(vec![Value::fixnum(1), Value::string("x"), Value::fixnum(2)]),
         ],
@@ -1024,7 +1023,7 @@ fn cl_remove_if_not_with_eval() {
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let result = builtin_cl_remove_if_not(
         &mut evaluator,
-        vec![
+        &[
             Value::subr(intern("numberp")),
             Value::list(vec![Value::fixnum(1), Value::string("x"), Value::fixnum(2)]),
         ],
@@ -1060,7 +1059,7 @@ fn cl_map_list_with_eval() {
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let result = builtin_cl_map(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("list"),
             Value::subr(intern("1+")),
             Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]),
@@ -1079,7 +1078,7 @@ fn cl_map_string_with_eval() {
     let mut evaluator = super::super::eval::Context::new(crate::test_utils::unit_runtime());
     let result = builtin_cl_map(
         &mut evaluator,
-        vec![
+        &[
             Value::symbol("string"),
             Value::subr(intern("identity")),
             Value::string("ab"),
@@ -1096,7 +1095,7 @@ fn cl_map_unsupported_type() {
     assert!(
         builtin_cl_map(
             &mut evaluator,
-            vec![
+            &[
                 Value::symbol("hash-table"),
                 Value::subr(intern("identity")),
                 Value::list(vec![Value::fixnum(1)]),

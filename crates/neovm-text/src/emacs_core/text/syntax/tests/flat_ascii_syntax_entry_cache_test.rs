@@ -253,12 +253,12 @@ fn in_place_setcar_and_setcdr_on_syntax_entry_invalidate_flat_ascii_caches() {
         Value::fixnum(i64::from(b')')),
     );
     crate::emacs_core::chartable::builtin_set_char_table_range(
-        vec![table.chartable(), Value::fixnum(i64::from(b'a')), entry_a],
+        &[table.chartable(), Value::fixnum(i64::from(b'a')), entry_a],
         None,
     )
     .unwrap();
     crate::emacs_core::chartable::builtin_set_char_table_range(
-        vec![
+        &[
             table.chartable(),
             Value::fixnum(i64::from(b'(')),
             entry_open,

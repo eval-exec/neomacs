@@ -128,6 +128,32 @@ pub(super) struct RoutedLineScan {
     pub(super) line_end: RoutedRowLineEnd,
 }
 
+/// Mutually exclusive inline decorations accepted by [`routed_line_scan`].
+///
+/// A routed row carries EITHER display replacements OR overlay-string anchors,
+/// never both: encoding that exclusion in an enum makes passing both
+/// unrepresentable at compile time.
+#[derive(Clone, Copy)]
+pub(super) enum RoutedLineDecorations<'a> {
+    None,
+    Replacements(&'a [RoutedRowReplacement]),
+    OverlayStrings(&'a [RoutedRowOverlayStrings]),
+}
+
+impl<'a> RoutedLineDecorations<'a> {
+    pub(super) fn from_scans(
+        replacements: &'a [RoutedRowReplacement],
+        overlay_strings: &'a [RoutedRowOverlayStrings],
+    ) -> Result<Self, RouteRefusal> {
+        match (replacements.is_empty(), overlay_strings.is_empty()) {
+            (true, true) => Ok(Self::None),
+            (false, true) => Ok(Self::Replacements(replacements)),
+            (true, false) => Ok(Self::OverlayStrings(overlay_strings)),
+            (false, false) => Err(RouteRefusal::Overlay),
+        }
+    }
+}
+
 /// Scan for a routable line at `byte_idx`: at least one char accepted by
 /// the routed ladder, either terminated by a real `\n` inside `text` with
 /// the pen walk ending STRICTLY inside the right edge
@@ -165,8 +191,7 @@ pub(super) fn routed_line_scan(
     text: EmacsTextSlice<'_>,
     byte_idx: usize,
     fit: RowRouteFit<'_>,
-    replacements: &[RoutedRowReplacement],
-    overlay_strings: &[RoutedRowOverlayStrings],
+    decorations: RoutedLineDecorations<'_>,
     source_end: RowRouteSourceEnd,
 ) -> Result<RoutedLineScan, RouteRefusal> {
     let mut idx = byte_idx;
@@ -178,6 +203,11 @@ pub(super) fn routed_line_scan(
     let mut col = fit.start_position.col();
     let mut tail: Option<(char, bool)> = None;
     let mut merge_target = RoutedScanMergeTarget::None;
+    let (replacements, overlay_strings) = match decorations {
+        RoutedLineDecorations::None => (&[][..], &[][..]),
+        RoutedLineDecorations::Replacements(repls) => (repls, &[][..]),
+        RoutedLineDecorations::OverlayStrings(anchors) => (&[][..], anchors),
+    };
     let mut next_replacement = replacements.iter().peekable();
     let mut next_anchor = overlay_strings.iter().peekable();
     // The maximal-fitting-prefix cut for an over-wide line: every scanned
@@ -197,9 +227,8 @@ pub(super) fn routed_line_scan(
                 line_end: RoutedRowLineEnd::OverflowHandoff,
             })
         };
-    let ascii_fast_path = replacements.is_empty()
-        && overlay_strings.is_empty()
-        && tty_glyphless.has_no_ascii_entries();
+    let ascii_fast_path =
+        matches!(decorations, RoutedLineDecorations::None) && tty_glyphless.has_no_ascii_entries();
     while idx < text.len() {
         if ascii_fast_path {
             // Newline and printable ASCII are single bytes in unibyte and
@@ -1566,15 +1595,26 @@ pub(super) fn routed_space_width_cols(spec: Value) -> Option<usize> {
     (1..=512).contains(&cols).then_some(cols as usize)
 }
 
+/// First unroutable `display` property encountered along a line scan.
+///
+/// The scan stops at the first hazard, so storing `Option<RoutedDisplayHazard>`
+/// instead of a `Vec` enforces the single-hazard invariant at compile time with
+/// zero heap allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RoutedDisplayHazard {
+    pub(super) offset: usize,
+    pub(super) reason: RouteRefusal,
+}
+
 /// Outcome of the display-property line scan: the routable replacement
-/// candidates in ascending order, plus the CHAR offsets (with refusal
-/// reasons) of unroutable `display` props. The classifier refuses only when
-/// an unroutable prop falls inside (or at the end of) the ROUTED coverage —
-/// a prop in the unreached tail of an overflow-prefix plan stays with the
-/// pipeline at resume, preserving the phase-2f class exactly.
+/// candidates in ascending order, plus the first unroutable `display` prop
+/// (if any). The classifier refuses only when that hazard falls inside (or at
+/// the end of) the ROUTED coverage — a prop in the unreached tail of an
+/// overflow-prefix plan stays with the pipeline at resume, preserving the
+/// phase-2f class exactly.
 pub(super) struct RoutedRowDisplayScan {
     pub(super) replacements: Vec<RoutedRowReplacement>,
-    pub(super) hazards: Vec<(usize, RouteRefusal)>,
+    pub(super) first_hazard: Option<RoutedDisplayHazard>,
 }
 
 /// The four lookups [`ReplacementCoveredSpan::for_property_source`] needs, as
@@ -1592,6 +1632,10 @@ pub(super) struct RoutedScanExtentLookup<'a, B: ?Sized> {
     /// lets the caller ask its one routability question — does the covered
     /// range reach the line end? — as a comparison instead of a second walk.
     line_end: CharPos0,
+    /// Exclusive upper byte bound (`line_end_byte + 1`) for bounded
+    /// single-property `display` scans inside covered extents.
+    scan_limit: EmacsBytePos,
+    display_prop: Value,
 }
 
 impl<B: LayoutBufferView + ?Sized> DisplayReplacementExtentLookup
@@ -1613,24 +1657,28 @@ impl<B: LayoutBufferView + ?Sized> DisplayReplacementExtentLookup
     fn extent_display_prop_at(&self, at: CharPos0) -> Option<Value> {
         self.buffer.layout_text_prop_at_emacs_byte_pos(
             self.buffer.layout_char_pos_to_emacs_byte_pos(at),
-            Value::symbol(&crate::fixed_symbols::DISPLAY),
+            self.display_prop,
         )
     }
 
     fn extent_next_property_change(&self, at: CharPos0) -> CharPos0 {
         let byte = self.buffer.layout_char_pos_to_emacs_byte_pos(at);
         self.buffer
-            .layout_next_text_prop_boundary_after_emacs_byte_pos(byte)
+            .layout_next_single_text_prop_change_after_emacs_byte_pos_bounded(
+                byte,
+                self.display_prop,
+                self.scan_limit,
+            )
             .map(|change| change.get())
             .filter(|&change| change > byte.get())
             .map(|change| {
                 self.buffer
                     .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(change))
             })
-            // No further change means the properties hold to the end of the
-            // buffer, so the covered range reaches the line end and past it.
-            // Reporting the bound says exactly that, and the caller's line-end
-            // test then refuses — which is what the inline walk did directly.
+            // No further `display` change within `scan_limit` means the
+            // property holds to the line end (and possibly past it). Reporting
+            // `line_end` lets the caller's line-end test check whether the
+            // newline itself is covered.
             .unwrap_or(self.line_end)
     }
 }
@@ -1660,37 +1708,39 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
     if !buffer.layout_text_prop_present_anywhere(display_prop) {
         return Ok(RoutedRowDisplayScan {
             replacements: Vec::new(),
-            hazards: Vec::new(),
+            first_hazard: None,
         });
     }
 
     let display_prop_at = |byte: usize| {
         buffer.layout_text_prop_at_emacs_byte_pos(EmacsBytePos::new(byte), display_prop)
     };
-    let char_offset_at = |byte: usize| -> Result<usize, RouteRefusal> {
+    let scan_limit = EmacsBytePos::new(line_end_byte.saturating_add(1));
+    let next_display_change_after = |byte: usize| {
         buffer
-            .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(byte))
-            .get()
-            .checked_sub(row_charpos.max(0) as usize)
-            .ok_or(RouteRefusal::Boundary)
-    };
-    let next_change_after = |byte: usize| {
-        buffer
-            .layout_next_text_prop_boundary_after_emacs_byte_pos(EmacsBytePos::new(byte))
+            .layout_next_single_text_prop_change_after_emacs_byte_pos_bounded(
+                EmacsBytePos::new(byte),
+                display_prop,
+                scan_limit,
+            )
             .map(|change| change.get())
             .filter(|&change| change > byte)
     };
 
-    let line_end = buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(line_end_byte));
-
+    let mut line_end_cache = None;
     let mut scan = RoutedRowDisplayScan {
         replacements: Vec::new(),
-        hazards: Vec::new(),
+        first_hazard: None,
     };
     let mut probe_byte = start_byte;
     loop {
         if let Some(value) = display_prop_at(probe_byte) {
-            let probe_offset = char_offset_at(probe_byte)?;
+            let probe_char =
+                buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(probe_byte));
+            let probe_offset = probe_char
+                .get()
+                .checked_sub(row_charpos.max(0) as usize)
+                .ok_or(RouteRefusal::Boundary)?;
             // The routable class: a plain, property-less, single-line string
             // of unambiguous-width chars, anchored strictly inside the line
             // (a row-start anchor replays into the loop's segment-0
@@ -1745,13 +1795,19 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
             let candidate =
                 content.filter(|_| probe_byte > start_byte && probe_byte < line_end_byte);
             let Some((content, advance_cols)) = candidate else {
-                scan.hazards.push((probe_offset, hazard_reason));
-                let Some(change) = next_change_after(probe_byte) else {
-                    break;
-                };
-                probe_byte = change;
-                continue;
+                // Any later replacement or hazard on this line sits past
+                // `probe_offset`: if routed coverage reaches `probe_offset`,
+                // this first hazard already refuses; if coverage stops earlier,
+                // later items are never reached.
+                scan.first_hazard = Some(RoutedDisplayHazard {
+                    offset: probe_offset,
+                    reason: hazard_reason,
+                });
+                break;
             };
+            let line_end = *line_end_cache.get_or_insert_with(|| {
+                buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(line_end_byte))
+            });
             // Covered extent: the producer's rule, not a second copy of it.
             // `ReplacementCoveredSpan` owns "how far does one display property
             // reach", and it takes the SOURCE so the overlay-vs-text branch
@@ -1764,13 +1820,18 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
                     value,
                     overlay: None,
                 },
-                buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(probe_byte)),
-                next_change_after(probe_byte)
+                probe_char,
+                next_display_change_after(probe_byte)
                     .map(|change| {
                         buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(change))
                     })
                     .unwrap_or(line_end),
-                &RoutedScanExtentLookup { buffer, line_end },
+                &RoutedScanExtentLookup {
+                    buffer,
+                    line_end,
+                    scan_limit,
+                    display_prop,
+                },
             );
             // The one question the shared rule does not answer: routability.
             // The covered range must end strictly BEFORE the line end, since
@@ -1781,7 +1842,10 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
             let covers_line_end = span.resume() >= line_end
                 && display_prop_at(line_end_byte).is_some_and(|next| next.bits() == value.bits());
             if covers_line_end {
-                scan.hazards.push((probe_offset, RouteRefusal::Replacement));
+                scan.first_hazard = Some(RoutedDisplayHazard {
+                    offset: probe_offset,
+                    reason: RouteRefusal::Replacement,
+                });
                 break;
             }
             scan.replacements.push(RoutedRowReplacement {
@@ -1794,9 +1858,15 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
             probe_byte = buffer
                 .layout_char_pos_to_emacs_byte_pos(span.resume())
                 .get();
+            if probe_byte > line_end_byte {
+                break;
+            }
             continue;
         }
-        let Some(change) = next_change_after(probe_byte) else {
+        if probe_byte >= line_end_byte {
+            break;
+        }
+        let Some(change) = next_display_change_after(probe_byte) else {
             break;
         };
         if change > line_end_byte {

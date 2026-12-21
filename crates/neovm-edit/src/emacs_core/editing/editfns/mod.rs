@@ -2857,30 +2857,19 @@ pub fn builtin_delete_char<H: crate::emacs_core::edit_host::EditHost>(
 }
 
 /// `(delete-region START END)` — delete text in the accessible current buffer.
-#[doc(hidden)]
-pub fn builtin_delete_region<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args("delete-region", &args, 2)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_delete_region_2(host, arg(0), arg(1))
-}
+///
 /// `delete-region` as registered: fixed arity 2, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a2` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_delete_region_2<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     start: Value,
     end: Value,
 ) -> EvalResult {
-    let args: [Value; 2] = [start, end];
-    expect_args("delete-region", &args, 2)?;
     let Some(byte_range) = current_buffer_accessible_char_region_in_buffers(
         &host.edit_and_vars().0.buffers,
-        &args[0],
-        &args[1],
+        &start,
+        &end,
     )?
     else {
         return Ok(Value::NIL);
@@ -2929,24 +2918,15 @@ pub fn builtin_delete_region_2<H: crate::emacs_core::edit_host::EditHost>(
 
 /// `(delete-and-extract-region START END)` — delete text and return it.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_delete_and_extract_region<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    start: Value,
+    end: Value,
 ) -> EvalResult {
-    builtin_delete_and_extract_region_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_delete_and_extract_region_slice<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: &[Value],
-) -> EvalResult {
-    expect_args("delete-and-extract-region", &args, 2)?;
     let Some(byte_range) = current_buffer_accessible_char_region_in_buffers(
         &host.edit_and_vars().0.buffers,
-        &args[0],
-        &args[1],
+        &start,
+        &end,
     )?
     else {
         return Ok(Value::string(""));
@@ -2998,20 +2978,7 @@ pub fn builtin_delete_and_extract_region_slice<H: crate::emacs_core::edit_host::
 
 /// `(erase-buffer)` — delete all text and remove any narrowing restriction.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_erase_buffer<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_erase_buffer_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_erase_buffer_slice<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: &[Value],
-) -> EvalResult {
-    expect_args("erase-buffer", &args, 0)?;
+pub fn builtin_erase_buffer<H: crate::emacs_core::edit_host::EditHost>(host: &mut H) -> EvalResult {
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::NIL);
     };
@@ -3055,7 +3022,7 @@ pub fn builtin_erase_buffer_slice<H: crate::emacs_core::edit_host::EditHost>(
     // Edit phase: the read view and the edit runtime come from the one
     // disjoint-borrow pair; while `edit`/`vars` live, no host call runs.
     let (edit, vars) = host.edit_and_vars();
-    erase_buffer_impl(vars, &[], &mut edit.buffers, permit.as_ref(), vec![])?;
+    erase_buffer_impl(vars, &[], &mut edit.buffers, permit.as_ref(), &[])?;
     if let Some(delete_range) = deleted {
         signal_after_text_change(host, TextChange::deletion(delete_range))?;
     }
@@ -3068,7 +3035,7 @@ pub(crate) fn erase_buffer_impl<'a, Vars: EditVariableRead<'a>>(
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &mut BufferManager,
     permit: Option<&ModificationPermit>,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> EvalResult {
     expect_args("erase-buffer", &args, 0)?;
     let Some(current_id) = buffers.current_buffer_id() else {
@@ -3111,27 +3078,18 @@ pub(crate) fn erase_buffer_impl<'a, Vars: EditVariableRead<'a>>(
 /// `(buffer-substring-no-properties START END)` — same as buffer-substring
 /// (text properties not yet implemented at the Lisp value level).
 #[doc(hidden)]
-#[inline]
 pub fn builtin_buffer_substring_no_properties<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
+    start: Value,
+    end: Value,
 ) -> EvalResult {
-    builtin_buffer_substring_no_properties_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_buffer_substring_no_properties_slice<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: &[Value],
-) -> EvalResult {
-    expect_args("buffer-substring-no-properties", &args, 2)?;
     // No Lisp runs between resolving the region and copying it (the
     // fontify hook belongs to `buffer-substring`, not this one), so the
     // character count the resolver computed still describes the bytes.
     let Some((byte_range, chars)) = current_buffer_accessible_char_region_with_chars(
         &host.edit_and_vars().0.buffers,
-        &args[0],
-        &args[1],
+        &start,
+        &end,
     )?
     else {
         return Ok(Value::heap_string(
@@ -3154,16 +3112,6 @@ pub fn builtin_buffer_substring_no_properties_slice<H: crate::emacs_core::edit_h
 }
 
 /// `(following-char)` — return character after point (0 if at end).
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_following_char<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_args("following-char", &args, 0)?;
-    following_char_value(&host.edit_and_vars().0.buffers)
-}
-
 #[doc(hidden)]
 pub fn builtin_following_char_0<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
@@ -3190,20 +3138,9 @@ fn following_char_value(buffers: &BufferManager) -> EvalResult {
 
 /// `(preceding-char)` — return character before point (0 if at beginning).
 #[doc(hidden)]
-#[inline]
 pub fn builtin_preceding_char<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
 ) -> EvalResult {
-    builtin_preceding_char_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_preceding_char_slice<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: &[Value],
-) -> EvalResult {
-    expect_args("preceding-char", &args, 0)?;
     match host.edit_and_vars().0.buffers.current_buffer() {
         Some(buf) => {
             let accessible = buf.accessible_emacs_byte_region();
@@ -3306,15 +3243,7 @@ fn cons_to_unsigned(value: Value, max: u64) -> Result<u64, Flow> {
 /// `(group-name GID)` — return the group name for numeric GID, or nil if unknown.
 /// Matches GNU `Fgroup_name` (`src/editfns.c:1175-1191`).
 #[doc(hidden)]
-#[inline]
-pub fn builtin_group_name(args: Vec<Value>) -> EvalResult {
-    builtin_group_name_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_group_name_slice(args: &[Value]) -> EvalResult {
-    expect_args("group-name", &args, 1)?;
-    let arg = args[0];
+pub fn builtin_group_name(arg: Value) -> EvalResult {
     if !matches!(
         arg.kind(),
         ValueKind::Fixnum(_)
@@ -3339,15 +3268,8 @@ pub fn builtin_group_name_slice(args: &[Value]) -> EvalResult {
 /// With USE-FLOATS non-nil, returns 3 floats.
 /// With USE-FLOATS nil/omitted, returns 3 integers scaled by 100.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_load_average(args: Vec<Value>) -> EvalResult {
-    builtin_load_average_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_load_average_slice(args: &[Value]) -> EvalResult {
-    expect_max_args("load-average", &args, 1)?;
-    let use_floats = args.first().is_some_and(|value| value.is_truthy());
+pub fn builtin_load_average(use_floats: Value) -> EvalResult {
+    let use_floats = use_floats.is_truthy();
     let loads = read_load_average().unwrap_or([0.0, 0.0, 0.0]);
     if use_floats {
         Ok(Value::list(vec![
@@ -3367,17 +3289,10 @@ pub fn builtin_load_average_slice(args: &[Value]) -> EvalResult {
 /// `(logcount INTEGER)` — return the number of 1 bits for nonnegative integers,
 /// or the number of 0 bits in two's-complement form for negative integers.
 #[doc(hidden)]
-#[inline]
-pub fn builtin_logcount(args: Vec<Value>) -> EvalResult {
-    builtin_logcount_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_logcount_slice(args: &[Value]) -> EvalResult {
-    expect_args("logcount", &args, 1)?;
-    match args[0].kind() {
+pub fn builtin_logcount(integer: Value) -> EvalResult {
+    match integer.kind() {
         ValueKind::Veclike(VecLikeType::Bignum) => {
-            let n = args[0].as_bignum().expect("bignum kind");
+            let n = integer.as_bignum().expect("bignum kind");
             let bits = if *n < 0 {
                 n.checked_count_zeros()
                     .expect("negative bignum has zero count")
@@ -3397,7 +3312,7 @@ pub fn builtin_logcount_slice(args: &[Value]) -> EvalResult {
         }
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("integerp"), args[0]],
+            vec![Value::symbol("integerp"), integer],
         )),
     }
 }
@@ -3545,18 +3460,11 @@ fn encode_translation_to(to: &Value, multibyte: bool) -> Vec<u8> {
 /// `(([FROM-CHAR ...] . TO) ...)` form is currently treated as identity
 /// (no lookahead) — this is a known pragmatic deviation, marked TODO.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_translate_region_internal<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_translate_region_internal_slice(host, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_translate_region_internal_slice<H: crate::emacs_core::edit_host::EditHost>(
-    host: &mut H,
-    args: &[Value],
+    start: Value,
+    end: Value,
+    table_val: Value,
 ) -> EvalResult {
     use neovm_value::chartab::{builtin_char_table_subtype, ct_lookup_with_symbols, is_char_table};
     use neovm_value::emacs_char::{
@@ -3564,8 +3472,7 @@ pub fn builtin_translate_region_internal_slice<H: crate::emacs_core::edit_host::
         string_char_advance,
     };
 
-    expect_args("translate-region-internal", &args, 3)?;
-    let table = &args[2];
+    let table = &table_val;
 
     // ----- Validate TABLE ----------------------------------------------------
     // The epoch-checked borrow is materialized to owned bytes up front: its
@@ -3583,7 +3490,7 @@ pub fn builtin_translate_region_internal_slice<H: crate::emacs_core::edit_host::
         ));
     }
     if is_ct_table {
-        let purpose = builtin_char_table_subtype(vec![*table])?;
+        let purpose = builtin_char_table_subtype(*table)?;
         let translation_sym = Value::symbol("translation-table");
         if !neovm_value::value::eq_value_swp(
             &purpose,
@@ -3603,8 +3510,8 @@ pub fn builtin_translate_region_internal_slice<H: crate::emacs_core::edit_host::
     // ----- Resolve region in the current buffer ------------------------------
     let (buffer_id, byte_range) = normalize_current_buffer_region_bounds_in_manager(
         &host.edit_and_vars().0.buffers,
-        &args[0],
-        &args[1],
+        &start,
+        &end,
     )?;
     if byte_range.is_empty() {
         return Ok(Value::fixnum(0));

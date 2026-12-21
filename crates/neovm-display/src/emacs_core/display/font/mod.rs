@@ -498,11 +498,7 @@ fn build_frame_font_object_from_resolution(
             .map(LispString::from_utf8)
             .as_ref(),
         OpenedFontMetrics::from_probe(opened.metrics),
-        opened
-            .capability
-            .as_deref()
-            .map(otf_capability_to_lisp)
-            .unwrap_or(Value::NIL),
+        opened.capability.clone(),
         canonical.identity.clone(),
     )
 }
@@ -548,7 +544,7 @@ pub(crate) fn try_resolve_live_frame_font_request_with_lface(
         // The state entry point has no evaluator, so capture the caller's
         // live binding here and carry it in the request (GNU reads
         // `face-font-rescale-alist` at this open).
-        let rescale_rules = super::fontset::capture_face_font_rescale_rules_arc(eval);
+        let rescale_rules = capture_frame_rescale_rules(eval, frame_id);
         return Ok(eval.with_local_display_host_opt(|eval, display_host| {
             try_resolve_live_frame_font_request_in_state(
                 eval.frame_manager(),
@@ -1631,7 +1627,7 @@ pub(crate) fn publish_face_attribute_to_frame_parameter(
     // but Lisp advice around `modify-frame-parameters` is not invoked.
     super::frame::builtin_modify_frame_parameters(
         eval,
-        vec![
+        &[
             Value::make_frame(frame_id.0),
             Value::list(vec![Value::cons(parameter.symbol(), value)]),
         ],
@@ -1811,6 +1807,12 @@ impl<'a> OpenedFont<'a> {
 
     fn query_vector(self) -> Value {
         let m = self.data.metrics;
+        let capability = self
+            .data
+            .capability
+            .as_deref()
+            .map(otf_capability_to_lisp)
+            .unwrap_or(Value::NIL);
         Value::vector(vec![
             self.property("name"),
             self.property("file"),
@@ -1820,18 +1822,24 @@ impl<'a> OpenedFont<'a> {
             Value::fixnum(m.descent),
             Value::fixnum(m.space_width),
             Value::fixnum(m.average_width),
-            self.data.capability,
+            capability,
         ])
     }
 
     fn info_vector(self) -> Value {
+        let capability = self
+            .data
+            .capability
+            .as_deref()
+            .map(otf_capability_to_lisp)
+            .unwrap_or(Value::NIL);
         self.data.metrics.info_vector(
             OpenedFontNames {
                 opened: self.property("name"),
                 full: self.property("full-name"),
             },
             self.property("file"),
-            self.data.capability,
+            capability,
         )
     }
 }
@@ -2989,12 +2997,7 @@ pub(crate) fn font_spec_from_name(name: &str) -> Result<Option<Value>, Flow> {
 /// `font_spec_from_name`), a font-spec, font-entity, or font-object.  The result
 /// is `(:family F :height H :weight W :slant S :width WD)` with absent keys
 /// omitted.
-#[inline]
-pub(crate) fn font_face_attributes(args: Vec<Value>) -> EvalResult {
-    font_face_attributes_slice(&args)
-}
-
-pub(crate) fn font_face_attributes_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn font_face_attributes(args: &[Value]) -> EvalResult {
     expect_min_args("font-face-attributes", &args, 1)?;
     expect_max_args("font-face-attributes", &args, 2)?;
 
@@ -3091,12 +3094,7 @@ pub(crate) fn font_face_attributes_slice(args: &[Value]) -> EvalResult {
 /// font-entity, or font-object.  We represent all of these as tagged vectors
 /// with `:font-spec` keyword at position 0.
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-#[inline]
-pub(crate) fn fontp(args: Vec<Value>) -> EvalResult {
-    fontp_slice(&args)
-}
-
-pub(crate) fn fontp_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn fontp(args: &[Value]) -> EvalResult {
     expect_max_args("fontp", &args, 2)?;
     expect_min_args("fontp", &args, 1)?;
     let object = &args[0];
@@ -3123,12 +3121,7 @@ pub(crate) fn fontp_slice(args: &[Value]) -> EvalResult {
 /// Usage: `(font-spec :family "Monospace" :weight 'normal :size 12)`
 ///
 /// Returns a vector `[:font-spec :family "Monospace" :weight normal :size 12]`.
-#[inline]
-pub(crate) fn font_spec(args: Vec<Value>) -> EvalResult {
-    font_spec_slice(&args)
-}
-
-pub(crate) fn font_spec_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn font_spec(args: &[Value]) -> EvalResult {
     let mut elems: Vec<Value> = Vec::with_capacity(1 + args.len());
     elems.push(Value::keyword(FONT_SPEC_TAG));
 
@@ -3201,12 +3194,7 @@ pub(crate) fn font_spec_slice(args: &[Value]) -> EvalResult {
 
 /// `(font-get FONT PROP)` -- get a property value from a font-spec.
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-#[inline]
-pub(crate) fn font_get(args: Vec<Value>) -> EvalResult {
-    font_get_slice(&args)
-}
-
-pub(crate) fn font_get_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn font_get(args: &[Value]) -> EvalResult {
     expect_args("font-get", &args, 2)?;
     if !is_font(&args[0]) {
         return Err(signal(
@@ -3248,7 +3236,11 @@ pub(crate) fn font_get_slice(args: &[Value]) -> EvalResult {
                 if name.trim_start_matches(':') == "otf"
                     && let Some(data) = args[0].as_font_data()
                 {
-                    return Ok(font_object_otf_capability(data.capability));
+                    return Ok(data
+                        .capability
+                        .as_deref()
+                        .map(otf_capability_pair_to_lisp)
+                        .unwrap_or(Value::NIL));
                 }
                 return Ok(font_vector_get_flexible(elems, name).unwrap_or(Value::NIL));
             }
@@ -3272,23 +3264,8 @@ fn font_object_only_slot(key: &Value) -> bool {
     )
 }
 
-/// Opened font objects store `(opentype . (GSUB . GPOS))` for `font-info`;
-/// GNU's `Ffont_get` exposes the raw `(GSUB . GPOS)` pair.
-fn font_object_otf_capability(capability: Value) -> Value {
-    if capability.is_cons() && capability.cons_car().is_bare_symbol_named("opentype") {
-        capability.cons_cdr()
-    } else {
-        capability
-    }
-}
-
 /// `(font-put FONT PROP VAL)` -- set a property in a font-spec and return VAL.
-#[inline]
-pub(crate) fn font_put(args: Vec<Value>) -> EvalResult {
-    font_put_slice(&args)
-}
-
-pub(crate) fn font_put_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn font_put(args: &[Value]) -> EvalResult {
     expect_args("font-put", &args, 3)?;
     if !is_font_spec(&args[0]) {
         return Err(signal(
@@ -3316,33 +3293,17 @@ pub(crate) fn font_put_slice(args: &[Value]) -> EvalResult {
 /// `Flist_fonts` (src/font.c) is the entity enumeration below `x-list-fonts`,
 /// so both share one implementation; the font-spec's `:otf` requirement is
 /// carried by `font_list_query` into the native entity filter.
-#[inline]
 pub(crate) fn list_fonts(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    list_fonts_slice(eval, &args)
-}
-
-pub(crate) fn list_fonts_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    list_fonts_for_pattern_slice(eval, args)
+    list_fonts_for_pattern(eval, args)
 }
 
 /// Enumerate the native entities used to resolve an XLFD pattern.
 /// Kept private to `x-list-fonts`; the public `list-fonts` surface retains
 /// its preexisting behavior until its broader property contracts are added.
-#[cfg(test)]
 fn list_fonts_for_pattern(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    list_fonts_for_pattern_slice(eval, &args)
-}
-
-fn list_fonts_for_pattern_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3413,7 +3374,7 @@ fn list_fonts_for_pattern_slice(
     };
     let mut accept = |listed: &neovm_eval::emacs_core::eval::ListedFontEntity| {
         let entity = listed_font_entity(listed);
-        let name = font_xlfd_name(vec![entity, Value::NIL, Value::T])?;
+        let name = font_xlfd_name(&[entity, Value::NIL, Value::T])?;
         if let Some(name) = name.as_utf8_str() {
             for pattern in &patterns {
                 if neovm_text::emacs_core::regex::predicate_match_ignore_case(pattern, name)
@@ -3660,14 +3621,14 @@ pub(crate) fn x_list_fonts(
                 .filter(|value| !value.is_nil())
                 .and_then(|value| value.as_fixnum())
                 .unwrap_or(1);
-            font_put(vec![spec, Value::keyword("size"), Value::fixnum(size)])?;
-            font_put(vec![
+            font_put(&[spec, Value::keyword("size"), Value::fixnum(size)])?;
+            font_put(&[
                 spec,
                 Value::keyword("avgwidth"),
                 Value::fixnum(average_width.saturating_mul(width)),
             ])?;
         }
-        list_fonts_for_pattern_slice(
+        list_fonts_for_pattern(
             eval,
             &[
                 spec,
@@ -3677,17 +3638,17 @@ pub(crate) fn x_list_fonts(
             ],
         )
     })?;
-    let size = font_get_slice(&[spec, Value::keyword("size")])?;
+    let size = font_get(&[spec, Value::keyword("size")])?;
     let mut names = Vec::new();
     for entity in list_iter(entities) {
-        if font_get(vec![entity, Value::keyword("size")])?
+        if font_get(&[entity, Value::keyword("size")])?
             .as_fixnum()
             .is_none_or(|size| size == 0)
             && !size.is_nil()
         {
             font_put_entity_field(entity, "size", size);
         }
-        names.push(font_xlfd_name(vec![entity, Value::NIL, Value::T])?);
+        names.push(font_xlfd_name(&[entity, Value::NIL, Value::T])?);
     }
     Ok(Value::list(names))
 }
@@ -3850,15 +3811,7 @@ fn font_spec_resolve_request(
 /// Context-aware variant of `find-font`.
 ///
 /// Accepts live frame designators in the optional FRAME slot.
-#[inline]
 pub(crate) fn find_font(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    find_font_slice(eval, &args)
-}
-
-pub(crate) fn find_font_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -3926,19 +3879,18 @@ fn match_font_spec_request(
 /// Mirrors GNU `Fclear_font_cache` (`src/font.c:4576-4586`): clears only
 /// cached opened-font / layout font caches via the font host and never wipes
 /// dynamic Lisp face definitions or face attributes (`FACE_ATTR_STATE`).
-#[inline]
 pub(crate) fn clear_font_cache(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    clear_font_cache_slice(eval, &args)
-}
-
-pub(crate) fn clear_font_cache_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     expect_max_args("clear-font-cache", &args, 0)?;
+    neovm_eval::emacs_core::eval::data::face::bump_font_cache_generation();
+    let frame_ids: Vec<FrameId> = eval.frame_manager().frame_list();
+    for fid in frame_ids {
+        if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+            frame.face_realization.clear_font_caches();
+        }
+    }
     eval.font_host(neovm_eval::emacs_core::eval::font_host::FontHostRequest::ClearFontCache)?;
     Ok(Value::NIL)
 }
@@ -3946,15 +3898,7 @@ pub(crate) fn clear_font_cache_slice(
 /// Context-aware variant of `font-family-list`.
 ///
 /// Accepts live frame designators in the optional FRAME slot.
-#[inline]
 pub(crate) fn font_family_list(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    font_family_list_slice(eval, &args)
-}
-
-pub(crate) fn font_family_list_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4035,7 +3979,7 @@ pub(crate) fn fontset_xlfd_with_registry(font: &Value, registry_alias: &str) -> 
 }
 
 fn rendered_xlfd(elems: &[Value]) -> Option<String> {
-    let rendered = font_xlfd_name(vec![Value::vector(elems.to_vec()), Value::NIL]).ok()?;
+    let rendered = font_xlfd_name(&[Value::vector(elems.to_vec()), Value::NIL]).ok()?;
     rendered
         .is_string()
         .then(|| font_string_text(&rendered))
@@ -4044,12 +3988,7 @@ fn rendered_xlfd(elems: &[Value]) -> Option<String> {
 
 /// `(font-xlfd-name FONT &optional FOLD-WILDCARDS)` -- render font-spec fields
 /// into an XLFD string; wildcard folding is supported in compatibility mode.
-#[inline]
-pub(crate) fn font_xlfd_name(args: Vec<Value>) -> EvalResult {
-    font_xlfd_name_slice(&args)
-}
-
-pub(crate) fn font_xlfd_name_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn font_xlfd_name(args: &[Value]) -> EvalResult {
     expect_min_args("font-xlfd-name", &args, 1)?;
     expect_max_args("font-xlfd-name", &args, 3)?;
     if !is_font(&args[0]) {
@@ -4134,15 +4073,7 @@ pub(crate) fn font_xlfd_name_slice(args: &[Value]) -> EvalResult {
 /// argument shape and returns nil for accepted objects.  GNU
 /// `composition_gstring_cache_clear_font` (src/composite.c:670-680) also drops
 /// every cached gstring whose header references this font object.
-#[inline]
 pub(crate) fn close_font(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    close_font_slice(eval, &args)
-}
-
-pub(crate) fn close_font_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -4243,7 +4174,9 @@ fn face_remapping_for_buffer(
     }
 }
 
-fn face_remapping_value_for_current_buffer(eval: &neovm_eval::emacs_core::eval::Context) -> Value {
+pub(crate) fn face_remapping_value_for_current_buffer(
+    eval: &neovm_eval::emacs_core::eval::Context,
+) -> Value {
     eval.edit
         .buffers
         .current_buffer()
@@ -4480,7 +4413,7 @@ pub(crate) fn build_font_object_with_pixel_size(
         None,
         None,
         OpenedFontMetrics::fallback(pixel_size.unwrap_or(1)),
-        Value::NIL,
+        None,
         neomacs_display_protocol::font::ResolvedFontIdentity::from_memory(
             neomacs_display_protocol::font::FontBackendKind::Fontconfig,
             format!("test:{stable_name}"),
@@ -4496,7 +4429,7 @@ pub(crate) fn build_font_object_with_pixel_size(
 pub(crate) fn font_name_for_face(face: &RuntimeFace) -> Value {
     let mut fields = font_object_property_fields(face, None);
     fields[0] = Value::keyword(FONT_ENTITY_TAG);
-    font_xlfd_name(vec![Value::vector(fields)]).unwrap_or(Value::NIL)
+    font_xlfd_name(&[Value::vector(fields)]).unwrap_or(Value::NIL)
 }
 
 fn font_object_property_fields(face: &RuntimeFace, pixel_size: Option<i64>) -> Vec<Value> {
@@ -4563,7 +4496,7 @@ fn finish_opened_font(
     file: Option<&LispString>,
     full_name: Option<&LispString>,
     metrics: OpenedFontMetrics,
-    capability: Value,
+    capability: Option<std::sync::Arc<neovm_eval::emacs_core::eval::FontOtfCapability>>,
     identity: ResolvedFontIdentity,
 ) -> Value {
     // Render the public XLFD before changing the representation from an
@@ -4571,7 +4504,7 @@ fn finish_opened_font(
     let mut xlfd_fields = fields.clone();
     xlfd_fields[0] = Value::keyword(FONT_ENTITY_TAG);
     let xlfd_source = Value::vector(xlfd_fields);
-    let name = font_xlfd_name(vec![xlfd_source]).unwrap_or(Value::NIL);
+    let name = font_xlfd_name(&[xlfd_source]).unwrap_or(Value::NIL);
     let full_name = full_name
         .cloned()
         .map(Value::heap_string)
@@ -4739,11 +4672,7 @@ fn opened_font_from_resolved_match_with_size(
             .map(LispString::from_utf8)
             .as_ref(),
         OpenedFontMetrics::from_probe(opened.metrics),
-        opened
-            .capability
-            .as_deref()
-            .map(otf_capability_to_lisp)
-            .unwrap_or(Value::NIL),
+        opened.capability.clone(),
         canonical.identity.clone(),
     )
 }
@@ -4800,7 +4729,7 @@ pub fn font_object_from_opened(
         // and `query-font` returns it; the strike it rendered is unchanged.
         let mut xlfd_fields = fields.clone();
         xlfd_fields[0] = Value::keyword(FONT_ENTITY_TAG);
-        let name = font_xlfd_name(vec![Value::vector(xlfd_fields)]).unwrap_or(Value::NIL);
+        let name = font_xlfd_name(&[Value::vector(xlfd_fields)]).unwrap_or(Value::NIL);
         font_parse_set(&mut fields, "name", name);
         metrics.pixel_size = driver_pixel_size.lisp_value();
     }
@@ -4808,7 +4737,7 @@ pub fn font_object_from_opened(
         neovm_value::tagged::header::LispValueVec::owned(fields),
         metrics,
         data.render_pixel_size,
-        data.capability,
+        data.capability.clone(),
         data.identity.clone(),
     ))
 }
@@ -4838,7 +4767,7 @@ pub(crate) fn font_name_value(font_like: &Value) -> Option<Value> {
                     _ => None,
                 };
             }
-            match font_xlfd_name(vec![*font_like]) {
+            match font_xlfd_name(&[*font_like]) {
                 Ok(v) if v.is_string() => Some(v),
                 _ => None,
             }
@@ -4982,16 +4911,17 @@ fn gnu_style_first_name(
         .map(|row| row[0])
 }
 
-/// Open an entity at the requested size and report the actual metrics,
-/// following GNU font.c `font_open_entity`. A fixed-size entity takes
-/// precedence over the request; a driver-chosen size is the native driver's call.
-/// The returned names describe that opened font, never the frame font.
-fn font_info_vector_for_entity(
+/// Open an entity at the requested size and return an immutable pure-Rust
+/// snapshot of its `font-info` payload, following GNU font.c `font_open_entity`.
+/// A fixed-size entity takes precedence over the request; a driver-chosen size
+/// is the native driver's call. The returned names describe that opened font,
+/// never the frame font.
+fn font_info_snapshot_for_entity(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: crate::window::FrameId,
     entity: &Value,
     requested_size: FontOpeningSize,
-) -> Result<Option<Value>, Flow> {
+) -> Result<Option<neovm_eval::emacs_core::eval::data::face::CachedNamedFontInfo>, Flow> {
     let symbol_mode = eval.symbol_mode();
     let Some(elems) = entity.as_vector_data().map(|elems| elems.clone()) else {
         return Ok(None);
@@ -5030,7 +4960,7 @@ fn font_info_vector_for_entity(
     // metrics" as before; a quit or other hop terminal propagates.
     // ENTITY may be freshly built (a font name) and ELEMS is its field
     // copy: both are read after the hops below (S3b.1 hop-roots).
-    let mut roots: Vec<Value> = std::iter::once(*entity)
+    let roots: Vec<Value> = std::iter::once(*entity)
         .chain(elems.iter().copied())
         .collect();
     let Some(opened) = eval.routed_host_hop(roots.as_slice(), |eval| {
@@ -5041,21 +4971,22 @@ fn font_info_vector_for_entity(
     };
     let probe = opened.metrics;
     let driver_pixel_size = opened.driver_pixel_size;
-    let file_value = opened
-        .file
-        .map(Value::heap_string)
-        .or_else(|| font_vector_get_flexible(&elems, "file").filter(|value| value.is_string()))
-        .unwrap_or(Value::NIL);
+    let file = opened.file.or_else(|| {
+        font_vector_get_flexible(&elems, "file").and_then(|value| value.as_lisp_string().cloned())
+    });
     // Element 14: (opentype GSUB . GPOS) like GNU's
     // `Fcons (Qopentype, otf_capability (font))` (font.c Ffont_info).
-    let capability = match opened.capability.as_deref() {
-        Some(capability) => otf_capability_to_lisp(capability),
-        None => match file_value.as_utf8_str().map(str::to_owned) {
-            Some(file) => {
-                roots.push(file_value);
-                eval.routed_host_hop(roots.as_slice(), |eval| otf_capability_lisp(eval, &file))?
-            }
-            None => Value::NIL,
+    let capability = match opened.capability {
+        Some(capability) => Some(capability),
+        None => match file
+            .as_ref()
+            .and_then(|s| s.as_utf8_str())
+            .map(str::to_owned)
+        {
+            Some(file_path) => eval.routed_host_hop(roots.as_slice(), |eval| {
+                otf_capability_data(eval, &file_path)
+            })?,
+            None => None,
         },
     };
 
@@ -5090,19 +5021,46 @@ fn font_info_vector_for_entity(
         avg_width,
         registry
     );
+    let full_name = font_full_name(&elems, driver_pixel_size.lisp_value());
 
     let metrics = OpenedFontMetrics {
         pixel_size: driver_pixel_size.lisp_value(),
         ..OpenedFontMetrics::from_probe(probe)
     };
-    Ok(Some(metrics.info_vector(
+    Ok(Some(
+        neovm_eval::emacs_core::eval::data::face::CachedNamedFontInfo {
+            opened_name,
+            full_name,
+            metrics,
+            file,
+            capability,
+        },
+    ))
+}
+
+/// Materialize a fresh 14-element Lisp vector (with fresh strings and a fresh
+/// OpenType capability cons tree) from an immutable [`CachedNamedFontInfo`].
+fn materialize_named_font_info(
+    info: &neovm_eval::emacs_core::eval::data::face::CachedNamedFontInfo,
+) -> Value {
+    let file_value = info
+        .file
+        .clone()
+        .map(Value::heap_string)
+        .unwrap_or(Value::NIL);
+    let capability = info
+        .capability
+        .as_deref()
+        .map(otf_capability_to_lisp)
+        .unwrap_or(Value::NIL);
+    info.metrics.info_vector(
         OpenedFontNames {
-            opened: Value::string(opened_name),
-            full: Value::string(font_full_name(&elems, driver_pixel_size.lisp_value())),
+            opened: Value::string(&info.opened_name),
+            full: Value::string(&info.full_name),
         },
         file_value,
         capability,
-    )))
+    )
 }
 
 /// `font-info`'s metrics probe where the display host is (S3b.1 class
@@ -5194,26 +5152,23 @@ fn font_full_name(fields: &[Value], pixel_size: i64) -> String {
     full_name
 }
 
-/// `(opentype GSUB . GPOS)` for a font file, or nil when unavailable.
+/// OpenType capability snapshot for a font file, or `None` when unavailable.
 /// FILE's OpenType capability where the display host is (S3b.1 class
-/// 1b-ii). A host refusal or no catalog is nil, as before; a quit or other
+/// 1b-ii). A host refusal or no catalog is `None`, as before; a quit or other
 /// hop terminal propagates.
-fn otf_capability_lisp(
+fn otf_capability_data(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     file: &str,
-) -> Result<Value, Flow> {
+) -> Result<Option<std::sync::Arc<neovm_eval::emacs_core::eval::FontOtfCapability>>, Flow> {
     match eval.host_route_tier() {
         neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
             return Ok(eval
                 .with_local_display_host(|_eval, host| host.font_otf_capability(file, 0))
                 .expect("LocalMain has host")
                 .ok()
-                .flatten()
-                .as_deref()
-                .map(otf_capability_to_lisp)
-                .unwrap_or(Value::NIL));
+                .flatten());
         }
-        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(Value::NIL),
+        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(None),
         neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
         | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {}
     }
@@ -5223,13 +5178,10 @@ fn otf_capability_lisp(
             file: file.to_owned(),
             index: 0,
         })? {
-            Some(FontHostReply::Otf(Some((gsub, gpos)))) => {
-                otf_capability_to_lisp(&neovm_eval::emacs_core::eval::FontOtfCapability {
-                    gsub,
-                    gpos,
-                })
-            }
-            Some(_) | None => Value::NIL,
+            Some(FontHostReply::Otf(Some((gsub, gpos)))) => Some(std::sync::Arc::new(
+                neovm_eval::emacs_core::eval::FontOtfCapability { gsub, gpos },
+            )),
+            Some(_) | None => None,
         },
     )
 }
@@ -5262,12 +5214,13 @@ pub(crate) fn opened_font_otf_builds() -> u64 {
     OPENED_FONT_OTF_BUILDS.with(|count| count.get())
 }
 
-fn otf_capability_to_lisp(caps: &neovm_eval::emacs_core::eval::FontOtfCapability) -> Value {
+fn otf_capability_pair_to_lisp(caps: &neovm_eval::emacs_core::eval::FontOtfCapability) -> Value {
     note_opened_font_otf_build();
-    Value::cons(
-        Value::symbol("opentype"),
-        Value::cons(otf_side_to_lisp(&caps.gsub), otf_side_to_lisp(&caps.gpos)),
-    )
+    Value::cons(otf_side_to_lisp(&caps.gsub), otf_side_to_lisp(&caps.gpos))
+}
+
+fn otf_capability_to_lisp(caps: &neovm_eval::emacs_core::eval::FontOtfCapability) -> Value {
+    Value::cons(Value::symbol("opentype"), otf_capability_pair_to_lisp(caps))
 }
 
 /// Lisp form of one GSUB/GPOS side: list of `(SCRIPT (LANGSYS FEATURES...)
@@ -5362,7 +5315,7 @@ pub(crate) fn resolve_font_match(
     // font open. Capture the caller's live binding here, at the evaluator
     // boundary, so this open carries it and no other thread or `let` scope
     // can observe it.
-    let rescale_rules = super::fontset::capture_face_font_rescale_rules_arc(eval);
+    let rescale_rules = capture_frame_rescale_rules(eval, frame_id);
     // GNU `reorder_font_vector` reads `current-iso639-language` live while
     // ranking a spec with `:lang` and no charset definition.
     let _ = super::fontset::refresh_current_iso639_language(eval);
@@ -5450,15 +5403,7 @@ fn realized_fontset_at(
 
 /// `(font-at POSITION &optional WINDOW STRING)` -- resolve the effective font
 /// object for the target buffer or string position.
-#[inline]
 pub(crate) fn font_at(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    font_at_slice(eval, &args)
-}
-
-pub(crate) fn font_at_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -5541,7 +5486,7 @@ pub(crate) fn font_at_slice(
         if let Some(matched) =
             resolve_font_match(eval, frame_id, character, &face, None, preferred_charset)?
         {
-            return Ok(opened_font_from_resolved_match(&face, &matched));
+            return Ok(realized_face_font_object(eval, frame_id, &face, &matched));
         }
         return Ok(Value::NIL);
     }
@@ -5604,7 +5549,7 @@ pub(crate) fn font_at_slice(
         realized_fontset,
         preferred_charset,
     )? {
-        return Ok(opened_font_from_resolved_match(&face, &matched));
+        return Ok(realized_face_font_object(eval, frame_id, &face, &matched));
     }
     Ok(Value::NIL)
 }
@@ -5630,14 +5575,13 @@ type CompositionFontCacheKey = (
     Option<SymId>,
 );
 
-/// Pure-Rust, GC-safe pass cache active only inside a
-/// [`CompositionFontPassGuard`] (e.g. one window's
-/// `resolve_automatic_composition_advances`).
+/// Pure-Rust, GC-safe cache held by one [`DisplayCompositionFontMemo`] (one
+/// window's `resolve_automatic_composition_advances` pass).
 ///
 /// Stores ZERO raw Lisp `Value`s: resolved fonts are indexed indirectly by
 /// their key into `frame.face_realization.opened_font_objects` (which is a
 /// GC root), so a GC cycle during a font open can never leave a dangling
-/// handle in thread-local storage.
+/// handle in the pass.
 struct CompositionFontPassCache {
     buffer_id: neovm_edit::buffer::BufferId,
     buffer_modiff: i64,
@@ -5651,7 +5595,10 @@ struct CompositionFontPassCache {
     overlays_empty: bool,
     no_text_face_props: bool,
     no_charset_props: bool,
-    resolved_fonts: rustc_hash::FxHashMap<CompositionFontCacheKey, Option<String>>,
+    resolved_fonts: rustc_hash::FxHashMap<
+        CompositionFontCacheKey,
+        Option<neovm_eval::emacs_core::eval::data::face::RealizedFontObjectKey>,
+    >,
 }
 
 impl CompositionFontPassCache {
@@ -5676,47 +5623,69 @@ enum CompositionFontPassState {
     Warm(Box<CompositionFontPassCache>),
 }
 
-thread_local! {
-    static COMPOSITION_FONT_PASS: std::cell::RefCell<Option<CompositionFontPassState>> =
-        const { std::cell::RefCell::new(None) };
+/// The display layer's
+/// [`CompositionFontMemo`](neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontMemo):
+/// the pass cache, built on the first lookup and rebuilt when Lisp ran or the
+/// buffer, overlays or faces changed since.
+struct DisplayCompositionFontMemo {
+    state: CompositionFontPassState,
 }
 
-/// RAII scope guard enabling pass-local memoization inside
-/// [`composition_font_or_frame_at`] for a single layout window's
-/// automatic-composition resolution pass.
-///
-/// Restores any outer pass state on drop (including unwinds) and is cleared
-/// automatically via [`invalidate_composition_font_pass`] before any Lisp
-/// composition rule executes.
-#[must_use]
-pub struct CompositionFontPassGuard {
-    previous: Option<CompositionFontPassState>,
-}
+impl neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontMemo
+    for DisplayCompositionFontMemo
+{
+    fn font_or_frame_at(
+        &mut self,
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        pos: i64,
+    ) -> Option<Value> {
+        let state = std::mem::replace(&mut self.state, CompositionFontPassState::Armed);
+        let mut active_cache = match state {
+            CompositionFontPassState::Warm(cache) => {
+                let still_valid = eval.edit.buffers.current_buffer().is_some_and(|buf| {
+                    cache.is_valid_for(
+                        buf.id(),
+                        buf.modified_tick(),
+                        buf.overlay_modified_tick(),
+                        eval.face_change_count(),
+                    )
+                });
+                if still_valid {
+                    Some(cache)
+                } else {
+                    build_composition_font_pass_cache(eval)
+                }
+            }
+            CompositionFontPassState::Armed => build_composition_font_pass_cache(eval),
+        };
+        let result = match active_cache.as_deref_mut() {
+            Some(cache) => composition_font_or_frame_at_with_pass(eval, pos, cache),
+            None => None,
+        };
+        self.state = match active_cache {
+            Some(cache) => CompositionFontPassState::Warm(cache),
+            None => CompositionFontPassState::Armed,
+        };
+        result
+    }
 
-impl Drop for CompositionFontPassGuard {
-    fn drop(&mut self) {
-        COMPOSITION_FONT_PASS.with(|slot| {
-            *slot.borrow_mut() = self.previous.take();
-        });
+    fn invalidate(&mut self) {
+        if matches!(self.state, CompositionFontPassState::Warm(_)) {
+            self.state = CompositionFontPassState::Armed;
+        }
     }
 }
 
-/// Enter a scoped composition font-resolution pass.
-pub fn enter_composition_font_pass() -> CompositionFontPassGuard {
-    let previous = COMPOSITION_FONT_PASS
-        .with(|slot| slot.borrow_mut().replace(CompositionFontPassState::Armed));
-    CompositionFontPassGuard { previous }
-}
-
-/// Invalidate any active [`CompositionFontPassGuard`] before executing Lisp
-/// that may mutate faces, remappings, overlays, or display variables.
-pub(crate) fn invalidate_composition_font_pass() {
-    COMPOSITION_FONT_PASS.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        if matches!(*guard, Some(CompositionFontPassState::Warm(_))) {
-            *guard = Some(CompositionFontPassState::Armed);
-        }
-    });
+/// A fresh composition font pass for one layout window's automatic-composition
+/// resolution, to thread through
+/// `resolve_automatic_composition_gstrings_in_buffer`.
+pub fn composition_font_pass()
+-> neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontPass {
+    neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontPass::new(Box::new(
+        DisplayCompositionFontMemo {
+            state: CompositionFontPassState::Armed,
+        },
+    ))
 }
 
 fn composition_mode_allowed(eval: &mut neovm_eval::emacs_core::eval::Context) -> bool {
@@ -5725,7 +5694,7 @@ fn composition_mode_allowed(eval: &mut neovm_eval::emacs_core::eval::Context) ->
         return false;
     }
     if let Some(inhibited_tty) = mode.as_utf8_str()
-        && let Ok(tty) = super::terminal::pure::builtin_tty_type(eval, vec![])
+        && let Ok(tty) = super::terminal::pure::builtin_tty_type(eval, &[])
         && tty.as_utf8_str() == Some(inhibited_tty)
     {
         return false;
@@ -5742,7 +5711,7 @@ fn build_composition_font_pass_cache(
     let current_buffer_id = eval.edit.buffers.current_buffer_id()?;
     let window = super::window_cmds::builtin_get_buffer_window(
         eval,
-        vec![Value::make_buffer(current_buffer_id)],
+        &[Value::make_buffer(current_buffer_id)],
     )
     .ok()?;
     let window_id = window.as_window_id().map(crate::window::WindowId)?;
@@ -5868,12 +5837,12 @@ fn composition_font_or_frame_at_with_pass(
             match cached_entry {
                 None => return None,
                 Some(obj_key) => {
-                    if let Some(existing) = eval
-                        .frame_manager()
-                        .get(frame_id)
-                        .and_then(|frame| frame.face_realization.opened_font_objects.get(obj_key))
-                        .copied()
-                    {
+                    if let Some(existing) = eval.frame_manager().get(frame_id).and_then(|frame| {
+                        frame
+                            .face_realization
+                            .opened_font_objects
+                            .get_owned(obj_key)
+                    }) {
                         return Some(existing);
                     }
                 }
@@ -5906,10 +5875,15 @@ fn composition_font_or_frame_at_with_pass(
             }
             return None;
         };
-        let obj_key = realized_font_object_key(&matched);
+        let device_scale_bits = frame_device_scale(eval.frame_manager(), frame_id)
+            .get()
+            .to_bits();
+        let key_ref = realized_font_object_key_ref(face_ref, &matched, device_scale_bits);
         let font_object =
-            realized_face_font_object_with_key(eval, frame_id, face_ref, &matched, obj_key.clone());
-        cache.resolved_fonts.insert(lookup_key, Some(obj_key));
+            realized_face_font_object_with_key_ref(eval, frame_id, face_ref, &matched, key_ref);
+        cache
+            .resolved_fonts
+            .insert(lookup_key, Some(key_ref.to_owned_key()));
         return Some(font_object);
     }
 
@@ -5978,44 +5952,6 @@ pub(crate) fn composition_font_or_frame_at(
     pos: i64,
     string: Value,
 ) -> Option<Value> {
-    if string.is_nil() {
-        let taken_pass = COMPOSITION_FONT_PASS.with(|slot| slot.borrow_mut().take());
-        if let Some(pass_state) = taken_pass {
-            let mut active_cache = match pass_state {
-                CompositionFontPassState::Warm(cache) => {
-                    let still_valid = eval.edit.buffers.current_buffer().is_some_and(|buf| {
-                        cache.is_valid_for(
-                            buf.id(),
-                            buf.modified_tick(),
-                            buf.overlay_modified_tick(),
-                            eval.face_change_count(),
-                        )
-                    });
-                    if still_valid {
-                        Some(cache)
-                    } else {
-                        build_composition_font_pass_cache(eval)
-                    }
-                }
-                CompositionFontPassState::Armed => build_composition_font_pass_cache(eval),
-            };
-            let result = match active_cache.as_deref_mut() {
-                Some(cache) => composition_font_or_frame_at_with_pass(eval, pos, cache),
-                None => None,
-            };
-            let restored_state = match active_cache {
-                Some(cache) => CompositionFontPassState::Warm(cache),
-                None => CompositionFontPassState::Armed,
-            };
-            COMPOSITION_FONT_PASS.with(|slot| {
-                if slot.borrow().is_none() {
-                    *slot.borrow_mut() = Some(restored_state);
-                }
-            });
-            return result;
-        }
-    }
-
     if !composition_mode_allowed(eval) {
         return None;
     }
@@ -6023,7 +5959,7 @@ pub(crate) fn composition_font_or_frame_at(
     let current_buffer_id = eval.edit.buffers.current_buffer_id()?;
     let window = super::window_cmds::builtin_get_buffer_window(
         eval,
-        vec![Value::make_buffer(current_buffer_id)],
+        &[Value::make_buffer(current_buffer_id)],
     )
     .ok()?;
     let window_id = window.as_window_id().map(crate::window::WindowId)?;
@@ -6113,15 +6049,7 @@ pub(crate) fn composition_font_or_frame_at(
 /// POSITION. A nil POSITION resolves CH in the selected frame's default face.
 /// Returns nil when the current buffer is not displayed, on a non-window frame,
 /// or when no font can be found.
-#[inline]
 pub(crate) fn internal_char_font(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    internal_char_font_slice(eval, &args)
-}
-
-pub(crate) fn internal_char_font_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6194,7 +6122,7 @@ pub(crate) fn internal_char_font_slice(
         // buffer displayable by implication.
         let window = super::window_cmds::builtin_get_buffer_window(
             eval,
-            vec![Value::make_buffer(current_buffer_id)],
+            &[Value::make_buffer(current_buffer_id)],
         )?;
         let Some(window_id) = window.as_window_id().map(crate::window::WindowId) else {
             return Ok(Value::NIL);
@@ -6272,33 +6200,38 @@ pub(crate) fn internal_char_font_slice(
     ))
 }
 
-/// The Lisp font object for this realization, built once per opened font.
+/// The Lisp font object for this opened strike, built once per frame per
+/// font-cache generation.
 ///
-/// GNU returns `face->font` (`src/font.c` `Finternal_char_font`). A later
-/// call with the same realized font is `eq` to the first. Face realization
-/// clears the map, so the next face change builds one new object.
+/// Matches GNU `font_open_entity` (`src/font.c:2935-2986`) and
+/// `Finternal_char_font`: repeated calls resolving the same opened strike stay
+/// `eq` across face-attribute edits and across `font-at` / `internal-char-font`
+/// / composition interleavings, and retire cleanly on `(clear-font-cache)` or
+/// display-host rotation.
 pub(crate) fn realized_face_font_object(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     face: &RuntimeFace,
     matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch,
 ) -> Value {
-    let key = realized_font_object_key(matched);
-    realized_face_font_object_with_key(eval, frame_id, face, matched, key)
+    let device_scale_bits = frame_device_scale(eval.frame_manager(), frame_id)
+        .get()
+        .to_bits();
+    let key_ref = realized_font_object_key_ref(face, matched, device_scale_bits);
+    realized_face_font_object_with_key_ref(eval, frame_id, face, matched, key_ref)
 }
 
-fn realized_face_font_object_with_key(
+fn realized_face_font_object_with_key_ref(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     face: &RuntimeFace,
     matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch,
-    key: String,
+    key_ref: neovm_eval::emacs_core::eval::data::face::RealizedFontObjectKeyRef<'_>,
 ) -> Value {
     if let Some(existing) = eval
         .frame_manager()
         .get(frame_id)
-        .and_then(|frame| frame.face_realization.opened_font_objects.get(&key))
-        .copied()
+        .and_then(|frame| frame.face_realization.opened_font_objects.get(key_ref))
     {
         return existing;
     }
@@ -6307,17 +6240,26 @@ fn realized_face_font_object_with_key(
         frame
             .face_realization
             .opened_font_objects
-            .insert(key, font_object);
+            .insert(key_ref.to_owned_key(), font_object);
     }
     font_object
 }
 
-fn realized_font_object_key(matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch) -> String {
+fn realized_font_object_key_ref<'a>(
+    face: &RuntimeFace,
+    matched: &'a neovm_eval::emacs_core::eval::ResolvedFontMatch,
+    device_scale_bits: u32,
+) -> neovm_eval::emacs_core::eval::data::face::RealizedFontObjectKeyRef<'a> {
     let font = &matched.font;
-    format!(
-        "{}@{}:{}",
-        font.resolved.identity.stable_key, font.metrics.pixel_size, font.resolved.family
-    )
+    neovm_eval::emacs_core::eval::data::face::RealizedFontObjectKeyRef {
+        stable_key: font.resolved.identity.stable_key.as_str(),
+        pixel_size: font.metrics.pixel_size,
+        device_scale_bits,
+        family: font.resolved.family.as_str(),
+        height: neovm_eval::emacs_core::eval::data::face::RealizedFontHeightKey::from_face_height(
+            face.height.as_ref(),
+        ),
+    }
 }
 
 /// GNU Ffont_info has distinct opening semantics for these four inputs.
@@ -6385,14 +6327,75 @@ fn named_font_opening_size(spec: Value, frame: &crate::window::Frame) -> FontOpe
 }
 
 #[inline]
-pub(crate) fn font_info(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    font_info_slice(eval, &args)
+fn current_iso639_language_sym() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| intern("current-iso639-language"))
 }
 
-pub(crate) fn font_info_slice(
+/// Capture `face-font-rescale-alist` for an open on FRAME_ID, offering the
+/// capture FRAME_ID's font-query stamp already holds for reuse (see
+/// [`super::fontset::capture_face_font_rescale_rules_arc`]).
+fn capture_frame_rescale_rules(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+) -> std::sync::Arc<crate::emacs_core::fontset::FontRescaleRules> {
+    let previous = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|frame| frame.face_realization.font_query_cache.rescale_rules());
+    super::fontset::capture_face_font_rescale_rules_arc(eval, previous)
+}
+
+/// Compute the complete, side-effect-free invalidation stamp gating per-frame
+/// `face-font` and `font-info(NAME)` O(1) caches on `frame_id`.
+pub(crate) fn frame_font_query_stamp(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+) -> Option<neovm_eval::emacs_core::eval::data::face::FrameFontQueryStamp> {
+    let lang_value = eval
+        .builtin_var_value(current_iso639_language_sym())
+        .unwrap_or(Value::NIL);
+    let current_iso639_languages =
+        neovm_eval::emacs_core::eval::data::face::CurrentIso639Languages::from_lisp_value(
+            lang_value,
+        );
+    let use_default_font_for_symbols = eval
+        .builtin_var_value(neovm_value::intern::WellKnown::UseDefaultFontForSymbols.id())
+        .is_none_or(|value| !value.is_nil());
+    let char_script_table =
+        eval.builtin_var_value(neovm_value::intern::WellKnown::CharScriptTable.id());
+    let rescale_rules = capture_frame_rescale_rules(eval, frame_id);
+    let frame = eval.frame_manager().get(frame_id)?;
+    let frame_fontsize_bits = frame
+        .fixed_parameter(crate::window::FrameQueryParam::Fontsize)
+        .and_then(|value| match value.kind() {
+            ValueKind::Fixnum(points) => Some((points as f64).to_bits()),
+            ValueKind::Float => Some(value.xfloat().to_bits()),
+            _ => None,
+        });
+    let font_drivers = frame.font_drivers.clone();
+    let device_scale_bits = frame_device_scale(eval.frame_manager(), frame_id)
+        .get()
+        .to_bits();
+    Some(
+        neovm_eval::emacs_core::eval::data::face::FrameFontQueryStamp {
+            face_change_count: eval.face_change_count(),
+            fontset_generation: super::fontset::fontset_generation(),
+            char_script_table_generation: super::fontset::char_script_table_generation(),
+            char_script_table,
+            font_cache_generation: neovm_eval::emacs_core::eval::data::face::font_cache_generation(
+            ),
+            device_scale_bits,
+            frame_fontsize_bits,
+            font_drivers,
+            use_default_font_for_symbols,
+            current_iso639_languages,
+            rescale_rules,
+        },
+    )
+}
+
+pub(crate) fn font_info(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6408,11 +6411,12 @@ pub(crate) fn font_info_slice(
 
     let frame_id = WindowSystemFrame::decode(eval, args.get(1))?.id();
 
-    let (entity, size) = match target {
+    let (entity, size, named_cache_key) = match target {
         FontInfoTarget::Opened(opened) => return Ok(opened.info_vector()),
         FontInfoTarget::Entity(entity) => (
             entity,
             FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO),
+            None,
         ),
         FontInfoTarget::Spec(spec) => {
             // GNU font_matching_entity replaces all three style slots with
@@ -6429,12 +6433,30 @@ pub(crate) fn font_info_slice(
             (
                 match_font_spec_request(eval, request)?,
                 FontOpeningSize::DriverChosen(NonPositivePixelSize::ZERO),
+                None,
             )
         }
         FontInfoTarget::Named(name) => {
+            let stamp = frame_font_query_stamp(eval, frame_id);
+            let name_cow: std::borrow::Cow<'_, str> = match name.as_utf8_str() {
+                Some(utf8) => std::borrow::Cow::Borrowed(utf8),
+                None => {
+                    std::borrow::Cow::Owned(font_string_text(&name).expect("validated font name"))
+                }
+            };
+            if let Some(stamp) = stamp.as_ref()
+                && let Some(cached) = eval.frame_manager().get(frame_id).and_then(|frame| {
+                    frame
+                        .face_realization
+                        .font_query_cache
+                        .get_named_font_info(stamp, name_cow.as_ref())
+                })
+            {
+                return Ok(materialize_named_font_info(cached));
+            }
             // Share the GNU font-name parser with font-spec, including
             // fontconfig/Pango names and XLFD pixel/point units.
-            let text = font_string_text(&name).expect("validated font name");
+            let text = name_cow.into_owned();
             let spec = font_spec_from_name(&text)?
                 .ok_or_else(|| signal("error", vec![Value::string("Invalid font name"), name]))?;
             let size = named_font_opening_size(
@@ -6448,21 +6470,26 @@ pub(crate) fn font_info_slice(
                 font_spec_resolve_request(eval, &spec, Some(&Value::make_frame(frame_id.0)))?;
             request.selection = neovm_eval::emacs_core::eval::FontSpecSelection::OpenBySpec;
             let entity = match_font_spec_request(eval, request)?;
-            (entity, size)
+            (entity, size, stamp.map(|stamp| (stamp, text)))
         }
     };
-    Ok(font_info_vector_for_entity(eval, frame_id, &entity, size)?.unwrap_or(Value::NIL))
+    let snapshot = font_info_snapshot_for_entity(eval, frame_id, &entity, size)?;
+    let Some(snapshot) = snapshot else {
+        return Ok(Value::NIL);
+    };
+    let result = materialize_named_font_info(&snapshot);
+    if let Some((stamp, text)) = named_cache_key
+        && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
+    {
+        frame
+            .face_realization
+            .font_query_cache
+            .insert_named_font_info(&stamp, text, snapshot);
+    }
+    Ok(result)
 }
 
-#[inline]
 pub(crate) fn query_font(
-    _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    query_font_slice(_eval, &args)
-}
-
-pub(crate) fn query_font_slice(
     _eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6491,15 +6518,7 @@ fn expect_font_character(value: Value) -> Result<char, Flow> {
     }
 }
 
-#[inline]
 pub(crate) fn font_get_glyphs(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    font_get_glyphs_slice(eval, &args)
-}
-
-pub(crate) fn font_get_glyphs_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6524,8 +6543,7 @@ pub(crate) fn font_get_glyphs_slice(
     // operands in errors and preserve unibyte/multibyte representation.
     let selected = if object.is_nil() {
         neovm_edit::emacs_core::editfns::builtin_buffer_substring_no_properties(
-            eval,
-            vec![args[1], args[2]],
+            eval, args[1], args[2],
         )?
     } else if object.is_string() || object.is_vector() {
         // GNU validate_subarray checks both endpoint types before bounds.
@@ -6655,15 +6673,7 @@ pub(crate) fn font_get_glyphs_slice(
     ))
 }
 
-#[inline]
 pub(crate) fn font_has_char_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    font_has_char_p_slice(eval, &args)
-}
-
-pub(crate) fn font_has_char_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -6756,41 +6766,61 @@ fn font_list_memq(list: Value, member: Value) -> bool {
     false
 }
 
-/// GNU `font_check_otf_features` (`src/font.c:2358-2395`) over the Lisp
-/// capability shape stored on an opened font object.
-fn font_check_otf_features_lisp(
+fn canonical_symbol_name(value: Value) -> Option<&'static str> {
+    match value.kind() {
+        ValueKind::Symbol(id) if neovm_value::intern::is_canonical_id(id) => Some(resolve_sym(id)),
+        _ => None,
+    }
+}
+
+/// GNU `font_check_otf_features` (`src/font.c:2358-2395`) directly over the
+/// immutable OpenType capability stored on an opened font object.
+fn font_check_otf_features(
     script: Value,
     langsys: Value,
     features: Value,
-    table: Value,
+    side: &neovm_eval::emacs_core::eval::OtfSideCapability,
 ) -> bool {
-    let Some(script_entry) = font_alist_assq(table, script) else {
+    let Some(script_name) = canonical_symbol_name(script) else {
         return false;
     };
-    let lang_entries = script_entry.cons_cdr();
+    let Some((_, lang_entries)) = side.iter().find(|(tag, _)| tag == script_name) else {
+        return false;
+    };
     let lang_entry = if langsys.is_nil() {
         // GNU prefers the nil (default) language system, then the first
         // entry of the script's alist.
-        font_alist_assq(lang_entries, Value::NIL)
-            .or_else(|| lang_entries.is_cons().then(|| lang_entries.cons_car()))
+        lang_entries
+            .iter()
+            .find(|(tag, _)| tag.is_none())
+            .or_else(|| lang_entries.first())
     } else {
-        let Some(entry) = font_alist_assq(lang_entries, langsys) else {
+        let Some(lang_name) = canonical_symbol_name(langsys) else {
+            return false;
+        };
+        let Some(entry) = lang_entries
+            .iter()
+            .find(|(tag, _)| tag.as_deref() == Some(lang_name))
+        else {
             return false;
         };
         Some(entry)
     };
-    let feature_tags = match lang_entry {
-        Some(entry) if entry.is_cons() => entry.cons_cdr(),
-        _ => Value::NIL,
-    };
+    let feature_tags: &[String] = lang_entry
+        .map(|(_, features)| features.as_slice())
+        .unwrap_or(&[]);
     let mut negative = false;
     let mut tail = features;
     while tail.is_cons() {
         let feature = tail.cons_car();
         if feature.is_nil() {
             negative = true;
-        } else if font_list_memq(feature_tags, feature) == negative {
-            return false;
+        } else {
+            let present = canonical_symbol_name(feature)
+                .is_some_and(|name| feature_tags.iter().any(|tag| tag == name));
+            if present == negative {
+                return false;
+            }
         }
         tail = tail.cons_cdr();
     }
@@ -6800,22 +6830,16 @@ fn font_check_otf_features_lisp(
 /// GNU `font_check_otf` (`src/font.c:2399-2425`): GSUB and GPOS feature
 /// lists are checked independently. A side whose feature list is nil is not
 /// checked at all.
-fn font_check_otf_lisp(spec: Value, capability: Value) -> bool {
+fn font_check_otf(
+    spec: Value,
+    capability: Option<&neovm_eval::emacs_core::eval::FontOtfCapability>,
+) -> bool {
     if !spec.is_cons() {
         return false;
     }
-    // Opened font objects store `(opentype . (GSUB . GPOS))`, the shape
-    // `font-info` exposes. GNU's driver callback returns `(GSUB . GPOS)`.
-    let pair = if capability.is_cons() && capability.cons_car().is_bare_symbol_named("opentype") {
-        capability.cons_cdr()
-    } else {
-        capability
-    };
-    if !pair.is_cons() {
+    let Some(caps) = capability else {
         return false;
-    }
-    let gsub = pair.cons_car();
-    let gpos = pair.cons_cdr();
+    };
     let script = spec.cons_car();
     let mut rest = spec.cons_cdr();
     let langsys = if rest.is_cons() {
@@ -6837,9 +6861,9 @@ fn font_check_otf_lisp(spec: Value, capability: Value) -> bool {
     } else {
         Value::NIL
     };
-    (gsub_features.is_nil() || font_check_otf_features_lisp(script, langsys, gsub_features, gsub))
+    (gsub_features.is_nil() || font_check_otf_features(script, langsys, gsub_features, &caps.gsub))
         && (gpos_features.is_nil()
-            || font_check_otf_features_lisp(script, langsys, gpos_features, gpos))
+            || font_check_otf_features(script, langsys, gpos_features, &caps.gpos))
 }
 
 /// GNU `font_score`'s numeric code for a stored weight/slant/width value.
@@ -7159,7 +7183,7 @@ fn font_rescale_ratio_lisp(
         }
         let matched = if let Some(pattern) = key.as_lisp_string() {
             let name = xlfd.get_or_insert_with(|| {
-                font_xlfd_name(vec![*font, Value::NIL, Value::T])
+                font_xlfd_name(&[*font, Value::NIL, Value::T])
                     .ok()
                     .and_then(|v| v.as_utf8_str().map(str::to_owned))
             });
@@ -7235,18 +7259,10 @@ fn font_spec_matches_font_inner(
     let Some(data) = font.as_font_data() else {
         return Ok(false);
     };
-    Ok(font_check_otf_lisp(otf, data.capability))
+    Ok(font_check_otf(otf, data.capability.as_deref()))
 }
 
-#[inline]
 pub(crate) fn font_match_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    font_match_p_slice(eval, &args)
-}
-
-pub(crate) fn font_match_p_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -7295,15 +7311,7 @@ pub use neovm_value::display_vocab::GstringShapeCacheKey;
 
 pub use neovm_eval::emacs_core::eval::font_shape::{FontDriver, GstringShapeOutcome};
 
-#[inline]
 pub(crate) fn font_shape_gstring(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    font_shape_gstring_slice(eval, &args)
-}
-
-pub(crate) fn font_shape_gstring_slice(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -7510,12 +7518,7 @@ fn grow_gstring_glyphs(gstring: Value) -> Value {
     Value::vector(grown)
 }
 
-#[inline]
-pub(crate) fn font_variation_glyphs(args: Vec<Value>) -> EvalResult {
-    font_variation_glyphs_slice(&args)
-}
-
-pub(crate) fn font_variation_glyphs_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn font_variation_glyphs(args: &[Value]) -> EvalResult {
     expect_args("font-variation-glyphs", &args, 2)?;
     if !is_font_object(&args[0]) {
         return Err(signal(

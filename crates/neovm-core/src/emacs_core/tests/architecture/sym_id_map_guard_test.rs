@@ -204,6 +204,13 @@ const AUDITED_SYMID_MAPS: &[AuditedSymIdMap] = &[
     },
     AuditedSymIdMap {
         crate_dir: "neovm-eval",
+        relative: "emacs_core/runtime/eval/data/face.rs",
+        owner: "FrameFontQueryCache",
+        field: "face_fonts",
+        policy: SymIdTablePolicy::Traced,
+    },
+    AuditedSymIdMap {
+        crate_dir: "neovm-eval",
         relative: "emacs_core/runtime/eval/data/face_registry.rs",
         owner: "FaceAttrState",
         field: "selected_created",

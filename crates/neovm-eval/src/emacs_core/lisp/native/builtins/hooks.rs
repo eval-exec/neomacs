@@ -36,16 +36,7 @@ pub fn builtin_run_hook_with_args_until_success(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_run_hook_with_args_until_failure(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_run_hook_with_args_until_failure_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_run_hook_with_args_until_failure_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -107,7 +98,7 @@ impl SavedWindowConfiguration {
     #[doc(hidden)]
     pub fn capture(eval: &mut super::eval::Context, frame: Value) -> Result<Self, Flow> {
         let configuration =
-            crate::emacs_core::eval::lifecycle::window_configuration_capture(eval, vec![frame])?;
+            crate::emacs_core::eval::lifecycle::window_configuration_capture(eval, &[frame])?;
         debug_assert!(configuration.is_window_configuration());
         Ok(Self(configuration))
     }
@@ -333,13 +324,7 @@ fn features_symbol_id() -> neovm_value::intern::SymId {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_featurep(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    builtin_featurep_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_featurep_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+pub fn builtin_featurep(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_min_args("featurep", &args, 1)?;
     expect_max_args("featurep", &args, 2)?;

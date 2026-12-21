@@ -68,7 +68,7 @@ fn a_minibuffer_window_keeps_only_a_pooled_minibuffer() {
     let frame = eval
         .frame_manager_mut()
         .create_frame("gui", 800, 600, scratch);
-    let terminal = eval.frame_manager().get(frame).unwrap().terminal_id;
+    let terminal = eval.frame_manager().get(frame).unwrap().terminal_id();
     let mini = eval
         .frame_manager()
         .get(frame)
@@ -274,8 +274,11 @@ fn a_minibuffer_window_must_be_on_the_new_frames_terminal() {
     };
     let gui_mini = window_of(&eval, gui);
     let tty_mini = window_of(&eval, tty);
-    let terminal = eval.frame_manager().get(gui).unwrap().terminal_id;
-    assert_ne!(eval.frame_manager().get(tty).unwrap().terminal_id, terminal);
+    let terminal = eval.frame_manager().get(gui).unwrap().terminal_id();
+    assert_ne!(
+        eval.frame_manager().get(tty).unwrap().terminal_id(),
+        terminal
+    );
 
     assert_eq!(
         outcome(resolve_gui_frame_minibuffer_in_state(
@@ -309,7 +312,7 @@ fn a_default_minibuffer_frame_on_another_terminal_is_not_used() {
     let tty = eval
         .frame_manager_mut()
         .create_frame_on_terminal("tty", 1, 80, 24, scratch);
-    let terminal = eval.frame_manager().get(gui).unwrap().terminal_id;
+    let terminal = eval.frame_manager().get(gui).unwrap().terminal_id();
 
     // The evaluator path: with only the other terminal's keyboard naming a
     // default, GNU's `make-initial-minibuffer-frame' is asked for one (void in
@@ -387,7 +390,7 @@ fn a_failed_native_release_still_hands_over_the_default_minibuffer_frame() {
         super::super::delete_frame_owned(&mut eval, first, super::super::DeleteFrameMode::Noelisp);
     assert!(result.is_err(), "the failing release must surface");
     assert!(eval.frame_manager().get(first).is_none());
-    let terminal = eval.frame_manager().get(second).unwrap().terminal_id;
+    let terminal = eval.frame_manager().get(second).unwrap().terminal_id();
     assert_eq!(
         live_default_minibuffer_frame_on(&eval, eval.terminal_kboard(terminal)),
         Some(second)

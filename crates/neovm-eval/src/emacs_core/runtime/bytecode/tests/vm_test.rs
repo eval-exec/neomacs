@@ -3959,7 +3959,7 @@ fn vm_length_accepts_plain_bytecode_closure_shape() {
     ));
 
     assert_eq!(
-        crate::emacs_core::builtins::builtin_length(vec![bc]).unwrap(),
+        crate::emacs_core::builtins::builtin_length(&[bc]).unwrap(),
         Value::fixnum(4)
     );
 }

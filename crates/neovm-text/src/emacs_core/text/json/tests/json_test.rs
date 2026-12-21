@@ -61,36 +61,35 @@ fn json_option_domains_match_gnu_symbols() {
 #[test]
 fn serialize_null() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::NIL]);
+    let result = builtin_json_serialize(&[Value::NIL]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("{}"));
 }
 
 #[test]
 fn serialize_nil_as_custom_null_object() {
     crate::test_utils::init_test_tracing();
-    let result =
-        builtin_json_serialize(vec![Value::NIL, Value::keyword(":null-object"), Value::NIL]);
+    let result = builtin_json_serialize(&[Value::NIL, Value::keyword(":null-object"), Value::NIL]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("null"));
 }
 
 #[test]
 fn serialize_true() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::T]);
+    let result = builtin_json_serialize(&[Value::T]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("true"));
 }
 
 #[test]
 fn serialize_false_keyword() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::keyword(":false")]);
+    let result = builtin_json_serialize(&[Value::keyword(":false")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("false"));
 }
 
 #[test]
 fn serialize_json_false_keyword() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::keyword(":json-false")]);
+    let result = builtin_json_serialize(&[Value::keyword(":json-false")]);
     match result.kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -106,28 +105,28 @@ fn serialize_json_false_keyword() {
 #[test]
 fn serialize_integer() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::fixnum(42)]);
+    let result = builtin_json_serialize(&[Value::fixnum(42)]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("42"));
 }
 
 #[test]
 fn serialize_negative_integer() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::fixnum(-7)]);
+    let result = builtin_json_serialize(&[Value::fixnum(-7)]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("-7"));
 }
 
 #[test]
 fn serialize_float() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::make_float(3.125)]);
+    let result = builtin_json_serialize(&[Value::make_float(3.125)]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("3.125"));
 }
 
 #[test]
 fn serialize_float_whole() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::make_float(1.0)]);
+    let result = builtin_json_serialize(&[Value::make_float(1.0)]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("1.0"));
 }
 
@@ -153,7 +152,7 @@ fn serialize_float_matches_gnu_dtoastr() {
         (1234567890123456789.0, "1.2345678901234568e+18"),
     ];
     for &(input, expected) in cases {
-        let result = builtin_json_serialize(vec![Value::make_float(input)]).unwrap();
+        let result = builtin_json_serialize(&[Value::make_float(input)]).unwrap();
         assert_eq!(
             result.as_utf8_str(),
             Some(expected),
@@ -177,11 +176,11 @@ fn serialize_depth_boundary_matches_gnu_json_out_nest() {
     }
     for containers in [1, 48, 49, 50] {
         assert!(
-            builtin_json_serialize(vec![nested(containers)]).is_ok(),
+            builtin_json_serialize(&[nested(containers)]).is_ok(),
             "{containers} nested containers are allowed"
         );
     }
-    match builtin_json_serialize(vec![nested(51)]).kinded() {
+    match builtin_json_serialize(&[nested(51)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -196,28 +195,28 @@ fn serialize_depth_boundary_matches_gnu_json_out_nest() {
 #[test]
 fn serialize_nan_errors() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::make_float(f64::NAN)]);
+    let result = builtin_json_serialize(&[Value::make_float(f64::NAN)]);
     assert!(result.is_err());
 }
 
 #[test]
 fn serialize_inf_errors() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::make_float(f64::INFINITY)]);
+    let result = builtin_json_serialize(&[Value::make_float(f64::INFINITY)]);
     assert!(result.is_err());
 }
 
 #[test]
 fn serialize_string() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::string("hello")]);
+    let result = builtin_json_serialize(&[Value::string("hello")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("\"hello\""));
 }
 
 #[test]
 fn serialize_string_with_escapes() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::string("a\"b\\c\ndef")]);
+    let result = builtin_json_serialize(&[Value::string("a\"b\\c\ndef")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("\"a\\\"b\\\\c\\ndef\""));
 }
 
@@ -225,7 +224,7 @@ fn serialize_string_with_escapes() {
 fn serialize_raw_unibyte_string_rejects_non_json_bytes() {
     crate::test_utils::init_test_tracing();
     let raw = Value::heap_string(LispString::from_unibyte(vec![0xFF]));
-    match builtin_json_serialize(vec![raw]).kinded() {
+    match builtin_json_serialize(&[raw]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("json-value-p"), raw]);
@@ -238,7 +237,7 @@ fn serialize_raw_unibyte_string_rejects_non_json_bytes() {
 fn serialize_ascii_unibyte_string_still_works() {
     crate::test_utils::init_test_tracing();
     let ascii = Value::heap_string(LispString::from_unibyte(b"hello".to_vec()));
-    let result = builtin_json_serialize(vec![ascii]).unwrap();
+    let result = builtin_json_serialize(&[ascii]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("\"hello\""));
 }
 
@@ -251,7 +250,7 @@ fn serialize_multibyte_raw_byte_char_rejects_non_json_value() {
         &mut bytes,
     );
     let raw = Value::heap_string(LispString::from_emacs_bytes(bytes[..len].to_vec()));
-    match builtin_json_serialize(vec![raw]).kinded() {
+    match builtin_json_serialize(&[raw]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data, vec![Value::symbol("json-value-p"), raw]);
@@ -263,14 +262,14 @@ fn serialize_multibyte_raw_byte_char_rejects_non_json_value() {
 #[test]
 fn serialize_empty_vector() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::vector(vec![])]);
+    let result = builtin_json_serialize(&[Value::vector(vec![])]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("[]"));
 }
 
 #[test]
 fn serialize_vector() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![Value::vector(vec![
+    let result = builtin_json_serialize(&[Value::vector(vec![
         Value::fixnum(1),
         Value::string("two"),
         Value::T,
@@ -286,7 +285,7 @@ fn serialize_hash_table() {
     let _ = ht.with_hash_table_mut(|table| {
         table.insert_value_unchecked(Value::string("name"), Value::string("Alice"));
     });
-    let result = builtin_json_serialize(vec![ht]);
+    let result = builtin_json_serialize(&[ht]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("{\"name\":\"Alice\"}"));
 }
 
@@ -300,8 +299,8 @@ fn serialize_hash_table() {
 fn serialize_hash_table_members_in_maphash_order() {
     crate::test_utils::init_test_tracing();
     let source = "{\"k\":[1,2,{\"n\":true}],\"s\":\"v\"}";
-    let parsed = builtin_json_parse_string(vec![Value::string(source)]).unwrap();
-    let serialized = builtin_json_serialize(vec![parsed]).unwrap();
+    let parsed = builtin_json_parse_string(&[Value::string(source)]).unwrap();
+    let serialized = builtin_json_serialize(&[parsed]).unwrap();
     assert_eq!(serialized.as_utf8_str(), Some(source));
 }
 
@@ -312,7 +311,7 @@ fn serialize_alist() {
         Value::cons(Value::symbol("a"), Value::fixnum(1)),
         Value::cons(Value::symbol("b"), Value::fixnum(2)),
     ]);
-    let result = builtin_json_serialize(vec![alist]);
+    let result = builtin_json_serialize(&[alist]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("{\"a\":1,\"b\":2}"));
 }
 
@@ -327,7 +326,7 @@ fn serialize_plist_strips_keyword_colons() {
         Value::keyword(":b"),
         Value::fixnum(2),
     ]);
-    let result = builtin_json_serialize(vec![plist]).unwrap();
+    let result = builtin_json_serialize(&[plist]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("{\"a\":1,\"b\":2}"));
 }
 
@@ -339,7 +338,7 @@ fn serialize_alist_keeps_first_duplicate_key() {
         Value::cons(Value::symbol("a"), Value::fixnum(1)),
         Value::cons(Value::symbol("a"), Value::fixnum(2)),
     ]);
-    let result = builtin_json_serialize(vec![alist]).unwrap();
+    let result = builtin_json_serialize(&[alist]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("{\"a\":1}"));
 }
 
@@ -349,7 +348,7 @@ fn serialize_bignum_emits_full_decimal() {
     // A bignum (integer beyond i64) serializes as its full decimal value,
     // round-tripping json-parse-string of the same literal.
     let big = Value::make_integer_from_str_or_zero("123456789012345678901234567890");
-    let result = builtin_json_serialize(vec![big]).unwrap();
+    let result = builtin_json_serialize(&[big]).unwrap();
     assert_eq!(result.as_utf8_str(), Some("123456789012345678901234567890"));
 }
 
@@ -358,7 +357,7 @@ fn serialize_nested() {
     crate::test_utils::init_test_tracing();
     let inner = Value::vector(vec![Value::fixnum(1), Value::fixnum(2)]);
     let alist = Value::list(vec![Value::cons(Value::symbol("arr"), inner)]);
-    let result = builtin_json_serialize(vec![alist]);
+    let result = builtin_json_serialize(&[alist]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("{\"arr\":[1,2]}"));
 }
 
@@ -366,7 +365,7 @@ fn serialize_nested() {
 fn serialize_alist_string_key_type_error() {
     crate::test_utils::init_test_tracing();
     let alist = Value::list(vec![Value::cons(Value::string("a"), Value::fixnum(1))]);
-    match builtin_json_serialize(vec![alist]).kinded() {
+    match builtin_json_serialize(&[alist]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
             assert_eq!(sig.data.first(), Some(&Value::symbol("symbolp")));
@@ -379,18 +378,14 @@ fn serialize_alist_string_key_type_error() {
 fn serialize_custom_false_object() {
     crate::test_utils::init_test_tracing();
     // Use nil as the false-object.
-    let result = builtin_json_serialize(vec![
-        Value::NIL,
-        Value::keyword(":false-object"),
-        Value::NIL,
-    ]);
+    let result = builtin_json_serialize(&[Value::NIL, Value::keyword(":false-object"), Value::NIL]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("false"));
 }
 
 #[test]
 fn serialize_wrong_no_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_serialize(vec![]);
+    let result = builtin_json_serialize(&[]);
     assert!(result.is_err());
 }
 
@@ -398,7 +393,7 @@ fn serialize_wrong_no_args() {
 fn json_parse_string_rejects_invalid_unibyte_utf8() {
     crate::test_utils::init_test_tracing();
     let raw = Value::heap_string(LispString::from_unibyte(vec![b'"', 0xFF, b'"']));
-    match builtin_json_parse_string(vec![raw]).kinded() {
+    match builtin_json_parse_string(&[raw]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "json-utf8-decode-error");
             assert_eq!(
@@ -416,7 +411,7 @@ fn parse_rejects_excessive_nesting_without_stack_overflow() {
     // Far beyond MAX_PARSE_DEPTH: a naive recursive-descent parser would
     // overflow the stack here. We must instead signal a catchable error.
     let s: String = "[".repeat(MAX_PARSE_DEPTH + 50);
-    match builtin_json_parse_string(vec![Value::string(s)]).kinded() {
+    match builtin_json_parse_string(&[Value::string(s)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "json-object-too-deep");
         }
@@ -429,7 +424,7 @@ fn parse_rejects_unescaped_control_char_in_string() {
     crate::test_utils::init_test_tracing();
     // A literal newline (0x0A) inside the quotes is not valid JSON; it must
     // be written as the escape \n. GNU signals json-parse-error here.
-    match builtin_json_parse_string(vec![Value::string("\"a\nb\"")]).kinded() {
+    match builtin_json_parse_string(&[Value::string("\"a\nb\"")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "json-parse-error");
         }
@@ -444,7 +439,7 @@ fn parse_rejects_malformed_surrogates() {
     // followed by a non-low escape, and a lone low surrogate are all
     // json-invalid-surrogate-error in GNU (not silent U+FFFD).
     for input in [r#""\uD800""#, r#""\uD800A""#, r#""\uDC00""#] {
-        match builtin_json_parse_string(vec![Value::string(input)]).kinded() {
+        match builtin_json_parse_string(&[Value::string(input)]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(
                     sig.symbol_name(),
@@ -463,7 +458,7 @@ fn parse_rejects_malformed_escape_sequences() {
     // An unknown escape (\x) and a \u with non-hex digits are both
     // json-escape-sequence-error in GNU, not the generic json-parse-error.
     for input in [r#""\x""#, r#""\uZZZZ""#] {
-        match builtin_json_parse_string(vec![Value::string(input)]).kinded() {
+        match builtin_json_parse_string(&[Value::string(input)]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(
                     sig.symbol_name(),
@@ -481,7 +476,7 @@ fn parse_large_integer_becomes_bignum_not_float() {
     crate::test_utils::init_test_tracing();
     // 10^20 exceeds i64; GNU keeps full precision as a bignum rather than
     // degrading to a lossy float.
-    let result = builtin_json_parse_string(vec![Value::string("100000000000000000000")]).unwrap();
+    let result = builtin_json_parse_string(&[Value::string("100000000000000000000")]).unwrap();
     assert!(
         matches!(result.kind(), ValueKind::Veclike(VecLikeType::Bignum)),
         "expected a bignum, got {:?}",
@@ -498,7 +493,7 @@ fn parse_out_of_range_float_signals_number_out_of_range() {
     crate::test_utils::init_test_tracing();
     // 1e999 overflows the double range; GNU signals
     // json-number-out-of-range-error instead of returning an infinite float.
-    match builtin_json_parse_string(vec![Value::string("1e999")]).kinded() {
+    match builtin_json_parse_string(&[Value::string("1e999")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "json-number-out-of-range-error");
         }
@@ -509,7 +504,7 @@ fn parse_out_of_range_float_signals_number_out_of_range() {
 #[test]
 fn parse_null() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("null")]);
+    let result = builtin_json_parse_string(&[Value::string("null")]);
     let val = result.unwrap();
     assert_eq!(val.as_bare_symbol_name(), Some(":null"));
 }
@@ -517,14 +512,14 @@ fn parse_null() {
 #[test]
 fn parse_true() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("true")]);
+    let result = builtin_json_parse_string(&[Value::string("true")]);
     assert!(result.unwrap().is_t());
 }
 
 #[test]
 fn parse_false() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("false")]);
+    let result = builtin_json_parse_string(&[Value::string("false")]);
     let val = result.unwrap();
     assert_eq!(val.as_bare_symbol_name(), Some(":false"));
 }
@@ -532,21 +527,21 @@ fn parse_false() {
 #[test]
 fn parse_integer() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("42")]);
+    let result = builtin_json_parse_string(&[Value::string("42")]);
     assert!(result.unwrap().is_fixnum());
 }
 
 #[test]
 fn parse_negative_integer() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("-7")]);
+    let result = builtin_json_parse_string(&[Value::string("-7")]);
     assert!(result.unwrap().is_fixnum());
 }
 
 #[test]
 fn parse_float() {
     crate::test_utils::init_test_tracing();
-    let val = builtin_json_parse_string(vec![Value::string("3.125")]).unwrap();
+    let val = builtin_json_parse_string(&[Value::string("3.125")]).unwrap();
     match val.kind() {
         ValueKind::Float => assert!((val.as_float().unwrap() - 3.125).abs() < 1e-10),
         _ => panic!("expected float, got {:?}", val),
@@ -556,7 +551,7 @@ fn parse_float() {
 #[test]
 fn parse_float_exponent() {
     crate::test_utils::init_test_tracing();
-    let val = builtin_json_parse_string(vec![Value::string("1.5e2")]).unwrap();
+    let val = builtin_json_parse_string(&[Value::string("1.5e2")]).unwrap();
     match val.kind() {
         ValueKind::Float => assert!((val.as_float().unwrap() - 150.0).abs() < 1e-10),
         _ => panic!("expected float, got {:?}", val),
@@ -566,14 +561,14 @@ fn parse_float_exponent() {
 #[test]
 fn parse_zero() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("0")]);
+    let result = builtin_json_parse_string(&[Value::string("0")]);
     assert!(result.unwrap().is_fixnum());
 }
 
 #[test]
 fn parse_string_simple() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("\"hello\"")]);
+    let result = builtin_json_parse_string(&[Value::string("\"hello\"")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("hello"));
 }
 
@@ -581,21 +576,21 @@ fn parse_string_simple() {
 fn parse_raw_unibyte_input_signals_instead_of_panicking() {
     crate::test_utils::init_test_tracing();
     let raw = Value::heap_string(LispString::from_unibyte(vec![0xFF]));
-    let result = builtin_json_parse_string(vec![raw]);
+    let result = builtin_json_parse_string(&[raw]);
     assert!(result.is_err());
 }
 
 #[test]
 fn parse_string_with_escapes() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("\"a\\\"b\\\\c\\nd\"")]);
+    let result = builtin_json_parse_string(&[Value::string("\"a\\\"b\\\\c\\nd\"")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("a\"b\\c\nd"));
 }
 
 #[test]
 fn parse_string_unicode_escape() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("\"\\u0041\"")]);
+    let result = builtin_json_parse_string(&[Value::string("\"\\u0041\"")]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("A"));
 }
 
@@ -603,7 +598,7 @@ fn parse_string_unicode_escape() {
 fn parse_string_surrogate_pair() {
     crate::test_utils::init_test_tracing();
     // U+1F600 (grinning face) = \uD83D\uDE00
-    let result = builtin_json_parse_string(vec![Value::string("\"\\uD83D\\uDE00\"")]);
+    let result = builtin_json_parse_string(&[Value::string("\"\\uD83D\\uDE00\"")]);
     let val = result.unwrap();
     assert_eq!(val.as_utf8_str(), Some("\u{1F600}"));
 }
@@ -611,7 +606,7 @@ fn parse_string_surrogate_pair() {
 #[test]
 fn parse_empty_array() {
     crate::test_utils::init_test_tracing();
-    let val = builtin_json_parse_string(vec![Value::string("[]")]).unwrap();
+    let val = builtin_json_parse_string(&[Value::string("[]")]).unwrap();
     match val.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             assert!(val.as_vector_data().unwrap().is_empty())
@@ -623,7 +618,7 @@ fn parse_empty_array() {
 #[test]
 fn parse_array() {
     crate::test_utils::init_test_tracing();
-    let val = builtin_json_parse_string(vec![Value::string("[1, 2, 3]")]).unwrap();
+    let val = builtin_json_parse_string(&[Value::string("[1, 2, 3]")]).unwrap();
     match val.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = val.as_vector_data().unwrap().clone();
@@ -639,7 +634,7 @@ fn parse_array() {
 #[test]
 fn parse_array_as_list() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![
+    let result = builtin_json_parse_string(&[
         Value::string("[1, 2]"),
         Value::keyword(":array-type"),
         Value::symbol("list"),
@@ -654,7 +649,7 @@ fn parse_array_as_list() {
 #[test]
 fn parse_empty_object() {
     crate::test_utils::init_test_tracing();
-    let val = builtin_json_parse_string(vec![Value::string("{}")]).unwrap();
+    let val = builtin_json_parse_string(&[Value::string("{}")]).unwrap();
     match val.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
             let table = val.as_hash_table().unwrap();
@@ -667,7 +662,7 @@ fn parse_empty_object() {
 #[test]
 fn parse_object_hash_table() {
     crate::test_utils::init_test_tracing();
-    let val = builtin_json_parse_string(vec![Value::string("{\"a\": 1, \"b\": 2}")]).unwrap();
+    let val = builtin_json_parse_string(&[Value::string("{\"a\": 1, \"b\": 2}")]).unwrap();
     match val.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
             let table = val.as_hash_table().unwrap();
@@ -701,7 +696,7 @@ fn parse_object_hash_table() {
 #[test]
 fn parse_object_as_alist() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![
+    let result = builtin_json_parse_string(&[
         Value::string("{\"x\": 10}"),
         Value::keyword(":object-type"),
         Value::symbol("alist"),
@@ -724,7 +719,7 @@ fn parse_object_as_alist() {
 #[test]
 fn parse_object_as_plist() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![
+    let result = builtin_json_parse_string(&[
         Value::string("{\"key\": 42}"),
         Value::keyword(":object-type"),
         Value::symbol("plist"),
@@ -740,7 +735,7 @@ fn parse_object_as_plist() {
 fn parse_nested() {
     crate::test_utils::init_test_tracing();
     let json = r#"{"arr": [1, {"nested": true}], "val": null}"#;
-    let result = builtin_json_parse_string(vec![Value::string(json)]);
+    let result = builtin_json_parse_string(&[Value::string(json)]);
     assert!(result.is_ok());
 }
 
@@ -893,7 +888,7 @@ fn parse_nested_hash_error_releases_inactive_guard_before_collection() {
 #[test]
 fn parse_custom_null_object() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![
+    let result = builtin_json_parse_string(&[
         Value::string("null"),
         Value::keyword(":null-object"),
         Value::NIL,
@@ -904,7 +899,7 @@ fn parse_custom_null_object() {
 #[test]
 fn parse_custom_false_object() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![
+    let result = builtin_json_parse_string(&[
         Value::string("false"),
         Value::keyword(":false-object"),
         Value::keyword(":json-false"),
@@ -916,14 +911,14 @@ fn parse_custom_false_object() {
 #[test]
 fn parse_trailing_content_error() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("42 extra")]);
+    let result = builtin_json_parse_string(&[Value::string("42 extra")]);
     assert!(result.is_err());
 }
 
 #[test]
 fn parse_trailing_content_reports_character_position_like_gnu() {
     crate::test_utils::init_test_tracing();
-    match builtin_json_parse_string(vec![Value::string("\"é\"x")]).kinded() {
+    match builtin_json_parse_string(&[Value::string("\"é\"x")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "json-trailing-content");
             assert_eq!(
@@ -938,7 +933,7 @@ fn parse_trailing_content_reports_character_position_like_gnu() {
 #[test]
 fn parse_empty_string_error() {
     crate::test_utils::init_test_tracing();
-    match builtin_json_parse_string(vec![Value::string("")]).kinded() {
+    match builtin_json_parse_string(&[Value::string("")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "json-end-of-file");
             assert_eq!(
@@ -953,7 +948,7 @@ fn parse_empty_string_error() {
 #[test]
 fn parse_end_of_file_reports_character_position_like_gnu() {
     crate::test_utils::init_test_tracing();
-    match builtin_json_parse_string(vec![Value::string("\"é")]).kinded() {
+    match builtin_json_parse_string(&[Value::string("\"é")]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "json-end-of-file");
             assert_eq!(
@@ -968,29 +963,29 @@ fn parse_end_of_file_reports_character_position_like_gnu() {
 #[test]
 fn parse_invalid_json_error() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("{bad}")]);
+    let result = builtin_json_parse_string(&[Value::string("{bad}")]);
     assert!(result.is_err());
 }
 
 #[test]
 fn parse_wrong_type_argument() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::fixnum(42)]);
+    let result = builtin_json_parse_string(&[Value::fixnum(42)]);
     assert!(result.is_err());
 }
 
 #[test]
 fn parse_no_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![]);
+    let result = builtin_json_parse_string(&[]);
     assert!(result.is_err());
 }
 
 #[test]
 fn round_trip_integer() {
     crate::test_utils::init_test_tracing();
-    let serialized = builtin_json_serialize(vec![Value::fixnum(123)]).unwrap();
-    let parsed = builtin_json_parse_string(vec![serialized]).unwrap();
+    let serialized = builtin_json_serialize(&[Value::fixnum(123)]).unwrap();
+    let parsed = builtin_json_parse_string(&[serialized]).unwrap();
     assert!(parsed.is_fixnum());
 }
 
@@ -998,8 +993,8 @@ fn round_trip_integer() {
 fn round_trip_string() {
     crate::test_utils::init_test_tracing();
     let original = Value::string("hello \"world\"\ntest");
-    let serialized = builtin_json_serialize(vec![original]).unwrap();
-    let parsed = builtin_json_parse_string(vec![serialized]).unwrap();
+    let serialized = builtin_json_serialize(&[original]).unwrap();
+    let parsed = builtin_json_parse_string(&[serialized]).unwrap();
     assert_eq!(parsed.as_utf8_str(), Some("hello \"world\"\ntest"));
 }
 
@@ -1007,8 +1002,8 @@ fn round_trip_string() {
 fn round_trip_array() {
     crate::test_utils::init_test_tracing();
     let original = Value::vector(vec![Value::fixnum(1), Value::string("two"), Value::T]);
-    let serialized = builtin_json_serialize(vec![original]).unwrap();
-    let parsed = builtin_json_parse_string(vec![serialized]).unwrap();
+    let serialized = builtin_json_serialize(&[original]).unwrap();
+    let parsed = builtin_json_parse_string(&[serialized]).unwrap();
     match parsed.kind() {
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = parsed.as_vector_data().unwrap().clone();
@@ -1028,8 +1023,8 @@ fn round_trip_object() {
     let _ = ht.with_hash_table_mut(|table| {
         table.insert_value_unchecked(Value::string("key"), Value::fixnum(99));
     });
-    let serialized = builtin_json_serialize(vec![ht]).unwrap();
-    let parsed = builtin_json_parse_string(vec![serialized]).unwrap();
+    let serialized = builtin_json_serialize(&[ht]).unwrap();
+    let parsed = builtin_json_parse_string(&[serialized]).unwrap();
     match parsed.kind() {
         ValueKind::Veclike(VecLikeType::HashTable) => {
             let table = parsed.as_hash_table().unwrap();
@@ -1065,7 +1060,7 @@ fn parse_large_integer_keeps_bignum_precision() {
     crate::test_utils::init_test_tracing();
     // Integer too large for i64 must become a bignum, not a lossy float
     // (matching GNU, which never degrades integer precision).
-    let val = builtin_json_parse_string(vec![Value::string("99999999999999999999")]).unwrap();
+    let val = builtin_json_parse_string(&[Value::string("99999999999999999999")]).unwrap();
     assert!(
         matches!(val.kind(), ValueKind::Veclike(VecLikeType::Bignum)),
         "expected bignum for large integer, got {:?}",
@@ -1084,14 +1079,14 @@ fn serialize_symbol_key_in_alist() {
         Value::symbol("name"),
         Value::string("test"),
     )]);
-    let result = builtin_json_serialize(vec![alist]);
+    let result = builtin_json_serialize(&[alist]);
     assert_eq!(result.unwrap().as_utf8_str(), Some("{\"name\":\"test\"}"));
 }
 
 #[test]
 fn parse_whitespace_around_values() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_json_parse_string(vec![Value::string("  {  \"a\"  :  1  }  ")]);
+    let result = builtin_json_parse_string(&[Value::string("  {  \"a\"  :  1  }  ")]);
     assert!(result.is_ok());
 }
 
@@ -1099,7 +1094,7 @@ fn parse_whitespace_around_values() {
 fn parse_deeply_nested() {
     crate::test_utils::init_test_tracing();
     let json = "[[[[[[1]]]]]]";
-    let result = builtin_json_parse_string(vec![Value::string(json)]);
+    let result = builtin_json_parse_string(&[Value::string(json)]);
     assert!(result.is_ok());
 }
 
@@ -1150,7 +1145,7 @@ fn serialize_returns_unibyte_raw_utf8_string() {
     // GNU: (json-serialize ["é"]) is a 6-byte UNIBYTE string ["é"] where é
     // is its raw 2-byte UTF-8 sequence, and multibyte-string-p is nil.
     let value = Value::vector(vec![Value::string("é")]);
-    let result = builtin_json_serialize(vec![value]).unwrap();
+    let result = builtin_json_serialize(&[value]).unwrap();
     let s = result
         .as_lisp_string()
         .expect("json-serialize must return a string");
@@ -1173,7 +1168,7 @@ fn serialize_inf_and_nan_signal_plain_error_with_offending_float() {
     //   (error "JSON does not allow Inf or NaN" 1.0e+INF)
     for f in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         let float = Value::make_float(f);
-        match builtin_json_serialize(vec![float]).kinded() {
+        match builtin_json_serialize(&[float]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error", "condition for {f}");
                 assert_eq!(
@@ -1190,7 +1185,7 @@ fn serialize_inf_and_nan_signal_plain_error_with_offending_float() {
 /// Assert that parsing `input` signals condition `cond` with the GNU
 /// `(LINE nil POS)` integer triple, never a string message.
 fn assert_parse_signal(input: &str, cond: &str, line: i64, pos: i64) {
-    match builtin_json_parse_string(vec![Value::string(input)]).kinded() {
+    match builtin_json_parse_string(&[Value::string(input)]).kinded() {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), cond, "condition for {input:?}");
             assert_eq!(

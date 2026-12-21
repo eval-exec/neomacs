@@ -16,6 +16,6 @@ fn p6_byte_code_keeps_large_hash_literal_shaped_constant_verbatim() {
     let expected = context
         .eval_str(r#"'(make-hash-table-from-literal '(hash-table size 2305843009213693951))"#)
         .unwrap();
-    let equality = crate::emacs_core::builtins::builtin_equal(vec![result, expected]).unwrap();
+    let equality = crate::emacs_core::builtins::builtin_equal(&[result, expected]).unwrap();
     assert!(equality.is_truthy());
 }

@@ -31,13 +31,7 @@ mod selection_step;
 // =========================================================================
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_tty_frame_restack(args: Vec<Value>) -> EvalResult {
-    builtin_tty_frame_restack_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_tty_frame_restack_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_tty_frame_restack(args: &[Value]) -> EvalResult {
     expect_args_range("tty-frame-restack", &args, 2, 3)?;
     Err(signal(
         "error",
@@ -256,16 +250,7 @@ fn neomacs_gui_frame_geometry(
 /// are the frame's realized heights, so they stay visible to packages that
 /// position child frames.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_frame_geometry(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_frame_geometry_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_frame_geometry_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -405,16 +390,7 @@ pub fn install_mouse_absolute_pixel_position(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_mouse_absolute_pixel_position(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_mouse_absolute_pixel_position_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_mouse_absolute_pixel_position_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -426,16 +402,7 @@ pub fn builtin_neomacs_mouse_absolute_pixel_position_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_set_mouse_absolute_pixel_position_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_set_mouse_absolute_pixel_position_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1230,16 +1197,7 @@ pub(crate) fn local_selection_read_reply(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_selection_get(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_selection_get_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_selection_get_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1301,16 +1259,7 @@ fn direct_neomacs_selection_get(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_selection_set(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_selection_set_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_selection_set_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1337,16 +1286,7 @@ fn direct_neomacs_selection_set(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_selection_exists_p(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_selection_exists_p_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_selection_exists_p_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1371,16 +1311,7 @@ fn direct_neomacs_selection_exists_p(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_selection_owner(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_selection_owner_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_selection_owner_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1411,16 +1342,7 @@ fn direct_neomacs_selection_owner(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_clipboard_set(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_clipboard_set_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_clipboard_set_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1452,16 +1374,7 @@ fn direct_neomacs_clipboard_set(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_clipboard_get(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_clipboard_get_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_clipboard_get_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1485,16 +1398,7 @@ fn direct_neomacs_clipboard_get(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_primary_selection_set(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_primary_selection_set_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_primary_selection_set_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1526,16 +1430,7 @@ fn direct_neomacs_primary_selection_set(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_primary_selection_get(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_primary_selection_get_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_primary_selection_get_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1559,16 +1454,7 @@ fn direct_neomacs_primary_selection_get(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_neomacs_primary_selection_owner(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_neomacs_primary_selection_owner_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_primary_selection_owner_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1600,13 +1486,7 @@ fn direct_neomacs_primary_selection_owner(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_neomacs_core_backend(args: Vec<Value>) -> EvalResult {
-    builtin_neomacs_core_backend_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_neomacs_core_backend_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_neomacs_core_backend(args: &[Value]) -> EvalResult {
     expect_args("neomacs-core-backend", &args, 0)?;
     Ok(Value::string("rust"))
 }
@@ -1638,13 +1518,7 @@ fn fillarray_character_code_from_value(value: &Value) -> Result<u32, Flow> {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_fillarray(args: Vec<Value>) -> EvalResult {
-    builtin_fillarray_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_fillarray_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_fillarray(args: &[Value]) -> EvalResult {
     expect_args("fillarray", &args, 2)?;
     match args[0].kind() {
         ValueKind::Veclike(VecLikeType::CharTable) => {
@@ -1771,16 +1645,7 @@ fn parse_fringe_align(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_define_fringe_bitmap(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_define_fringe_bitmap_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_define_fringe_bitmap_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1916,16 +1781,7 @@ fn fringe_bitmaps_without(ctx: &mut crate::emacs_core::eval::Context, symbol: Va
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_destroy_fringe_bitmap(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_destroy_fringe_bitmap_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_destroy_fringe_bitmap_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -1966,28 +1822,13 @@ pub fn builtin_destroy_fringe_bitmap_slice(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_display_line_is_continued_p(args: Vec<Value>) -> EvalResult {
-    builtin_display_line_is_continued_p_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_display_line_is_continued_p_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_display_line_is_continued_p(args: &[Value]) -> EvalResult {
     expect_args("display--line-is-continued-p", &args, 0)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_external_debugging_output(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_external_debugging_output_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_external_debugging_output_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2055,16 +1896,7 @@ pub fn builtin_external_debugging_output_slice(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_labeled_narrow_to_region(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_labeled_narrow_to_region_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_labeled_narrow_to_region_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2097,16 +1929,7 @@ pub(crate) fn builtin_internal_labeled_narrow_to_region_in_buffers(
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_internal_labeled_widen(
-    eval: &mut super::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_internal_labeled_widen_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_labeled_widen_slice(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2126,13 +1949,7 @@ pub(crate) fn builtin_internal_labeled_widen_in_buffers(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_internal_obarray_buckets(args: Vec<Value>) -> EvalResult {
-    builtin_internal_obarray_buckets_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_internal_obarray_buckets_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_internal_obarray_buckets(args: &[Value]) -> EvalResult {
     expect_args("internal--obarray-buckets", &args, 1)?;
     let obarray_val = expect_obarray_vector_id(&args[0])?;
     let buckets = super::symbols::obarray_buckets(obarray_val).unwrap_or_default();
@@ -2140,28 +1957,13 @@ pub fn builtin_internal_obarray_buckets_slice(args: &[Value]) -> EvalResult {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_handle_save_session(args: Vec<Value>) -> EvalResult {
-    builtin_handle_save_session_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_handle_save_session_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_handle_save_session(args: &[Value]) -> EvalResult {
     expect_args("handle-save-session", &args, 1)?;
     Ok(Value::NIL)
 }
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_describe_vector(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_describe_vector_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_describe_vector_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2223,20 +2025,20 @@ fn describe_vector_insert_entry(
     first: &mut bool,
 ) -> EvalResult {
     if *first {
-        neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string("\n")])?;
+        neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string("\n")])?;
         *first = false;
     }
 
     let key_text = describe_vector_key_name(key);
-    neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string(&key_text)])?;
+    neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string(&key_text)])?;
 
     // GNU keymap.c:describe_vector_princ indents to column 16 with minimum
     // one separating column before calling the element describer.
     let key_width = key_text.chars().count();
     let spaces = if key_width < 16 { 16 - key_width } else { 1 };
-    neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string(" ".repeat(spaces))])?;
+    neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string(" ".repeat(spaces))])?;
     eval.apply(formatter, vec![value])?;
-    neovm_edit::emacs_core::buffer::builtin_insert(eval, vec![Value::string("\n")])?;
+    neovm_edit::emacs_core::buffer::builtin_insert(eval, &[Value::string("\n")])?;
     Ok(Value::NIL)
 }
 
@@ -2332,16 +2134,7 @@ fn describe_vector_char_name(code: i64) -> String {
 /// GNU `Ffringe_width` (`src/frame.c:4503-4508`):
 /// `FRAME_TOTAL_FRINGE_WIDTH (decode_any_frame (frame))`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_frame_fringe_width(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_frame_fringe_width_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_frame_fringe_width_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2382,16 +2175,7 @@ pub fn builtin_frame_fringe_width_slice(
 /// `pgtkterm.c:5761`) restore a visible pointer before tearing down the window,
 /// so dead frames report `t`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_frame_pointer_visible_p(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_frame_pointer_visible_p_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_frame_pointer_visible_p_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2431,16 +2215,7 @@ pub fn builtin_frame_pointer_visible_p_slice(
 /// Eval-dependent variant: defaults to selected frame.
 
 #[doc(hidden)]
-#[inline]
 pub fn builtin_gap_position(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_gap_position_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_gap_position_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2454,19 +2229,7 @@ pub fn builtin_gap_position_slice(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_gap_size(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_gap_size_slice(ctx, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_gap_size_slice(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: &[Value],
-) -> EvalResult {
+pub fn builtin_gap_size(ctx: &mut crate::emacs_core::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("gap-size", &args, 0)?;
     Ok(Value::fixnum(
         ctx.edit
@@ -2494,16 +2257,7 @@ pub fn builtin_gap_size_slice(
 /// (`since_gc >= gc_threshold`). We implement GNU's exact FACTOR-scaled
 /// condition and drive the real collector via `gc_collect_exact()`.
 #[doc(hidden)]
-#[inline]
 pub fn builtin_garbage_collect_maybe(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_garbage_collect_maybe_slice(eval, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_garbage_collect_maybe_slice(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -2558,20 +2312,14 @@ pub fn builtin_garbage_collect_maybe_slice(
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_garbage_collect_heapsize(args: Vec<Value>) -> EvalResult {
-    builtin_garbage_collect_heapsize_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_garbage_collect_heapsize_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_garbage_collect_heapsize(args: &[Value]) -> EvalResult {
     expect_args("garbage-collect-heapsize", &args, 0)?;
     Ok(Value::fixnum(0))
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_get_unicode_property_internal(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_get_unicode_property_internal(args: &[Value]) -> EvalResult {
     expect_args("get-unicode-property-internal", &args, 2)?;
     Err(signal(
         LispCondition::WrongTypeArgument,
@@ -2584,13 +2332,7 @@ pub(crate) fn builtin_get_unicode_property_internal(args: Vec<Value>) -> EvalRes
 pub(crate) const FACE_ATTRIBUTES_VECTOR_LEN: usize = 20;
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_fontset_info(args: Vec<Value>) -> EvalResult {
-    builtin_fontset_info_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_fontset_info_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_fontset_info(args: &[Value]) -> EvalResult {
     expect_args_range("fontset-info", &args, 1, 2)?;
     Err(signal(
         "error",
@@ -2601,13 +2343,7 @@ pub fn builtin_fontset_info_slice(args: &[Value]) -> EvalResult {
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_fontset_list(args: Vec<Value>) -> EvalResult {
-    builtin_fontset_list_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_fontset_list_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_fontset_list(args: &[Value]) -> EvalResult {
     expect_args("fontset-list", &args, 0)?;
     Ok(crate::emacs_core::eval::lifecycle::fontset_list_value())
 }
@@ -2621,37 +2357,19 @@ pub fn builtin_fontset_list_slice(args: &[Value]) -> EvalResult {
 /// "Toplevel" means outside any let binding.  This pure stub returns nil;
 /// a full implementation needs eval access (buffer manager + dynamic stack)
 /// and is dispatched via the eval-backed path in builtins/mod.rs.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[inline]
-pub(crate) fn builtin_buffer_local_toplevel_value(args: Vec<Value>) -> EvalResult {
-    builtin_buffer_local_toplevel_value_slice(&args)
-}
-
-pub(crate) fn builtin_buffer_local_toplevel_value_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_buffer_local_toplevel_value(args: &[Value]) -> EvalResult {
     expect_args_range("buffer-local-toplevel-value", &args, 1, 2)?;
     Ok(Value::NIL)
 }
 
 /// GNU eval.c:857 — set SYMBOL's toplevel buffer-local value in BUFFER.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[inline]
-pub(crate) fn builtin_set_buffer_local_toplevel_value(args: Vec<Value>) -> EvalResult {
-    builtin_set_buffer_local_toplevel_value_slice(&args)
-}
-
-pub(crate) fn builtin_set_buffer_local_toplevel_value_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_set_buffer_local_toplevel_value(args: &[Value]) -> EvalResult {
     expect_args_range("set-buffer-local-toplevel-value", &args, 2, 3)?;
     Ok(args[1])
 }
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_debugger_trap(args: Vec<Value>) -> EvalResult {
-    builtin_debugger_trap_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_debugger_trap_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_debugger_trap(args: &[Value]) -> EvalResult {
     expect_args("debugger-trap", &args, 0)?;
     Ok(Value::NIL)
 }
@@ -2669,24 +2387,12 @@ pub fn builtin_debugger_trap_slice(args: &[Value]) -> EvalResult {
 // thread.c gap-fill stubs
 // =========================================================================
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[inline]
-pub(crate) fn builtin_thread_buffer_disposition(args: Vec<Value>) -> EvalResult {
-    builtin_thread_buffer_disposition_slice(&args)
-}
-
-pub(crate) fn builtin_thread_buffer_disposition_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_thread_buffer_disposition(args: &[Value]) -> EvalResult {
     expect_args("thread-buffer-disposition", &args, 1)?;
     Ok(Value::NIL)
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[inline]
-pub(crate) fn builtin_thread_set_buffer_disposition(args: Vec<Value>) -> EvalResult {
-    builtin_thread_set_buffer_disposition_slice(&args)
-}
-
-pub(crate) fn builtin_thread_set_buffer_disposition_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn builtin_thread_set_buffer_disposition(args: &[Value]) -> EvalResult {
     expect_args("thread-set-buffer-disposition", &args, 2)?;
     // Stub: ignore the set
     Ok(Value::NIL)
@@ -2705,13 +2411,7 @@ pub(crate) fn builtin_thread_set_buffer_disposition_slice(args: &[Value]) -> Eva
 // =========================================================================
 
 #[doc(hidden)]
-#[inline]
-pub fn builtin_frame_windows_min_size(args: Vec<Value>) -> EvalResult {
-    builtin_frame_windows_min_size_slice(&args)
-}
-
-#[doc(hidden)]
-pub fn builtin_frame_windows_min_size_slice(args: &[Value]) -> EvalResult {
+pub fn builtin_frame_windows_min_size(args: &[Value]) -> EvalResult {
     expect_args("frame-windows-min-size", &args, 4)?;
     Ok(Value::fixnum(0))
 }

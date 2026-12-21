@@ -464,6 +464,12 @@ const SLEEP_ALLOWLIST: &[SleepAllowance] = &[
         reason: "300 ms for the idle callback to return before the resize; then focus, pointer and resize-burst input cadence",
     },
     SleepAllowance {
+        file: "tests/windows_border_drag.rs",
+        scope: "native_continuous_border_drag_never_stretches_chrome_bands",
+        kinds: &[SleepKind::InputCadence],
+        reason: "16 ms step cadence between consecutive SetCursorPos drag moves across 16 steps",
+    },
+    SleepAllowance {
         file: "tests/word_wrap_cursor.rs",
         scope: "exercise",
         kinds: &[SleepKind::BlindSettle],
@@ -580,7 +586,7 @@ const SLEEP_PINS: &[(&str, SleepPin)] = &[
     (
         "neomacs-gui-tests",
         SleepPin {
-            total: 49,
+            total: 50,
             blind_settle: 17,
         },
     ),

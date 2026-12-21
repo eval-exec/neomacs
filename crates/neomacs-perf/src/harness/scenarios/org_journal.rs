@@ -1,6 +1,6 @@
-//! The org-journal-open scenario: revision-pinned org-journal,
-//! org-superstar, and git-gutter over a deterministic yearly journal
-//! inside a Git repository whose base commit predates today's entry.
+//! The org-journal scenarios (open/compiled and typing): revision-pinned
+//! org-journal, org-superstar, and git-gutter over a deterministic yearly
+//! journal inside a Git repository whose base commit predates today's entry.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -14,6 +14,7 @@ use neomacs_melpa_test_support::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::OrgJournalScenario;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, INPUT_LATENCY_BUDGET_US, Measurement,
     MetricName, MetricUnit, PackageProvenance, PreparedScenario, PreparedWorkload, RunRequest,
@@ -26,14 +27,14 @@ use crate::harness::{
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
+    journal: OrgJournalScenario,
     run_directory: &Path,
 ) -> Result<PreparedScenario, String> {
     let sandbox = MelpaSandbox::new(&format!("perf-{}", request.scenario))?;
     let editor = collect_editor_provenance(request.editor(), &sandbox)?;
-    let fixture_name = if request.scenario == ScenarioId::OrgJournalTyping {
-        "org-journal-typing.el"
-    } else {
-        "org-journal-open.el"
+    let fixture_name = match journal {
+        OrgJournalScenario::Typing => "org-journal-typing.el",
+        OrgJournalScenario::OpenSource | OrgJournalScenario::OpenCompiled => "org-journal-open.el",
     };
     let fixture_source = workspace_root
         .join("crates/neomacs-perf/fixtures")
@@ -71,8 +72,8 @@ pub(crate) fn prepare(
     let gnu_emacs = EmacsRuntime::gnu_emacs();
     let mut packages =
         PreparedPackageSet::from_locked_melpa(&gnu_emacs, org_journal.package(), "org-journal.el")?
-            .with_load_suffixes(super::editor_workload::scenario_load_suffixes(
-                request.scenario,
+            .with_load_suffixes(super::editor_workload::load_suffixes_for(
+                journal.load_mode(),
             ));
     for dependency in [org_superstar, git_gutter] {
         let directory = prepare_cached_locked_melpa_package(&gnu_emacs, dependency.package())?
@@ -85,7 +86,7 @@ pub(crate) fn prepare(
         prepare_org_journal_repository(
             run_directory,
             request.journal_file.as_deref(),
-            request.scenario == ScenarioId::OrgJournalTyping,
+            journal == OrgJournalScenario::Typing,
         )?;
 
     let provenance = run_directory.join("input-provenance.json");
@@ -136,7 +137,7 @@ pub(crate) fn prepare(
         gui_weston_log: run_directory.join("weston.log"),
         gui_runtime_directory: prepare_gui_runtime_directory(workspace_root)?,
         sandbox,
-        workload: PreparedWorkload::OrgJournalOpen {
+        workload: PreparedWorkload::OrgJournal {
             startup,
             journal_directory,
             journal_date,
@@ -484,8 +485,8 @@ fn current_year_and_day_of_year() -> (i64, u32) {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(try_from = "OrgJournalOpenResultWire")]
-pub(crate) struct OrgJournalOpenResult {
+#[serde(try_from = "OrgJournalResultWire")]
+pub(crate) struct OrgJournalResult {
     schema_version: u32,
     scenario: ScenarioId,
     outcome: ScenarioOutcome,
@@ -524,7 +525,7 @@ pub(crate) struct OrgJournalOpenResult {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct OrgJournalOpenResultWire {
+struct OrgJournalResultWire {
     schema_version: u32,
     scenario: ScenarioId,
     status: ScenarioStatus,
@@ -576,10 +577,10 @@ struct OrgJournalOpenResultWire {
     error: Option<String>,
 }
 
-impl TryFrom<OrgJournalOpenResultWire> for OrgJournalOpenResult {
+impl TryFrom<OrgJournalResultWire> for OrgJournalResult {
     type Error = String;
 
-    fn try_from(wire: OrgJournalOpenResultWire) -> Result<Self, Self::Error> {
+    fn try_from(wire: OrgJournalResultWire) -> Result<Self, Self::Error> {
         Ok(Self {
             schema_version: wire.schema_version,
             scenario: wire.scenario,
@@ -638,9 +639,10 @@ struct OrgJournalInputProvenanceManifest<'a> {
 /// journal may legitimately already contain today's entry (in which case
 /// no cycle creates one, and an unchanged file yields no overlays), so
 /// those two invariants are relaxed on the `--journal-file` path.
-pub(crate) fn validate_org_journal_open_result(
+pub(crate) fn validate_org_journal_result(
     request: &RunRequest,
-    result: &OrgJournalOpenResult,
+    journal: OrgJournalScenario,
+    result: &OrgJournalResult,
 ) -> Vec<CorrectnessMismatch> {
     let synthetic = request.journal_file.is_none();
     let mut mismatches = Vec::new();
@@ -734,7 +736,7 @@ pub(crate) fn validate_org_journal_open_result(
     ] {
         require_positive_phase(&mut mismatches, name, value);
     }
-    if request.scenario == ScenarioId::OrgJournalTyping {
+    if journal == OrgJournalScenario::Typing {
         if !matches!(request.frontend(), crate::Frontend::Gui { .. }) {
             mismatches.push(CorrectnessMismatch {
                 invariant: "frontend".to_string(),
@@ -805,8 +807,9 @@ pub(crate) fn validate_org_journal_open_result(
     mismatches
 }
 
-pub(crate) fn valid_org_journal_open_measurements(
-    result: &OrgJournalOpenResult,
+pub(crate) fn valid_org_journal_measurements(
+    journal: OrgJournalScenario,
+    result: &OrgJournalResult,
     wall_elapsed_us: u128,
 ) -> Vec<Measurement> {
     let mut measurements = vec![
@@ -851,8 +854,7 @@ pub(crate) fn valid_org_journal_open_measurements(
             unit: MetricUnit::Count,
         },
     ];
-    if result.scenario == ScenarioId::OrgJournalTyping && !result.key_latency_samples_us.is_empty()
-    {
+    if journal == OrgJournalScenario::Typing && !result.key_latency_samples_us.is_empty() {
         let mut samples = result.key_latency_samples_us.clone();
         samples.sort_unstable();
         for (name, percentile) in [

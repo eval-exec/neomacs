@@ -71,10 +71,10 @@ fn prepared_mule_preserves_existing_member_identity_when_name_becomes_alias() {
         Some(original_only_result)
     );
 
-    builtin_set_charset_priority(vec![Value::from_sym_id(original)])
+    builtin_set_charset_priority(&[Value::from_sym_id(original)])
         .expect("the colliding alias now names the target");
     assert_eq!(EmacsMuleEncoder::new().encode_char(ch), Some(target_result));
-    builtin_set_charset_priority(vec![Value::symbol("ascii")])
+    builtin_set_charset_priority(&[Value::symbol("ascii")])
         .expect("unrelated priority change preserves target precedence");
     assert_eq!(EmacsMuleEncoder::new().encode_char(ch), Some(target_result));
     assert_eq!(

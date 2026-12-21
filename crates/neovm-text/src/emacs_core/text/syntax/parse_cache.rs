@@ -58,9 +58,10 @@
 //! guarantee. A property value that is itself a syntax table cannot be
 //! validated this way and is not reused past its position.
 //!
-//! The ASCII entries of the syntax table are trusted by the table's identity
-//! and `char_table_write_tick`, exactly as the flat ASCII classifiers every
-//! scan uses already trust them.
+//! The ASCII entries of the syntax table are trusted by the table's identity,
+//! `char_table_write_tick`, and the `AsciiSyntaxGeneration` of their decoded
+//! view, which changes exactly when an in-place write to a shared descriptor
+//! cons changes what an ASCII character decodes to.
 //!
 //! Bypassed: a query that may run `syntax-propertize` (it never reaches the
 //! cache), and a buffer whose properties resolve through `category` symbols,
@@ -740,11 +741,17 @@ fn write_stats_file(path: &str) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct EnvKey {
     begv: usize,
-    /// The syntax table's identity and every char-table write since: the key
-    /// the flat ASCII classifiers already trust. A table's allocation moves
-    /// the tick too, so a recycled address cannot alias.
+    /// The syntax table's identity and every char-table write since. A
+    /// table's allocation moves the tick too, so a recycled address cannot
+    /// alias.
     table_bits: usize,
     char_table_tick: u64,
+    /// The decoded ASCII entries the scans read without logging their
+    /// descriptor conses. Entries share one descriptor cons per class (GNU
+    /// `Vsyntax_code_object'), so a `setcar' through a non-ASCII entry can
+    /// change ASCII classes without any char-table write; the generation
+    /// changes exactly when the decoded ASCII entries do.
+    ascii: super::AsciiSyntaxGeneration,
     honor_props: bool,
     escape_policy: CommentEndEscapePolicy,
     multibyte: bool,
@@ -757,10 +764,14 @@ impl EnvKey {
         props: SyntaxProperties<'_>,
         escape_policy: CommentEndEscapePolicy,
     ) -> Self {
+        // Decode first: a first decode can materialize the standard table (a
+        // char-table allocation), and the tick must be read after it.
+        let ascii = super::flat_ascii_syntax_table(table).generation;
         Self {
             begv: buf.accessible_char_region().start().get(),
             table_bits: table.chartable.bits(),
             char_table_tick: crate::emacs_core::chartable::char_table_write_tick(),
+            ascii,
             honor_props: matches!(
                 props,
                 SyntaxProperties::Honor(_) | SyntaxProperties::PositionedHonor(_)

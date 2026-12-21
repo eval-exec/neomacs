@@ -30,7 +30,7 @@ fn eval_buffer_evaluates_current_buffer_forms() {
             .expect("current buffer");
         buf.insert("(setq lread-eb-a 11)\n(setq lread-eb-b (+ lread-eb-a 1))");
     }
-    let result = builtin_eval_buffer(&mut ev, vec![]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-eb-a"),
@@ -60,7 +60,7 @@ fn eval_buffer_applies_read_symbol_shorthands_from_the_current_binding() {
            (set 'read-symbol-shorthands '((\"oi-\" . \"gptel-openrouter-\"))))",
     )
     .expect("install buffer-local shorthands");
-    builtin_eval_buffer(&mut ev, vec![]).expect("eval-buffer");
+    builtin_eval_buffer(&mut ev, &[]).expect("eval-buffer");
     assert_eq!(
         ev.obarray()
             .symbol_value_copied("gptel-openrouter-unit-local"),
@@ -110,7 +110,7 @@ fn eval_buffer_refreshes_read_symbol_shorthands_between_forms() {
            (set 'read-symbol-shorthands '((\"aa-\" . \"longaa-\"))))",
     )
     .expect("install buffer-local shorthands");
-    builtin_eval_buffer(&mut ev, vec![]).expect("eval-buffer");
+    builtin_eval_buffer(&mut ev, &[]).expect("eval-buffer");
     assert_eq!(
         ev.obarray().symbol_value_copied("longaa-unit-midbuffer"),
         Some(Value::fixnum(1)),
@@ -144,7 +144,7 @@ fn eval_buffer_read_uses_the_current_read_symbol_shorthands() {
            (set 'read-symbol-shorthands '((\"aa-\" . \"longaa-\"))))",
     )
     .expect("install buffer-local shorthands");
-    builtin_eval_buffer(&mut ev, vec![]).expect("eval-buffer");
+    builtin_eval_buffer(&mut ev, &[]).expect("eval-buffer");
     assert_eq!(
         ev.obarray().symbol_value_copied("gptel-unit-captured"),
         Some(Value::string("longrd-unit-live")),
@@ -170,7 +170,7 @@ fn eval_buffer_with_custom_reader_eagerly_expands_compiler_macros_in_lexical_fun
                  items))\n",
         );
 
-    builtin_eval_buffer(&mut eval, vec![]).expect("evaluate lexical source buffer");
+    builtin_eval_buffer(&mut eval, &[]).expect("evaluate lexical source buffer");
 
     assert_eq!(
         crate::emacs_core::format_eval_result(&eval.eval_str("(lread-eager-compiler-macro-probe)"),),
@@ -195,7 +195,7 @@ fn eval_buffer_incomplete_form_signals_source_buffer_like_gnu_emacs() {
         .expect("current buffer")
         .insert("(defun incomplete (");
 
-    let result = builtin_eval_buffer(&mut ev, vec![]);
+    let result = builtin_eval_buffer(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -226,7 +226,7 @@ fn eval_buffer_preserves_unibyte_string_literals() {
         ]));
     }
 
-    let result = builtin_eval_buffer(&mut ev, vec![]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
     let value = ev
         .obarray()
@@ -251,7 +251,7 @@ fn eval_buffer_accepts_shebang_reader_prefix() {
             .expect("current buffer");
         buf.insert("#!/usr/bin/env emacs --script\n(setq lread-eb-shebang 'ok)\n");
     }
-    let result = builtin_eval_buffer(&mut ev, vec![]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-eb-shebang"),
@@ -271,7 +271,7 @@ fn eval_buffer_single_line_shebang_signals_end_of_file() {
             .expect("current buffer");
         buf.insert("#!/usr/bin/env emacs --script");
     }
-    let result = builtin_eval_buffer(&mut ev, vec![]);
+    let result = builtin_eval_buffer(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty()
@@ -295,7 +295,7 @@ fn eval_buffer_preserves_utf8_bom_reader_error_shape() {
             .expect("current buffer");
         buf.insert("\u{feff}(setq lread-eb-bom 'ok)\n");
     }
-    let result = builtin_eval_buffer(&mut ev, vec![]);
+    let result = builtin_eval_buffer(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "void-variable" && sig.data.len() == 1
@@ -319,7 +319,7 @@ fn eval_buffer_uses_source_text_without_switching_current() {
     let caller = ev.edit.buffers.create_buffer("*lread-eval-buffer-caller*");
     ev.edit.buffers.set_current(caller);
 
-    let result = builtin_eval_buffer(&mut ev, vec![Value::make_buffer(target)]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[Value::make_buffer(target)]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-eb-current-name"),
@@ -342,7 +342,7 @@ fn eval_buffer_restores_current_buffer_after_source_switches_buffer() {
     let caller = ev.edit.buffers.create_buffer("*lread-eval-buffer-caller*");
     ev.edit.buffers.set_current(caller);
 
-    let result = builtin_eval_buffer(&mut ev, vec![Value::make_buffer(target)]).unwrap();
+    let result = builtin_eval_buffer(&mut ev, &[Value::make_buffer(target)]).unwrap();
 
     assert!(result.is_nil());
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(caller));
@@ -365,7 +365,7 @@ fn eval_buffer_preserves_unibyte_filename_in_load_state() {
         neovm_value::heap_types::LispString::from_unibyte(vec![b'/', b't', b'm', b'p', b'/', 0xFF]);
     let result = builtin_eval_buffer(
         &mut ev,
-        vec![Value::NIL, Value::NIL, Value::heap_string(filename.clone())],
+        &[Value::NIL, Value::NIL, Value::heap_string(filename.clone())],
     )
     .unwrap();
     assert!(result.is_nil());
@@ -423,7 +423,7 @@ fn eval_buffer_load_in_progress_preserves_unibyte_current_load_list() {
     ]);
     let result = builtin_eval_buffer(
         &mut ev,
-        vec![Value::NIL, Value::NIL, Value::heap_string(filename.clone())],
+        &[Value::NIL, Value::NIL, Value::heap_string(filename.clone())],
     )
     .unwrap();
     assert!(result.is_truthy());
@@ -458,7 +458,7 @@ fn eval_buffer_reports_designator_and_arity_errors() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
-    let missing = builtin_eval_buffer(&mut ev, vec![Value::string("*no-such-buffer*")]);
+    let missing = builtin_eval_buffer(&mut ev, &[Value::string("*no-such-buffer*")]);
     assert!(if matches!(
         missing.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -470,7 +470,7 @@ fn eval_buffer_reports_designator_and_arity_errors() {
         false
     });
 
-    let bad_type = builtin_eval_buffer(&mut ev, vec![Value::fixnum(1)]);
+    let bad_type = builtin_eval_buffer(&mut ev, &[Value::fixnum(1)]);
     assert!(if matches!(
         bad_type.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -485,7 +485,7 @@ fn eval_buffer_reports_designator_and_arity_errors() {
 
     let arity = builtin_eval_buffer(
         &mut ev,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::NIL,
@@ -524,7 +524,7 @@ fn eval_region_evaluates_forms_in_range() {
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
 
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-a"),
@@ -564,7 +564,7 @@ fn eval_region_uses_read_function_result_instead_of_source_text() {
 
     let result = builtin_eval_region(
         &mut ev,
-        vec![
+        &[
             Value::fixnum(1),
             end,
             Value::NIL,
@@ -629,7 +629,7 @@ fn eval_region_advances_from_reader_point_before_evaluating_returned_form() {
 
     let eval_result = builtin_eval_region(
         &mut ev,
-        vec![
+        &[
             Value::fixnum(1),
             end,
             Value::NIL,
@@ -695,7 +695,7 @@ fn eval_region_preserves_unibyte_string_literals() {
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
 
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]).unwrap();
     assert!(result.is_nil());
     let value = ev
         .obarray()
@@ -723,7 +723,7 @@ fn eval_region_nil_or_reversed_bounds_are_noop() {
     ev.obarray_view_mut()
         .set_symbol_value("lread-er-noop", Value::fixnum(0));
 
-    let nil_bounds = builtin_eval_region(&mut ev, vec![Value::NIL, Value::NIL]).unwrap();
+    let nil_bounds = builtin_eval_region(&mut ev, &[Value::NIL, Value::NIL]).unwrap();
     assert!(nil_bounds.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-noop"),
@@ -735,7 +735,7 @@ fn eval_region_nil_or_reversed_bounds_are_noop() {
         buf.z_lisp_char_pos().as_i64()
     };
     let reversed =
-        builtin_eval_region(&mut ev, vec![Value::fixnum(point_max), Value::fixnum(1)]).unwrap();
+        builtin_eval_region(&mut ev, &[Value::fixnum(point_max), Value::fixnum(1)]).unwrap();
     assert!(reversed.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-noop"),
@@ -777,7 +777,7 @@ fn eval_region_accepts_marker_bounds_like_gnu() {
         )
     };
 
-    let result = builtin_eval_region(&mut ev, vec![start, end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[start, end]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-marker"),
@@ -802,8 +802,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
         buf.z_lisp_char_pos().as_i64()
     };
 
-    let bad_start =
-        builtin_eval_region(&mut ev, vec![Value::string("1"), Value::fixnum(point_max)]);
+    let bad_start = builtin_eval_region(&mut ev, &[Value::string("1"), Value::fixnum(point_max)]);
     assert!(if matches!(
         bad_start.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -817,7 +816,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
         false
     });
 
-    let bad_end = builtin_eval_region(&mut ev, vec![Value::fixnum(1), Value::string("2")]);
+    let bad_end = builtin_eval_region(&mut ev, &[Value::fixnum(1), Value::string("2")]);
     assert!(if matches!(
         bad_end.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -832,7 +831,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
     });
 
     let big = Value::make_integer(Integer::from(1u64) << 100u32);
-    let bad_big = builtin_eval_region(&mut ev, vec![big, Value::fixnum(point_max)]);
+    let bad_big = builtin_eval_region(&mut ev, &[big, Value::fixnum(point_max)]);
     assert!(if matches!(
         bad_big.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -845,7 +844,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
         false
     });
 
-    let range = builtin_eval_region(&mut ev, vec![Value::fixnum(1), Value::fixnum(999)]);
+    let range = builtin_eval_region(&mut ev, &[Value::fixnum(1), Value::fixnum(999)]);
     assert!(if matches!(
         range.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -858,7 +857,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
         false
     });
 
-    let arity_low = builtin_eval_region(&mut ev, vec![]);
+    let arity_low = builtin_eval_region(&mut ev, &[]);
     assert!(if matches!(
         arity_low.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -873,7 +872,7 @@ fn eval_region_reports_type_range_and_arity_errors() {
 
     let arity_high = builtin_eval_region(
         &mut ev,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(point_max),
             Value::NIL,
@@ -911,7 +910,7 @@ fn eval_region_keeps_point_stable_without_side_effects() {
         let buf = ev.edit.buffers.current_buffer().expect("current buffer");
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]).unwrap();
     assert!(result.is_nil());
     let point = ev
         .edit
@@ -940,7 +939,7 @@ fn eval_region_accepts_shebang_reader_prefix() {
         let buf = ev.edit.buffers.current_buffer().expect("current buffer");
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]).unwrap();
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
         ev.obarray().symbol_value_copied("lread-er-shebang"),
@@ -964,7 +963,7 @@ fn eval_region_single_line_shebang_signals_end_of_file() {
         let buf = ev.edit.buffers.current_buffer().expect("current buffer");
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]);
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty()
@@ -992,7 +991,7 @@ fn eval_region_preserves_utf8_bom_reader_error_shape() {
         let buf = ev.edit.buffers.current_buffer().expect("current buffer");
         Value::fixnum(buf.z_lisp_char_pos().as_i64())
     };
-    let result = builtin_eval_region(&mut ev, vec![Value::fixnum(1), end]);
+    let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "void-variable" && sig.data.len() == 1
@@ -1008,7 +1007,7 @@ fn eval_region_preserves_utf8_bom_reader_error_shape() {
 fn read_event_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1024,8 +1023,8 @@ fn read_event_without_inherited_input_method_preserves_raw_tty_bytes() {
     ))
     .expect("queue UTF-8 terminal bytes");
 
-    let first = builtin_read_event(&mut ev, vec![]).expect("read first raw terminal event");
-    let second = builtin_read_event(&mut ev, vec![]).expect("read second raw terminal event");
+    let first = builtin_read_event(&mut ev, &[]).expect("read first raw terminal event");
+    let second = builtin_read_event(&mut ev, &[]).expect("read second raw terminal event");
 
     assert_eq!([first, second], [Value::fixnum(0xc3), Value::fixnum(0xa9)]);
 }
@@ -1046,7 +1045,7 @@ fn read_event_with_inherited_input_method_decodes_tty_bytes() {
     ))
     .expect("queue UTF-8 terminal bytes");
 
-    let event = builtin_read_event(&mut ev, vec![Value::NIL, Value::T])
+    let event = builtin_read_event(&mut ev, &[Value::NIL, Value::T])
         .expect("read keyboard-decoded terminal event");
 
     assert_eq!(event, Value::fixnum('é' as i64));
@@ -1058,7 +1057,7 @@ fn read_event_consumes_executing_keyboard_macro_event_without_input_receiver() {
     let mut ev = crate::test_utils::new_context();
     ev.begin_executing_kbd_macro_runtime(vec![Value::char('a')]);
 
-    let result = builtin_read_event(&mut ev, vec![]).expect("read-event");
+    let result = builtin_read_event(&mut ev, &[]).expect("read-event");
 
     assert_eq!(result, Value::fixnum('a' as i64));
     assert_eq!(ev.read_command_keys(), &[Value::char('a')]);
@@ -1068,7 +1067,7 @@ fn read_event_consumes_executing_keyboard_macro_event_without_input_receiver() {
 fn read_event_rejects_non_string_prompt() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_event(&mut ev, vec![Value::fixnum(123)]);
+    let result = builtin_read_event(&mut ev, &[Value::fixnum(123)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -1088,7 +1087,7 @@ fn read_event_consumes_unread_command_event() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.recent_input_events(), &[Value::fixnum(97)]);
 }
@@ -1101,7 +1100,7 @@ fn read_event_sets_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(&mut ev, vec![]).unwrap();
+    let _ = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
 
@@ -1114,7 +1113,7 @@ fn read_event_preserves_existing_command_keys_context() {
         "unread-command-events",
         Value::list(vec![Value::list(vec![Value::symbol("mouse-1")])]),
     );
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert!(result.is_cons());
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -1145,7 +1144,7 @@ fn read_event_echoes_invoking_keys_and_new_event_after_gnu_delay() {
         }
     });
 
-    let event = builtin_read_event(&mut ev, vec![]);
+    let event = builtin_read_event(&mut ev, &[]);
     let observed = publication
         .finish()
         .expect("required observed wait publication");
@@ -1179,7 +1178,7 @@ fn read_event_with_seconds_does_not_set_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
+    let _ = builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(ev.read_command_keys(), &[]);
 }
 
@@ -1191,7 +1190,7 @@ fn read_event_with_positive_seconds_does_not_set_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(1)]).unwrap();
+    let _ = builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(1)]).unwrap();
     assert_eq!(ev.read_command_keys(), &[]);
 }
 
@@ -1203,11 +1202,8 @@ fn read_event_with_float_seconds_does_not_set_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.25)],
-    )
-    .unwrap();
+    let _ =
+        builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.25)]).unwrap();
     assert_eq!(ev.read_command_keys(), &[]);
 }
 
@@ -1218,11 +1214,8 @@ fn read_event_with_interactive_timeout_returns_nil() {
     let tx = HostInputPublisher::install(&mut ev);
 
     let start = std::time::Instant::now();
-    let result = builtin_read_event(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.01)],
-    )
-    .unwrap();
+    let result =
+        builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.01)]).unwrap();
     drop(tx);
 
     assert!(result.is_nil());
@@ -1235,11 +1228,8 @@ fn read_event_with_timeout_waits_without_input_source() {
     let mut ev = crate::test_utils::new_context();
 
     let start = std::time::Instant::now();
-    let result = builtin_read_event(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.02)],
-    )
-    .unwrap();
+    let result =
+        builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.02)]).unwrap();
 
     assert!(result.is_nil());
     assert!(start.elapsed() >= std::time::Duration::from_millis(10));
@@ -1255,11 +1245,8 @@ fn read_event_with_non_nil_seconds_preserves_existing_command_keys_context() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(98)]),
     );
-    let _ = builtin_read_event(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.25)],
-    )
-    .unwrap();
+    let _ =
+        builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.25)]).unwrap();
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
 
@@ -1271,7 +1258,7 @@ fn read_event_with_nil_seconds_sets_command_keys_when_empty() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let _ = builtin_read_event(&mut ev, vec![Value::NIL, Value::NIL, Value::NIL]).unwrap();
+    let _ = builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::NIL]).unwrap();
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
 
@@ -1283,7 +1270,7 @@ fn read_event_consumes_non_character_event_and_preserves_tail() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo"), Value::fixnum(97)]),
     );
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::symbol("foo"));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -1297,7 +1284,7 @@ fn read_event_consumes_character_event() {
     let mut ev = crate::test_utils::new_context();
     ev.obarray_view_mut()
         .set_symbol_value("unread-command-events", Value::list(vec![Value::char('a')]));
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -1313,7 +1300,7 @@ fn read_event_preserves_trailing_events_after_non_character() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo"), Value::char('a')]),
     );
-    let result = builtin_read_event(&mut ev, vec![]).unwrap();
+    let result = builtin_read_event(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::symbol("foo"));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -1327,7 +1314,7 @@ fn read_event_rejects_more_than_three_args() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_event(
         &mut ev,
-        vec![
+        &[
             Value::string("key: "),
             Value::NIL,
             Value::fixnum(0),
@@ -1349,7 +1336,7 @@ fn read_event_rejects_more_than_three_args() {
 fn read_char_exclusive_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_char_exclusive(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char_exclusive(&mut ev, &[]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1359,7 +1346,7 @@ fn read_char_exclusive_consumes_executing_keyboard_macro_event_without_input_rec
     let mut ev = crate::test_utils::new_context();
     ev.begin_executing_kbd_macro_runtime(vec![Value::char('a')]);
 
-    let result = builtin_read_char_exclusive(&mut ev, vec![]).expect("read-char-exclusive");
+    let result = builtin_read_char_exclusive(&mut ev, &[]).expect("read-char-exclusive");
 
     assert_eq!(result, Value::fixnum('a' as i64));
     assert_eq!(ev.read_command_keys(), &[Value::char('a')]);
@@ -1369,7 +1356,7 @@ fn read_char_exclusive_consumes_executing_keyboard_macro_event_without_input_rec
 fn read_char_exclusive_rejects_non_string_prompt() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_char_exclusive(&mut ev, vec![Value::fixnum(123)]);
+    let result = builtin_read_char_exclusive(&mut ev, &[Value::fixnum(123)]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig)) if sig.symbol_name() == "wrong-type-argument"
@@ -1389,7 +1376,7 @@ fn read_char_exclusive_consumes_unread_command_event() {
         "unread-command-events",
         Value::list(vec![Value::fixnum(97)]),
     );
-    let result = builtin_read_char_exclusive(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char_exclusive(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -1403,8 +1390,7 @@ fn read_char_exclusive_with_seconds_does_not_set_command_keys_when_empty() {
         Value::list(vec![Value::fixnum(97)]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)])
-            .unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[]);
 }
@@ -1415,11 +1401,9 @@ fn read_char_exclusive_with_timeout_waits_without_input_source() {
     let mut ev = crate::test_utils::new_context();
 
     let start = std::time::Instant::now();
-    let result = builtin_read_char_exclusive(
-        &mut ev,
-        vec![Value::NIL, Value::NIL, Value::make_float(0.02)],
-    )
-    .unwrap();
+    let result =
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::make_float(0.02)])
+            .unwrap();
 
     assert!(result.is_nil());
     assert!(start.elapsed() >= std::time::Duration::from_millis(10));
@@ -1435,7 +1419,7 @@ fn read_char_exclusive_with_nil_seconds_sets_command_keys_when_empty() {
         Value::list(vec![Value::fixnum(97)]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::NIL]).unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::NIL]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -1450,8 +1434,7 @@ fn read_char_exclusive_preserves_existing_command_keys_context() {
         Value::list(vec![Value::fixnum(98)]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)])
-            .unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(98));
     assert_eq!(ev.read_command_keys(), &[Value::fixnum(97)]);
 }
@@ -1462,7 +1445,7 @@ fn read_char_exclusive_rejects_more_than_three_args() {
     let mut ev = crate::test_utils::new_context();
     let result = builtin_read_char_exclusive(
         &mut ev,
-        vec![
+        &[
             Value::string("key: "),
             Value::NIL,
             Value::fixnum(0),
@@ -1488,7 +1471,7 @@ fn read_char_exclusive_skips_non_character_events() {
         "unread-command-events",
         Value::list(vec![Value::symbol("foo"), Value::fixnum(97)]),
     );
-    let result = builtin_read_char_exclusive(&mut ev, vec![]).unwrap();
+    let result = builtin_read_char_exclusive(&mut ev, &[]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(
         ev.recent_input_events(),
@@ -1505,8 +1488,7 @@ fn read_char_exclusive_skips_non_character_and_empty_tail() {
         Value::list(vec![Value::symbol("foo"), Value::fixnum(97)]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)])
-            .unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -1527,8 +1509,7 @@ fn read_char_exclusive_skips_non_character_and_leaves_tail() {
         ]),
     );
     let result =
-        builtin_read_char_exclusive(&mut ev, vec![Value::NIL, Value::NIL, Value::fixnum(0)])
-            .unwrap();
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert_eq!(result.as_int(), Some(97));
     assert_eq!(
         ev.obarray().symbol_value_copied("unread-command-events"),
@@ -1546,8 +1527,7 @@ fn get_load_suffixes_returns_list() {
     // own table is the only correct expectation.
     let expected = load_suffixes_startup_values_for_os(std::env::consts::OS);
     let result =
-        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
-            .unwrap();
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), &[]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), expected.len());
     for (item, suffix) in items.iter().zip(&expected) {
@@ -1569,8 +1549,7 @@ fn get_load_suffixes_cross_products_rep_suffixes() {
     );
 
     let result =
-        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
-            .unwrap();
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), &[]).unwrap();
     let rendered = list_to_vec(&result)
         .unwrap()
         .into_iter()
@@ -1606,8 +1585,7 @@ fn get_load_suffixes_returns_nil_when_representation_suffixes_are_nil() {
         .set_symbol_value("load-file-rep-suffixes", Value::NIL);
 
     let result =
-        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
-            .unwrap();
+        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), &[]).unwrap();
 
     assert!(result.is_nil());
 }
@@ -1627,9 +1605,8 @@ fn get_load_suffixes_ignores_irrelevant_non_string_jka_members() {
         Value::list(vec![Value::symbol("not-a-string")]),
     );
 
-    let result =
-        builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), vec![])
-            .expect("GNU only consults jka members for represented module suffixes");
+    let result = builtin_get_load_suffixes(ev.variables(), ev.edit.buffers.current_buffer(), &[])
+        .expect("GNU only consults jka members for represented module suffixes");
 
     assert_eq!(
         list_to_vec(&result)
@@ -1648,7 +1625,7 @@ fn get_load_suffixes_rejects_over_arity() {
     let result = builtin_get_load_suffixes(
         ev.variables(),
         ev.edit.buffers.current_buffer(),
-        vec![Value::NIL],
+        &[Value::NIL],
     );
     assert!(if matches!(
         result.kinded_ref(),
@@ -1684,7 +1661,7 @@ fn locate_file_finds_first_matching_suffix() {
 
     let result = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".el"), Value::string(".elc")]),
@@ -1724,7 +1701,7 @@ fn locate_file_respects_symbol_predicates() {
 
     let regular = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".el")]),
@@ -1739,7 +1716,7 @@ fn locate_file_respects_symbol_predicates() {
 
     let directory = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".el")]),
@@ -1782,7 +1759,7 @@ fn locate_file_respects_integer_access_predicates() {
 
     let executable = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("script"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::NIL,
@@ -1797,7 +1774,7 @@ fn locate_file_respects_integer_access_predicates() {
 
     let non_executable = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("data"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::NIL,
@@ -1837,7 +1814,7 @@ fn locate_file_treats_invalid_path_entries_as_no_match() {
 
     let non_list_path = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::fixnum(42),
             Value::NIL,
@@ -1849,7 +1826,7 @@ fn locate_file_treats_invalid_path_entries_as_no_match() {
 
     let invalid_entry_path = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::fixnum(42)]),
             Value::NIL,
@@ -1861,7 +1838,7 @@ fn locate_file_treats_invalid_path_entries_as_no_match() {
 
     let mixed_path = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![
                 Value::fixnum(42),
@@ -1903,7 +1880,7 @@ fn locate_file_unknown_predicate_defaults_to_truthy_match() {
 
     let result = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".el")]),
@@ -1925,7 +1902,7 @@ fn locate_file_internal_returns_nil_when_missing() {
     let mut ctx = test_eval_ctx();
     let result = builtin_locate_file_internal(
         &mut ctx,
-        vec![
+        &[
             Value::string("definitely-missing-neovm-file"),
             Value::list(vec![Value::string(".")]),
             Value::list(vec![Value::string(".el")]),
@@ -1958,7 +1935,7 @@ fn locate_file_internal_finds_requested_suffix() {
 
     let result = builtin_locate_file_internal(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(dir.to_string_lossy())]),
             Value::list(vec![Value::string(".elc")]),
@@ -2000,7 +1977,7 @@ fn locate_file_internal_rejects_tilde_prefixed_directory_without_dir_ok() {
 
     let result = builtin_locate_file_internal(
         &mut ctx,
-        vec![
+        &[
             Value::string(&tilde_name),
             Value::list(vec![Value::string("./")]),
             Value::NIL,
@@ -2030,7 +2007,7 @@ fn locate_file_accepts_raw_unibyte_path_and_suffix_lists() {
 
     let result = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![raw_path]),
             Value::list(vec![raw_suffix]),
@@ -2047,7 +2024,7 @@ fn locate_file_rejects_over_arity() {
     let mut ctx = test_eval_ctx();
     let result = builtin_locate_file(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(".")]),
             Value::list(vec![Value::string(".el")]),
@@ -2072,7 +2049,7 @@ fn locate_file_internal_rejects_over_arity() {
     let mut ctx = test_eval_ctx();
     let result = builtin_locate_file_internal(
         &mut ctx,
-        vec![
+        &[
             Value::string("probe"),
             Value::list(vec![Value::string(".")]),
             Value::list(vec![Value::string(".el")]),
@@ -2098,7 +2075,7 @@ fn read_coding_system_signals_batch_eof() {
     // `read_minibuf_noninteractive`, which on empty stdin signals end-of-file
     // (the harness redirects stdin from /dev/null under test).
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_read_coding_system(&mut eval, vec![Value::string("")]);
+    let result = builtin_read_coding_system(&mut eval, &[Value::string("")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2116,7 +2093,7 @@ fn read_coding_system_signals_batch_eof() {
 fn read_coding_system_validates_prompt_type_and_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let bad_prompt = builtin_read_coding_system(&mut eval, vec![Value::fixnum(1)]);
+    let bad_prompt = builtin_read_coding_system(&mut eval, &[Value::fixnum(1)]);
     assert!(if matches!(
         bad_prompt.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2129,8 +2106,7 @@ fn read_coding_system_validates_prompt_type_and_arity() {
         false
     });
 
-    let arity =
-        builtin_read_coding_system(&mut eval, vec![Value::string(""), Value::NIL, Value::NIL]);
+    let arity = builtin_read_coding_system(&mut eval, &[Value::string(""), Value::NIL, Value::NIL]);
     assert!(if matches!(
         arity.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2148,7 +2124,7 @@ fn read_coding_system_validates_prompt_type_and_arity() {
 fn read_non_nil_coding_system_signals_batch_eof() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let result = builtin_read_non_nil_coding_system(&mut eval, vec![Value::string("")]);
+    let result = builtin_read_non_nil_coding_system(&mut eval, &[Value::string("")]);
     assert!(if matches!(
         result.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2166,7 +2142,7 @@ fn read_non_nil_coding_system_signals_batch_eof() {
 fn read_non_nil_coding_system_validates_prompt_type_and_arity() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let bad_prompt = builtin_read_non_nil_coding_system(&mut eval, vec![Value::fixnum(1)]);
+    let bad_prompt = builtin_read_non_nil_coding_system(&mut eval, &[Value::fixnum(1)]);
     assert!(if matches!(
         bad_prompt.kinded_ref(),
         Err(FlowRef::Signal(sig))
@@ -2179,7 +2155,7 @@ fn read_non_nil_coding_system_validates_prompt_type_and_arity() {
         false
     });
 
-    let arity = builtin_read_non_nil_coding_system(&mut eval, vec![Value::string(""), Value::NIL]);
+    let arity = builtin_read_non_nil_coding_system(&mut eval, &[Value::string(""), Value::NIL]);
     assert!(if matches!(
         arity.kinded_ref(),
         Err(FlowRef::Signal(sig))

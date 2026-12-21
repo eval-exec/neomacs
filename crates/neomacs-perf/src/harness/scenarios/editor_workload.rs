@@ -21,6 +21,7 @@ use neomacs_melpa_test_support::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::EditorWorkloadScenario;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, INPUT_LATENCY_BUDGET_US, Measurement,
     MetricName, MetricUnit, PackageProvenance, PreparedScenario, PreparedWorkload, RunRequest,
@@ -33,7 +34,7 @@ use crate::harness::{
 #[cfg(test)]
 mod magit_fixture_tests;
 mod package_loading;
-pub(crate) use package_loading::scenario_load_suffixes;
+pub(crate) use package_loading::load_suffixes_for;
 mod magit_repository;
 use magit_repository::prepare_magit_repository;
 
@@ -47,10 +48,13 @@ pub(crate) const CJK_DISTINCT_MINIMUM: u64 = 60;
 pub(crate) const PROCESS_CARRYOVER_CHUNKS: u64 = 64;
 /// Partial-run carryover boundaries per iteration (`PROCESS_CARRYOVER_CHUNKS - 1`).
 pub(crate) const PROCESS_CARRYOVER_BOUNDARIES: u64 = PROCESS_CARRYOVER_CHUNKS - 1;
+/// Pixel-scroll redisplay steps per iteration of `pixel-scroll-vscroll`.
+pub(crate) const PIXEL_SCROLL_VSCROLL_STEPS: u64 = 40;
 
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
+    workload: EditorWorkloadScenario,
     run_directory: &Path,
 ) -> Result<PreparedScenario, String> {
     let sandbox = MelpaSandbox::new(&format!("perf-{}", request.scenario))?;
@@ -82,7 +86,7 @@ pub(crate) fn prepare(
         )
     })?;
     let source = run_directory.join("workload-source.el");
-    if request.scenario == ScenarioId::LargeFileEditing {
+    if workload == EditorWorkloadScenario::LargeFileEditing {
         let seed = fs::read_to_string(&source_fixture)
             .map_err(|error| format!("failed to read {}: {error}", source_fixture.display()))?;
         let mut large = String::with_capacity(seed.len() * 8);
@@ -116,13 +120,7 @@ pub(crate) fn prepare(
     let mut package_provenance = None;
     let mut startup = None;
     let mut packages = None;
-    let repository = if matches!(
-        request.scenario,
-        ScenarioId::MagitStatus
-            | ScenarioId::MagitStatusCompiled
-            | ScenarioId::MagitStatusHeavy
-            | ScenarioId::MagitLogDoubling
-    ) {
+    let repository = if let EditorWorkloadScenario::Magit(magit) = workload {
         let magit_source = locked_melpa_sources()?
             .into_iter()
             .find(|source| source.package().0 == "magit")
@@ -130,7 +128,7 @@ pub(crate) fn prepare(
         let package = magit_source.package();
         let prepared =
             PreparedPackageSet::from_locked_melpa(&EmacsRuntime::gnu_emacs(), package, "magit.el")?
-                .with_load_suffixes(scenario_load_suffixes(request.scenario));
+                .with_load_suffixes(load_suffixes_for(magit.load_mode()));
         startup = Some(prepared.write_startup_file(run_directory)?);
         package_provenance = Some(PackageProvenance {
             name: package.0,
@@ -141,7 +139,7 @@ pub(crate) fn prepare(
             upstream_revision: magit_source.upstream_revision(),
         });
         packages = Some(Box::new(prepared));
-        Some(prepare_magit_repository(run_directory, request.scenario)?)
+        Some(prepare_magit_repository(run_directory, magit)?)
     } else {
         None
     };
@@ -393,6 +391,7 @@ struct EditorWorkloadInputProvenanceManifest<'a> {
 
 pub(crate) fn validate_editor_workload_result(
     request: &RunRequest,
+    workload: EditorWorkloadScenario,
     result: &EditorWorkloadResult,
 ) -> Vec<CorrectnessMismatch> {
     let mut mismatches = Vec::new();
@@ -471,8 +470,8 @@ pub(crate) fn validate_editor_workload_result(
             actual: "0".to_string(),
         });
     }
-    match request.scenario {
-        ScenarioId::EditingSimulation => {
+    match workload {
+        EditorWorkloadScenario::EditingSimulation => {
             for (name, value) in [
                 ("mode-phase-time", result.mode_phase_us),
                 ("fontify-phase-time", result.fontify_phase_us),
@@ -491,27 +490,25 @@ pub(crate) fn validate_editor_workload_result(
                 require_positive_phase(&mut mismatches, name, value);
             }
         }
-        ScenarioId::SustainedEditing | ScenarioId::OrgEditing | ScenarioId::OrgEditingHeavy => {
+        EditorWorkloadScenario::SustainedEditing
+        | EditorWorkloadScenario::OrgEditing
+        | EditorWorkloadScenario::OrgEditingHeavy => {
             require_positive_phase(&mut mismatches, "type-phase-time", result.type_phase_us);
         }
-        ScenarioId::MagitStatus
-        | ScenarioId::MagitStatusCompiled
-        | ScenarioId::MagitStatusHeavy
-        | ScenarioId::MagitLogDoubling
-        | ScenarioId::RegexSearch => {
+        EditorWorkloadScenario::Magit(_) | EditorWorkloadScenario::RegexSearch => {
             require_positive_phase(&mut mismatches, "regex-phase-time", result.regex_phase_us);
         }
-        ScenarioId::LargeFileEditing => {
+        EditorWorkloadScenario::LargeFileEditing => {
             require_positive_phase(&mut mismatches, "type-phase-time", result.type_phase_us);
             require_positive_phase(&mut mismatches, "regex-phase-time", result.regex_phase_us);
             require_positive_phase(&mut mismatches, "motion-phase-time", result.motion_phase_us);
         }
         // Both halves must actually have been measured: a row that reported
         // only one would silently stop guarding the other.
-        ScenarioId::ProcessOutput => {
+        EditorWorkloadScenario::ProcessOutput => {
             require_positive_phase(&mut mismatches, "type-phase-time", result.type_phase_us);
         }
-        ScenarioId::ProcessOutputCarryover => {
+        EditorWorkloadScenario::ProcessOutputCarryover => {
             require_positive_phase(&mut mismatches, "type-phase-time", result.type_phase_us);
             let expected_filter_calls =
                 u64::from(request.iterations.get()) * PROCESS_CARRYOVER_CHUNKS;
@@ -536,7 +533,7 @@ pub(crate) fn validate_editor_workload_result(
                 result.process_carryover_verified,
             );
         }
-        ScenarioId::FileOpen => {
+        EditorWorkloadScenario::FileOpen => {
             require_positive_phase(&mut mismatches, "type-phase-time", result.type_phase_us);
             require_positive_phase(
                 &mut mismatches,
@@ -544,14 +541,28 @@ pub(crate) fn validate_editor_workload_result(
                 result.fontify_phase_us,
             );
         }
-        ScenarioId::Indentation => {
+        EditorWorkloadScenario::Indentation => {
             require_positive_phase(&mut mismatches, "indent-phase-time", result.indent_phase_us);
         }
-        ScenarioId::Startup | ScenarioId::GuiInputLatency => {}
-        ScenarioId::LspJsonRpc => {
+        EditorWorkloadScenario::Startup | EditorWorkloadScenario::GuiInputLatency => {}
+        EditorWorkloadScenario::LspJsonRpc => {
             require_positive_phase(&mut mismatches, "regex-phase-time", result.regex_phase_us);
         }
-        ScenarioId::CjkFontLockPulse => {
+        EditorWorkloadScenario::CopyModePositionQueries => {
+            require_positive_phase(&mut mismatches, "motion-phase-time", result.motion_phase_us);
+        }
+        EditorWorkloadScenario::PixelScrollVscroll => {
+            require_positive_phase(&mut mismatches, "motion-phase-time", result.motion_phase_us);
+            let expected_redisplays =
+                u64::from(request.iterations.get()) * PIXEL_SCROLL_VSCROLL_STEPS;
+            mismatch(
+                &mut mismatches,
+                "pixel-scroll-redisplays",
+                expected_redisplays,
+                result.redisplay_count,
+            );
+        }
+        EditorWorkloadScenario::CjkFontLockPulse => {
             require_positive_phase(
                 &mut mismatches,
                 "fontify-phase-time",
@@ -586,71 +597,8 @@ pub(crate) fn validate_editor_workload_result(
                 });
             }
         }
-        ScenarioId::OrgJournalOpen
-        | ScenarioId::OrgJournalOpenCompiled
-        | ScenarioId::OrgJournalTyping => {
-            unreachable!("org-journal-open has a dedicated result validator")
-        }
-        ScenarioId::ImagePreview => {
-            unreachable!("image-preview has a dedicated result validator")
-        }
-        ScenarioId::SustainedNativeVideo => {
-            unreachable!("native video has a dedicated result validator")
-        }
-        ScenarioId::BoundedSearchEditSmall
-        | ScenarioId::BoundedSearchEditLarge
-        | ScenarioId::BoundedSearchEditOnly
-        | ScenarioId::BoundedSearchNoEdit
-        | ScenarioId::ElispBenchmarks
-        | ScenarioId::RustLspTyping
-        | ScenarioId::RustLspTypingHeavy
-        | ScenarioId::MxTabCompletion
-        | ScenarioId::MxTabCompletionSteady
-        | ScenarioId::Scrolling
-        | ScenarioId::ScrollingLongLines
-        | ScenarioId::ScrollingLongLinesJitlock
-        | ScenarioId::BytecodeCallLoop
-        | ScenarioId::GreenThreadYieldPingPong
-        | ScenarioId::GreenThreadMutexHandoffPingPong
-        | ScenarioId::GetFileBufferManyBuffers
-        | ScenarioId::FindCompositionLongAsciiLine
-        | ScenarioId::FindCompositionCombiningRepeat
-        | ScenarioId::LexicalLoop
-        | ScenarioId::DynamicBindingLoop
-        | ScenarioId::DynamicVariableReadLoop
-        | ScenarioId::DynamicAliasReadLoop
-        | ScenarioId::BufferLocalReadLoop
-        | ScenarioId::DynamicRebindingLoop
-        | ScenarioId::BuiltinCallPoint
-        | ScenarioId::BuiltinCallStringBytes
-        | ScenarioId::BuiltinCallStringLessp
-        | ScenarioId::BuiltinCallGetTextProperty
-        | ScenarioId::BuiltinCallGetTextPropertyHit
-        | ScenarioId::BuiltinCallMultibyteStringP
-        | ScenarioId::BuiltinCallCharOrStringP
-        | ScenarioId::BuiltinCallMaxChar
-        | ScenarioId::BuiltinCallLookupKey
-        | ScenarioId::BuiltinCallOverlayStart
-        | ScenarioId::BuiltinCallCharTableRange
-        | ScenarioId::BuiltinCallBoolVectorCountPopulation
-        | ScenarioId::BuiltinCallBufferLiveP
-        | ScenarioId::BuiltinCallFaceAttributeRelativeP
-        | ScenarioId::SearchLiteralForward
-        | ScenarioId::SearchLiteralBackward
-        | ScenarioId::SearchRegexpForward
-        | ScenarioId::SearchRegexpBackward
-        | ScenarioId::SearchPosixForward
-        | ScenarioId::SearchPosixBackward
-        | ScenarioId::FirstHotLoop
-        | ScenarioId::FirstHotLoop8K
-        | ScenarioId::FirstHotLoop16K
-        | ScenarioId::FirstHotLoop32K
-        | ScenarioId::FirstBranchLoop64
-        | ScenarioId::FirstBranchLoop256 => {
-            unreachable!("dedicated scenario results do not use the editor workload validator")
-        }
     }
-    let expected_latency_samples = if request.scenario == ScenarioId::GuiInputLatency {
+    let expected_latency_samples = if workload == EditorWorkloadScenario::GuiInputLatency {
         request.iterations.get() as usize
     } else {
         0
@@ -672,6 +620,7 @@ pub(crate) fn validate_editor_workload_result(
 }
 
 pub(crate) fn valid_editor_workload_measurements(
+    workload: EditorWorkloadScenario,
     result: &EditorWorkloadResult,
     wall_elapsed_us: u128,
 ) -> Vec<Measurement> {
@@ -713,7 +662,7 @@ pub(crate) fn valid_editor_workload_measurements(
         },
     ];
     super::append_gc_window_measurements(&mut measurements, result.gc_window);
-    if result.scenario == ScenarioId::SustainedEditing {
+    if workload == EditorWorkloadScenario::SustainedEditing {
         let edits = result.operation_count.saturating_mul(2);
         measurements.push(Measurement {
             name: MetricName::PerEditCpuTime,
@@ -727,8 +676,8 @@ pub(crate) fn valid_editor_workload_measurements(
         });
     }
     if matches!(
-        result.scenario,
-        ScenarioId::SustainedEditing | ScenarioId::GuiInputLatency
+        workload,
+        EditorWorkloadScenario::SustainedEditing | EditorWorkloadScenario::GuiInputLatency
     ) {
         let edits = result.operation_count.saturating_mul(2);
         measurements.extend([

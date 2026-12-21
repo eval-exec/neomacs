@@ -123,9 +123,7 @@ fn run_fixture(
 #[test]
 fn issue_1036_cyrillic_uses_face_family_across_locales_matching_gnu_31_1() {
     let root = neomacs_infra::workspace_root();
-    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_test_env::neomacs_binary_path(&root);
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),

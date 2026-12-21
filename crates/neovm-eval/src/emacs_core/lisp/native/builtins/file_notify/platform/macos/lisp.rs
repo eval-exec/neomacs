@@ -14,15 +14,7 @@ fn extract_watch_id(value: Value) -> Option<WatchId> {
 
 /// GNU `Fkqueue_add_watch` (`src/kqueue.c`) validates and normalizes FILE,
 /// silently ignores unknown flag symbols, and returns an opaque fixnum.
-#[inline]
 pub(crate) fn kqueue_add_watch(
-    ctx: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    kqueue_add_watch_slice(ctx, &args)
-}
-
-pub(crate) fn kqueue_add_watch_slice(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
@@ -37,9 +29,9 @@ pub(crate) fn kqueue_add_watch_slice(
                 Some(args[0]),
             )
         })?;
-    let expanded = (queries.expand_file_name)(ctx, vec![args[0], Value::NIL])?;
-    let normalized = (queries.directory_file_name)(ctx, vec![expanded])?;
-    if (queries.file_exists_p)(ctx, vec![normalized])?.is_nil() {
+    let expanded = queries.expand_file_name(ctx, args[0], Value::NIL)?;
+    let normalized = queries.directory_file_name(ctx, expanded)?;
+    if queries.file_exists_p(ctx, normalized)?.is_nil() {
         return Err(neovm_value::error::signal(
             "file-missing",
             vec![
@@ -86,12 +78,7 @@ pub(crate) fn kqueue_add_watch_slice(
     })
 }
 
-#[inline]
-pub(crate) fn kqueue_rm_watch(args: Vec<Value>) -> EvalResult {
-    kqueue_rm_watch_slice(&args)
-}
-
-pub(crate) fn kqueue_rm_watch_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn kqueue_rm_watch(args: &[Value]) -> EvalResult {
     expect_args("kqueue-rm-watch", &args, 1)?;
     let not_a_watch_descriptor =
         || file_notify_error("Not a watch descriptor", None, Some(args[0]));
@@ -114,12 +101,7 @@ pub(crate) fn kqueue_rm_watch_slice(args: &[Value]) -> EvalResult {
     })
 }
 
-#[inline]
-pub(crate) fn kqueue_valid_p(args: Vec<Value>) -> EvalResult {
-    kqueue_valid_p_slice(&args)
-}
-
-pub(crate) fn kqueue_valid_p_slice(args: &[Value]) -> EvalResult {
+pub(crate) fn kqueue_valid_p(args: &[Value]) -> EvalResult {
     expect_args("kqueue-valid-p", &args, 1)?;
     let Some(watch_id) = extract_watch_id(args[0]) else {
         return Ok(Value::NIL);

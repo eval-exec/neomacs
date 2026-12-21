@@ -13,13 +13,7 @@ use neovm_value::value::Value;
 /// multibyte code strings here, normalizes them with string-as-unibyte, and
 /// delegates construction to Fmake_byte_code (src/bytecode.c:298–323).
 #[doc(hidden)]
-#[inline]
-pub fn builtin_byte_code(context: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_byte_code_slice(context, &args)
-}
-
-#[doc(hidden)]
-pub fn builtin_byte_code_slice(context: &mut Context, args: &[Value]) -> EvalResult {
+pub fn builtin_byte_code(context: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("byte-code", &args, 3)?;
     let origin = BytecodeSlotOrigin::Direct;
     let code = BytecodeString::try_from(args[0])

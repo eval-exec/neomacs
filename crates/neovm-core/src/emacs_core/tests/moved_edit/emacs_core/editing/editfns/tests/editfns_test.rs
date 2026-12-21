@@ -57,10 +57,10 @@ fn process_identity_queries_do_not_construct_child_commands() {
     crate::test_utils::init_test_tracing();
     reset_new_child_command_calls_for_test();
 
-    builtin_user_uid(vec![]).expect("user-uid should succeed");
-    builtin_user_real_uid(vec![]).expect("user-real-uid should succeed");
-    builtin_group_gid(vec![]).expect("group-gid should succeed");
-    builtin_group_real_gid(vec![]).expect("group-real-gid should succeed");
+    builtin_user_uid(&[]).expect("user-uid should succeed");
+    builtin_user_real_uid(&[]).expect("user-real-uid should succeed");
+    builtin_group_gid(&[]).expect("group-gid should succeed");
+    builtin_group_real_gid(&[]).expect("group-real-gid should succeed");
 
     assert_eq!(
         new_child_command_calls_for_test(),
@@ -94,7 +94,7 @@ fn erase_buffer_widens_before_deleting_current_contents() {
         &dynamic,
         &mut buffers,
         Some(&permit),
-        vec![],
+        &[],
     );
     assert!(result.as_ref().is_ok_and(|v| v.is_nil()));
 
@@ -198,16 +198,14 @@ fn translate_region_accepts_real_char_table_translation_table() {
 
     let table = Value::make_char_table(Value::symbol("translation-table"), Value::NIL, 0);
     crate::emacs_core::chartable::builtin_set_char_table_range(
-        vec![table, Value::fixnum('b' as i64), Value::fixnum('x' as i64)],
+        &[table, Value::fixnum('b' as i64), Value::fixnum('x' as i64)],
         None,
     )
     .expect("set translation table entry");
 
-    let changed = builtin_translate_region_internal(
-        &mut eval,
-        vec![Value::fixnum(1), Value::fixnum(4), table],
-    )
-    .expect("translate region through real char-table");
+    let changed =
+        builtin_translate_region_internal(&mut eval, Value::fixnum(1), Value::fixnum(4), table)
+            .expect("translate region through real char-table");
 
     assert_eq!(changed, Value::fixnum(1));
     let buf = eval.edit.buffers.get(current).expect("current buffer");
@@ -254,16 +252,14 @@ fn translate_region_keeps_point_char_position_when_char_grows() {
 
         let table = Value::make_char_table(Value::symbol("translation-table"), Value::NIL, 0);
         crate::emacs_core::chartable::builtin_set_char_table_range(
-            vec![table, Value::fixnum('a' as i64), Value::fixnum('é' as i64)],
+            &[table, Value::fixnum('a' as i64), Value::fixnum('é' as i64)],
             None,
         )
         .expect("set translation table entry");
 
-        let changed = builtin_translate_region_internal(
-            &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(5), table],
-        )
-        .expect("translate region");
+        let changed =
+            builtin_translate_region_internal(&mut eval, Value::fixnum(1), Value::fixnum(5), table)
+                .expect("translate region");
         assert_eq!(changed, Value::fixnum(4));
 
         let buf = eval.edit.buffers.get(current).expect("buffer");
@@ -313,16 +309,14 @@ fn translate_region_advances_point_by_char_delta_for_growing_vector() {
         let replacement =
             Value::make_vector(vec![Value::fixnum('x' as i64), Value::fixnum('y' as i64)]);
         crate::emacs_core::chartable::builtin_set_char_table_range(
-            vec![table, Value::fixnum('a' as i64), replacement],
+            &[table, Value::fixnum('a' as i64), replacement],
             None,
         )
         .expect("set translation table vector entry");
 
-        let changed = builtin_translate_region_internal(
-            &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(5), table],
-        )
-        .expect("translate region");
+        let changed =
+            builtin_translate_region_internal(&mut eval, Value::fixnum(1), Value::fixnum(5), table)
+                .expect("translate region");
         assert_eq!(changed, Value::fixnum(8));
 
         let buf = eval.edit.buffers.get(current).expect("buffer");
@@ -388,16 +382,14 @@ fn translate_region_clamps_point_inside_shrinking_multi_char_source() {
         ]);
         let entry = Value::list(vec![Value::cons(from_vector, Value::fixnum('X' as i64))]);
         crate::emacs_core::chartable::builtin_set_char_table_range(
-            vec![table, Value::fixnum('a' as i64), entry],
+            &[table, Value::fixnum('a' as i64), entry],
             None,
         )
         .expect("set translation table multi-char entry");
 
-        let changed = builtin_translate_region_internal(
-            &mut eval,
-            vec![Value::fixnum(1), Value::fixnum(9), table],
-        )
-        .expect("translate region");
+        let changed =
+            builtin_translate_region_internal(&mut eval, Value::fixnum(1), Value::fixnum(9), table)
+                .expect("translate region");
         assert_eq!(changed, Value::fixnum(2));
 
         let buf = eval.edit.buffers.get(current).expect("buffer");

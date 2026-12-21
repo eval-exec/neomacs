@@ -114,7 +114,7 @@ impl Context {
     pub fn apfp_char_property(&mut self, pos: i64, prop: Value) -> Result<Value, Flow> {
         crate::emacs_core::eval::lifecycle::get_char_property(
             self,
-            vec![Value::fixnum(pos), prop, Value::NIL],
+            &[Value::fixnum(pos), prop, Value::NIL],
         )
     }
 
@@ -122,7 +122,7 @@ impl Context {
     pub fn apfp_pos_property(&mut self, pos: i64, prop: Value) -> Result<Value, Flow> {
         super::super::builtins::misc_eval::builtin_get_pos_property(
             self,
-            vec![Value::fixnum(pos), prop, Value::NIL],
+            &[Value::fixnum(pos), prop, Value::NIL],
         )
     }
 
@@ -130,7 +130,7 @@ impl Context {
     pub fn apfp_next_change(&mut self, pos: i64, prop: Value, zv: i64) -> Result<i64, Flow> {
         let v = super::super::builtins::misc_eval::builtin_next_single_char_property_change(
             self,
-            vec![Value::fixnum(pos), prop, Value::NIL, Value::NIL],
+            &[Value::fixnum(pos), prop, Value::NIL, Value::NIL],
         )?;
         Ok(v.as_fixnum().unwrap_or(zv))
     }
@@ -139,7 +139,7 @@ impl Context {
     pub fn apfp_prev_change(&mut self, pos: i64, prop: Value, begv: i64) -> Result<i64, Flow> {
         let v = super::super::builtins::misc_eval::builtin_previous_single_char_property_change(
             self,
-            vec![Value::fixnum(pos), prop, Value::NIL, Value::NIL],
+            &[Value::fixnum(pos), prop, Value::NIL, Value::NIL],
         )?;
         Ok(v.as_fixnum().unwrap_or(begv))
     }

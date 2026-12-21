@@ -7,7 +7,7 @@ use neovm_value::test_support::authority::run_ownership_upper_test_for_test;
 fn run(name: &str) {
     run_ownership_upper_test_for_test(
         name,
-        crate::emacs_core::buffer::builtin_clear_string,
+        |args| crate::emacs_core::buffer::builtin_clear_string(&args),
         leaked_subr_metadata_for_test,
     );
 }

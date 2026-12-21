@@ -275,8 +275,7 @@ fn format_network_address_preserves_raw_unibyte_string_payload() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let raw = Value::heap_string(LispString::from_unibyte(vec![0xFF]));
-    let result =
-        builtin_format_network_address(&mut eval, vec![raw]).expect("format-network-address");
+    let result = builtin_format_network_address(&mut eval, &[raw]).expect("format-network-address");
     let text = result.as_lisp_string().expect("string result");
     assert!(!text.is_multibyte());
     assert_eq!(text.as_bytes(), &[0xFF]);
@@ -921,7 +920,7 @@ fn builtin_process_send_string_preserves_raw_unibyte_write_queue_entries() {
         crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
     );
     let raw = Value::heap_string(LispString::from_unibyte(vec![0xFF, b'A']));
-    builtin_process_send_string_impl(&mut pm, &buffers, vec![Value::make_process(id), raw])
+    builtin_process_send_string_impl(&mut pm, &buffers, &[Value::make_process(id), raw])
         .expect("process-send-string");
 
     let expected = Value::list(vec![Value::cons(
@@ -955,7 +954,7 @@ fn process_send_string_accepts_get_process_designators_like_gnu() {
         (Value::string("*send-string-target*"), "name"),
         (Value::NIL, "nil"),
     ] {
-        builtin_process_send_string_impl(&mut pm, &buffers, vec![target, Value::string(text)])
+        builtin_process_send_string_impl(&mut pm, &buffers, &[target, Value::string(text)])
             .expect("process-send-string");
     }
 
@@ -1007,7 +1006,7 @@ fn process_send_region_accepts_get_process_designators_like_gnu() {
         builtin_process_send_region_impl(
             &mut pm,
             &mut crate::buffer::BufferManagerMut::new(&mut buffers),
-            vec![target, Value::fixnum(1), Value::fixnum(4)],
+            &[target, Value::fixnum(1), Value::fixnum(4)],
         )
         .expect("process-send-region");
     }
@@ -1097,7 +1096,7 @@ fn process_controls_accept_get_process_designators_like_gnu() {
         Value::NIL
     );
     let signal_err =
-        builtin_signal_process_impl(&mut pm, &buffers, vec![buffer_value, Value::symbol("TERM")])
+        builtin_signal_process_impl(&mut pm, &buffers, &[buffer_value, Value::symbol("TERM")])
             .expect_err("signal-process buffer should reject connection process");
     match signal_err.into_kind() {
         FlowKind::Signal(signal) => {
@@ -1306,18 +1305,14 @@ fn delete_process_accepts_get_process_designators_like_gnu() {
         crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
     );
 
-    builtin_delete_process_impl(&mut pm, &buffers, vec![Value::make_buffer(object_buffer)])
+    builtin_delete_process_impl(&mut pm, &buffers, &[Value::make_buffer(object_buffer)])
         .expect("delete-process buffer");
-    builtin_delete_process_impl(
-        &mut pm,
-        &buffers,
-        vec![Value::string("*delete-name-target*")],
-    )
-    .expect("delete-process buffer name");
+    builtin_delete_process_impl(&mut pm, &buffers, &[Value::string("*delete-name-target*")])
+        .expect("delete-process buffer name");
     buffers.set_current(nil_buffer);
-    builtin_delete_process_impl(&mut pm, &buffers, vec![Value::NIL]).expect("delete-process nil");
+    builtin_delete_process_impl(&mut pm, &buffers, &[Value::NIL]).expect("delete-process nil");
     buffers.set_current(message_buffer);
-    builtin_delete_process_impl(&mut pm, &buffers, vec![Value::symbol("message")])
+    builtin_delete_process_impl(&mut pm, &buffers, &[Value::symbol("message")])
         .expect("delete-process message");
 
     assert!(pm.get(object_id).is_none());
@@ -1503,12 +1498,11 @@ fn process_type_and_contact_use_stored_lisp_fields() {
     let full = builtin_process_contact_impl(&pm, &[Value::make_process(network), Value::T])
         .expect("process-contact t");
     assert_eq!(
-        builtins::builtin_plist_get(vec![full, Value::keyword(":name")]).expect("plist-get :name"),
+        builtins::builtin_plist_get(&[full, Value::keyword(":name")]).expect("plist-get :name"),
         pm.get(network).unwrap().name
     );
     assert_eq!(
-        builtins::builtin_plist_get(vec![full, Value::keyword(":server")])
-            .expect("plist-get :server"),
+        builtins::builtin_plist_get(&[full, Value::keyword(":server")]).expect("plist-get :server"),
         Value::T
     );
     assert_eq!(
@@ -1583,17 +1577,17 @@ fn connection_process_mutators_keep_childp_plist_in_sync() {
     let contact = builtin_process_contact_impl(&pm, &[Value::make_process(id), Value::T])
         .expect("process-contact t");
     assert_eq!(
-        builtins::builtin_plist_get(vec![contact, Value::keyword(":buffer")])
+        builtins::builtin_plist_get(&[contact, Value::keyword(":buffer")])
             .expect("plist-get :buffer"),
         Value::NIL
     );
     assert_eq!(
-        builtins::builtin_plist_get(vec![contact, Value::keyword(":filter")])
+        builtins::builtin_plist_get(&[contact, Value::keyword(":filter")])
             .expect("plist-get :filter"),
         Value::from_sym_id(intern(DEFAULT_PROCESS_FILTER_SYMBOL))
     );
     assert_eq!(
-        builtins::builtin_plist_get(vec![contact, Value::keyword(":sentinel")])
+        builtins::builtin_plist_get(&[contact, Value::keyword(":sentinel")])
             .expect("plist-get :sentinel"),
         Value::from_sym_id(intern(DEFAULT_PROCESS_SENTINEL_SYMBOL))
     );
@@ -1605,7 +1599,7 @@ fn make_network_process_server_stores_log_as_lisp_value() {
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let process = builtin_make_network_process(
         &mut eval,
-        vec![
+        &[
             Value::keyword(":name"),
             Value::string("neo-log-server"),
             Value::keyword(":server"),
@@ -1631,7 +1625,7 @@ fn make_network_process_server_stores_log_as_lisp_value() {
         builtin_process_contact_impl(&eval.processes(), &[Value::make_process(id), Value::T])
             .expect("process-contact t");
     assert_eq!(
-        builtins::builtin_plist_get(vec![contact, Value::keyword(":log")]).expect("plist-get :log"),
+        builtins::builtin_plist_get(&[contact, Value::keyword(":log")]).expect("plist-get :log"),
         Value::symbol("ignore")
     );
 }
@@ -1921,7 +1915,7 @@ fn internal_default_process_filter_moves_stored_process_mark() {
 
     builtin_internal_default_process_filter(
         &mut ev,
-        vec![Value::make_process(pid), Value::string("ab")],
+        &[Value::make_process(pid), Value::string("ab")],
     )
     .expect("first insert");
     let mark = builtin_process_mark_impl(
@@ -1957,7 +1951,7 @@ fn internal_default_process_filter_moves_stored_process_mark() {
 
     builtin_internal_default_process_filter(
         &mut ev,
-        vec![Value::make_process(pid), Value::string("cd")],
+        &[Value::make_process(pid), Value::string("cd")],
     )
     .expect("second insert");
     let mark = builtin_process_mark_impl(
@@ -2026,7 +2020,7 @@ fn internal_default_process_sentinel_inserts_status_at_process_mark() {
 
     builtin_internal_default_process_sentinel(
         &mut ev,
-        vec![Value::make_process(pid), Value::string("finished\n")],
+        &[Value::make_process(pid), Value::string("finished\n")],
     )
     .expect("default sentinel");
 
@@ -2134,7 +2128,7 @@ fn make_process_stores_pipe_stderr_process_value() {
         &mut pm,
         &mut crate::buffer::BufferManagerMut::new(&mut buffers),
         &threads,
-        vec![
+        &vec![
             Value::keyword(":name"),
             Value::string("proc-stderr-owner"),
             Value::keyword(":command"),
@@ -2344,7 +2338,7 @@ fn make_process_stderr_pipe_name_preserves_raw_unibyte_owner_bytes() {
         &mut pm,
         &mut crate::buffer::BufferManagerMut::new(&mut buffers),
         &threads,
-        vec![
+        &vec![
             Value::keyword(":name"),
             Value::heap_string(LispString::from_unibyte(vec![0xFF, b'p'])),
             Value::keyword(":command"),
@@ -2403,7 +2397,7 @@ fn make_process_accepts_existing_pipe_process_for_stderr() {
         &mut pm,
         &mut crate::buffer::BufferManagerMut::new(&mut buffers),
         &threads,
-        vec![
+        &vec![
             Value::keyword(":name"),
             Value::string("proc-uses-existing-stderr"),
             Value::keyword(":command"),
@@ -2448,7 +2442,7 @@ fn make_process_merges_stderr_when_deleted_stderr_pipe_is_stale() {
         &mut pm,
         &mut crate::buffer::BufferManagerMut::new(&mut buffers),
         &threads,
-        vec![
+        &vec![
             Value::keyword(":name"),
             Value::string("stale-stderr-owner"),
             Value::keyword(":command"),
@@ -2507,7 +2501,7 @@ fn make_process_merges_stderr_when_pipe_writer_was_already_consumed() {
         &mut pm,
         &mut crate::buffer::BufferManagerMut::new(&mut buffers),
         &threads,
-        vec![
+        &vec![
             Value::keyword(":name"),
             Value::string("first-stderr-owner"),
             Value::keyword(":command"),
@@ -2527,7 +2521,7 @@ fn make_process_merges_stderr_when_pipe_writer_was_already_consumed() {
         &mut pm,
         &mut crate::buffer::BufferManagerMut::new(&mut buffers),
         &threads,
-        vec![
+        &vec![
             Value::keyword(":name"),
             Value::string("second-stderr-owner"),
             Value::keyword(":command"),
@@ -2592,7 +2586,7 @@ fn stderr_pipe_uses_child_stdout_as_its_live_source() {
         &mut pm,
         &mut crate::buffer::BufferManagerMut::new(&mut buffers),
         &threads,
-        vec![
+        &vec![
             Value::keyword(":name"),
             Value::string("child-stdout-owner"),
             Value::keyword(":command"),
@@ -3060,7 +3054,7 @@ fn stderr_pipe_writer_is_restored_after_pipe_spawn_failure() {
         &mut processes,
         &mut crate::buffer::BufferManagerMut::new(&mut buffers),
         &threads,
-        vec![
+        &vec![
             Value::keyword(":name"),
             Value::string("pipe-spawn-failure-owner"),
             Value::keyword(":command"),
@@ -3137,7 +3131,7 @@ fn stderr_pipe_writer_is_restored_after_pty_spawn_failure() {
         &mut processes,
         &mut crate::buffer::BufferManagerMut::new(&mut buffers),
         &threads,
-        vec![
+        &vec![
             Value::keyword(":name"),
             Value::string("pty-spawn-failure-owner"),
             Value::keyword(":command"),
@@ -4327,7 +4321,7 @@ fn call_process_display_requests_redisplay_after_buffer_insert() {
 
     crate::emacs_core::callproc::builtin_call_process(
         &mut ev,
-        vec![
+        &[
             Value::string(echo),
             Value::NIL,
             Value::T,
@@ -4485,7 +4479,7 @@ fn call_process_shell_command_legacy_args_match_gnu_mapconcat_behavior() {
         .create_buffer("*call-process-shell-command*");
     let result = builtin_call_process_shell_command(
         &mut eval,
-        vec![
+        &[
             Value::string("printf %s"),
             Value::NIL,
             Value::make_buffer(buffer_id),
@@ -4516,7 +4510,7 @@ fn process_file_shell_command_legacy_args_match_gnu_mapconcat_behavior() {
         .create_buffer("*process-file-shell-command*");
     let result = builtin_process_file_shell_command(
         &mut eval,
-        vec![
+        &[
             Value::string("printf %s"),
             Value::NIL,
             Value::make_buffer(buffer_id),
@@ -4579,7 +4573,7 @@ fn call_process_region_display_requests_redisplay_after_buffer_insert() {
 
     crate::emacs_core::callproc::builtin_call_process_region(
         &mut ev,
-        vec![
+        &[
             Value::string("xyz"),
             Value::NIL,
             Value::string(cat),
@@ -4639,7 +4633,7 @@ fn call_process_region_respects_default_directory() {
     let shell = find_bin("sh");
     let result = crate::emacs_core::callproc::builtin_call_process_region(
         &mut eval,
-        vec![
+        &[
             Value::NIL,
             Value::NIL,
             Value::string(shell),
@@ -4849,7 +4843,7 @@ fn getenv_missing_non_display_variable_does_not_escape_to_host_environment() {
         Value::list(vec![Value::string("PATH=/initial/path")]),
     );
 
-    let result = builtin_getenv_internal(&mut eval, vec![Value::string("PATH")])
+    let result = builtin_getenv_internal(&mut eval, &[Value::string("PATH")])
         .expect("getenv-internal should succeed");
 
     assert_eq!(
@@ -4877,7 +4871,7 @@ fn getenv_display_prefers_selected_frame_then_initial_snapshot() {
         Value::list(vec![Value::string("DISPLAY=:initial")]),
     );
 
-    let frame_display = builtin_getenv_internal(&mut eval, vec![Value::string("DISPLAY")])
+    let frame_display = builtin_getenv_internal(&mut eval, &[Value::string("DISPLAY")])
         .expect("frame DISPLAY lookup");
     assert_eq!(frame_display.as_utf8_str(), Some(":frame"));
 
@@ -4885,7 +4879,7 @@ fn getenv_display_prefers_selected_frame_then_initial_snapshot() {
         .get_mut(frame_id)
         .expect("selected frame")
         .remove_parameter(Value::symbol("display"));
-    let initial_display = builtin_getenv_internal(&mut eval, vec![Value::string("DISPLAY")])
+    let initial_display = builtin_getenv_internal(&mut eval, &[Value::string("DISPLAY")])
         .expect("initial DISPLAY lookup");
     assert_eq!(initial_display.as_utf8_str(), Some(":initial"));
 }
@@ -4911,7 +4905,7 @@ fn getenv_display_on_wayland_uses_initial_x_display_not_native_display() {
     );
 
     let display =
-        builtin_getenv_internal(&mut eval, vec![Value::string("DISPLAY")]).expect("DISPLAY lookup");
+        builtin_getenv_internal(&mut eval, &[Value::string("DISPLAY")]).expect("DISPLAY lookup");
     assert_eq!(display.as_utf8_str(), Some(":initial"));
     let native_display = eval
         .frame_manager()
@@ -4970,7 +4964,7 @@ fn getenv_explicit_negative_display_suppresses_adaptive_fallback() {
         Value::list(vec![Value::string("DISPLAY=:initial")]),
     );
 
-    let result = builtin_getenv_internal(&mut eval, vec![Value::string("DISPLAY")])
+    let result = builtin_getenv_internal(&mut eval, &[Value::string("DISPLAY")])
         .expect("negative DISPLAY lookup");
 
     assert_eq!(result, Value::NIL);
@@ -6360,7 +6354,7 @@ fn accept_process_output_yields_to_pending_command_input() {
     )
     .expect("queue key event");
 
-    let result = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.1)])
+    let result = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.1)])
         .expect("accept-process-output should yield to command input");
 
     assert_eq!(result, Value::NIL);
@@ -6410,7 +6404,7 @@ fn accept_process_output_drains_ready_output_before_yielding_to_command_input() 
         .expect("spawn probe child");
     builtin_set_process_filter(
         &mut ev,
-        vec![
+        &[
             Value::make_process(pid),
             Value::symbol("neo-apo-drain-filter"),
         ],
@@ -6436,11 +6430,11 @@ fn accept_process_output_drains_ready_output_before_yielding_to_command_input() 
     )
     .expect("queue key event");
 
-    let result = builtin_accept_process_output(
-        &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.5)],
-    )
-    .expect("accept-process-output should drain ready output despite pending command input");
+    let result =
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.5)])
+            .expect(
+                "accept-process-output should drain ready output despite pending command input",
+            );
     drop(tx);
 
     // The ready output must have been drained (filter ran) despite the pending
@@ -6891,7 +6885,7 @@ fn accept_process_output_still_catches_error_signal_from_timer_callback() {
     // No surrounding catch/condition-case: if the wrapper wrongly propagated the
     // error, this `accept-process-output` would return Err.  GNU's
     // `condition-case (error …)` swallows it, so the wait completes normally.
-    let result = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.2)])
+    let result = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.2)])
         .expect("an error signaled from a timer callback must be caught, not propagated");
     assert_eq!(result, Value::NIL);
 }
@@ -7256,7 +7250,7 @@ fn accept_process_output_integer_just_this_one_suppresses_timers() {
 
     let first = builtin_accept_process_output(
         &mut ev,
-        vec![
+        &[
             Value::make_process(pid),
             Value::make_float(0.0),
             Value::NIL,
@@ -7267,7 +7261,7 @@ fn accept_process_output_integer_just_this_one_suppresses_timers() {
     let after_first = ev
         .eval_symbol("apio-wait-timer-fired")
         .expect("timer flag after timer-suppressed wait");
-    let second = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.0)])
+    let second = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.0)])
         .expect("accept-process-output should service timers without target restriction");
     let after_second = ev
         .eval_symbol("apio-wait-timer-fired")
@@ -7302,7 +7296,7 @@ fn accept_process_output_timer_preserves_deactivate_mark_like_gnu() {
         )]),
     );
 
-    builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.05)])
+    builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.05)])
         .expect("accept-process-output should service timer");
 
     assert_eq!(
@@ -7375,12 +7369,12 @@ fn check_timer_before_filter_and_sentinel(child_head_start: Duration) {
         .expect("spawn ordering process");
     builtin_set_process_filter(
         &mut ev,
-        vec![Value::make_process(pid), Value::symbol("apio-order-filter")],
+        &[Value::make_process(pid), Value::symbol("apio-order-filter")],
     )
     .expect("install ordering filter");
     builtin_set_process_sentinel(
         &mut ev,
-        vec![
+        &[
             Value::make_process(pid),
             Value::symbol("apio-order-sentinel"),
         ],
@@ -7388,11 +7382,9 @@ fn check_timer_before_filter_and_sentinel(child_head_start: Duration) {
     .expect("install ordering sentinel");
 
     std::thread::sleep(child_head_start);
-    let first = builtin_accept_process_output(
-        &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.1)],
-    )
-    .expect("first accept-process-output");
+    let first =
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.1)])
+            .expect("first accept-process-output");
     let events_after_first = ev
         .eval_symbol("apio-order-events")
         .expect("ordering event list after first wait");
@@ -7408,11 +7400,9 @@ fn check_timer_before_filter_and_sentinel(child_head_start: Duration) {
         "unexpected timer/process order after first accept: {after_first}"
     );
 
-    let second = builtin_accept_process_output(
-        &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.1)],
-    )
-    .expect("second accept-process-output");
+    let second =
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.1)])
+            .expect("second accept-process-output");
     let events_after_second = ev
         .eval_symbol("apio-order-events")
         .expect("ordering event list");
@@ -7478,7 +7468,7 @@ fn accept_process_output_runs_gnu_timer_then_internal_timer_before_process_callb
         .expect("spawn mixed ordering process");
     builtin_set_process_filter(
         &mut ev,
-        vec![
+        &[
             Value::make_process(pid),
             Value::symbol("apio-full-order-filter"),
         ],
@@ -7486,18 +7476,16 @@ fn accept_process_output_runs_gnu_timer_then_internal_timer_before_process_callb
     .expect("install mixed ordering filter");
     builtin_set_process_sentinel(
         &mut ev,
-        vec![
+        &[
             Value::make_process(pid),
             Value::symbol("apio-full-order-sentinel"),
         ],
     )
     .expect("install mixed ordering sentinel");
 
-    let first = builtin_accept_process_output(
-        &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.1)],
-    )
-    .expect("accept-process-output with mixed timer sources");
+    let first =
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.1)])
+            .expect("accept-process-output with mixed timer sources");
     let events_after_first = ev
         .eval_symbol("apio-full-order")
         .expect("mixed ordering event list");
@@ -7514,11 +7502,9 @@ fn accept_process_output_runs_gnu_timer_then_internal_timer_before_process_callb
         "unexpected mixed timer/process order after first accept: {after_first}"
     );
 
-    let second = builtin_accept_process_output(
-        &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.1)],
-    )
-    .expect("second accept-process-output with mixed timer sources");
+    let second =
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.1)])
+            .expect("second accept-process-output with mixed timer sources");
     let events_after_second = ev
         .eval_symbol("apio-full-order")
         .expect("mixed ordering event list after second wait");
@@ -7551,20 +7537,16 @@ fn accept_process_output_runs_default_process_filter() {
         .expect("spawn output process");
 
     assert_eq!(
-        builtin_process_filter(&mut ev, vec![Value::make_process(pid)]).expect("process-filter"),
+        builtin_process_filter(&mut ev, &[Value::make_process(pid)]).expect("process-filter"),
         Value::symbol("internal-default-process-filter")
     );
 
-    let first = builtin_accept_process_output(
-        &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.1)],
-    )
-    .expect("first accept-process-output");
-    let second = builtin_accept_process_output(
-        &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.1)],
-    )
-    .expect("second accept-process-output");
+    let first =
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.1)])
+            .expect("first accept-process-output");
+    let second =
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.1)])
+            .expect("second accept-process-output");
     let buf_id = ev
         .edit
         .buffers
@@ -7598,7 +7580,7 @@ fn accept_process_output_discards_output_when_filter_is_t() {
         vec!["discarded".into()],
         crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
     );
-    builtin_set_process_filter(&mut ev, vec![Value::make_process(pid), Value::T])
+    builtin_set_process_filter(&mut ev, &[Value::make_process(pid), Value::T])
         .expect("set t process filter");
     ev.processes_mut()
         .spawn_child(pid, false)
@@ -7609,15 +7591,12 @@ fn accept_process_output_discards_output_when_filter_is_t() {
         .get(pid)
         .is_some_and(|process| process.status.is_bare_symbol_named("run"))
     {
-        builtin_accept_process_output(
-            &mut ev,
-            vec![Value::make_process(pid), Value::make_float(0.1)],
-        )
-        .expect("a t filter must discard output without being called");
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.1)])
+            .expect("a t filter must discard output without being called");
     }
 
     assert_eq!(
-        builtin_process_filter(&mut ev, vec![Value::make_process(pid)]).expect("process-filter"),
+        builtin_process_filter(&mut ev, &[Value::make_process(pid)]).expect("process-filter"),
         Value::T
     );
     assert_eq!(
@@ -7657,7 +7636,7 @@ fn process_filter_t_suspends_output_until_filter_is_resumed() {
         ],
         crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
     );
-    builtin_set_process_filter(&mut ev, vec![Value::make_process(pid), Value::T])
+    builtin_set_process_filter(&mut ev, &[Value::make_process(pid), Value::T])
         .expect("suspend process output");
     ev.processes_mut()
         .spawn_child(pid, false)
@@ -7674,7 +7653,7 @@ fn process_filter_t_suspends_output_until_filter_is_resumed() {
 
     builtin_accept_process_output(
         &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.05)],
+        &[Value::make_process(pid), Value::make_float(0.05)],
     )
     .expect("waiting while output is suspended");
     assert_eq!(
@@ -7693,7 +7672,7 @@ fn process_filter_t_suspends_output_until_filter_is_resumed() {
         "gated child must still be running before resuming filter"
     );
 
-    builtin_set_process_filter(&mut ev, vec![Value::make_process(pid), Value::NIL])
+    builtin_set_process_filter(&mut ev, &[Value::make_process(pid), Value::NIL])
         .expect("resume the default process filter");
     eval_one_in_context(
         &mut ev,
@@ -7705,11 +7684,8 @@ fn process_filter_t_suspends_output_until_filter_is_resumed() {
         .get(pid)
         .is_some_and(|process| process.status.is_bare_symbol_named("run"))
     {
-        builtin_accept_process_output(
-            &mut ev,
-            vec![Value::make_process(pid), Value::make_float(0.5)],
-        )
-        .expect("accept resumed process output");
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.5)])
+            .expect("accept resumed process output");
     }
 
     assert_eq!(
@@ -7736,7 +7712,7 @@ fn process_filter_t_exited_before_resume_does_not_deliver_unread_output() {
         vec!["-c".into(), "printf held; printf later".into()],
         crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
     );
-    builtin_set_process_filter(&mut ev, vec![Value::make_process(pid), Value::T])
+    builtin_set_process_filter(&mut ev, &[Value::make_process(pid), Value::T])
         .expect("suspend process output");
     ev.processes_mut()
         .spawn_child(pid, false)
@@ -7750,18 +7726,15 @@ fn process_filter_t_exited_before_resume_does_not_deliver_unread_output() {
         .get(pid)
         .is_some_and(|process| process.status.is_bare_symbol_named("run"))
     {
-        builtin_accept_process_output(
-            &mut ev,
-            vec![Value::make_process(pid), Value::make_float(0.1)],
-        )
-        .expect("wait for child exit while filter is t");
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.1)])
+            .expect("wait for child exit while filter is t");
     }
 
-    builtin_set_process_filter(&mut ev, vec![Value::make_process(pid), Value::NIL])
+    builtin_set_process_filter(&mut ev, &[Value::make_process(pid), Value::NIL])
         .expect("resume filter after terminal status_notify");
     builtin_accept_process_output(
         &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.05)],
+        &[Value::make_process(pid), Value::make_float(0.05)],
     )
     .expect("post-exit accept-process-output");
 
@@ -8312,18 +8285,16 @@ fn accept_process_output_restores_current_buffer_and_match_data() {
         .expect("spawn restore process");
     builtin_set_process_filter(
         &mut ev,
-        vec![
+        &[
             Value::make_process(pid),
             Value::symbol("apio-restore-filter"),
         ],
     )
     .expect("install process filter");
 
-    let result = builtin_accept_process_output(
-        &mut ev,
-        vec![Value::make_process(pid), Value::make_float(0.1)],
-    )
-    .expect("accept-process-output with restoring filter");
+    let result =
+        builtin_accept_process_output(&mut ev, &[Value::make_process(pid), Value::make_float(0.1)])
+            .expect("accept-process-output with restoring filter");
     let after_match_data = ev
         .eval_str("(match-data)")
         .expect("capture match-data after callback");
@@ -8511,7 +8482,7 @@ fn sleep_for_uses_shared_wait_request_for_process_output_and_timers() {
         .expect("spawn sleep-for process");
     builtin_set_process_filter(
         &mut ev,
-        vec![
+        &[
             Value::make_process(pid),
             Value::symbol("sleep-shared-filter"),
         ],
@@ -8548,7 +8519,7 @@ fn sleep_for_uses_shared_wait_request_for_process_output_and_timers() {
 
     neovm_eval::emacs_core::builtins::misc_eval::builtin_sleep_for(
         &mut ev,
-        vec![Value::make_float(0.05)],
+        &[Value::make_float(0.05)],
     )
     .expect("sleep-for should use the shared wait request");
 
@@ -8591,13 +8562,13 @@ fn accept_process_output_services_pending_resize_from_shared_wait_request() {
     })
     .expect("queue resize event");
 
-    let result = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.01)])
+    let result = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.01)])
         .expect("accept-process-output should service wait-request special input");
     drop(tx);
 
-    let width = neovm_display::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+    let width = neovm_display::emacs_core::frame::builtin_frame_native_width(&mut ev, &[])
         .expect("frame-native-width should succeed");
-    let height = neovm_display::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+    let height = neovm_display::emacs_core::frame::builtin_frame_native_height(&mut ev, &[])
         .expect("frame-native-height should succeed");
 
     assert_eq!(result, Value::NIL);
@@ -8629,7 +8600,7 @@ fn accept_process_output_services_resize_arriving_during_wait() {
     ]);
     gate.arm(&mut ev, WaitWitness::InputWaitEntered);
 
-    let result = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.05)]);
+    let result = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.05)]);
     assert_eq!(
         publication
             .finish()
@@ -8639,9 +8610,9 @@ fn accept_process_output_services_resize_arriving_during_wait() {
     );
     let result = result.expect("accept-process-output should service resize arriving during wait");
 
-    let width = neovm_display::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+    let width = neovm_display::emacs_core::frame::builtin_frame_native_width(&mut ev, &[])
         .expect("frame-native-width should succeed");
-    let height = neovm_display::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+    let height = neovm_display::emacs_core::frame::builtin_frame_native_height(&mut ev, &[])
         .expect("frame-native-height should succeed");
 
     assert_eq!(result, Value::NIL);
@@ -8668,7 +8639,7 @@ fn accept_process_output_window_close_uses_special_event_map_handler_when_loaded
 
     ev.command_loop_mut().running = true;
 
-    let result = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.0)])
+    let result = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.0)])
         .expect("accept-process-output should consume handled window close");
     drop(tx);
 
@@ -8693,7 +8664,7 @@ fn accept_process_output_window_close_quits_without_special_handler() {
     tx.send(neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowClose { emacs_frame_id: 0 })
         .expect("queue window close");
 
-    let flow = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.0)])
+    let flow = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.0)])
         .expect_err("unhandled window close should still quit");
     drop(tx);
 
@@ -8711,7 +8682,7 @@ fn accept_process_output_window_close_honors_throw_on_input_before_quit() {
     ev.obarray_mut()
         .set_symbol_value("throw-on-input", Value::symbol("tag"));
 
-    let flow = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.0)])
+    let flow = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.0)])
         .expect_err("throw-on-input should interrupt accept-process-output");
     assert!(matches!(
         flow.kind(),
@@ -8721,7 +8692,7 @@ fn accept_process_output_window_close_honors_throw_on_input_before_quit() {
 
     ev.obarray_mut()
         .set_symbol_value("throw-on-input", Value::NIL);
-    let flow = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.0)])
+    let flow = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.0)])
         .expect_err("window close should still quit afterwards");
     drop(tx);
 
@@ -8872,7 +8843,7 @@ fn pipe_process_send_after_eof_discards_input_like_gnu() {
     builtin_process_send_string_impl(
         &mut pm,
         &buffers,
-        vec![Value::make_process(id), Value::string("after-eof")],
+        &[Value::make_process(id), Value::string("after-eof")],
     )
     .expect("post-EOF process-send-string should succeed");
     assert_eq!(pm.get(id).map(|proc| proc.write_queue), Some(Value::NIL));
@@ -9773,7 +9744,7 @@ fn make_network_process_nowait_retains_tls_parameters_until_connect_completes() 
 
     let process = builtin_make_network_process(
         &mut eval,
-        vec![
+        &[
             Value::keyword(":name"),
             Value::string("nowait-tls-parameters"),
             Value::keyword(":host"),
@@ -9851,7 +9822,7 @@ fn make_network_process_nowait_hostname_dns_failure_is_async_like_gnu() {
         Value::symbol("failed")
     );
     assert_eq!(
-        builtin_process_live_p_impl(eval.processes_mut(), vec![Value::make_process(id)])
+        builtin_process_live_p_impl(eval.processes_mut(), &[Value::make_process(id)])
             .expect("live-p"),
         Value::NIL
     );
@@ -10062,20 +10033,20 @@ fn process_contact_no_block_returns_nil_for_pending_nowait_network_like_gnu() {
     let process = Value::make_process(id);
 
     assert_eq!(
-        builtin_process_contact(&mut eval, vec![process, Value::NIL, Value::T])
+        builtin_process_contact(&mut eval, &[process, Value::NIL, Value::T])
             .expect("process-contact"),
         Value::NIL
     );
     assert_eq!(
         builtin_process_contact(
             &mut eval,
-            vec![process, ProcessKeyword::Remote.value(), Value::T],
+            &[process, ProcessKeyword::Remote.value(), Value::T],
         )
         .expect("process-contact :remote"),
         Value::NIL
     );
     assert_eq!(
-        builtin_process_contact(&mut eval, vec![process, Value::T, Value::T])
+        builtin_process_contact(&mut eval, &[process, Value::T, Value::T])
             .expect("process-contact t"),
         Value::NIL
     );
@@ -10231,7 +10202,7 @@ fn process_send_string_rejects_network_server_like_gnu() {
     match builtin_process_send_string_impl(
         &mut pm,
         &buffers,
-        vec![Value::make_process(id), Value::string("x")],
+        &[Value::make_process(id), Value::string("x")],
     )
     .kinded()
     {
@@ -12294,7 +12265,7 @@ fn adaptive_read_two_skippers_share_one_wait() {
             *slot.lock().expect("wait entry") =
                 Some((started.elapsed(), entry.requested_timeout()));
         });
-    builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.25)])
+    builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.25)])
         .expect("accept-process-output");
 
     let (elapsed, timeout) = entered
@@ -12356,7 +12327,7 @@ fn adaptive_read_other_process_output_wakes_before_delay() {
             peer_input.flush().expect("flush peer stdin");
         });
     let started = Instant::now();
-    let outcome = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.25)])
+    let outcome = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.25)])
         .expect("accept-process-output");
     let elapsed = started.elapsed();
     let peer_text = ev
@@ -12415,7 +12386,7 @@ fn adaptive_read_timer_fires_during_skip_delay() {
     );
 
     let started = Instant::now();
-    let outcome = builtin_accept_process_output(&mut ev, vec![Value::NIL, Value::make_float(0.25)])
+    let outcome = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.25)])
         .expect("accept-process-output");
     let elapsed = started.elapsed();
     let on_time = ev
@@ -12521,7 +12492,7 @@ fn internal_default_process_filter_inserts_while_another_buffer_is_read_only() {
 
     builtin_internal_default_process_filter(
         &mut ev,
-        vec![Value::make_process(pid), Value::string("chunk")],
+        &[Value::make_process(pid), Value::string("chunk")],
     )
     .expect("process output must be inserted despite the read-only current buffer");
 

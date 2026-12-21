@@ -11,18 +11,18 @@ fn libxml_parse_xml_region_arity_and_nil_returns() {
 
     // No args, no buffer → nil
     assert_eq!(
-        builtin_libxml_parse_xml_region(&mut ctx, vec![]).unwrap(),
+        builtin_libxml_parse_xml_region(&mut ctx, &[]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_libxml_parse_xml_region(&mut ctx, vec![Value::NIL]).unwrap(),
+        builtin_libxml_parse_xml_region(&mut ctx, &[Value::NIL]).unwrap(),
         Value::NIL
     );
 
     // Too many args → error
     let wrong_arity = builtin_libxml_parse_xml_region(
         &mut ctx,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(1),
             Value::NIL,
@@ -44,7 +44,7 @@ fn libxml_parse_xml_region_arity_and_nil_returns() {
 
     // Wrong type for START → error
     let wrong_type =
-        builtin_libxml_parse_xml_region(&mut ctx, vec![Value::string("x"), Value::fixnum(1)])
+        builtin_libxml_parse_xml_region(&mut ctx, &[Value::string("x"), Value::fixnum(1)])
             .unwrap_err();
     match wrong_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -59,7 +59,7 @@ fn libxml_parse_xml_region_arity_and_nil_returns() {
 
     // Wrong type for BASE-URL → error (validated before buffer access)
     let wrong_base =
-        builtin_libxml_parse_xml_region(&mut ctx, vec![Value::NIL, Value::NIL, Value::fixnum(42)])
+        builtin_libxml_parse_xml_region(&mut ctx, &[Value::NIL, Value::NIL, Value::fixnum(42)])
             .unwrap_err();
     match wrong_base.into_kind() {
         FlowKind::Signal(sig) => {
@@ -77,18 +77,18 @@ fn libxml_parse_html_region_arity_and_nil_returns() {
 
     // No args, no buffer → nil
     assert_eq!(
-        builtin_libxml_parse_html_region(&mut ctx, vec![]).unwrap(),
+        builtin_libxml_parse_html_region(&mut ctx, &[]).unwrap(),
         Value::NIL
     );
     assert_eq!(
-        builtin_libxml_parse_html_region(&mut ctx, vec![Value::NIL]).unwrap(),
+        builtin_libxml_parse_html_region(&mut ctx, &[Value::NIL]).unwrap(),
         Value::NIL
     );
 
     // Too many args → error
     let wrong_arity = builtin_libxml_parse_html_region(
         &mut ctx,
-        vec![
+        &[
             Value::fixnum(1),
             Value::fixnum(1),
             Value::NIL,
@@ -110,7 +110,7 @@ fn libxml_parse_html_region_arity_and_nil_returns() {
 
     // Wrong type for START → error
     let wrong_type =
-        builtin_libxml_parse_html_region(&mut ctx, vec![Value::string("x"), Value::fixnum(1)])
+        builtin_libxml_parse_html_region(&mut ctx, &[Value::string("x"), Value::fixnum(1)])
             .unwrap_err();
     match wrong_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -125,7 +125,7 @@ fn libxml_parse_html_region_arity_and_nil_returns() {
 
     // Wrong type for BASE-URL → error (validated before buffer access)
     let wrong_base =
-        builtin_libxml_parse_html_region(&mut ctx, vec![Value::NIL, Value::NIL, Value::fixnum(42)])
+        builtin_libxml_parse_html_region(&mut ctx, &[Value::NIL, Value::NIL, Value::fixnum(42)])
             .unwrap_err();
     match wrong_base.into_kind() {
         FlowKind::Signal(sig) => {

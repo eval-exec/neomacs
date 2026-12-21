@@ -7,7 +7,7 @@ mod conversion_byte_boundary;
 mod insert_buffer_substring_recount;
 
 fn check_overlay_put_evaporate_owner_boundary(empty: bool, shared_snapshot: bool) {
-    use super::{builtin_make_overlay_in_buffers, builtin_overlay_buffer_in_buffers};
+    use super::{builtin_make_overlay_in_buffers, builtin_overlay_buffer};
     use super::{builtin_overlay_put_in_buffers, resolve_overlay_buffer_id};
     use crate::buffer::{BufferManager, EmacsBytePos};
 
@@ -17,7 +17,7 @@ fn check_overlay_put_evaporate_owner_boundary(empty: bool, shared_snapshot: bool
     buffers.get_mut(buffer).unwrap().insert("abcd");
     let overlay = builtin_make_overlay_in_buffers(
         &mut buffers,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(if empty { 2 } else { 3 }),
             Value::make_buffer(buffer),
@@ -39,7 +39,7 @@ fn check_overlay_put_evaporate_owner_boundary(empty: bool, shared_snapshot: bool
         None
     };
     assert_eq!(
-        builtin_overlay_put_in_buffers(&mut buffers, vec![overlay, evaporate, Value::T]).unwrap(),
+        builtin_overlay_put_in_buffers(&mut buffers, &[overlay, evaporate, Value::T]).unwrap(),
         Value::T
     );
 
@@ -80,11 +80,7 @@ fn check_overlay_put_evaporate_owner_boundary(empty: bool, shared_snapshot: bool
     assert_eq!(state(&cached), state(list));
     if empty {
         assert!(resolve_overlay_buffer_id(overlay).is_none());
-        assert!(
-            builtin_overlay_buffer_in_buffers(&buffers, vec![overlay])
-                .unwrap()
-                .is_nil()
-        );
+        assert!(builtin_overlay_buffer(&buffers, overlay).unwrap().is_nil());
         assert!(cached.is_empty());
     } else {
         assert_eq!(resolve_overlay_buffer_id(overlay), Some(buffer));
@@ -149,7 +145,7 @@ fn check_changed_non_evaporating_put_owner_queries(update: bool) {
     buffers.get_mut(buffer).unwrap().insert("abcd");
     let overlay = builtin_make_overlay_in_buffers(
         &mut buffers,
-        vec![
+        &[
             Value::fixnum(2),
             Value::fixnum(3),
             Value::make_buffer(buffer),
@@ -159,11 +155,8 @@ fn check_changed_non_evaporating_put_owner_queries(update: bool) {
     let property = Value::symbol("priority");
     if update {
         assert_eq!(
-            builtin_overlay_put_in_buffers(
-                &mut buffers,
-                vec![overlay, property, Value::fixnum(1)],
-            )
-            .unwrap(),
+            builtin_overlay_put_in_buffers(&mut buffers, &[overlay, property, Value::fixnum(1)],)
+                .unwrap(),
             Value::fixnum(1)
         );
     }
@@ -174,7 +167,7 @@ fn check_changed_non_evaporating_put_owner_queries(update: bool) {
     // this live owner's index keeps the same counter target address.
     list.start_owner_query_count_for_test();
     let result =
-        builtin_overlay_put_in_buffers(&mut buffers, vec![overlay, property, Value::fixnum(2)]);
+        builtin_overlay_put_in_buffers(&mut buffers, &[overlay, property, Value::fixnum(2)]);
     let list = &buffers.get(buffer).unwrap().overlays;
     let owner_queries = list.finish_owner_query_count_for_test();
 

@@ -360,6 +360,11 @@ pub fn canonical_host_active_trace_for_test() -> Vec<crate::emacs_core::subr::Su
 mod unit_runtime {
     #![allow(unexpected_cfgs)]
 
+    use crate::emacs_core::subr::{
+        FixedMin1, FixedMin2, FixedMin3, FixedMin4, FixedMin5, FixedMin6, FixedMin7, FixedMin8,
+        SubrSpec,
+    };
+
     use crate::emacs_core::eval::Context;
     use crate::emacs_core::eval::buffer_kill::BufferKillHooks;
     use crate::emacs_core::eval::call_interactively::CallInteractivelyHooks;
@@ -508,10 +513,10 @@ mod unit_runtime {
         let names = super::canonical_plan_names();
         let mut upper: std::collections::BTreeMap<
             &'static str,
-            (u16, Option<u16>, fn(&mut Context, &[Value]) -> EvalResult),
+            (u16, Option<u16>, fn() -> crate::emacs_core::subr::SubrSpec),
         > = UPPER_SUBRS
             .iter()
-            .map(|&(name, min, max, function)| (name, (min, max, function)))
+            .map(|&(name, min, max, make_spec)| (name, (min, max, make_spec)))
             .collect();
         for step in super::canonical_plan_steps() {
             match step.kind {
@@ -573,7 +578,7 @@ mod unit_runtime {
                             }
                             continue;
                         }
-                        let (upper_min, upper_max, function) =
+                        let (upper_min, upper_max, make_spec) =
                             upper.remove(row.name).unwrap_or_else(|| {
                                 panic!("plan row {:?} has no compiled panicking entry", row.name)
                             });
@@ -601,11 +606,7 @@ mod unit_runtime {
                             ctx.register_subr(spec);
                             continue;
                         }
-                        ctx.register_subr(crate::emacs_core::subr::SubrSpec::new(
-                            row.name,
-                            crate::emacs_core::subr::NativeFn::ContextSlice(function),
-                            crate::emacs_core::subr::SubrArity::new(upper_min, upper_max),
-                        ));
+                        ctx.register_subr(make_spec());
                     }
                 }
                 other => panic!("unknown canonical step kind {other:?}"),
@@ -622,6 +623,44 @@ mod unit_runtime {
     const DYNAMIC_MODULE_FINGERPRINT: Option<fn(&mut u64)> = Some(s::dynamic_module_fingerprint);
     #[cfg(not(debug_assertions))]
     const DYNAMIC_MODULE_FINGERPRINT: Option<fn(&mut u64)> = None;
+
+    fn unit_expand_file_name_entry(ctx: &mut Context, args: &[Value]) -> EvalResult {
+        if args.is_empty() || args.len() > 2 {
+            return Err(neovm_value::error::signal(
+                neovm_value::error::LispCondition::WrongNumberOfArguments,
+                vec![
+                    Value::symbol("expand-file-name"),
+                    Value::fixnum(args.len() as i64),
+                ],
+            ));
+        }
+        let filename = ctx.expect_lisp_string(args[0])?.clone();
+        let default_dir = match args.get(1).copied() {
+            None => None,
+            Some(v) if v.is_nil() => None,
+            Some(v) => Some(ctx.expect_lisp_string(v)?.clone()),
+        };
+        let expanded = match default_dir {
+            Some(dir) => crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp(
+                &filename,
+                Some(&dir),
+            ),
+            None => {
+                crate::emacs_core::eval::data::file_name_expand::resolve_filename_lisp_for_eval(
+                    ctx, &filename,
+                )
+            }
+        };
+        Ok(Value::heap_string(expanded))
+    }
+
+    fn unit_dispatch_file_handler(
+        _ctx: &mut Context,
+        _operation: &str,
+        _args: &[Value],
+    ) -> Result<Option<Value>, neovm_value::error::Flow> {
+        Ok(None)
+    }
 
     static LIFECYCLE: LifecycleHooks = LifecycleHooks::new(
         DynamicModuleHooks::new(
@@ -670,8 +709,8 @@ mod unit_runtime {
             s::boot_clear_font_cache_state,
         ),
         FileIoHooks::new(
-            s::fileio_expand_file_name_entry,
-            s::fileio_dispatch_file_handler,
+            unit_expand_file_name_entry,
+            unit_dispatch_file_handler,
             s::fileio_lock_file,
             s::fileio_unlock_file,
             s::fileio_unlink_file_path,
@@ -1048,7 +1087,6 @@ mod unit_runtime {
             s::display_window_invisible_status,
             s::display_window_invisible_source_run_end,
             s::display_window_composition_font_or_frame_at,
-            s::display_window_invalidate_composition_font_pass,
             s::display_window_font_object_from_opened,
         );
 
@@ -1178,21 +1216,19 @@ mod unit_runtime {
     /// `propertize`, whose body lives in this crate. The unit runtime binds
     /// the same entry shape production registers in `subrs.rs`.
     fn propertize_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
-        use crate::emacs_core::builtins::builtin_propertize_slice;
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::builtins::builtin_propertize;
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
         fn bind_propertize(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_propertize_slice(args)
+            builtin_propertize(args)
         }
 
         Some(match name {
-            "propertize" => SubrSpec::new(
-                "propertize",
-                NativeFn::ContextSlice(bind_propertize),
-                SubrArity::new(1, None),
-            ),
+            "propertize" => SubrSpec::variadic("propertize", bind_propertize, 1),
             _ => return None,
         })
     }
@@ -1201,15 +1237,17 @@ mod unit_runtime {
     /// binds the same entry shape production registers in `subrs.rs`.
     fn editfns_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec;
-        use crate::emacs_core::subr::{FixedMin2, NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_edit::emacs_core::editfns::{
-            builtin_delete_region_2, builtin_erase_buffer_slice, builtin_following_char_0,
+            builtin_delete_region_2, builtin_erase_buffer, builtin_following_char_0,
         };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
-        fn bind_erase_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_erase_buffer_slice(ctx, args)
+        fn bind_erase_buffer(ctx: &mut Context) -> EvalResult {
+            builtin_erase_buffer(ctx)
         }
         fn bind_delete_region(ctx: &mut Context, start: Value, end: Value) -> EvalResult {
             builtin_delete_region_2(ctx, start, end)
@@ -1220,13 +1258,9 @@ mod unit_runtime {
 
         Some(match name {
             "bobp" => crate::emacs_core::builtins::buffer_subrs::BOBP_SUBR,
-            "erase-buffer" => SubrSpec::new(
-                "erase-buffer",
-                NativeFn::ContextSlice(bind_erase_buffer),
-                SubrArity::new(0, Some(0)),
-            )
-            .disabled_command()
-            .interactive(BuiltinInteractiveSpec::String("*")),
+            "erase-buffer" => SubrSpec::fixed0("erase-buffer", bind_erase_buffer)
+                .disabled_command()
+                .interactive(BuiltinInteractiveSpec::String("*")),
             "delete-region" => {
                 SubrSpec::fixed2("delete-region", bind_delete_region, FixedMin2::Two)
                     .interactive(BuiltinInteractiveSpec::String("r"))
@@ -1365,20 +1399,22 @@ mod unit_runtime {
     /// The unit runtime uses the same production descriptor or entry shape.
     fn misc_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{
-            builtin_current_time_in_context_slice, builtin_this_single_command_keys_slice,
-            builtin_waiting_for_user_input_p_ctx_slice,
+            builtin_current_time_in_context, builtin_this_single_command_keys,
+            builtin_waiting_for_user_input_p_ctx,
         };
-        use crate::emacs_core::misc::{builtin_make_list_slice, builtin_string_to_unibyte_slice};
-        use crate::emacs_core::print::builtin_print_preprocess_slice;
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::misc::{builtin_make_list, builtin_string_to_unibyte};
+        use crate::emacs_core::print::builtin_print_preprocess;
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
         fn bind_make_list(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_make_list_slice(args)
+            builtin_make_list(args)
         }
         fn bind_string_to_unibyte(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_string_to_unibyte_slice(args)
+            builtin_string_to_unibyte(args)
         }
 
         Some(match name {
@@ -1391,26 +1427,20 @@ mod unit_runtime {
             "try-completion" => crate::emacs_core::builtins::misc_eval::TRY_COMPLETION_SUBR,
             "command-modes" => crate::emacs_core::builtins::misc_eval::COMMAND_MODES_SUBR,
             "commandp" => crate::emacs_core::builtins::misc_eval::COMMANDP_SUBR,
-            "current-time" => SubrSpec::new(
-                "current-time",
-                NativeFn::ContextSlice(builtin_current_time_in_context_slice),
-                SubrArity::new(0, Some(0)),
-            ),
-            "print--preprocess" => SubrSpec::new(
+            "current-time" => SubrSpec::fixed0("current-time", |ctx| {
+                builtin_current_time_in_context(ctx, &[])
+            }),
+            "print--preprocess" => SubrSpec::fixed1(
                 "print--preprocess",
-                NativeFn::ContextSlice(builtin_print_preprocess_slice),
-                SubrArity::new(1, Some(1)),
+                |ctx, a0| builtin_print_preprocess(ctx, &[a0]),
+                FixedMin1::One,
             ),
-            "this-single-command-keys" => SubrSpec::new(
-                "this-single-command-keys",
-                NativeFn::ContextSlice(builtin_this_single_command_keys_slice),
-                SubrArity::new(0, Some(0)),
-            ),
-            "waiting-for-user-input-p" => SubrSpec::new(
-                "waiting-for-user-input-p",
-                NativeFn::ContextSlice(builtin_waiting_for_user_input_p_ctx_slice),
-                SubrArity::new(0, Some(0)),
-            ),
+            "this-single-command-keys" => SubrSpec::fixed0("this-single-command-keys", |ctx| {
+                builtin_this_single_command_keys(ctx, &[])
+            }),
+            "waiting-for-user-input-p" => SubrSpec::fixed0("waiting-for-user-input-p", |ctx| {
+                builtin_waiting_for_user_input_p_ctx(ctx, &[])
+            }),
             "make-char-table" => crate::emacs_core::builtins::misc_eval::MAKE_CHAR_TABLE_SUBR,
             "standard-syntax-table" => {
                 crate::emacs_core::builtins::misc_pure::STANDARD_SYNTAX_TABLE_SUBR
@@ -1419,10 +1449,10 @@ mod unit_runtime {
             "sleep-for" => crate::emacs_core::builtins::misc_eval::SLEEP_FOR_SUBR,
             // The system owns production `accept-process-output`; the unit
             // runtime binds its own exact timeout-only entry (see above).
-            "accept-process-output" => SubrSpec::new(
+            "accept-process-output" => SubrSpec::fixed4(
                 "accept-process-output",
-                NativeFn::ContextSlice(unit_accept_process_output),
-                SubrArity::new(0, Some(4)),
+                |ctx, a0, a1, a2, a3| unit_accept_process_output(ctx, &[a0, a1, a2, a3]),
+                FixedMin4::Zero,
             ),
             "char-table-subtype" => crate::emacs_core::builtins::misc_pure::CHAR_TABLE_SUBTYPE_SUBR,
             "set-char-table-range" => {
@@ -1430,15 +1460,15 @@ mod unit_runtime {
             }
             "set-syntax-table" => crate::emacs_core::builtins::misc_eval::SET_SYNTAX_TABLE_SUBR,
             "copy-syntax-table" => crate::emacs_core::builtins::misc_eval::COPY_SYNTAX_TABLE_SUBR,
-            "make-list" => SubrSpec::new(
+            "make-list" => SubrSpec::fixed2(
                 "make-list",
-                NativeFn::ContextSlice(bind_make_list),
-                SubrArity::new(2, Some(2)),
+                |ctx, a0, a1| bind_make_list(ctx, &[a0, a1]),
+                FixedMin2::Two,
             ),
-            "string-to-unibyte" => SubrSpec::new(
+            "string-to-unibyte" => SubrSpec::fixed1(
                 "string-to-unibyte",
-                NativeFn::ContextSlice(bind_string_to_unibyte),
-                SubrArity::new(1, Some(1)),
+                |ctx, a0| bind_string_to_unibyte(ctx, &[a0]),
+                FixedMin1::One,
             ),
             _ => return None,
         })
@@ -1690,9 +1720,9 @@ mod unit_runtime {
             match (name, expected.function(), actual.function(), entry.function) {
                 (
                     "commandp",
-                    Some(SubrFn::ManySlice(expected_fn)),
-                    Some(SubrFn::ManySlice(actual_fn)),
-                    Some(SubrFn::ManySlice(installed_fn)),
+                    Some(SubrFn::A2(expected_fn)),
+                    Some(SubrFn::A2(actual_fn)),
+                    Some(SubrFn::A2(installed_fn)),
                 ) => {
                     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
                     assert!(std::ptr::fn_addr_eq(installed_fn, expected_fn));
@@ -1769,14 +1799,14 @@ mod unit_runtime {
             assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
             match (expected.function(), actual.function(), entry.function) {
                 (
-                    Some(SubrFn::ManySlice(expected_fn)),
-                    Some(SubrFn::ManySlice(actual_fn)),
-                    Some(SubrFn::ManySlice(installed_fn)),
+                    Some(SubrFn::A3(expected_fn)),
+                    Some(SubrFn::A3(actual_fn)),
+                    Some(SubrFn::A3(installed_fn)),
                 ) => {
                     assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
                     assert!(std::ptr::fn_addr_eq(installed_fn, expected_fn));
                 }
-                _ => panic!("{name}: production, unit and installed ContextSlice ABIs must match"),
+                _ => panic!("{name}: production, unit and installed fixed3 ABIs must match"),
             }
         }
     }
@@ -1909,7 +1939,7 @@ mod unit_runtime {
         let init = Value::fixnum(29);
         let table = actual_fn(&mut context, purpose, init).expect("registered constructor body");
         assert!(is_char_table(&table));
-        assert_eq!(builtin_char_table_subtype(vec![table]).unwrap(), purpose);
+        assert_eq!(builtin_char_table_subtype(table).unwrap(), purpose);
         assert_eq!(char_table_default(&table), init);
         assert_eq!(ct_ref(&table, 65), init);
         assert_eq!(char_table_extra_slot_value(&table, 0), Some(init));
@@ -2250,8 +2280,7 @@ mod unit_runtime {
         };
         use neovm_value::tagged::SymbolMode;
         let current = context.edit.buffers.current_buffer_id();
-        let standard =
-            neovm_text::emacs_core::syntax::builtin_standard_syntax_table(vec![]).unwrap();
+        let standard = neovm_text::emacs_core::syntax::builtin_standard_syntax_table(&[]).unwrap();
         let standard_a = ct_ref(&standard, 'a' as i64);
         let defaulted = context
             .apply(Value::symbol("copy-syntax-table"), vec![])
@@ -2439,7 +2468,7 @@ mod unit_runtime {
         let table = actual_fn(&mut context).expect("registered standard syntax body");
         assert!(is_char_table(&table));
         assert_eq!(
-            builtin_char_table_subtype(vec![table]).unwrap(),
+            builtin_char_table_subtype(table).unwrap(),
             Value::symbol("syntax-table")
         );
         let again = actual_fn(&mut context).expect("registered cached standard syntax");
@@ -2482,10 +2511,10 @@ mod unit_runtime {
         assert_eq!(expected.command_default(), CommandDefault::Enabled);
         assert!(descriptor.leaf_spec().is_none());
         assert!(expected.leaf_spec().is_none());
-        let (Some(SubrFn::ManySlice(expected_fn)), Some(SubrFn::ManySlice(descriptor_fn))) =
+        let (Some(SubrFn::A2(expected_fn)), Some(SubrFn::A2(descriptor_fn))) =
             (expected.function(), descriptor.function())
         else {
-            panic!("copy-marker retains the ContextSlice ABI");
+            panic!("copy-marker uses the fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(descriptor_fn, expected_fn));
 
@@ -2493,8 +2522,8 @@ mod unit_runtime {
         let id = intern("copy-marker");
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("registered unit copy-marker");
-        let Some(SubrFn::ManySlice(actual_fn)) = actual.function else {
-            panic!("registered copy-marker ContextSlice ABI");
+        let Some(SubrFn::A2(actual_fn)) = actual.function else {
+            panic!("registered copy-marker fixed2 ABI");
         };
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
         assert_eq!((actual.min_args, actual.max_args), (0, Some(2)));
@@ -2509,8 +2538,10 @@ mod unit_runtime {
                 .is_none_or(|value| value.is_nil())
         );
         let context = &mut context;
-        let detached = actual_fn(context, &[]).expect("registered no-argument marker copy");
-        let second = actual_fn(context, &[Value::NIL]).expect("registered nil marker copy");
+        let detached =
+            actual_fn(context, Value::NIL, Value::NIL).expect("registered no-argument marker copy");
+        let second =
+            actual_fn(context, Value::NIL, Value::NIL).expect("registered nil marker copy");
         assert!(detached.is_marker() && second.is_marker());
         assert_ne!(
             detached.bits(),
@@ -2518,7 +2549,7 @@ mod unit_runtime {
             "each copy allocates a fresh marker"
         );
         assert_eq!(marker_logical_fields(&detached), Some((None, None, false)));
-        let advancing = actual_fn(context, &[Value::NIL, Value::T])
+        let advancing = actual_fn(context, Value::NIL, Value::T)
             .expect("registered detached marker with insertion type");
         assert_eq!(marker_logical_fields(&advancing), Some((None, None, true)));
 
@@ -2547,8 +2578,8 @@ mod unit_runtime {
             LispCharPos1::new(2),
             true,
         );
-        let copied = actual_fn(context, &[source]).expect("registered marker source copy");
-        let typed = actual_fn(context, &[source, Value::T]).expect("registered typed marker copy");
+        let copied = actual_fn(context, source, Value::NIL).expect("registered marker source copy");
+        let typed = actual_fn(context, source, Value::T).expect("registered typed marker copy");
         assert_ne!(copied.bits(), source.bits());
         assert_ne!(typed.bits(), source.bits());
         assert_ne!(typed.bits(), copied.bits());
@@ -2580,8 +2611,12 @@ mod unit_runtime {
 
         assert_eq!(context.edit.buffers.current_buffer_id(), Some(current));
         let full_end = context.edit.buffers.get(current).unwrap().z_lisp_char_pos();
-        let numeric = actual_fn(context, &[Value::fixnum(Value::MOST_POSITIVE_FIXNUM)])
-            .expect("registered numeric copy in the current buffer");
+        let numeric = actual_fn(
+            context,
+            Value::fixnum(Value::MOST_POSITIVE_FIXNUM),
+            Value::NIL,
+        )
+        .expect("registered numeric copy in the current buffer");
         assert_eq!(
             marker_logical_fields(&numeric),
             Some((Some(current), Some(full_end), false))
@@ -2913,16 +2948,18 @@ mod unit_runtime {
     /// String subrs whose bodies live in this crate. The unit runtime binds
     /// the same entry shape production registers in `subrs.rs`.
     fn strings_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
-        use crate::emacs_core::builtins::{builtin_concat_slice, builtin_unibyte_string_slice};
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::builtins::{builtin_concat, builtin_unibyte_string};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
         fn bind_concat(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_concat_slice(args)
+            builtin_concat(args)
         }
         fn bind_unibyte_string(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_unibyte_string_slice(args)
+            builtin_unibyte_string(args)
         }
 
         Some(match name {
@@ -2932,16 +2969,8 @@ mod unit_runtime {
             "base64-encode-string" => {
                 crate::emacs_core::builtins::strings::BASE64_ENCODE_STRING_SUBR
             }
-            "concat" => SubrSpec::new(
-                "concat",
-                NativeFn::ContextSlice(bind_concat),
-                SubrArity::new(0, None),
-            ),
-            "unibyte-string" => SubrSpec::new(
-                "unibyte-string",
-                NativeFn::ContextSlice(bind_unibyte_string),
-                SubrArity::new(0, None),
-            ),
+            "concat" => SubrSpec::variadic("concat", bind_concat, 0),
+            "unibyte-string" => SubrSpec::variadic("unibyte-string", bind_unibyte_string, 0),
             _ => return None,
         })
     }
@@ -2960,12 +2989,12 @@ mod unit_runtime {
         let actual =
             crate::emacs_core::eval::lookup_global_subr_entry(id).expect("installed substring");
         let (
-            Some(SubrFn::ManySlice(expected_fn)),
-            Some(SubrFn::ManySlice(selected_fn)),
-            Some(SubrFn::ManySlice(actual_fn)),
+            Some(SubrFn::A3(expected_fn)),
+            Some(SubrFn::A3(selected_fn)),
+            Some(SubrFn::A3(actual_fn)),
         ) = (expected.function(), selected.function(), actual.function)
         else {
-            panic!("substring retains ContextSlice");
+            panic!("substring uses the fixed3 ABI");
         };
         assert!(std::ptr::fn_addr_eq(selected_fn, expected_fn));
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
@@ -2994,7 +3023,13 @@ mod unit_runtime {
         assert!(expected.leaf_spec().is_none());
         assert!(selected.leaf_spec().is_none());
         assert!(crate::emacs_core::subr::leaf::subr_leaf(id).is_none());
-        let result = actual_fn(&mut context, &[Value::string("abc"), Value::fixnum(1)]).unwrap();
+        let result = actual_fn(
+            &mut context,
+            Value::string("abc"),
+            Value::fixnum(1),
+            Value::NIL,
+        )
+        .unwrap();
         assert_eq!(result.as_lisp_string().unwrap().as_bytes(), b"bc");
     }
 
@@ -3299,46 +3334,35 @@ mod unit_runtime {
     /// runtime binds the same entry shape production registers in `subrs.rs`.
     fn symbols_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{
-            builtin_make_byte_code_slice, builtin_make_closure, builtin_obarray_make_slice,
-            builtin_record_slice,
+            builtin_make_byte_code, builtin_make_closure, builtin_obarray_make, builtin_record,
         };
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
         fn bind_make_byte_code(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_make_byte_code_slice(args)
+            builtin_make_byte_code(args)
         }
         fn bind_make_closure(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_make_closure(args)
         }
         fn bind_record(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_record_slice(args)
+            builtin_record(args)
         }
         fn bind_obarray_make(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_obarray_make_slice(args)
+            builtin_obarray_make(args)
         }
 
         Some(match name {
-            "make-byte-code" => SubrSpec::new(
-                "make-byte-code",
-                NativeFn::ContextSlice(bind_make_byte_code),
-                SubrArity::new(4, None),
-            ),
-            "make-closure" => SubrSpec::new(
-                "make-closure",
-                NativeFn::ContextSlice(bind_make_closure),
-                SubrArity::new(1, None),
-            ),
-            "record" => SubrSpec::new(
-                "record",
-                NativeFn::ContextSlice(bind_record),
-                SubrArity::new(1, None),
-            ),
-            "obarray-make" => SubrSpec::new(
+            "make-byte-code" => SubrSpec::variadic("make-byte-code", bind_make_byte_code, 4),
+            "make-closure" => SubrSpec::variadic("make-closure", bind_make_closure, 1),
+            "record" => SubrSpec::variadic("record", bind_record, 1),
+            "obarray-make" => SubrSpec::fixed1(
                 "obarray-make",
-                NativeFn::ContextSlice(bind_obarray_make),
-                SubrArity::new(0, Some(1)),
+                |ctx, a0| bind_obarray_make(ctx, &[a0]),
+                FixedMin1::Zero,
             ),
             _ => return None,
         })
@@ -3348,10 +3372,12 @@ mod unit_runtime {
     /// binds the same entry shape production registers in `subrs.rs`.
     fn arithmetic_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{
-            builtin_ash_slice, builtin_div, builtin_expt_slice, builtin_float,
-            builtin_logand_slice, builtin_mul,
+            builtin_ash_slice, builtin_div, builtin_expt, builtin_float, builtin_logand_slice,
+            builtin_mul,
         };
-        use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
@@ -3362,7 +3388,7 @@ mod unit_runtime {
             builtin_div(args)
         }
         fn bind_expt(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_expt_slice(args)
+            builtin_expt(args)
         }
         fn bind_logand(_ctx: &mut Context, args: &[Value]) -> EvalResult {
             builtin_logand_slice(args)
@@ -3375,36 +3401,20 @@ mod unit_runtime {
         }
 
         Some(match name {
-            "*" => SubrSpec::new(
-                "*",
-                NativeFn::ContextSlice(bind_mul),
-                SubrArity::new(0, None),
-            ),
-            "/" => SubrSpec::new(
-                "/",
-                NativeFn::ContextSlice(bind_div),
-                SubrArity::new(1, None),
-            ),
-            "expt" => SubrSpec::new(
+            "*" => SubrSpec::variadic("*", bind_mul, 0),
+            "/" => SubrSpec::variadic("/", bind_div, 1),
+            "expt" => SubrSpec::fixed2(
                 "expt",
-                NativeFn::ContextSlice(bind_expt),
-                SubrArity::new(2, Some(2)),
+                |ctx, a0, a1| bind_expt(ctx, &[a0, a1]),
+                FixedMin2::Two,
             ),
-            "logand" => SubrSpec::new(
-                "logand",
-                NativeFn::ContextSlice(bind_logand),
-                SubrArity::new(0, None),
-            ),
-            "ash" => SubrSpec::new(
+            "logand" => SubrSpec::variadic("logand", bind_logand, 0),
+            "ash" => SubrSpec::fixed2(
                 "ash",
-                NativeFn::ContextSlice(bind_ash),
-                SubrArity::new(2, Some(2)),
+                |ctx, a0, a1| bind_ash(ctx, &[a0, a1]),
+                FixedMin2::Two,
             ),
-            "float" => SubrSpec::new(
-                "float",
-                NativeFn::ContextSlice(bind_float),
-                SubrArity::new(1, Some(1)),
-            ),
+            "float" => SubrSpec::fixed1("float", |ctx, a0| bind_float(ctx, &[a0]), FixedMin1::One),
             _ => return None,
         })
     }
@@ -3482,27 +3492,28 @@ mod unit_runtime {
         use crate::emacs_core::eval::interactive_registry::{
             BuiltinInteractiveSpec, FORWARD_CHAR_INTERACTIVE_SPEC, WIDEN_INTERACTIVE_SPEC,
         };
-        use crate::emacs_core::subr::{FixedMin1, FixedMin2, NativeFn, SubrArity, SubrSpec};
+        use crate::emacs_core::subr::{
+            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
+        };
         use neovm_edit::emacs_core::buffer::{
-            builtin_char_after_1, builtin_current_buffer_0, builtin_get_buffer_create_slice,
-            builtin_get_buffer_slice, builtin_get_file_buffer_slice, builtin_goto_char_1,
-            builtin_insert_byte_slice, builtin_insert_slice,
-            builtin_kill_all_local_variables_slice, builtin_narrow_to_region_2,
-            builtin_ntake_slice, builtin_point_0, builtin_point_max_0, builtin_point_min_0,
-            builtin_set_buffer_1, builtin_widen_0,
+            builtin_char_after_1, builtin_current_buffer_0, builtin_get_buffer,
+            builtin_get_buffer_create, builtin_get_file_buffer, builtin_goto_char_1,
+            builtin_insert, builtin_insert_byte, builtin_kill_all_local_variables,
+            builtin_narrow_to_region_2, builtin_ntake, builtin_point_0, builtin_point_max_0,
+            builtin_point_min_0, builtin_set_buffer_1, builtin_widen_0,
         };
         use neovm_edit::emacs_core::navigation::{builtin_bolp_0, builtin_forward_char_1};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
         fn bind_get_buffer_create(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_get_buffer_create_slice(ctx, args)
+            builtin_get_buffer_create(ctx, args)
         }
         fn bind_get_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_get_buffer_slice(&mut ctx.edit.buffers, args)
+            builtin_get_buffer(&mut ctx.edit.buffers, args)
         }
         fn bind_get_file_buffer(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_get_file_buffer_slice(ctx, args)
+            builtin_get_file_buffer(ctx, args)
         }
         fn bind_current_buffer(ctx: &mut Context) -> EvalResult {
             builtin_current_buffer_0(&mut ctx.edit.buffers)
@@ -3529,19 +3540,19 @@ mod unit_runtime {
             builtin_goto_char_1(ctx, arg)
         }
         fn bind_insert(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_insert_slice(ctx, args)
+            builtin_insert(ctx, args)
         }
         fn bind_insert_byte(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_insert_byte_slice(ctx, args)
+            builtin_insert_byte(ctx, args)
         }
         fn bind_kill_all_local_variables(ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_kill_all_local_variables_slice(ctx, args)
+            builtin_kill_all_local_variables(ctx, args)
         }
         fn bind_narrow_to_region(ctx: &mut Context, start: Value, end: Value) -> EvalResult {
             builtin_narrow_to_region_2(ctx, start, end)
         }
         fn bind_ntake(_ctx: &mut Context, args: &[Value]) -> EvalResult {
-            builtin_ntake_slice(args)
+            builtin_ntake(args)
         }
 
         Some(match name {
@@ -3552,20 +3563,20 @@ mod unit_runtime {
             "buffer-line-statistics" => {
                 crate::emacs_core::builtins::buffer_subrs::BUFFER_LINE_STATISTICS_SUBR
             }
-            "get-buffer-create" => SubrSpec::new(
+            "get-buffer-create" => SubrSpec::fixed2(
                 "get-buffer-create",
-                NativeFn::ContextSlice(bind_get_buffer_create),
-                SubrArity::new(1, Some(2)),
+                |ctx, a0, a1| bind_get_buffer_create(ctx, &[a0, a1]),
+                FixedMin2::One,
             ),
-            "get-buffer" => SubrSpec::new(
+            "get-buffer" => SubrSpec::fixed1(
                 "get-buffer",
-                NativeFn::ContextSlice(bind_get_buffer),
-                SubrArity::new(1, Some(1)),
+                |ctx, a0| bind_get_buffer(ctx, &[a0]),
+                FixedMin1::One,
             ),
-            "get-file-buffer" => SubrSpec::new(
+            "get-file-buffer" => SubrSpec::fixed1(
                 "get-file-buffer",
-                NativeFn::ContextSlice(bind_get_file_buffer),
-                SubrArity::new(1, Some(1)),
+                |ctx, a0| bind_get_file_buffer(ctx, &[a0]),
+                FixedMin1::One,
             ),
             "current-buffer" => SubrSpec::fixed0("current-buffer", bind_current_buffer),
             "set-buffer" => SubrSpec::fixed1("set-buffer", bind_set_buffer, FixedMin1::One),
@@ -3583,30 +3594,26 @@ mod unit_runtime {
             "point-max" => SubrSpec::fixed0("point-max", bind_point_max),
             "goto-char" => SubrSpec::fixed1("goto-char", bind_goto_char, FixedMin1::One)
                 .interactive(BuiltinInteractiveSpec::Form(goto_char_interactive_spec)),
-            "insert" => SubrSpec::new(
-                "insert",
-                NativeFn::ContextSlice(bind_insert),
-                SubrArity::new(0, None),
-            ),
-            "insert-byte" => SubrSpec::new(
+            "insert" => SubrSpec::variadic("insert", bind_insert, 0),
+            "insert-byte" => SubrSpec::fixed3(
                 "insert-byte",
-                NativeFn::ContextSlice(bind_insert_byte),
-                SubrArity::new(2, Some(3)),
+                |ctx, a0, a1, a2| bind_insert_byte(ctx, &[a0, a1, a2]),
+                FixedMin3::Two,
             ),
-            "kill-all-local-variables" => SubrSpec::new(
+            "kill-all-local-variables" => SubrSpec::fixed1(
                 "kill-all-local-variables",
-                NativeFn::ContextSlice(bind_kill_all_local_variables),
-                SubrArity::new(0, Some(1)),
+                |ctx, a0| bind_kill_all_local_variables(ctx, &[a0]),
+                FixedMin1::Zero,
             )
             .requires_eval_state(),
             "narrow-to-region" => {
                 SubrSpec::fixed2("narrow-to-region", bind_narrow_to_region, FixedMin2::Two)
                     .interactive(BuiltinInteractiveSpec::String("r"))
             }
-            "ntake" => SubrSpec::new(
+            "ntake" => SubrSpec::fixed2(
                 "ntake",
-                NativeFn::ContextSlice(bind_ntake),
-                SubrArity::new(2, Some(2)),
+                |ctx, a0, a1| bind_ntake(ctx, &[a0, a1]),
+                FixedMin2::Two,
             ),
             _ => return None,
         })
@@ -3628,12 +3635,12 @@ mod unit_runtime {
         let actual = crate::emacs_core::eval::lookup_global_subr_entry(id)
             .expect("installed indirect descriptor");
         let (
-            Some(SubrFn::ManySlice(expected_fn)),
-            Some(SubrFn::ManySlice(selected_fn)),
-            Some(SubrFn::ManySlice(actual_fn)),
+            Some(SubrFn::A4(expected_fn)),
+            Some(SubrFn::A4(selected_fn)),
+            Some(SubrFn::A4(actual_fn)),
         ) = (expected.function(), selected.function(), actual.function)
         else {
-            panic!("make-indirect-buffer uses ContextSlice");
+            panic!("make-indirect-buffer uses the fixed4 ABI");
         };
         assert!(std::ptr::fn_addr_eq(selected_fn, expected_fn));
         assert!(std::ptr::fn_addr_eq(actual_fn, expected_fn));
@@ -3682,12 +3689,10 @@ mod unit_runtime {
             .create_buffer("*libeval-indirect-meta-base*");
         let result = actual_fn(
             &mut context,
-            &[
-                Value::make_buffer(base_id),
-                Value::string("*libeval-indirect-meta-child*"),
-                Value::NIL,
-                Value::T,
-            ],
+            Value::make_buffer(base_id),
+            Value::string("*libeval-indirect-meta-child*"),
+            Value::NIL,
+            Value::T,
         )
         .unwrap();
         assert!(result.is_buffer());
@@ -3735,7 +3740,7 @@ mod unit_runtime {
         let indirect_id = indirect.as_buffer_id().expect("indirect buffer result");
         assert_eq!(context.buffer_manager().current_buffer_id(), Some(base_id));
         assert_eq!(
-            builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![indirect]).unwrap(),
+            builtin_buffer_base_buffer(context.buffer_manager_mut(), &[indirect]).unwrap(),
             base
         );
         assert!(
@@ -3776,7 +3781,7 @@ mod unit_runtime {
         )
         .unwrap();
         assert_eq!(
-            builtin_buffer_base_buffer(context.buffer_manager_mut(), vec![second]).unwrap(),
+            builtin_buffer_base_buffer(context.buffer_manager_mut(), &[second]).unwrap(),
             base
         );
 

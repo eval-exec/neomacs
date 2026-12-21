@@ -59,12 +59,39 @@ impl ProducedSnapshotIdentity {
     }
 }
 
+/// Retention signature for a window pass.
+///
+/// Full-frame `Redisplay`/`Snapshot` passes carry a [`RetainedWindowKey`] so
+/// incremental fast paths and post-seal retention can validate reuse. Inert
+/// single-window queries (`SynchronousQuery`, `MiniPreparation`) discard all
+/// retained state on exit and never construct or hash a key.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum WindowRetentionKey {
+    Retained(crate::incremental_layout::RetainedWindowKey),
+    InertQuery,
+}
+
+impl WindowRetentionKey {
+    pub(crate) fn into_retained(self) -> Option<crate::incremental_layout::RetainedWindowKey> {
+        match self {
+            Self::Retained(key) => Some(key),
+            Self::InertQuery => None,
+        }
+    }
+
+    pub(crate) fn set_point(&mut self, point_charpos: i64) {
+        if let Self::Retained(key) = self {
+            key.point = point_charpos;
+        }
+    }
+}
+
 /// Body admission ends before GNU's late chrome callbacks. Original row inputs
 /// remain unchanged in this certificate even if chrome makes them stale.
 #[derive(Debug)]
 pub(crate) struct CompletedBodyCertificate {
     pub(crate) attempt: neovm_core::window::WindowLayoutAttemptFreshness,
-    pub(crate) key: crate::incremental_layout::RetainedWindowKey,
+    pub(crate) key: WindowRetentionKey,
     pub(crate) freshness: ProducedSnapshotIdentity,
     pub(crate) buffer_modiff: i64,
     pub(crate) sources: crate::cursor_source_dependencies::CursorSourceDependencies,
@@ -79,7 +106,7 @@ impl std::ops::Deref for CompletedBodyCertificate {
 pub(crate) struct BodyCompletionRequest<'a> {
     capture: &'a mut crate::cursor_source_dependencies::Capture,
     expected: neovm_core::window::WindowLayoutAttemptFreshness,
-    key: crate::incremental_layout::RetainedWindowKey,
+    key: WindowRetentionKey,
     freshness: ProducedSnapshotIdentity,
     buffer_modiff: i64,
     walk: BodySourceWalk,
@@ -88,7 +115,7 @@ impl<'a> BodyCompletionRequest<'a> {
     pub(crate) fn new(
         capture: &'a mut crate::cursor_source_dependencies::Capture,
         expected: neovm_core::window::WindowLayoutAttemptFreshness,
-        key: crate::incremental_layout::RetainedWindowKey,
+        key: WindowRetentionKey,
         freshness: ProducedSnapshotIdentity,
         buffer_modiff: i64,
         walk: BodySourceWalk,
@@ -142,7 +169,7 @@ impl<'a> BodyCompletionRequest<'a> {
         point_lisp: neovm_core::buffer::LispCharPos1,
     ) {
         self.expected = self.expected.with_clamped_window_point(point_lisp);
-        self.key.point = point_charpos;
+        self.key.set_point(point_charpos);
         if let ProducedSnapshotIdentity::Live(ref mut token) = self.freshness {
             token.window.point = point_lisp;
         }

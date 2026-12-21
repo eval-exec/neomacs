@@ -214,7 +214,7 @@ impl BootHooks {
 /// cannot move into the reader body.
 #[derive(Clone, Copy)]
 pub struct FileIoHooks {
-    expand_file_name_entry: fn(&mut Context, Vec<Value>) -> EvalResult,
+    expand_file_name_entry: fn(&mut Context, &[Value]) -> EvalResult,
     dispatch_file_handler: fn(&mut Context, &str, &[Value]) -> Result<Option<Value>, Flow>,
     lock_file: fn(&mut Context, Value) -> Result<Value, Flow>,
     unlock_file: fn(&mut Context, Value) -> Result<Value, Flow>,
@@ -224,7 +224,7 @@ pub struct FileIoHooks {
 impl FileIoHooks {
     /// Build the file-operation group.
     pub const fn new(
-        expand_file_name_entry: fn(&mut Context, Vec<Value>) -> EvalResult,
+        expand_file_name_entry: fn(&mut Context, &[Value]) -> EvalResult,
         dispatch_file_handler: fn(&mut Context, &str, &[Value]) -> Result<Option<Value>, Flow>,
         lock_file: fn(&mut Context, Value) -> Result<Value, Flow>,
         unlock_file: fn(&mut Context, Value) -> Result<Value, Flow>,
@@ -247,7 +247,7 @@ impl FileIoHooks {
 pub struct TerminalHooks {
     handle_value: fn() -> Value,
     delete_noelisp: fn(&mut Context, u64) -> EvalResult,
-    frame_terminal: fn(&mut Context, Vec<Value>) -> EvalResult,
+    frame_terminal: fn(&mut Context, &[Value]) -> EvalResult,
     suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
     print_handle: fn(&Value) -> Option<String>,
     configure_window_system_runtime: fn(neomacs_display_protocol::GraphicalDisplayIdentity),
@@ -279,7 +279,7 @@ impl TerminalHooks {
     pub const fn new(
         handle_value: fn() -> Value,
         delete_noelisp: fn(&mut Context, u64) -> EvalResult,
-        frame_terminal: fn(&mut Context, Vec<Value>) -> EvalResult,
+        frame_terminal: fn(&mut Context, &[Value]) -> EvalResult,
         suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
         print_handle: fn(&Value) -> Option<String>,
         configure_window_system_runtime: fn(neomacs_display_protocol::GraphicalDisplayIdentity),
@@ -332,26 +332,26 @@ impl TerminalHooks {
 /// call them at a command boundary, never per bytecode step.
 #[derive(Clone, Copy)]
 pub struct CommandSeamHooks {
-    window_configuration_capture: fn(&mut Context, Vec<Value>) -> EvalResult,
+    window_configuration_capture: fn(&mut Context, &[Value]) -> EvalResult,
     window_configuration_restore:
         fn(&mut Context, Value, WindowConfigurationRestoreOptions) -> EvalResult,
     run_redisplay_window_change_hooks: fn(&mut Context) -> EvalResult,
     unwind_minibuffer_session: fn(&mut Context, MinibufferSessionUnwind) -> EvalResult,
     unwind_minibuffer_buffer: fn(&mut Context, MinibufferBufferUnwind) -> EvalResult,
-    get_char_property: fn(&mut Context, Vec<Value>) -> EvalResult,
-    try_completion: fn(&mut Context, Vec<Value>) -> EvalResult,
-    all_completions: fn(&mut Context, Vec<Value>) -> EvalResult,
-    test_completion: fn(&mut Context, Vec<Value>) -> EvalResult,
+    get_char_property: fn(&mut Context, &[Value]) -> EvalResult,
+    try_completion: fn(&mut Context, &[Value]) -> EvalResult,
+    all_completions: fn(&mut Context, &[Value]) -> EvalResult,
+    test_completion: fn(&mut Context, &[Value]) -> EvalResult,
     menu_bar_top_level_items: fn(&Context) -> Vec<(Value, String)>,
-    key_binding: fn(&mut Context, Vec<Value>) -> EvalResult,
-    where_is_internal: fn(&mut Context, Vec<Value>) -> EvalResult,
+    key_binding: fn(&mut Context, &[Value]) -> EvalResult,
+    where_is_internal: fn(&mut Context, &[Value]) -> EvalResult,
 }
 
 impl CommandSeamHooks {
     /// Build the command-entry group.
     #[allow(clippy::too_many_arguments)] // one cold descriptor, one install site
     pub const fn new(
-        window_configuration_capture: fn(&mut Context, Vec<Value>) -> EvalResult,
+        window_configuration_capture: fn(&mut Context, &[Value]) -> EvalResult,
         window_configuration_restore: fn(
             &mut Context,
             Value,
@@ -360,13 +360,13 @@ impl CommandSeamHooks {
         run_redisplay_window_change_hooks: fn(&mut Context) -> EvalResult,
         unwind_minibuffer_session: fn(&mut Context, MinibufferSessionUnwind) -> EvalResult,
         unwind_minibuffer_buffer: fn(&mut Context, MinibufferBufferUnwind) -> EvalResult,
-        get_char_property: fn(&mut Context, Vec<Value>) -> EvalResult,
-        try_completion: fn(&mut Context, Vec<Value>) -> EvalResult,
-        all_completions: fn(&mut Context, Vec<Value>) -> EvalResult,
-        test_completion: fn(&mut Context, Vec<Value>) -> EvalResult,
+        get_char_property: fn(&mut Context, &[Value]) -> EvalResult,
+        try_completion: fn(&mut Context, &[Value]) -> EvalResult,
+        all_completions: fn(&mut Context, &[Value]) -> EvalResult,
+        test_completion: fn(&mut Context, &[Value]) -> EvalResult,
         menu_bar_top_level_items: fn(&Context) -> Vec<(Value, String)>,
-        key_binding: fn(&mut Context, Vec<Value>) -> EvalResult,
-        where_is_internal: fn(&mut Context, Vec<Value>) -> EvalResult,
+        key_binding: fn(&mut Context, &[Value]) -> EvalResult,
+        where_is_internal: fn(&mut Context, &[Value]) -> EvalResult,
     ) -> Self {
         Self {
             window_configuration_capture,
@@ -664,7 +664,7 @@ impl DbusbindHooks {
 
 impl FileIoHooks {
     #[doc(hidden)]
-    pub(crate) fn expand_file_name_entry(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub(crate) fn expand_file_name_entry(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.expand_file_name_entry
     }
 
@@ -698,7 +698,7 @@ impl TerminalHooks {
     }
 
     #[doc(hidden)]
-    pub fn frame_terminal(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub fn frame_terminal(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.frame_terminal
     }
 
@@ -846,9 +846,7 @@ impl XfacesHooks {
 
 impl CommandSeamHooks {
     #[doc(hidden)]
-    pub(crate) fn window_configuration_capture(
-        &self,
-    ) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub(crate) fn window_configuration_capture(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.window_configuration_capture
     }
 
@@ -879,24 +877,24 @@ impl CommandSeamHooks {
     }
 
     #[doc(hidden)]
-    pub fn get_char_property(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub fn get_char_property(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.get_char_property
     }
 
     #[doc(hidden)]
-    pub(crate) fn try_completion(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub(crate) fn try_completion(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.try_completion
     }
 
     #[doc(hidden)]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn all_completions(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub(crate) fn all_completions(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.all_completions
     }
 
     #[doc(hidden)]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn test_completion(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub(crate) fn test_completion(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.test_completion
     }
 
@@ -906,12 +904,12 @@ impl CommandSeamHooks {
     }
 
     #[doc(hidden)]
-    pub fn key_binding(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub fn key_binding(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.key_binding
     }
 
     #[doc(hidden)]
-    pub fn where_is_internal(&self) -> fn(&mut Context, Vec<Value>) -> EvalResult {
+    pub fn where_is_internal(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.where_is_internal
     }
 }
@@ -1176,7 +1174,7 @@ pub(crate) fn retire_sqlite_world(world_id: neovm_value::tagged::gc::HeapIdentit
 }
 
 /// The `expand-file-name` Lisp entry (handler-aware body stays in core).
-pub(crate) fn expand_file_name_entry(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn expand_file_name_entry(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().fileio().expand_file_name_entry())(ctx, args)
 }
 
@@ -1260,7 +1258,7 @@ pub(crate) fn suspend_emacs(ctx: &mut Context, args: &[Value]) -> EvalResult {
 
 /// Capture a window configuration through the core `current-window-configuration`
 /// entry.
-pub(crate) fn window_configuration_capture(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn window_configuration_capture(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().command().window_configuration_capture())(ctx, args)
 }
 
@@ -1292,24 +1290,24 @@ pub fn unwind_minibuffer_buffer(ctx: &mut Context, state: MinibufferBufferUnwind
 }
 
 /// The `get-char-property` entry used by `adjust_point_for_property`.
-pub fn get_char_property(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn get_char_property(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().command().get_char_property())(ctx, args)
 }
 
 /// The `try-completion` entry.
-pub(crate) fn try_completion(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn try_completion(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().command().try_completion())(ctx, args)
 }
 
 /// The `all-completions` entry.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn all_completions(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn all_completions(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().command().all_completions())(ctx, args)
 }
 
 /// The `test-completion` entry.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn test_completion(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn test_completion(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().command().test_completion())(ctx, args)
 }
 
@@ -1319,12 +1317,12 @@ pub fn menu_bar_top_level_items(ctx: &Context) -> Vec<(Value, String)> {
 }
 
 /// `(key-binding KEYS)` through the command-layer entry.
-pub fn key_binding(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn key_binding(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().command().key_binding())(ctx, args)
 }
 
 /// `(where-is-internal ...)` through the command-layer entry.
-pub fn where_is_internal(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn where_is_internal(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().command().where_is_internal())(ctx, args)
 }
 
@@ -1387,7 +1385,7 @@ pub fn clear_font_cache_state() {
 }
 
 /// GNU `Fframe_terminal (selected_frame)` for the KBOARD forwarding arm.
-pub(crate) fn frame_terminal_value(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+pub(crate) fn frame_terminal_value(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().terminal().frame_terminal())(ctx, args)
 }
 

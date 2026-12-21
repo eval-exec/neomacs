@@ -974,6 +974,104 @@ fn list_iter_terminates_on_a_circular_list() {
     );
 }
 
+#[test]
+fn list_iter_finish_termination_distinguishes_proper_dotted_and_cyclic() {
+    let proper = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);
+    assert_eq!(
+        list_iter(proper).finish_termination(),
+        ListTermination::Proper
+    );
+    assert_eq!(
+        list_iter(Value::NIL).finish_termination(),
+        ListTermination::Proper
+    );
+
+    let dotted = Value::cons(Value::fixnum(1), Value::fixnum(99));
+    assert_eq!(
+        list_iter(dotted).finish_termination(),
+        ListTermination::Dotted(Value::fixnum(99))
+    );
+    let dotted_two = Value::cons(
+        Value::fixnum(1),
+        Value::cons(Value::fixnum(2), Value::fixnum(99)),
+    );
+    let mut iter = list_iter(dotted_two);
+    assert_eq!(iter.termination(), None);
+    assert_eq!(iter.next(), Some(Value::fixnum(1)));
+    assert_eq!(iter.termination(), None);
+    assert_eq!(
+        iter.finish_termination(),
+        ListTermination::Dotted(Value::fixnum(99))
+    );
+    assert_eq!(
+        list_iter(Value::fixnum(7)).finish_termination(),
+        ListTermination::Dotted(Value::fixnum(7))
+    );
+
+    let single_cycle = Value::cons(Value::fixnum(1), Value::NIL);
+    single_cycle.set_cdr(single_cycle);
+    assert_eq!(
+        list_iter(single_cycle).finish_termination(),
+        ListTermination::Cyclic
+    );
+
+    let c2_b = Value::cons(Value::fixnum(2), Value::NIL);
+    let c2_a = Value::cons(Value::fixnum(1), c2_b);
+    c2_b.set_cdr(c2_a);
+    assert_eq!(
+        list_iter(c2_a).finish_termination(),
+        ListTermination::Cyclic
+    );
+
+    // Lasso cycle: a -> b -> c -> b.
+    let lasso_c = Value::cons(Value::fixnum(3), Value::NIL);
+    let lasso_b = Value::cons(Value::fixnum(2), lasso_c);
+    let lasso_a = Value::cons(Value::fixnum(1), lasso_b);
+    lasso_c.set_cdr(lasso_b);
+    assert_eq!(
+        list_iter(lasso_a).finish_termination(),
+        ListTermination::Cyclic
+    );
+
+    // Non-cyclic list with repeated structurally equal entries must remain Proper.
+    let repeated = Value::list(vec![
+        Value::keyword(":a"),
+        Value::fixnum(1),
+        Value::keyword(":a"),
+        Value::fixnum(1),
+        Value::keyword(":a"),
+        Value::fixnum(1),
+    ]);
+    assert_eq!(
+        list_iter(repeated).finish_termination(),
+        ListTermination::Proper
+    );
+}
+
+#[test]
+fn cons_visited_set_uses_pointer_identity_and_handles_overflow() {
+    let mut set = ConsVisitedSet::<4>::new();
+    // 20 distinct cons cells that are all structurally `equal` `(1 . 2)`.
+    let cells: Vec<Value> = (0..20)
+        .map(|_| Value::cons(Value::fixnum(1), Value::fixnum(2)))
+        .collect();
+    for &cell in &cells {
+        let id = ConsIdentity::from_value(cell).expect("cons cell");
+        assert!(
+            set.insert(id),
+            "distinct structurally-equal cons cells must each insert as new"
+        );
+    }
+    for &cell in &cells {
+        let id = ConsIdentity::from_value(cell).expect("cons cell");
+        assert!(
+            !set.insert(id),
+            "re-inserting the same cons cell identity must return false"
+        );
+    }
+    assert!(ConsIdentity::from_value(Value::fixnum(1)).is_none());
+}
+
 #[path = "hash_probe_test.rs"]
 mod hash_probe;
 

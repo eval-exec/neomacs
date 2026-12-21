@@ -1,6 +1,6 @@
 use super::*;
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::SubrSpec;
 
 #[test]
 fn pending_targets_join_until_transaction_reset() {
@@ -100,17 +100,17 @@ fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
     eval.obarray.set_symbol_value_id(sentinel, Value::NIL);
     eval.obarray.set_symbol_value_id(symbol, Value::fixnum(10));
     let count = eval.specpdl.len();
-    eval.register_subr(SubrSpec::new(
+    eval.register_subr(SubrSpec::variadic(
         "redisplay-recovery-panic",
-        NativeFn::ContextSlice(panic_on_recovery_lisp),
-        SubrArity::new(0, None),
+        panic_on_recovery_lisp,
+        0,
     ));
     eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         eval.try_specbind(symbol, Value::fixnum(20))
             .expect("frontend binds saved value");
         crate::emacs_core::advice::builtin_add_variable_watcher(
             eval,
-            vec![
+            &[
                 Value::from_sym_id(symbol),
                 Value::symbol("redisplay-recovery-panic"),
             ],

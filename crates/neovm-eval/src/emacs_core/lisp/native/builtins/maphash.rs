@@ -153,7 +153,7 @@ pub fn builtin_maphash_2(eval: &mut Context, func: Value, table: Value) -> EvalR
 
 /// (maphash FUNCTION TABLE) — call FUNCTION with each (KEY VALUE) pair.
 #[doc(hidden)]
-pub fn builtin_maphash(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+pub fn builtin_maphash(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("maphash", &args, 2)?;
     builtin_maphash_2(eval, args[0], args[1])
 }

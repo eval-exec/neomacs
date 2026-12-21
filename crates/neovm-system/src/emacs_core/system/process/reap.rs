@@ -522,6 +522,14 @@ fn collect_native_notifications(
     }
 }
 
+/// Record CHILD, which this port spawned but will not keep (its exec failed
+/// after the driver created it), as a deleted child: GNU's
+/// `record_deleted_pid` (src/process.c:7700-7715). The deferred collector
+/// reaps it; nothing waits for it on the calling mutator.
+pub(crate) fn defer_abandoned_child(child: SpawnedChild) {
+    ChildOwnership::of_pipe_child(child).defer_reaping();
+}
+
 fn defer_child(child: ReapableChild) {
     let mut registry = DEFERRED_CHILDREN
         .lock()

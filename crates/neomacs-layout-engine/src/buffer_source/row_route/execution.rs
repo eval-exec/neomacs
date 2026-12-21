@@ -1098,6 +1098,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     .allows_direct_newline(buffer, newline_byte)
             {
                 self.progress.set_byte_idx(newline_byte_idx + 1);
+                source_walk.advance_past_direct_newline(line_end);
                 let continuation = loop_context
                     .line_break_request(
                         crate::display_source::DisplaySourceStepChar::new(

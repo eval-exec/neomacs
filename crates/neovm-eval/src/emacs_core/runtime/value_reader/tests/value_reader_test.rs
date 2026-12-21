@@ -1048,7 +1048,7 @@ fn hash_caret_reads_char_table_literal() {
     let table = read1(&input);
 
     assert!(neovm_text::emacs_core::chartable::is_char_table(&table));
-    let ascii = crate::emacs_core::builtins::builtin_aref(vec![table, Value::fixnum(42)])
+    let ascii = crate::emacs_core::builtins::builtin_aref(&[table, Value::fixnum(42)])
         .expect("aref should read char-table ASCII slot");
     assert!(ascii.is_bare_symbol_named("ascii"));
 }
@@ -1063,7 +1063,7 @@ fn hash_caret_reads_nested_sub_char_table_literal() {
     let input = format!("#^[nil nil test {sub_table} {contents}]");
     let table = read1(&input);
 
-    let letter_a = crate::emacs_core::builtins::builtin_aref(vec![table, Value::fixnum(65)])
+    let letter_a = crate::emacs_core::builtins::builtin_aref(&[table, Value::fixnum(65)])
         .expect("aref should read nested sub-char-table value");
     assert!(letter_a.is_bare_symbol_named("letter-a"));
 }

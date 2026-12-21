@@ -925,7 +925,7 @@ fn cursor_only_replay_skips_category_composition_and_no_sites_display_when_scans
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay"
         );
     }
@@ -998,7 +998,7 @@ fn cursor_only_replay_reuses_cached_body_font_realization_bit_for_bit() {
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay"
         );
     }
@@ -1081,7 +1081,7 @@ fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay"
         );
     }
@@ -1119,7 +1119,7 @@ fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
         engine.layout_frame_rust(&mut eval, frame_id);
         activate_last_engine_presentation(&mut eval, &engine, frame_id);
         assert!(
-            engine.cursor_only_window_ids.contains(&window),
+            engine.verbatim_body_replays.contains_key(&window),
             "point-only move inside viewport must take CursorOnlyReplay in compact bar mode"
         );
     }
@@ -1247,7 +1247,7 @@ fn batched_line_composition_resolution_matches_per_target_find_composition_inter
             let pos = Value::fixnum(start as i64 + 1);
             if let Ok(result) = neovm_core::emacs_core::composite::find_composition_internal(
                 eval,
-                vec![pos, Value::NIL, Value::NIL, Value::NIL],
+                &[pos, Value::NIL, Value::NIL, Value::NIL],
             ) && result.is_cons()
                 && result.cons_car().as_int() == Some(start as i64 + 1)
             {
@@ -1264,13 +1264,14 @@ fn batched_line_composition_resolution_matches_per_target_find_composition_inter
         Ok(Value::NIL)
     });
 
-    // Batched: `resolve_automatic_composition_gstrings_in_buffer` inside
-    // `CompositionFontPassGuard`.
+    // Batched: `resolve_automatic_composition_gstrings_in_buffer` inside one
+    // composition font pass.
     let mut actual: Vec<(usize, Value)> = Vec::new();
     let _ = eval.with_current_buffer_scope(buf_id, |eval| {
-        let _pass = neovm_core::emacs_core::font::enter_composition_font_pass();
+        let mut pass = neovm_core::emacs_core::font::composition_font_pass();
         neovm_core::emacs_core::composite::resolve_automatic_composition_gstrings_in_buffer(
             eval,
+            &mut pass,
             &targets,
             |eval, start, gstring| {
                 let gstring = eval.composition_gstring_put_cache(gstring);

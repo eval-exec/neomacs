@@ -3470,7 +3470,7 @@ fn bounded_gui_rows_walk_when_published_coverage_or_inputs_change() {
             "(setq fontification-functions
                    (list (lambda (start)
                            (put-text-property start (point-max) 'fontified t))))",
-            "(set-window-point nil 3)",
+            "(remove-text-properties 25 70 '(fontified nil))",
             3,
         ),
         ("nil", "(goto-char 32) (insert \"edit\")", 3),
@@ -8814,6 +8814,7 @@ fn gui_scroll_preserve_x_and_next_line_on_long_wrapped_line_avoids_pos1_rewalk_2
             | WindowLayoutQueryScope::PixelsGeometryUntil { start, .. } => Some(start),
             WindowLayoutQueryScope::Viewport
             | WindowLayoutQueryScope::TextExtent { .. }
+            | WindowLayoutQueryScope::TextExtentGeometry { .. }
             | WindowLayoutQueryScope::Position { .. } => None,
         }
     };

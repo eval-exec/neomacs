@@ -659,8 +659,8 @@ impl TuiSession {
 
     /// Spawn Neomacs in TUI mode.
     ///
-    /// `NEOMACS_TUI_NEOMACS_BIN` can override the binary path. Otherwise, the
-    /// harness uses `target/release-fast/neomacs`.
+    /// `NEOMACS_BIN` can override the binary path. Otherwise, the
+    /// harness uses `target/release/neomacs`.
     pub fn neomacs(extra_args: &str) -> Self {
         Self::neomacs_with_erase_char(extra_args, PtyEraseChar::TerminalDefault)
     }
@@ -670,8 +670,8 @@ impl TuiSession {
         let bin = neomacs_binary_path(&workspace);
         assert!(
             bin.exists(),
-            "neomacs binary not found at {}\nRun `cargo xtask fresh-build --profile release-fast` \
-             or set NEOMACS_TUI_NEOMACS_BIN.",
+            "neomacs binary not found at {}\nRun `cargo xtask fresh-build --release` \
+             or set NEOMACS_BIN.",
             bin.display()
         );
         TuiLaunch::new(bin.as_os_str())
@@ -1100,7 +1100,6 @@ impl TuiSession {
     }
 }
 
-const NEOMACS_TUI_NEOMACS_BIN: &str = "NEOMACS_TUI_NEOMACS_BIN";
 const NEOMACS_TUI_RECORD: &str = "NEOMACS_TUI_RECORD";
 const NEOMACS_TUI_RECORD_DIR: &str = "NEOMACS_TUI_RECORD_DIR";
 const NEOMACS_TUI_RECORD_DELAY_MS: &str = "NEOMACS_TUI_RECORD_DELAY_MS";
@@ -1115,7 +1114,7 @@ fn tui_recording_root() -> PathBuf {
 }
 
 fn neomacs_binary_path(workspace: &Path) -> PathBuf {
-    neomacs_binary_path_from_override(workspace, std::env::var_os(NEOMACS_TUI_NEOMACS_BIN))
+    neomacs_test_env::neomacs_binary_path(workspace)
 }
 
 /// The neomacs binary this test run drives, for suites that spawn the editor
@@ -1131,20 +1130,13 @@ fn workspace_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_WORKSPACE_DIR")))
 }
 
+#[cfg(test)]
 fn neomacs_binary_path_from_override(
     workspace: &Path,
     override_path: Option<std::ffi::OsString>,
 ) -> PathBuf {
-    if let Some(path) = override_path
-        && !path.as_os_str().is_empty()
-    {
-        return PathBuf::from(path);
-    }
-
-    workspace
-        .join("target")
-        .join("release-fast")
-        .join("neomacs")
+    neomacs_test_env::resolve_neomacs_binary_from_override(override_path.as_deref(), workspace)
+        .into_path_buf()
 }
 
 fn exit_status_code(status: ExitStatus) -> RecordingExitStatus {

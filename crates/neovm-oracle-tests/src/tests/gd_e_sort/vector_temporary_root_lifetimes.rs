@@ -1,5 +1,11 @@
 use super::*;
 
+// The heap-merge case drops the odd elements 1..61, which the merge copied
+// into its heap buffer and wrote back to V at least 38 comparisons before the
+// GC point, so neither the reloc window (sort.c:530-545) nor a stale word in
+// a live frame names them, even under GNU's conservative stack marking
+// (alloc.c mark_memory). Dropping only the element merged just before the GC
+// point let a stale comparator-argument word keep it alive on some GNU builds.
 #[test]
 fn oracle_sort_vector_temporary_root_lifetimes() {
     return_if_neovm_enable_oracle_proptest_not_set!();
@@ -21,14 +27,15 @@ fn oracle_sort_vector_temporary_root_lifetimes() {
           (push (list keyed n seen v) out)))
       (let* ((v (vconcat (mapcar (lambda (x) (cons x nil)) (number-sequence 1 2047 2))
                          (mapcar (lambda (x) (cons x nil)) (number-sequence 0 2046 2))))
+             (dropped (number-sequence 1 61 2))
              (h (make-hash-table :test 'eq :weakness 'key)) (n 0) (seen nil))
         (dotimes (i (length v)) (puthash (aref v i) t h))
         (condition-case nil
             (sort v :in-place t :lessp (lambda (a b)
               (setq n (1+ n))
-              (when (and (= (car a) 2) (= (car b) 3))
+              (when (and (= (car a) 100) (= (car b) 101))
                 (dotimes (i (length v))
-                  (when (eq (car-safe (aref v i)) 1) (aset v i nil)))
+                  (when (memq (car-safe (aref v i)) dropped) (aset v i nil)))
                 (garbage-collect) (push (hash-table-count h) seen) (error "stop"))
               (< (car a) (car b))))
           (error nil))
@@ -38,7 +45,7 @@ fn oracle_sort_vector_temporary_root_lifetimes() {
         form,
         ENVS,
         expect_test::expect![[
-            r#""OK ((nil 6 (4) [(1) (2) (3) nil (4)]) (t 4 (4) [(1) (2) (3) nil (4)]) (2051 (2047) (0) nil))""#
+            r#""OK ((nil 6 (4) [(1) (2) (3) nil (4)]) (t 4 (4) [(1) (2) (3) nil (4)]) (2149 (2017) (0) nil))""#
         ]],
     );
 }

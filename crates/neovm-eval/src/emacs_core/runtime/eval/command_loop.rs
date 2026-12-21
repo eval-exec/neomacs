@@ -6,90 +6,142 @@
 use super::*;
 use neovm_value::tagged::gc::MarkPhase;
 
-/// Restores killed-buffer, retired-process, and deleted-frame records if the
+/// Armed dead-object ephemeron batch owned by an in-flight automatic major GC
+/// cycle (spanning concurrent mark and deferred sweep across safe points).
+///
+/// Unifies all three manager-backed dead-object domains (retired processes,
+/// killed buffers, and deleted frames/windows) under one generation token so
+/// arming, mid-mark refresh, completion, and abandonment cannot drift.
+pub(super) struct AutomaticEphemeronBatch {
+    /// Heap `gc_collections()` generation recorded when this batch was armed.
+    /// Completion is proven iff `heap.gc_collections() > armed_generation`.
+    armed_generation: usize,
+    processes: Vec<neovm_value::heap_types::ProcessId>,
+    buffers: Vec<neovm_edit::buffer::BufferId>,
+    frames: Vec<super::data::window_state::ArmedDeletedFrame>,
+}
+
+/// Disarms killed-buffer, retired-process, and deleted-frame ephemerons if an
+/// RAII guard for the explicit-GC ephemeron window. Disarms killed buffers,
+/// retired processes, deleted frames/windows, and keyboard frame pins if an
 /// explicit collection unwinds before the success path commits them.
 ///
-/// One guard covers all three kinds, so the three restores cannot drift. On
-/// unwind it puts every taken record back and disarms the heap's armed maps
-/// and reclaimed-id lists. The next cycle does not treat those objects as
-/// ephemerons and does not apply a partial reclaim.
-struct ExplicitEphemeronGcGuard {
-    /// Stored frame provenance root, not a pointer from `&mut *self.frames`.
-    frames: *mut super::data::window_state::FrameManager,
-    /// Stored `WorldSlot` cell, not a pointer from a `DerefMut` reborrow.
-    processes: *mut super::data::process_state::ProcessManager,
-    /// Inline `Context.edit.buffers`. There is no stored provenance root;
-    /// `addr_of_mut!` names the field without borrowing it.
-    buffers: *mut neovm_edit::buffer::BufferManager,
+/// Holds `&mut Context` directly (no raw pointers to inline `Context` fields),
+/// arms all three domains inside [`Self::arm`] so there is no unguarded arming
+/// window, and consumes `self` by value in [`Self::commit`] so double-commit is
+/// impossible. Manager records stay in place while armed (only armed ids are
+/// skipped by ordinary root tracing), so unwind simply disarms all three
+/// managers, puts process forced-major debt back, clears keyboard frame pins,
+/// and clears the heap's armed ephemeron maps and reclaimed-id lists.
+struct ExplicitEphemeronGcGuard<'ctx> {
+    ctx: &'ctx mut Context,
     heap: *mut neovm_value::tagged::gc::TaggedHeap,
-    taken_frames: Vec<super::data::window_state::DeletedFrameGcRecord>,
-    taken_processes: Vec<neovm_value::heap_types::ProcessId>,
-    taken_buffers: Vec<(neovm_edit::buffer::BufferId, neovm_edit::buffer::Buffer)>,
+    armed_frames: Vec<super::data::window_state::ArmedDeletedFrame>,
+    armed_processes: Vec<neovm_value::heap_types::ProcessId>,
     committed: bool,
 }
 
-impl Drop for ExplicitEphemeronGcGuard {
+impl<'ctx> ExplicitEphemeronGcGuard<'ctx> {
+    /// Arm killed buffers, retired processes, deleted frames/windows, and
+    /// keyboard frame pins for an explicit full collection under this guard.
+    ///
+    /// # Safety
+    /// `heap` must point to `ctx`'s live [`TaggedHeap`] held exclusively for
+    /// this stop-the-world collection, with no prior ephemeron arm active.
+    unsafe fn arm(ctx: &'ctx mut Context, heap: *mut neovm_value::tagged::gc::TaggedHeap) -> Self {
+        debug_assert!(
+            unsafe { (*heap).explicit_ephemeron_arm_is_clear() },
+            "previous ephemeron arm must be settled before explicit collection arms"
+        );
+        // Pin frame objects named by bare ids (queued input, the last event
+        // frame, mouse position) before this collection can reclaim a deleted
+        // frame. The pins are ordinary roots.
+        ctx.retained_frame_pins = ctx
+            .command_loop
+            .keyboard
+            .retained_frame_pins_with(|id| unsafe { (*heap).registered_frame_value(id) });
+        // Arm killed-buffer ephemerons before begin_stw_collection seeds the
+        // buffer registry as an internal root.
+        let (buf_ephemerons, _killed_buffers) = ctx.edit.buffers.arm_killed_buffers_for_gc();
+        unsafe { (*heap).arm_killed_buffer_ephemerons(buf_ephemerons) };
+        // Arm process ephemerons before begin_stw_collection seeds the process
+        // registry as an internal root. A full collection decides every retired
+        // record, so it arms all of them and settles every owed forced major.
+        let (proc_ephemerons, armed_processes) = ctx.processes.take_retired_processes_for_gc();
+        unsafe { (*heap).arm_retired_process_ephemerons(proc_ephemerons) };
+        // Arm deleted-frame and deleted-window ephemerons before
+        // begin_stw_collection seeds the frame and window registries as
+        // internal roots.
+        let deleted_frames_arm = ctx.frames.arm_deleted_frames_for_gc(
+            |id| unsafe { (*heap).registered_frame_value(id) },
+            |id| unsafe { (*heap).registered_window_value(id) },
+        );
+        unsafe {
+            (*heap).arm_deleted_frame_ephemerons(deleted_frames_arm.frame_ephemerons);
+            (*heap).arm_deleted_window_ephemerons(deleted_frames_arm.window_ephemerons);
+        }
+        Self {
+            ctx,
+            heap,
+            armed_frames: deleted_frames_arm.armed,
+            armed_processes,
+            committed: false,
+        }
+    }
+
+    /// Apply reclaimed ids across all three managers, disarm remaining armed
+    /// ids, clear keyboard frame pins, and defuse the guard.
+    ///
+    /// Consumes `self` by value and marks committed first so a later unwind
+    /// cannot re-abandon records the collection already decided.
+    fn commit(
+        mut self,
+        reclaimed: neovm_value::tagged::gc::ReclaimedEphemeronIds,
+        window_still_registered: impl Fn(u64) -> bool,
+    ) {
+        self.committed = true;
+        let armed_frames = std::mem::take(&mut self.armed_frames);
+        let armed_processes = std::mem::take(&mut self.armed_processes);
+        self.ctx.frames.commit_reclaimed_deleted_frames(
+            armed_frames,
+            &reclaimed.frames,
+            &reclaimed.windows,
+            window_still_registered,
+        );
+        self.ctx
+            .processes
+            .restore_reached_retired_processes(armed_processes, reclaimed.processes);
+        self.ctx
+            .edit
+            .buffers
+            .commit_reclaimed_killed_buffers(&reclaimed.buffers);
+        self.ctx.retained_frame_pins.clear();
+    }
+}
+
+impl Drop for ExplicitEphemeronGcGuard<'_> {
     fn drop(&mut self) {
         if self.committed {
             return;
         }
-        // SAFETY: all four pointers address this collection's Context.
-        // `frames` is the view's provenance root, `processes` is the
-        // WorldSlot cell, `buffers` is the inline field address, and `heap`
-        // is the heap provenance root. Drop runs before that `&mut self`
-        // ends, including on unwind. The pointers are not used while a
-        // conflicting reference is live. Frame windows go back through
-        // `restore_deleted_frame_records`, not the commit path, which
-        // forgets tombstones. Buffer and process restores get an empty
-        // reclaimed list, so every taken record returns. Abandon clears
-        // every armed map and every reclaimed-id list.
+        // SAFETY: `self.heap` is `self.ctx`'s live `TaggedHeap` held
+        // exclusively during this collection, with no conflicting borrow live.
         unsafe {
             (*self.heap).abandon_explicit_ephemerons();
-            (*self.frames).restore_deleted_frame_records(std::mem::take(&mut self.taken_frames));
-            (*self.processes).restore_reached_retired_processes(
-                std::mem::take(&mut self.taken_processes),
-                Vec::new(),
-            );
-            (*self.buffers)
-                .restore_reached_killed_buffers(std::mem::take(&mut self.taken_buffers), &[]);
         }
+        self.ctx.frames.abandon_armed_deleted_frames();
+        self.ctx
+            .processes
+            .abandon_armed_retired_processes(&self.armed_processes);
+        self.ctx.edit.buffers.abandon_armed_killed_buffers();
+        self.ctx.retained_frame_pins.clear();
     }
 }
 
-impl ExplicitEphemeronGcGuard {
-    /// Record reclaimed ids, put reached records back, and defuse the guard.
-    ///
-    /// `commit` does not panic: it only moves maps. It is marked committed
-    /// first so a later unwind cannot restore records the collection already
-    /// decided.
-    fn commit(
-        &mut self,
-        reclaimed_frames: Vec<u64>,
-        reclaimed_windows: Vec<u64>,
-        reclaimed_processes: Vec<neovm_value::heap_types::ProcessId>,
-        reclaimed_buffers: Vec<neovm_edit::buffer::BufferId>,
-        window_still_registered: impl Fn(u64) -> bool,
-    ) {
-        self.committed = true;
-        let taken_frames = std::mem::take(&mut self.taken_frames);
-        let taken_processes = std::mem::take(&mut self.taken_processes);
-        let taken_buffers = std::mem::take(&mut self.taken_buffers);
-        // SAFETY: the four pointers address the Context that owns this
-        // guard, and the collection borrow has finished. The window
-        // predicate reads the heap only; the manager pointers are not
-        // aliases of that heap.
-        unsafe {
-            (*self.frames).commit_reclaimed_deleted_frames(
-                taken_frames,
-                &reclaimed_frames,
-                &reclaimed_windows,
-                window_still_registered,
-            );
-            (*self.processes)
-                .restore_reached_retired_processes(taken_processes, reclaimed_processes);
-            (*self.buffers).restore_reached_killed_buffers(taken_buffers, &reclaimed_buffers);
-        }
-    }
+/// Outcome of an automatic major GC cycle's ephemeron batch.
+enum AutomaticEphemeronSettlement {
+    Completed(neovm_value::tagged::gc::ReclaimedEphemeronIds),
+    Abandoned,
 }
 
 /// Active carrier's read-only roots for computing live `(inhibit-quit, raw quit-flag)`
@@ -760,7 +812,7 @@ impl Context {
         let roots = self.save_specpdl_roots();
         self.push_specpdl_root(filename);
         let expanded_result =
-            super::lifecycle::expand_file_name_entry(self, vec![filename, Value::NIL]);
+            super::lifecycle::expand_file_name_entry(self, &[filename, Value::NIL]);
         self.restore_specpdl_roots(roots);
         let expanded = expanded_result?;
         let expanded_string = self.expect_lisp_string(expanded)?;
@@ -1884,11 +1936,11 @@ impl Context {
                         return Ok(());
                     }
                 }
-                // #776: the drain above finalized any in-flight automatic
-                // cycle, so apply its retired-process batch before this
-                // explicit collection takes a fresh one.
+                // The drain above finalized any in-flight automatic cycle, so
+                // settle its armed ephemeron batch before this explicit
+                // collection arms a fresh one.
                 // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
-                self.finish_automatic_retired_process_cycle(heap_ptr);
+                self.finish_automatic_ephemeron_cycle(heap_ptr);
                 // Keep any drained split cycle's reserved `gc-elapsed` float in
                 // `GcCycleTimeBank` (rooted via `seed_internal_runtime_roots`
                 // across `begin_stw_collection` / `complete_collection`), just
@@ -1896,87 +1948,32 @@ impl Context {
                 // cycle and running the explicit collection increments `gcs-done`
                 // once, so reusing the reserved slot preserves the GNU 1:1
                 // invariant (`GC floats charged == gcs-done delta`).
-                // Pin frame objects named by bare ids (queued input, the last
-                // event frame, mouse position) before this collection can
-                // reclaim a deleted frame. The pins are ordinary roots.
-                self.retained_frame_pins = self.command_loop.keyboard.retained_frame_pins();
-                // Arm killed-buffer ephemerons before begin_stw_collection
-                // seeds the buffer registry as an internal root.
-                let (ephemerons, killed_buffers) = self.edit.buffers.take_killed_buffers_for_gc();
-                (*heap_ptr).arm_killed_buffer_ephemerons(ephemerons);
-                // Arm process ephemerons before begin_stw_collection seeds the
-                // process registry as an internal root.
-                // A full collection decides every retired record, so it
-                // arms all of them and settles every owed forced major.
-                let (ephemerons, retired_processes) =
-                    self.processes.take_retired_processes_for_gc(true);
-                (*heap_ptr).arm_retired_process_ephemerons(ephemerons);
-                // Arm deleted-frame and deleted-window ephemerons before
-                // begin_stw_collection seeds the frame and window registries as
-                // internal roots. Materialized windows of deleted frames are
-                // armed as ephemerons too: reaching a window marks its owning
-                // frame (`w->frame`), reaching a dead frame marks its
-                // materialized `selected_window`, and dropping both reclaims
-                // both registries.
-                // Provenance roots, not pointers from a reborrow: a
-                // reference-derived pointer is invalidated by the next
-                // borrow of that view inside seeding. `frames` is the view's
-                // stored root. `processes` is the WorldSlot cell. `buffers`
-                // is the inline field (`addr_of_mut!` does not borrow it);
-                // BufferManager is not behind a WorldView, and moving it
-                // would shift Context. Drop and commit dereference these
-                // only after this function's borrows of the managers end.
-                let frames_ptr = self.frames.provenance_root().as_ptr();
-                let processes_ptr = self.processes.cell().as_ptr();
-                let buffers_ptr = std::ptr::addr_of_mut!(self.edit.buffers);
-                let deleted_frames_arm = self.frames.take_deleted_frames_for_gc(
-                    |id| (*heap_ptr).registered_frame_value(id),
-                    |id| (*heap_ptr).registered_window_value(id),
-                );
-                (*heap_ptr).arm_deleted_frame_ephemerons(deleted_frames_arm.frame_ephemerons);
-                (*heap_ptr).arm_deleted_window_ephemerons(deleted_frames_arm.window_ephemerons);
-                let mut ephemeron_guard = ExplicitEphemeronGcGuard {
-                    frames: frames_ptr,
-                    processes: processes_ptr,
-                    buffers: buffers_ptr,
-                    heap: heap_ptr,
-                    taken_frames: deleted_frames_arm.taken,
-                    taken_processes: retired_processes,
-                    taken_buffers: killed_buffers,
-                    committed: false,
-                };
-                // Inside the armed window: the maps are armed and the taken
-                // records live in the guard. A panic here, or in the
-                // collection below, runs the guard's Drop.
+                let ephemeron_guard = ExplicitEphemeronGcGuard::arm(self, heap_ptr);
+                // Inside the armed window: the maps are armed and the guard
+                // owns cleanup. A panic here, or in the collection below, runs
+                // the guard's Drop.
                 #[cfg(test)]
                 panic_if_armed_window_test_requested();
                 // Disarms a concurrent first cycle drained above, so this
                 // cycle traces the whole image before it promotes (see
                 // `begin_stw_collection`).
                 // SAFETY: any prior cycle was drained above (`MarkPhase::Idle`),
-                // no concurrent marker is running, and `&mut self` holds the
-                // exclusive stop-the-world extent across mark+sweep.
+                // no concurrent marker is running, and `&mut *ephemeron_guard.ctx`
+                // holds the exclusive stop-the-world extent across mark+sweep.
                 neovm_value::tagged::gc::StoppedWorldProof::with_stopped_world(
                     &mut *heap_ptr,
                     |heap, stopped| {
                         heap.begin_stw_collection(stopped);
-                        self.seed_registered_mutator_roots_world_stopped(&raw mut *heap);
+                        ephemeron_guard
+                            .ctx
+                            .seed_registered_mutator_roots_world_stopped(&raw mut *heap);
                         heap.complete_collection(stopped);
                     },
                 );
-                // Take every reclaimed-id list before commit. Commit uses
-                // the manager pointers; this heap use does not overlap that.
-                let reclaimed_frames = (*heap_ptr).take_reclaimed_frame_ids();
-                let reclaimed_windows = (*heap_ptr).take_reclaimed_window_ids();
-                let reclaimed_processes = (*heap_ptr).take_reclaimed_process_ids();
-                let reclaimed_buffers = (*heap_ptr).take_reclaimed_buffer_ids();
-                ephemeron_guard.commit(
-                    reclaimed_frames,
-                    reclaimed_windows,
-                    reclaimed_processes,
-                    reclaimed_buffers,
-                    |id| (*heap_ptr).registered_window_value(id).is_some(),
-                );
+                let reclaimed = (*heap_ptr).take_reclaimed_ephemeron_ids();
+                ephemeron_guard.commit(reclaimed, |id| {
+                    (*heap_ptr).registered_window_value(id).is_some()
+                });
                 cycle_completed = true;
             } else {
                 match (*heap_ptr).mark_phase() {
@@ -2049,10 +2046,9 @@ impl Context {
                     MarkPhase::StoppedMarking => {
                         // A joined worker or dropped unpublished capture can leave a
                         // major's residual mark. Minor admission requires quiescence;
-                        // finish that cycle with the complete current root set first.
-                        match (*heap_ptr).drain_to_quiescent(|heap| {
-                            self.seed_registered_mutator_roots_world_stopped(heap);
-                        }) {
+                        // refresh armed ephemerons, drain with the complete current
+                        // root set, and settle the automatic ephemeron batch.
+                        match self.drain_heap_to_quiescent(heap_ptr) {
                             Ok(quiescent) => drop(quiescent),
                             Err(error) => {
                                 // Preserve the unfinished cycle on failed recovery.
@@ -2070,10 +2066,10 @@ impl Context {
                         return Ok(());
                     }
                     MarkPhase::Idle => {
-                        // #776: settle the previous cycle before deciding this
-                        // one; an abandoned batch is restored here.
+                        // Settle any previous cycle before deciding this one;
+                        // an abandoned batch is restored here.
                         // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
-                        self.finish_automatic_retired_process_cycle(heap_ptr);
+                        self.finish_automatic_ephemeron_cycle(heap_ptr);
                         // A retired process record is decided by a major: a
                         // generational minor treats a promoted object as black
                         // and would keep the dead process's fields until a
@@ -2081,8 +2077,9 @@ impl Context {
                         // collection. A record that still owes its deciding
                         // major forces this cycle to be one (concurrent when
                         // admitted, synchronous STW otherwise); the major is
-                        // armed with every record and settles the debt, so at
-                        // most one major is forced per retirement batch.
+                        // armed with every dead-object domain and settles the
+                        // debt, so at most one major is forced per retirement
+                        // batch.
                         let stress_cycle = self.gc_stress;
                         let minor_due = (*heap_ptr).should_run_minor(
                             self.gc_runtime_settings_cache.memory_full.is_full(),
@@ -2090,11 +2087,14 @@ impl Context {
                         );
                         let force_major = self.processes.has_pending_forced_retired_process();
                         let minor = minor_due && !force_major;
-                        // A major (forced or naturally due) arms every record;
-                        // a minor arms none and keeps decided records in the
-                        // ordinary root walk, as before #776.
-                        // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
-                        self.begin_automatic_retired_process_cycle(heap_ptr, !minor);
+                        // A major (forced or naturally due) arms retired
+                        // processes, killed buffers, and deleted frames/windows
+                        // together; a minor arms none and keeps them in the
+                        // ordinary root walk.
+                        if !minor {
+                            // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
+                            self.begin_automatic_ephemeron_cycle(heap_ptr);
+                        }
                         if stress_cycle {
                             // A fresh automatic stress cycle is synchronous. Choose its
                             // generation before advancing the next-cycle stride; an
@@ -2145,10 +2145,6 @@ impl Context {
                                     heap.complete_minor_collection(stopped);
                                 },
                             );
-                            // The minor's termination ran the reclaim; this
-                            // branch returns without the completion block.
-                            // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
-                            self.finish_automatic_retired_process_cycle(heap_ptr);
                             self.reserve_gc_elapsed_float_if_needed(heap_ptr);
                             return Ok(self.bank_gc_cycle_time(start));
                         } else {
@@ -2174,9 +2170,9 @@ impl Context {
                                         // An exchanged heap cannot use this owner's old
                                         // census. Keep the incomplete cycle for explicit
                                         // owner recovery rather than tracing foreign roots.
-                                        // No cycle started, so restore the batch we took.
+                                        // No cycle started, so abandon the batch we armed.
                                         // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
-                                        self.finish_automatic_retired_process_cycle(heap_ptr);
+                                        self.finish_automatic_ephemeron_cycle(heap_ptr);
                                         return Ok(self.bank_gc_cycle_time(start));
                                     }
                                     Err(
@@ -2193,13 +2189,11 @@ impl Context {
                                     // SAFETY: this current owner's closed GC-driver extent
                                     // excludes heap/obarray/TLS writers and callbacks. The
                                     // complete owner census reseeds every external root before
-                                    // the unlaunched cycle drains marking and sweep.
+                                    // the unlaunched cycle drains marking and sweep, and
+                                    // `drain_heap_to_quiescent` settles the armed batch.
                                     let recovery_cycle =
                                         (*heap_ptr).gc_collections().saturating_add(1);
-                                    let drain = (*heap_ptr).drain_to_quiescent(|heap| {
-                                        self.seed_registered_mutator_roots_world_stopped(heap);
-                                    });
-                                    match drain {
+                                    match self.drain_heap_to_quiescent(heap_ptr) {
                                         Ok(quiescent) => drop(quiescent),
                                         Err(error) => {
                                             // Preserve incomplete storage and work for explicit
@@ -2248,11 +2242,11 @@ impl Context {
             }
         }
         if cycle_completed {
-            // #776: this call finished the automatic cycle (synchronous STW,
+            // This call finished the automatic cycle (synchronous STW,
             // stress cycle, or the last deferred-sweep slice of a concurrent
-            // cycle), so apply the retired-process batch it owned.
+            // cycle), so apply the ephemeron batch it owned.
             // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
-            unsafe { self.finish_automatic_retired_process_cycle(heap_ptr) };
+            unsafe { self.finish_automatic_ephemeron_cycle(heap_ptr) };
         }
         if !cycle_completed {
             return Ok(self.bank_gc_cycle_time(start));
@@ -2348,107 +2342,254 @@ impl Context {
         self.tagged_heap.bank_cycle_elapsed(start.elapsed());
     }
 
-    /// Re-snapshot the armed retired-process fields from the manager before a
-    /// concurrent mark's termination. Armed records stay in
-    /// `deleted_processes` and are skipped by the ordinary root trace, so a
-    /// field written while Lisp ran during the mark is only reachable through
-    /// this refresh.
+    /// Re-snapshot armed ephemeron fields across all three dead-object domains
+    /// (retired processes, killed buffers, and deleted frames/windows) plus
+    /// keyboard `retained_frame_pins` before a concurrent mark terminates or a
+    /// stopped-marking recovery drains.
     ///
-    /// # Safety
-    /// `heap` must point to this `Context`'s live [`TaggedHeap`] while the
-    /// caller holds the exclusive GC-driver extent.
-    unsafe fn refresh_armed_retired_process_fields(
-        &self,
-        heap: *mut neovm_value::tagged::gc::TaggedHeap,
+    /// Armed records remain in their managers and are skipped by the ordinary
+    /// root trace, so any mutation made while Lisp ran during the concurrent
+    /// mark window (e.g. `set-process-*`, `set-window-parameter`, or newly
+    /// queued keyboard frame events) is preserved by unioning it into the
+    /// arm-time SATB preimage before the ephemeron fixpoint runs.
+    pub(super) fn refresh_armed_ephemeron_fields(
+        &mut self,
+        heap: &mut neovm_value::tagged::gc::TaggedHeap,
     ) {
-        let Some(ids) = self.automatic_retired_processes.as_ref() else {
+        let Some(batch) = self.automatic_ephemerons.as_ref() else {
             return;
         };
-        for id in ids {
-            if let Some(fields) = self.processes.retired_process_fields(*id) {
-                // SAFETY: HEAP is this Context's tagged heap root and the
-                // caller holds the exclusive GC-driver extent.
-                unsafe { (*heap).refresh_retired_process_ephemeron(*id, fields) };
+        if !batch.frames.is_empty() {
+            self.retained_frame_pins = self
+                .command_loop
+                .keyboard
+                .retained_frame_pins_with(|id| heap.registered_frame_value(id));
+        }
+        for &id in &batch.processes {
+            if let Some(fields) = self.processes.retired_process_fields(id) {
+                heap.refresh_retired_process_ephemeron(id, fields);
+            }
+        }
+        for &id in &batch.buffers {
+            if let Some(fields) = self.edit.buffers.killed_buffer_fields(id) {
+                heap.refresh_killed_buffer_ephemeron(id, fields);
+            }
+        }
+        for armed_frame in &batch.frames {
+            let (frame_fields, window_updates) = self.frames.refresh_armed_deleted_frame_fields(
+                armed_frame,
+                |id| heap.registered_frame_value(id),
+                |id| heap.registered_window_value(id),
+            );
+            heap.refresh_deleted_frame_ephemeron(armed_frame.frame_id.0, frame_fields);
+            for (wid, win_fields) in window_updates {
+                heap.refresh_deleted_window_ephemeron(wid, win_fields);
             }
         }
     }
 
-    /// #776: take the manager's retired-process records and arm them as
-    /// ephemerons for the automatic cycle that is about to seed its roots.
+    /// Single `Context`-level entry point for draining the collector to
+    /// quiescence: refreshes any armed automatic ephemerons inside the
+    /// stopped-world reseed callback (after preflight checks and concurrent
+    /// marker join) and immediately settles `automatic_ephemerons` on the
+    /// returned [`QuiescentCollector`], so no caller can leak armed dead-object
+    /// state across owner handoffs, Green threads, or parallel eras.
     ///
-    /// The explicit `garbage-collect` path does the same inside its stack
-    /// guard. An automatic cycle may span several safe-point driver calls
-    /// (concurrent mark, deferred sweep), so the taken batch lives on the
-    /// Context until [`Self::finish_automatic_retired_process_cycle`] applies
-    /// the completed cycle's result. The caller settles a stale batch from an
-    /// abandoned cycle first, so records are never lost or armed twice.
+    /// # Safety
+    /// Same exclusivity and closed-admission preconditions as
+    /// [`neovm_value::tagged::gc::TaggedHeap::drain_to_quiescent`]: `heap` must
+    /// point to this `Context`'s live [`TaggedHeap`] held exclusively at a
+    /// safe point with no conflicting borrow, callback, or manager loan live.
+    pub(crate) unsafe fn drain_heap_to_quiescent<'heap>(
+        &mut self,
+        heap: *mut neovm_value::tagged::gc::TaggedHeap,
+    ) -> Result<
+        neovm_value::tagged::gc::QuiescentCollector<'heap>,
+        neovm_value::tagged::gc::CollectorQuiescenceError,
+    > {
+        let mut collector = unsafe {
+            (*heap).drain_to_quiescent(|heap| {
+                self.refresh_armed_ephemeron_fields(heap);
+                self.seed_registered_mutator_roots_world_stopped(heap);
+            })
+        }?;
+        self.finish_automatic_ephemeron_cycle_quiescent(&mut collector);
+        Ok(collector)
+    }
+
+    /// Arm retired processes, killed buffers, and deleted frames/windows as
+    /// ephemerons for an automatic major GC cycle before it seeds its roots.
+    ///
+    /// Generational minor cycles do not call this helper so dead-object records
+    /// stay in the ordinary root walk and minor GC remains fast. Major cycles
+    /// (concurrent, synchronous STW, stress, or forced) arm all three domains
+    /// together under one [`AutomaticEphemeronBatch`] generation token until
+    /// mark termination or [`Self::finish_automatic_ephemeron_cycle`] settles
+    /// them.
     ///
     /// # Safety
     /// `heap` must point to this `Context`'s live [`TaggedHeap`] while the
     /// caller holds the exclusive GC-driver extent.
-    unsafe fn begin_automatic_retired_process_cycle(
+    unsafe fn begin_automatic_ephemeron_cycle(
         &mut self,
         heap: *mut neovm_value::tagged::gc::TaggedHeap,
-        arm_all: bool,
     ) {
-        let (ephemerons, taken) = self.processes.take_retired_processes_for_gc(arm_all);
-        if taken.is_empty() {
+        debug_assert!(
+            self.automatic_ephemerons.is_none(),
+            "previous automatic ephemeron batch must be settled before arming a new one"
+        );
+        debug_assert!(
+            unsafe { (*heap).explicit_ephemeron_arm_is_clear() },
+            "heap ephemeron state must be clear before arming a new automatic batch"
+        );
+        let (proc_ephemerons, processes) = self.processes.take_retired_processes_for_gc();
+        let (buf_ephemerons, buffers) = self.edit.buffers.arm_killed_buffers_for_gc();
+        // SAFETY: `heap` is this Context's live `TaggedHeap` held exclusively.
+        let frames_arm = self.frames.arm_deleted_frames_for_gc(
+            |id| unsafe { (*heap).registered_frame_value(id) },
+            |id| unsafe { (*heap).registered_window_value(id) },
+        );
+        if processes.is_empty() && buffers.is_empty() && frames_arm.armed.is_empty() {
             return;
         }
-        // SAFETY: HEAP is this Context's tagged heap root and the caller holds
-        // the exclusive GC-driver extent; the taken batch keeps every record
-        // alive outside the manager.
-        unsafe { (*heap).arm_retired_process_ephemerons(ephemerons) };
-        // SAFETY: same exclusive extent as the arm above.
-        self.processes
-            .note_armed_retired_generation(unsafe { (*heap).gc_collections() });
-        self.automatic_retired_processes = Some(taken);
+        if !frames_arm.armed.is_empty() {
+            // Pin frame objects named by bare ids (queued input, last event
+            // frame, mouse position) before this major cycle can reclaim a
+            // deleted frame.
+            self.retained_frame_pins = self
+                .command_loop
+                .keyboard
+                .retained_frame_pins_with(|id| unsafe { (*heap).registered_frame_value(id) });
+        }
+        // SAFETY: same exclusive extent as above.
+        unsafe {
+            if !proc_ephemerons.is_empty() {
+                (*heap).arm_retired_process_ephemerons(proc_ephemerons);
+            }
+            if !buf_ephemerons.is_empty() {
+                (*heap).arm_killed_buffer_ephemerons(buf_ephemerons);
+            }
+            if !frames_arm.frame_ephemerons.is_empty() {
+                (*heap).arm_deleted_frame_ephemerons(frames_arm.frame_ephemerons);
+            }
+            if !frames_arm.window_ephemerons.is_empty() {
+                (*heap).arm_deleted_window_ephemerons(frames_arm.window_ephemerons);
+            }
+        }
+        // SAFETY: same exclusive extent as above.
+        let armed_generation = unsafe { (*heap).gc_collections() };
+        self.automatic_ephemerons = Some(Box::new(AutomaticEphemeronBatch {
+            armed_generation,
+            processes,
+            buffers,
+            frames: frames_arm.armed,
+        }));
     }
 
-    /// Apply the completed automatic cycle: reclaimed ids leave the manager,
-    /// every reached record returns, and the armed maps are cleared.
+    /// Commit an automatic ephemeron batch immediately after concurrent mark
+    /// termination (`incremental_finish`), before control returns to Lisp in
+    /// `MarkPhase::Sweeping`.
     ///
-    /// Also called before a new automatic cycle takes a batch, which restores
-    /// an abandoned cycle's records and disarms its maps.
+    /// `incremental_finish` has already run the ephemeron fixpoint, emptied
+    /// the heap's ephemeron maps, and populated `reclaimed_*_ids`; committing
+    /// immediately ensures no already-reclaimed record (whose unmarked fields
+    /// incremental sweep slices are about to free) remains visible in managers
+    /// during `MarkPhase::Sweeping`.
+    fn commit_completed_automatic_ephemeron_cycle(
+        &mut self,
+        heap: &mut neovm_value::tagged::gc::TaggedHeap,
+    ) {
+        let Some(batch) = self.automatic_ephemerons.take() else {
+            return;
+        };
+        let reclaimed = heap.take_reclaimed_ephemeron_ids();
+        self.apply_automatic_ephemeron_settlement(
+            *batch,
+            AutomaticEphemeronSettlement::Completed(reclaimed),
+            |id| heap.registered_window_value(id).is_some(),
+        );
+        heap.abandon_explicit_ephemerons();
+    }
+
+    /// Settle the armed automatic ephemeron batch after a completed or
+    /// abandoned cycle.
+    ///
+    /// Also called before a new automatic or explicit cycle arms a fresh
+    /// batch, which cleanly abandons any stale batch from an interrupted cycle.
     ///
     /// # Safety
     /// `heap` must point to this `Context`'s live [`TaggedHeap`] while the
     /// caller holds the exclusive GC-driver extent and no collection borrow is active.
-    unsafe fn finish_automatic_retired_process_cycle(
+    unsafe fn finish_automatic_ephemeron_cycle(
         &mut self,
         heap: *mut neovm_value::tagged::gc::TaggedHeap,
     ) {
-        let Some(taken) = self.automatic_retired_processes.take() else {
+        let Some(batch) = self.automatic_ephemerons.take() else {
             return;
         };
-        // SAFETY: same exclusive extent as the begin helper. The collection
-        // borrow has finished in every call site: each runs at a safe-point
-        // boundary, and the explicit driver's force-complete drain has joined
-        // its worker before taking a fresh batch.
-        let generation = self.processes.armed_retired_generation();
-        self.processes.clear_armed_retired_generation();
-        // SAFETY: same exclusive extent as above.
-        let reclaimed = unsafe { (*heap).take_reclaimed_process_ids() };
-        // A completed cycle settles the taken records. An abandoned one (no
-        // collection completed since the arm) restores them and puts their
-        // forced-major debt back, so the next automatic cycle must force the
-        // deciding major again.
-        // SAFETY: same exclusive extent as above.
-        let completed = generation.is_none_or(|armed| unsafe { (*heap).gc_collections() } > armed);
-        if completed {
-            self.processes
-                .restore_reached_retired_processes(taken, reclaimed);
+        // SAFETY: caller holds the exclusive GC-driver extent with no
+        // overlapping collection borrow.
+        let settlement = if unsafe { (*heap).gc_collections() } > batch.armed_generation {
+            AutomaticEphemeronSettlement::Completed(unsafe {
+                (*heap).take_reclaimed_ephemeron_ids()
+            })
         } else {
-            debug_assert!(
-                reclaimed.is_empty(),
-                "an abandoned cycle must not have reclaimed a record"
-            );
-            self.processes.abandon_armed_retired_processes(&taken);
-        }
-        // An abandoned cycle can leave the armed map behind even though it
-        // reclaimed nothing; clear all three explicit maps (this path arms
-        // only retired processes).
+            AutomaticEphemeronSettlement::Abandoned
+        };
+        self.apply_automatic_ephemeron_settlement(*batch, settlement, |id| unsafe {
+            (*heap).registered_window_value(id).is_some()
+        });
         unsafe { (*heap).abandon_explicit_ephemerons() };
+    }
+
+    /// Settle an armed automatic ephemeron batch using a [`QuiescentCollector`]
+    /// loan returned by `drain_to_quiescent`.
+    fn finish_automatic_ephemeron_cycle_quiescent(
+        &mut self,
+        collector: &mut neovm_value::tagged::gc::QuiescentCollector<'_>,
+    ) {
+        let Some(batch) = self.automatic_ephemerons.take() else {
+            return;
+        };
+        let settlement = if collector.gc_collections() > batch.armed_generation {
+            AutomaticEphemeronSettlement::Completed(collector.take_reclaimed_ephemeron_ids())
+        } else {
+            AutomaticEphemeronSettlement::Abandoned
+        };
+        self.apply_automatic_ephemeron_settlement(*batch, settlement, |id| {
+            collector.registered_window_value(id).is_some()
+        });
+        collector.abandon_explicit_ephemerons();
+    }
+
+    fn apply_automatic_ephemeron_settlement(
+        &mut self,
+        batch: AutomaticEphemeronBatch,
+        settlement: AutomaticEphemeronSettlement,
+        window_still_registered: impl Fn(u64) -> bool,
+    ) {
+        match settlement {
+            AutomaticEphemeronSettlement::Completed(reclaimed) => {
+                self.processes
+                    .restore_reached_retired_processes(batch.processes, reclaimed.processes);
+                self.edit
+                    .buffers
+                    .commit_reclaimed_killed_buffers(&reclaimed.buffers);
+                self.frames.commit_reclaimed_deleted_frames(
+                    batch.frames,
+                    &reclaimed.frames,
+                    &reclaimed.windows,
+                    window_still_registered,
+                );
+            }
+            AutomaticEphemeronSettlement::Abandoned => {
+                self.processes
+                    .abandon_armed_retired_processes(&batch.processes);
+                self.edit.buffers.abandon_armed_killed_buffers();
+                self.frames.abandon_armed_deleted_frames();
+            }
+        }
+        self.retained_frame_pins.clear();
     }
 
     /// Reserve an unexposed `FloatObj` for `gc-elapsed` when a split cycle
@@ -2796,12 +2937,6 @@ impl Context {
         &mut self,
         heap_ptr: *mut neovm_value::tagged::gc::TaggedHeap,
     ) {
-        // Lisp ran while the concurrent mark was in flight and may have
-        // changed a reached process's sentinel/filter/plist. Re-snapshot the
-        // armed fields now, before the termination's ephemeron fixpoint
-        // decides them against this cycle's marks.
-        // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
-        unsafe { self.refresh_armed_retired_process_fields(heap_ptr) };
         let term_t0 = std::time::Instant::now();
         let (roots_us, drain_us);
         let (ctxroots_breakdown, newsyms_us);
@@ -2810,6 +2945,12 @@ impl Context {
             // Reclaim exclusive heap ownership: stop the GC thread and fold its
             // residual SATB + deferred work back into the gray queue.
             (*heap_ptr).join_concurrent_mark();
+            // Lisp ran while the concurrent mark was in flight and may have
+            // changed a reached process's sentinel/filter/plist, a deleted
+            // window's parameters, or queued keyboard frame events. Re-snapshot
+            // armed fields now (after joining the background marker and before
+            // reseeding roots + running the ephemeron fixpoint).
+            self.refresh_armed_ephemeron_fields(&mut *heap_ptr);
             (*heap_ptr).reseed_runtime_and_remembered_roots();
             {
                 // Stage 1a: the symbol-cell SATB barrier retained every
@@ -2862,6 +3003,12 @@ impl Context {
                     heap.incremental_finish(stopped, bytes_before, pause_t0);
                 },
             );
+            // `incremental_finish` just ran the ephemeron fixpoint, emptied
+            // the heap's ephemeron maps, and populated `reclaimed_*_ids`.
+            // Commit immediately so no already-reclaimed zombie record (whose
+            // unmarked fields incremental sweep slices are about to free)
+            // stays visible during `MarkPhase::Sweeping`.
+            self.commit_completed_automatic_ephemeron_cycle(&mut *heap_ptr);
         }
         // Pause work done; stats bookkeeping + probes below are off-pause.
         #[cfg(feature = "jit")]
@@ -3402,7 +3549,7 @@ impl Context {
         {
             return super::super::builtins::symbols::builtin_kill_emacs(
                 self,
-                vec![Value::fixnum(i64::from(sig))],
+                &[Value::fixnum(i64::from(sig))],
             )
             .map(|_| ());
         }
@@ -3446,7 +3593,7 @@ impl Context {
         {
             return super::super::builtins::symbols::builtin_kill_emacs(
                 self,
-                vec![Value::fixnum(i64::from(sig))],
+                &[Value::fixnum(i64::from(sig))],
             )
             .map(|_| ());
         }
@@ -3604,7 +3751,7 @@ impl Context {
         {
             return super::super::builtins::symbols::builtin_kill_emacs(
                 guard.ctx,
-                vec![Value::fixnum(i64::from(sig))],
+                &[Value::fixnum(i64::from(sig))],
             )
             .map(|_| ());
         }
@@ -4778,7 +4925,7 @@ impl GcInhibitGuard<'_> {
             // GNU keyboard.c process_quit_flag: (setq quit-flag 'kill-emacs)
             // calls Fkill_emacs, which runs the hooks and exits. Unwinding as
             // a quit signal instead would let condition-case swallow the exit.
-            return super::super::builtins::symbols::builtin_kill_emacs(ctx, vec![]).map(|_| ());
+            return super::super::builtins::symbols::builtin_kill_emacs(ctx, &[]).map(|_| ());
         }
 
         if !throw_on_input.is_nil() && equal_value(&flag, &throw_on_input, 0) {

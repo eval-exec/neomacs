@@ -20,7 +20,7 @@ fn positioned_char_table_purpose_classification_follows_mode_and_preserves_value
         );
     }
     assert_eq!(
-        builtin_char_table_subtype(vec![table]).unwrap().bits(),
+        builtin_char_table_subtype(table).unwrap().bits(),
         purpose.bits()
     );
 }
@@ -76,12 +76,12 @@ fn positioned_char_table_purpose_controls_compressed_lookup() {
         assert_eq!(positioned_translation.translate(256), 2);
     }
     assert_signal_invalid_property_table(builtin_get_unicode_property_internal_with_symbols(
-        vec![table, Value::fixnum(256)],
+        &[table, Value::fixnum(256)],
         SymbolMode::Bare,
     ));
     assert_eq!(
         builtin_get_unicode_property_internal_with_symbols(
-            vec![table, Value::fixnum(256)],
+            &[table, Value::fixnum(256)],
             SymbolMode::Positioned
         )
         .unwrap(),
