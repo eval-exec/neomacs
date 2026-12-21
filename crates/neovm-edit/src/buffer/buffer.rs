@@ -5705,6 +5705,13 @@ impl Buffer {
         self.text.props_modified_tick()
     }
 
+    /// Monotonic interval-tree mutation tick for this buffer's text properties.
+    /// Advances on every interval write, including internal/test helpers that
+    /// bypass Lisp `modify_text_properties` tick accounting.
+    pub fn text_props_mutation_tick(&self) -> u64 {
+        self.text.text_props_mutation_tick()
+    }
+
     /// Record a text-property modification on this buffer (advances
     /// `props_modified_tick` + `modified_tick`, not `chars_modified_tick`).
     #[cfg_attr(feature = "test-support", visibility::make(pub))]

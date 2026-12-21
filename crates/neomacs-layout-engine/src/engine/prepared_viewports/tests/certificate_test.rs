@@ -190,6 +190,7 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         }),
         presented_cursor: None,
         face_generation: FrameFaceGeneration::default(),
+        text_props_mutation_tick: None,
         unchanged_modified_tick: None,
         chrome_uses_column: false,
         chrome_modified_flag: false,

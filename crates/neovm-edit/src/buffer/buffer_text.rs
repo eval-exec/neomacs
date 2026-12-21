@@ -1453,6 +1453,10 @@ impl BufferText {
         self.storage.borrow().props_modified_tick
     }
 
+    pub fn text_props_mutation_tick(&self) -> u64 {
+        self.storage.borrow().text_props.mutation_tick()
+    }
+
     pub fn save_modified_tick(&self) -> i64 {
         self.storage.borrow().save_modified_tick
     }
