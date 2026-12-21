@@ -28,7 +28,9 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use neomacs_gui_tests::{HangCap, MIN_HANG_CAP, NegativeSoak};
 
 use neomacs_infra::display::{DisplaySession, start_local_xvfb_with_size};
 use neomacs_infra::packages::{self, ProvisionedPackage};
@@ -242,7 +244,7 @@ impl ExwmTestContext {
     }
 
     fn wait_for_exit(&mut self, timeout: Duration) -> WaitOutcome {
-        let deadline = Instant::now() + timeout;
+        let cap = HangCap::new(timeout.max(MIN_HANG_CAP));
         loop {
             let Some(running) = self.running.as_mut() else {
                 return WaitOutcome::Exited { exit_code: None };
@@ -254,7 +256,7 @@ impl ExwmTestContext {
                         .or_else(|| status.signal().map(|signal| 128 + signal));
                     return WaitOutcome::Exited { exit_code };
                 }
-                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+                Ok(None) if !cap.is_expired() => thread::sleep(Duration::from_millis(50)),
                 Ok(None) => return WaitOutcome::TimedOut,
                 Err(error) => panic!("wait for Neomacs GUI probe: {error}"),
             }
@@ -267,7 +269,7 @@ impl ExwmTestContext {
             return None;
         };
         kill_process_group(running.pid, libc::SIGTERM);
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let cap = HangCap::from_secs(5);
         let mut status = None;
         loop {
             match running.child.try_wait() {
@@ -275,7 +277,7 @@ impl ExwmTestContext {
                     status = Some(finished);
                     break;
                 }
-                Ok(None) if Instant::now() < deadline => {
+                Ok(None) if !cap.is_expired() => {
                     thread::sleep(Duration::from_millis(50));
                 }
                 Ok(None) => {
@@ -374,12 +376,12 @@ impl ExwmTestContext {
         timeout: Duration,
         mut predicate: impl FnMut(&mut Self) -> bool,
     ) -> bool {
-        let deadline = Instant::now() + timeout;
+        let cap = HangCap::new(timeout.max(MIN_HANG_CAP));
         loop {
             if predicate(self) {
                 return true;
             }
-            if Instant::now() >= deadline {
+            if cap.is_expired() {
                 return false;
             }
             thread::sleep(Duration::from_millis(100));
@@ -477,7 +479,7 @@ fn run_with_timeout(mut command: Command, timeout: Duration) -> std::io::Result<
         }
         let _ = stderr_tx.send(bytes);
     });
-    let deadline = Instant::now() + timeout;
+    let cap = HangCap::new(timeout.max(MIN_HANG_CAP));
     let (exit_code, timed_out) = loop {
         match child.try_wait()? {
             Some(status) => {
@@ -486,7 +488,7 @@ fn run_with_timeout(mut command: Command, timeout: Duration) -> std::io::Result<
                     false,
                 );
             }
-            None if Instant::now() >= deadline => {
+            None if cap.is_expired() => {
                 kill_process_group(pid, libc::SIGKILL);
                 let status = child.wait()?;
                 break (
@@ -497,33 +499,36 @@ fn run_with_timeout(mut command: Command, timeout: Duration) -> std::io::Result<
             None => thread::sleep(Duration::from_millis(25)),
         }
     };
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    let stdout_result = stdout_rx.recv_timeout(remaining);
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    let stderr_result = stderr_rx.recv_timeout(remaining);
-    if stdout_result.is_err() || stderr_result.is_err() {
-        // A descendant inherited a pipe and held it open past the deadline.
-        kill_process_group(pid, libc::SIGKILL);
+    let drain_cap = HangCap::from_secs(5);
+    let mut stdout = None;
+    let mut stderr = None;
+    while (stdout.is_none() || stderr.is_none()) && !drain_cap.is_expired() {
+        if stdout.is_none()
+            && let Ok(bytes) = stdout_rx.try_recv()
+        {
+            stdout = Some(bytes);
+        }
+        if stderr.is_none()
+            && let Ok(bytes) = stderr_rx.try_recv()
+        {
+            stderr = Some(bytes);
+        }
+        if stdout.is_some() && stderr.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
     }
-    let mut stdout = stdout_result.unwrap_or_default();
-    let mut stderr = stderr_result.unwrap_or_default();
-    if timed_out {
-        // The child was already reaped at the deadline, so a reader may not
-        // have delivered its buffer yet.  Give both readers a short bounded
-        // grace period so the diagnostics are not discarded.
-        let grace = Duration::from_millis(250);
-        if stdout.is_empty() {
-            stdout = stdout_rx.recv_timeout(grace).unwrap_or_default();
-        }
-        if stderr.is_empty() {
-            stderr = stderr_rx.recv_timeout(grace).unwrap_or_default();
-        }
+    if stdout.is_none() || stderr.is_none() {
+        // A descendant inherited a pipe and held it open past the drain cap.
+        kill_process_group(pid, libc::SIGKILL);
     }
     // Join only once the pipe holders are gone; killing the process group
     // closes inherited pipe descriptors so these joins cannot outlive the
-    // deadline.
+    // drain cap, and ensures any final send completes before `try_recv()`.
     let _ = stdout_thread.join();
     let _ = stderr_thread.join();
+    let stdout = stdout.unwrap_or_else(|| stdout_rx.try_recv().unwrap_or_default());
+    let stderr = stderr.unwrap_or_else(|| stderr_rx.try_recv().unwrap_or_default());
     Ok(TimedOutput {
         status_success: exit_code == Some(0),
         exit_code,
@@ -956,7 +961,7 @@ fn run_exwm_startup_keyboard_test(shape: StartupShape) {
             "{label}: xdotool F9 failed: {}",
             key.stderr
         );
-        thread::sleep(Duration::from_millis(400));
+        let _ = ctx.wait_for_file_line(&out_path, "F9-RECEIVED", Duration::from_secs(5));
         let typed = ctx.run_x_tool("xdotool", &["type", "--delay", "30", "a"]);
         assert!(
             typed.status_success && !typed.timed_out,
@@ -1194,29 +1199,20 @@ fn exwm_grabbed_key_requeue_runs_without_pointer_event() {
         "exwm-interactive-input: probe never reported READY\n--- probe ---\n{probe_log}\n--- stderr ---\n{stderr}"
     );
     ctx.require_have_running("exwm-interactive-input");
-    thread::sleep(Duration::from_secs(2));
 
     // The probe launches xterm through `start-process-shell-command' in its
     // own environment, exactly as the EXWM `s-&' binding does.  Read tool
     // output through files: xdotool/xwininfo output over a pipe can arrive
     // after a successful exit in this environment.
     let mut window = None;
-    let discover_deadline = Instant::now() + Duration::from_secs(12);
     let found = ctx.wait_until(Duration::from_secs(12), |ctx| {
-        let remaining = discover_deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return false;
-        }
         let tree_path = ctx.artifact_path("xwininfo-tree.txt");
         let tree = ctx.run_x_tool_to_file_with_timeout(
             "xwininfo",
             &["-root", "-tree"],
             &tree_path,
-            remaining,
+            Duration::from_secs(5),
         );
-        if Instant::now() > discover_deadline {
-            return false;
-        }
         if tree.status_success && !tree.timed_out {
             let tree_text = fs::read_to_string(&tree_path).unwrap_or_default();
             if let Some(id) = parse_xterm_id_from_tree(&tree_text) {
@@ -1244,8 +1240,18 @@ fn exwm_grabbed_key_requeue_runs_without_pointer_event() {
             );
         }
     };
-    thread::sleep(Duration::from_secs(2));
-    let before = xdotool_geometry(&ctx, &window).expect("read xterm geometry before split");
+    let focus_cap = HangCap::from_secs(10);
+    let mut before = None;
+    let mut focused_class = None;
+    while !focus_cap.is_expired() {
+        before = xdotool_geometry(&ctx, &window);
+        focused_class = xdotool_focused_window_class(&ctx);
+        if before.is_some_and(|geom| geom.1 > 0) && focused_class.as_deref() == Some("XTerm") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let before = before.expect("read xterm geometry before split");
     assert!(
         before.1 > 0,
         "exwm-interactive-input: invalid baseline geometry {before:?}"
@@ -1253,7 +1259,6 @@ fn exwm_grabbed_key_requeue_runs_without_pointer_event() {
 
     // The grabbed-key requeue can only exercise EXWM's grab path when the
     // xterm client holds X input focus; otherwise C-x 2 runs directly in Emacs.
-    let focused_class = xdotool_focused_window_class(&ctx);
     assert_eq!(
         focused_class.as_deref(),
         Some("XTerm"),
@@ -1261,32 +1266,27 @@ fn exwm_grabbed_key_requeue_runs_without_pointer_event() {
     );
 
     // Grab-then-requeue sequence.  No pointer event is sent until afterwards.
-    let ctrl_x = ctx.run_x_tool("xdotool", &["key", "--clearmodifiers", "ctrl+x"]);
-    assert!(
-        ctrl_x.status_success && !ctrl_x.timed_out,
-        "exwm-interactive-input: xdotool ctrl+x failed"
+    let chord = ctx.run_x_tool(
+        "xdotool",
+        &["key", "--clearmodifiers", "--delay", "300", "ctrl+x", "2"],
     );
-    thread::sleep(Duration::from_millis(300));
-    let two = ctx.run_x_tool("xdotool", &["key", "2"]);
     assert!(
-        two.status_success && !two.timed_out,
-        "exwm-interactive-input: xdotool 2 failed"
+        chord.status_success && !chord.timed_out,
+        "exwm-interactive-input: xdotool ctrl+x 2 failed: {}",
+        chord.stderr
     );
 
     let mut after_split = None;
-    let split_deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < split_deadline {
-        let remaining = split_deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        let Some(geometry) = xdotool_geometry_with_timeout(&ctx, &window, remaining) else {
-            if Instant::now() >= split_deadline {
+    let split_cap = HangCap::from_secs(5);
+    while !split_cap.is_expired() {
+        let Some(geometry) = xdotool_geometry_with_timeout(&ctx, &window, Duration::from_secs(5))
+        else {
+            if split_cap.is_expired() {
                 break;
             }
             panic!("exwm-interactive-input: managed client disappeared while waiting for C-x 2");
         };
-        if Instant::now() > split_deadline {
+        if split_cap.is_expired() {
             break;
         }
         if geometry.1 < before.1 {
@@ -1324,8 +1324,10 @@ fn exwm_grabbed_key_requeue_runs_without_pointer_event() {
         "exwm-interactive-input: xdotool click failed: {}",
         click.stderr
     );
-    thread::sleep(Duration::from_secs(1));
-    let after_click = xdotool_geometry(&ctx, &window);
+    let soak = NegativeSoak::observe(Duration::from_secs(1), Duration::from_millis(100), || {
+        xdotool_geometry(&ctx, &window)
+    });
+    let after_click = *soak.last_receipt();
     assert_eq!(
         after_click,
         Some(after_split),
