@@ -25,6 +25,14 @@ pub(crate) enum PackageLoadMode {
     ByteCompiled,
 }
 
+/// Revision-pinned MELPA package required by an editor workload scenario.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LockedPackageSpec {
+    pub(crate) name: &'static str,
+    pub(crate) entry_file: &'static str,
+    pub(crate) load_mode: PackageLoadMode,
+}
+
 /// Closed set of scenarios owned by `harness::scenarios::bounded_search`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(test, derive(VariantArray))]
@@ -140,6 +148,39 @@ pub(crate) enum EditorWorkloadScenario {
     CjkFontLockPulse,
     CopyModePositionQueries,
     PixelScrollVscroll,
+}
+
+impl EditorWorkloadScenario {
+    /// Revision-pinned MELPA package loaded for this editor workload, if any.
+    pub(crate) const fn locked_package(self) -> Option<LockedPackageSpec> {
+        match self {
+            Self::Magit(magit) => Some(LockedPackageSpec {
+                name: "magit",
+                entry_file: "magit.el",
+                load_mode: magit.load_mode(),
+            }),
+            Self::CopyModePositionQueries => Some(LockedPackageSpec {
+                name: "ghostel",
+                entry_file: "ghostel.el",
+                load_mode: PackageLoadMode::ByteCompiled,
+            }),
+            Self::EditingSimulation
+            | Self::Startup
+            | Self::SustainedEditing
+            | Self::GuiInputLatency
+            | Self::OrgEditing
+            | Self::OrgEditingHeavy
+            | Self::FileOpen
+            | Self::ProcessOutput
+            | Self::ProcessOutputCarryover
+            | Self::LargeFileEditing
+            | Self::Indentation
+            | Self::LspJsonRpc
+            | Self::RegexSearch
+            | Self::CjkFontLockPulse
+            | Self::PixelScrollVscroll => None,
+        }
+    }
 }
 
 #[cfg(test)]
