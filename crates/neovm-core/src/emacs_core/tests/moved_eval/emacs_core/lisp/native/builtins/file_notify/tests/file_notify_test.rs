@@ -203,15 +203,15 @@ fn watch_registry_roots_every_lisp_object_needed_for_delivery() {
 fn kqueue_call(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     name: &str,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> neovm_value::error::EvalResult {
-    eval.funcall_general(Value::from_sym_id(intern(name)), args)
+    eval.funcall_general(Value::from_sym_id(intern(name)), args.to_vec())
 }
 
 #[cfg(target_os = "macos")]
 fn kqueue_add_watch(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> neovm_value::error::EvalResult {
     kqueue_call(eval, "kqueue-add-watch", args)
 }
@@ -219,7 +219,7 @@ fn kqueue_add_watch(
 #[cfg(target_os = "macos")]
 fn kqueue_rm_watch(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> neovm_value::error::EvalResult {
     kqueue_call(eval, "kqueue-rm-watch", args)
 }
@@ -227,7 +227,7 @@ fn kqueue_rm_watch(
 #[cfg(target_os = "macos")]
 fn kqueue_valid_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
+    args: &[Value],
 ) -> neovm_value::error::EvalResult {
     kqueue_call(eval, "kqueue-valid-p", args)
 }
