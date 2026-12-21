@@ -6439,9 +6439,9 @@ fn prepare_gui_host(
     // `tool-bar-mode`. Nothing after this block reads the frame it returns.
     if !late {
         let frame_id = bootstrap_gui_startup_terminal(evaluator);
-        // Only the startup path reserved a graphical terminal to retire. A
-        // daemon joining a display later has its own terminal in use, and
-        // retiring that ends the command loop it is serving from.
+        // Only the startup path reserves a graphical terminal here. A daemon
+        // joining a display later retired its reserved slot at boot, and its
+        // command loop is already running.
         if startup.daemon.is_some() {
             neovm_core::emacs_core::terminal::pure::retire_unattached_initial_terminal(evaluator)
                 .expect("daemon bootstrap reserved the graphical terminal without attached frames");
@@ -7399,10 +7399,15 @@ pub unsafe fn run(mode: RuntimeMode) {
 
     let interactivity =
         Interactivity::from_noninteractive(startup.noninteractive || startup.daemon.is_some());
-    // Daemons still bootstrap an initial TTY frame. When a client starts one
-    // from a graphical session, retain native hosting on the OS main thread;
-    // the existing startup lifecycle waits without creating a window until
-    // Lisp receives the first graphical frame request.
+    // Daemons still bootstrap an initial TTY frame. A daemon that can only
+    // host graphics from startup (an inherited WAYLAND_SOCKET, which cannot be
+    // deferred, or a platform without late connections) retains native
+    // hosting on the OS main thread; the existing startup lifecycle waits
+    // without creating a window until Lisp receives the first graphical frame
+    // request. A Linux daemon otherwise opens no display until a frame asks
+    // for one, as GNU daemons do: a process has one winit event loop, and a
+    // connection opened here would refuse every later display, including one
+    // a compositor hosted in this process publishes after startup.
     let gui_connection = if startup.frontend == FrontendKind::Gui {
         let system_name = graphical_system_name();
         Some(
@@ -7425,6 +7430,7 @@ pub unsafe fn run(mode: RuntimeMode) {
         )
     } else if startup.daemon.is_some()
         && !startup.noninteractive
+        && !neomacs_display_runtime::display_identity::daemon_may_open_gui_host_later()
         && neomacs_display_runtime::display_identity::should_open_daemon_gui_host()
     {
         let system_name = graphical_system_name();
@@ -7538,13 +7544,33 @@ pub unsafe fn run(mode: RuntimeMode) {
     evaluator.set_variable("dump-mode", Value::NIL);
     tracing::info!("Context initialized");
 
+    // A daemon that may open a graphical connection later gets the
+    // establisher below. Its first connection takes the primary terminal slot.
+    let may_open_gui_later = startup.daemon.is_some()
+        && !startup.noninteractive
+        && neomacs_display_runtime::display_identity::daemon_may_open_gui_host_later();
+
     // 3. Bootstrap the host-side initial frame/buffers.
-    let _bootstrap = bootstrap_buffers(&mut evaluator, width, height, bootstrap_display);
-    let frame_id = evaluator
-        .frame_manager()
-        .selected_frame()
-        .expect("No selected frame after bootstrap")
-        .id;
+    let frame_id = if may_open_gui_later {
+        // As a daemon that hosts graphics from startup does, keep the initial
+        // frame on a terminal of its own and leave the primary slot unused for
+        // the connection. GNU `x_term_init` creates a new terminal for a
+        // display, so the initial frame stays on `initial_terminal`, with no
+        // window system, after the last graphical frame is deleted. This runs
+        // before the outer command loop starts, so no keyboard is reading
+        // from the slot it retires.
+        let frame_id = bootstrap_gui_startup_terminal(&mut evaluator);
+        neovm_core::emacs_core::terminal::pure::retire_unattached_initial_terminal(&mut evaluator)
+            .expect("daemon bootstrap reserved the graphical terminal without attached frames");
+        frame_id
+    } else {
+        let _bootstrap = bootstrap_buffers(&mut evaluator, width, height, bootstrap_display);
+        evaluator
+            .frame_manager()
+            .selected_frame()
+            .expect("No selected frame after bootstrap")
+            .id
+    };
     configure_gnu_startup_state(&mut evaluator, frame_id, &startup);
     if tty_init::should_enable_live_tty_io(&startup) {
         termcap_input::seed_input_decode_map_from_terminal(&mut evaluator);
@@ -7666,16 +7692,13 @@ pub unsafe fn run(mode: RuntimeMode) {
         )
     };
 
-    // A daemon starts unhosted and, when the display is hosted in this same
-    // process, starts before the compositor exists. Give it the establisher so
-    // the first graphical frame can open the connection that was missing at
-    // startup. `should_open_daemon_gui_host` already covers the case where a
-    // display was inherited; this covers the one where it appears later.
+    // A Linux daemon starts unhosted, and when the display is hosted in this
+    // same process, starts before the compositor exists. Give it the
+    // establisher so the first graphical frame opens the connection, whether
+    // the display was inherited or appeared after startup. Only an inherited
+    // WAYLAND_SOCKET was opened at startup.
     let late_gui_connection = LateGuiConnectionHandle::default();
-    if startup.daemon.is_some()
-        && neomacs_display_runtime::display_identity::daemon_may_open_gui_host_later()
-        && let Some(input) = late_gui_input
-    {
+    if may_open_gui_later && let Some(input) = late_gui_input {
         // The layer that installs the neo frame-creation method. The startup
         // GUI path loads it before any frame is asked for; a daemon has to load
         // it too, or `(make-frame '((window-system . neo)))` — which is what a
