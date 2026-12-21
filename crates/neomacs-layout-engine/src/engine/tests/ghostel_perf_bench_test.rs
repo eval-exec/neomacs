@@ -1198,3 +1198,197 @@ fn published_gui_text_extent_declines_after_direct_text_prop_mutation_on_verbati
         "verbatim replay must carry forward prior text_props_mutation_tick so silent property mutations invalidate published GUI text extent"
     );
 }
+
+#[test]
+fn copy_mode_position_and_viewport_queries_reuse_published_snapshot_with_vscroll_and_eval_mode_line()
+ {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    // Simulate ghostel copy mode:
+    // - dynamic `:eval` mode-line (causes `chrome_is_point_independent` to return false)
+    // - preserved non-zero `vscroll = 7`
+    // - `ghostel--fake-cursor-overlay` with `after-string` near EOB
+    let start_pos = line_starts[1400];
+    let p1 = line_starts[1410];
+    let p2 = line_starts[1415];
+    eval.eval_str(&format!(
+        "(progn
+           (setq mode-line-format '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+           (let ((ov (make-overlay (point-max) (point-max))))
+             (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+           (set-window-start (selected-window) {start_pos})
+           (goto-char {p1}))"
+    ))
+    .expect("setup copy mode");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 7.0, true, true)
+        .expect("set vscroll 7");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Move point inside the viewport without redisplaying (as `line-move` does
+    // before querying `pos-visible-in-window-p` / `posn-at-point`).
+    eval.eval_str(&format!("(goto-char {p2})"))
+        .expect("move point");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 7.0, true, true)
+        .expect("keep vscroll 7");
+
+    let target = neovm_edit::buffer::LispCharPos1::new(p2 as i64);
+    let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
+    let vp_scope = neovm_core::window::WindowLayoutQueryScope::Viewport;
+
+    let fast_pos = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("fast Position query");
+    assert_eq!(
+        warm.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "Position query after point move with unchanged :eval mode-line height and vscroll=7 must reuse published snapshot"
+    );
+
+    let fast_vp = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            vp_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("fast Viewport query");
+
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    let ref_pos = cold
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("canonical Position query");
+    let ref_vp = cold
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            vp_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("canonical Viewport query");
+
+    let summarize = |q: &neovm_core::window::WindowLayoutQuery| {
+        q.geometry()
+            .expect("geometry")
+            .rows
+            .iter()
+            .map(|r| {
+                (
+                    r.row,
+                    r.y,
+                    r.height,
+                    r.end_x,
+                    r.start_buffer_pos,
+                    r.end_buffer_pos,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let fast_pos_rows = summarize(&fast_pos);
+    let ref_pos_rows = summarize(&ref_pos);
+    assert!(
+        fast_pos_rows.len() >= ref_pos_rows.len(),
+        "reused Position snapshot must cover at least canonical prefix rows"
+    );
+    assert_eq!(
+        &fast_pos_rows[..ref_pos_rows.len()],
+        &ref_pos_rows[..],
+        "reused Position query prefix rows must match canonical exactly"
+    );
+    assert_eq!(
+        fast_pos.geometry().expect("fast pos geom").point_for_buffer_pos(target),
+        ref_pos.geometry().expect("ref pos geom").point_for_buffer_pos(target),
+        "reused Position query point_for_buffer_pos(target) must match canonical exactly"
+    );
+    assert_eq!(
+        fast_vp.end(),
+        ref_vp.end(),
+        "reused Viewport query end() must match canonical exactly"
+    );
+    let fast_vp_body: Vec<_> = summarize(&fast_vp)
+        .into_iter()
+        .filter(|r| r.4.is_some())
+        .collect();
+    let ref_vp_body: Vec<_> = summarize(&ref_vp)
+        .into_iter()
+        .filter(|r| r.4.is_some())
+        .collect();
+    assert_eq!(
+        fast_vp_body, ref_vp_body,
+        "reused Viewport query body rows must match canonical exactly"
+    );
+
+    // Negative check: an `after-string` overlay with an explicit `cursor`
+    // property must NOT reuse the published snapshot when point moves, because
+    // cursor-string geometry depends on point.
+    eval.eval_str(&format!(
+        "(progn
+           (let ((ov (make-overlay {p2} {p2})))
+             (overlay-put ov 'after-string (propertize \"X\" 'cursor 1)))
+           (goto-char {p1}))"
+    ))
+    .expect("add cursor-property overlay");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 7.0, true, true)
+        .expect("keep vscroll 7");
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    eval.eval_str(&format!("(goto-char {p2})"))
+        .expect("move point to cursor overlay");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 7.0, true, true)
+        .expect("keep vscroll 7");
+    let cursor_ov_pos = warm
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("Position query with cursor-property overlay");
+    assert_eq!(
+        warm.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "after-string overlay with explicit `cursor` property must fail closed"
+    );
+    let mut cold2 = crate::font::metrics::test_catalog::layout_engine();
+    let ref_cursor_ov = cold2
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("canonical Position query with cursor-property overlay");
+    assert_eq!(
+        summarize(&cursor_ov_pos),
+        summarize(&ref_cursor_ov),
+        "cursor-property overlay Position query must match canonical"
+    );
+    let _ = buf_id;
+}

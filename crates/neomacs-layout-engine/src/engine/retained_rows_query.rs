@@ -612,4 +612,87 @@ impl LayoutEngine {
         };
         Some(WindowLayoutQuery::new(reached_end, Some(snapshot)))
     }
+
+    /// Answer `WindowLayoutQueryScope::Viewport` (`(pos-visible-in-window-p t nil t)`,
+    /// `window-end`) directly from the window's published `redisplay_snapshot`
+    /// when only `point` moved and the body rows remain fresh ignoring point.
+    ///
+    /// Unlike `Position`, `Viewport` uses the accepted chrome partition without
+    /// re-evaluating mode-line / header-line Lisp (`query_chrome_remeasure_test`).
+    pub(super) fn query_published_viewport_snapshot(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+    ) -> Option<WindowLayoutQuery> {
+        let live_frame = evaluator.frame_manager().get(frame)?;
+        let leaf = live_frame.find_window(window)?;
+        let buffer_id = leaf.buffer_id()?;
+        let (snapshot, query_end) = fresh_published_redisplay_snapshot_for_point_move(
+            evaluator,
+            &self.frame_visual_histories,
+            frame,
+            window,
+            buffer_id,
+        )?;
+        Some(WindowLayoutQuery::new(query_end, Some((*snapshot).clone())))
+    }
+}
+
+/// Validate and return the window's own published `redisplay_snapshot` and its
+/// committed `window-end` char position when only `point` may have moved since
+/// publication.
+///
+/// Uses `fresh_viewport_or_scroll_carried_snapshot_for_motion` (which enforces
+/// `ViewportRowsIgnoringPoint`, `SnapshotDisplayWhenStatus::NoSites`,
+/// `SnapshotFontificationStatus::Satisfied`, and `!point_move_affects_body_geometry`),
+/// verifies pointer equality with the window's published `redisplay_snapshot`
+/// (with a real `layout_freshness` token and valid `window_end`), and when
+/// non-face overlays are present (`!current.overlays_face_only`) additionally
+/// requires `OrdinaryCursorSourceProof` so overlays carrying explicit string
+/// `cursor` properties fail closed.
+pub(super) fn fresh_published_redisplay_snapshot_for_point_move(
+    evaluator: &Context,
+    frame_visual_histories: &super::FrameVisualHistories,
+    frame: FrameId,
+    window: WindowId,
+    buffer_id: neovm_core::buffer::BufferId,
+) -> Option<(
+    std::sync::Arc<neovm_core::window::WindowDisplaySnapshot>,
+    neovm_core::buffer::LispCharPos1,
+)> {
+    let live_frame = evaluator.frame_manager().get(frame)?;
+    let leaf = live_frame.find_window(window)?;
+    if leaf.window_end_valid() != Some(true) {
+        return None;
+    }
+    let buffer = evaluator.edit.buffers.get(buffer_id)?;
+    let buffer_z = neovm_core::buffer::LispCharPos1::from_one_based_usize(
+        buffer.point_max_char_pos().get().saturating_add(1),
+    );
+    let query_end = leaf.window_end_charpos(buffer_z)?;
+    let published = live_frame.shared_redisplay_snapshot(window)?;
+    if published.layout_freshness.is_none()
+        || published.window_id != window
+        || !published.regions_materialized
+        || published.line_number_cols != 0
+    {
+        return None;
+    }
+    let current =
+        evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buffer_id)?;
+    let fresh = evaluator.fresh_viewport_or_scroll_carried_snapshot_for_motion(
+        frame, window, buffer_id, &current,
+    )?;
+    if !std::sync::Arc::ptr_eq(&published, &fresh) {
+        return None;
+    }
+    if !current.overlays_face_only {
+        let window_id = DisplayWindowId::new(window.0 as i64);
+        frame_visual_histories
+            .get(frame)
+            .and_then(|history| history.cursor_sources_for(window_id))
+            .and_then(|sources| sources.ordinary_cursor_source_proof())?;
+    }
+    Some((published, query_end))
 }

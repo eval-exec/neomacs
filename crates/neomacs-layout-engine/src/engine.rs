@@ -9044,6 +9044,12 @@ impl LayoutEngine {
             {
                 return Ok(query);
             }
+            if matches!(scope, neovm_core::window::WindowLayoutQueryScope::Viewport)
+                && let Some(query) =
+                    self.query_published_viewport_snapshot(evaluator, frame_id, window_id)
+            {
+                return Ok(query);
+            }
         }
         // Retained chrome outputs and display-when answers inside
         // `query_lisp_ledger` own `OwnedRoots` leases directly for the ledger's
