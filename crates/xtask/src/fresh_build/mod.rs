@@ -356,7 +356,7 @@ pub(crate) fn run_fresh_build_pipeline(
         write_loaddefs_scan_watermark(&paths.final_bin, &watermark)?;
     }
 
-    if !options.no_byte_compile && work.preloaded_compile_needed {
+    if work.preloaded_compile_needed_after_generators(options, &paths, &bytecode_plan)? {
         touch_bootstrap_pdump(options, &paths.bootstrap)?;
         run_preloaded_lisp_byte_compile(options, &paths, &envs, &bytecode_plan)?;
     }

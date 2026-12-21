@@ -522,6 +522,73 @@ pub(crate) const TRANSIENT_RUNTIME_FEATURES: &[&str] = &[
     "cl-lib", "cl-macs", "cl-seq", "cl-extra", "gv", "icons", "pcase", "rx",
 ];
 
+fn load_history_entry_provides_stripped_feature(
+    entry: Value,
+    stripped_features: &std::collections::BTreeSet<String>,
+) -> bool {
+    if !entry.is_cons() {
+        return false;
+    }
+    let mut items = entry.cons_cdr();
+    while items.is_cons() {
+        let item = items.cons_car();
+        if item.is_cons()
+            && item.cons_car().is_bare_symbol_named("provide")
+            && item
+                .cons_cdr()
+                .as_bare_symbol_name()
+                .is_some_and(|feature| stripped_features.contains(feature))
+        {
+            return true;
+        }
+        items = items.cons_cdr();
+    }
+    false
+}
+
+/// Remove `load-history` entries belonging to transient bootstrap features
+/// (`rx`, `pcase`, `icons`, `cl-*`, `gv`, etc.) before scanning obarray
+/// references, so stripped transient files cannot pin their private internal
+/// symbols in the dumped image.
+fn prune_stripped_features_from_load_history(
+    eval: &mut super::eval::Context,
+    stripped_features: &std::collections::BTreeSet<String>,
+) {
+    if stripped_features.is_empty() {
+        return;
+    }
+    let history = eval
+        .builtin_var_value_by_name("load-history")
+        .unwrap_or(Value::NIL);
+    if !history.is_cons() {
+        return;
+    }
+    let roots = eval.save_specpdl_roots();
+    eval.push_specpdl_root(history);
+    let mut tail = history;
+    let mut filtered_reversed = Value::NIL;
+    let mut removed_any = false;
+    while tail.is_cons() {
+        let existing = tail.cons_car();
+        if load_history_entry_provides_stripped_feature(existing, stripped_features) {
+            removed_any = true;
+        } else {
+            let iter_roots = eval.save_specpdl_roots();
+            eval.push_specpdl_root(filtered_reversed);
+            filtered_reversed = Value::cons(existing, filtered_reversed);
+            eval.restore_specpdl_roots(iter_roots);
+        }
+        tail = tail.cons_cdr();
+    }
+    if removed_any {
+        eval.push_specpdl_root(filtered_reversed);
+        let filtered = reverse_copy_rooted_list(eval, filtered_reversed);
+        eval.push_specpdl_root(filtered);
+        eval.set_variable("load-history", filtered);
+    }
+    eval.restore_specpdl_roots(roots);
+}
+
 fn clear_transient_runtime_features(eval: &mut super::eval::Context) {
     for feature in TRANSIENT_RUNTIME_FEATURES {
         eval.remove_feature(feature);
@@ -5570,6 +5637,7 @@ pub(crate) fn normalize_bootstrap_runtime_surface(
     // Keep the transient helper list authoritative even if the parsed source
     // surface misses a provide edge.
     clear_transient_runtime_features(eval);
+    prune_stripped_features_from_load_history(eval, &stripped_features);
     // GNU's dumped runtime starts `gensym-counter` at 0.  Source bootstrap
     // expands many macros while loading core Lisp, so NeoVM must explicitly
     // drop that transient expansion count from the runtime surface.
@@ -5807,6 +5875,7 @@ pub fn normalize_final_dump_runtime_surface(
         eval.remove_feature(feature);
     }
     clear_transient_runtime_features(eval);
+    prune_stripped_features_from_load_history(eval, &stripped_features);
 
     for (name, prop) in runtime_loaddefs_state
         .property_keys
@@ -7674,6 +7743,9 @@ mod bootstrap_error_tests;
 #[cfg(test)]
 #[path = "tests/eager_failure_test.rs"]
 mod eager_failure_tests;
+#[cfg(test)]
+#[path = "tests/load_history_prune_test.rs"]
+mod load_history_prune_tests;
 
 /// Carrier park: fresh eager-expansion failure policy.
 pub(crate) fn reset_carrier_tls() {
