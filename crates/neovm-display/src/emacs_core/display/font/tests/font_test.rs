@@ -6496,3 +6496,317 @@ fn font_at_reuses_cached_eq_font_object_across_calls() {
         "subsequent font-at calls should reuse the newly cached font-object"
     );
 }
+
+#[test]
+fn font_at_keeps_eq_identity_across_unrelated_face_edit_and_internal_char_font() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = ensure_selected_gui_frame(&mut eval);
+    eval.set_display_host(Box::new(FontAtDisplayHost {
+        matched: Some(resolved_font_match(
+            "JetBrains Mono",
+            None,
+            Some("JetBrainsMono-Regular"),
+            Some(17),
+            FontPxProbeResult {
+                pixel_size: 14,
+                height: 17,
+                ascent: 13,
+                descent: 4,
+                max_width: 9,
+                space_width: 8,
+                average_width: 8,
+            },
+            None,
+        )),
+        match_char: Some(u32::from(' ')),
+        ..Default::default()
+    }));
+    eval.edit
+        .buffers
+        .current_buffer_mut()
+        .expect("current buffer")
+        .insert("   ");
+    // Realize the frame's initial faces once (matching a live GUI frame after
+    // first redisplay) so the subsequent unrelated face edit flips the frame
+    // from warm `Cached` to `Demand` and then `internal-char-font` re-syncs it.
+    eval.sync_runtime_faces_for_frame(frame_id);
+
+    let before_edit = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+    // Seed the per-frame `face-font` query cache so we can verify
+    // `clear_face_font_query_cache` still retires it on face realization.
+    let face_font_before = builtin_face_font(
+        &mut eval,
+        &[
+            Value::symbol("default"),
+            Value::make_frame(frame_id.0),
+            Value::fixnum(i64::from(' ' as u32)),
+        ],
+    )
+    .unwrap();
+    assert!(face_font_before.is_string());
+
+    // 1. Warm incremental face edit -> `font-at` (Demand) -> `internal-char-font`
+    //    (hits `replace_recorded_definitions`).
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        &[
+            Value::symbol("bold"),
+            Value::keyword("underline"),
+            Value::T,
+            Value::make_frame(frame_id.0),
+        ],
+    )
+    .unwrap();
+    let after_edit = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+    let icf = internal_char_font(&mut eval, &[Value::fixnum(1)]).unwrap();
+    let after_icf = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+
+    assert_eq!(
+        before_edit, after_edit,
+        "unrelated face edit must not break font-at eq identity"
+    );
+    assert_eq!(
+        after_edit,
+        icf.cons_car(),
+        "interleaved internal-char-font after unrelated face edit must stay eq to font-at"
+    );
+    assert_eq!(
+        after_edit, after_icf,
+        "font-at after interleaved internal-char-font must stay eq"
+    );
+
+    // 2. Full face-realization invalidation (`invalidate()` + `prepare()`) also
+    //    preserves opened font-object identity while clearing `font_query_cache`.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .face_realization
+        .invalidate();
+    let icf_after_invalidate = internal_char_font(&mut eval, &[Value::fixnum(1)]).unwrap();
+    let font_after_invalidate = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+    assert_eq!(
+        before_edit,
+        icf_after_invalidate.cons_car(),
+        "face realization invalidate + prepare must preserve opened font-object eq identity"
+    );
+    assert_eq!(
+        before_edit, font_after_invalidate,
+        "font-at after face realization rebuild must preserve eq identity"
+    );
+}
+
+#[test]
+fn opened_font_object_cache_retires_on_display_host_rotation_and_avoids_delimiter_collisions() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = ensure_selected_gui_frame(&mut eval);
+
+    // 1. Delimiter collision test: `family = "Mono:h=a120"` with `height = None`
+    //    vs `family = "Mono"` with `height = Absolute(120)` formatted to the
+    //    identical string key `"<stable>@14:Mono:h=a120"` under string keys.
+    let mut match_colon_family = resolved_font_match(
+        "Mono:h=a120",
+        Some("/fonts/same.ttf"),
+        Some("Mono-Regular"),
+        Some(17),
+        FontPxProbeResult {
+            pixel_size: 14,
+            height: 17,
+            ascent: 13,
+            descent: 4,
+            max_width: 9,
+            space_width: 8,
+            average_width: 8,
+        },
+        None,
+    );
+    let mut match_plain_family = match_colon_family.clone();
+    match_plain_family.font.resolved.family = "Mono".to_owned();
+    match_colon_family.font.resolved.identity.stable_key = "same-key".to_owned();
+    match_plain_family.font.resolved.identity.stable_key = "same-key".to_owned();
+
+    let face_no_height = RuntimeFace::new("default");
+    let mut face_abs_120 = RuntimeFace::new("default");
+    face_abs_120.height = Some(FaceHeight::Absolute(120));
+
+    let first =
+        realized_face_font_object(&mut eval, frame_id, &face_no_height, &match_colon_family);
+    let second = realized_face_font_object(&mut eval, frame_id, &face_abs_120, &match_plain_family);
+    assert_ne!(
+        first, second,
+        "typed RealizedFontObjectKey must not collide across ':' delimiters in family names"
+    );
+    assert_eq!(
+        font_get(&[second, Value::keyword("family")])
+            .unwrap()
+            .as_bare_symbol_name(),
+        Some("Mono")
+    );
+    assert_eq!(
+        font_get(&[second, Value::keyword("height")]).unwrap(),
+        Value::fixnum(120)
+    );
+
+    // 2. Display-host rotation must automatically retire cached opened font objects.
+    eval.edit
+        .buffers
+        .current_buffer_mut()
+        .expect("current buffer")
+        .insert(" ");
+    eval.set_display_host(Box::new(FontAtDisplayHost {
+        matched: Some(resolved_font_match(
+            "JetBrains Mono",
+            Some("/fonts/jb.ttf"),
+            Some("JetBrainsMono-Regular"),
+            Some(17),
+            FontPxProbeResult {
+                pixel_size: 14,
+                height: 17,
+                ascent: 13,
+                descent: 4,
+                max_width: 9,
+                space_width: 8,
+                average_width: 8,
+            },
+            None,
+        )),
+        match_char: Some(u32::from(' ')),
+        ..Default::default()
+    }));
+    let before_rotate = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+
+    eval.set_display_host(Box::new(FontAtDisplayHost {
+        matched: Some(resolved_font_match(
+            "JetBrains Mono",
+            Some("/fonts/jb.ttf"),
+            Some("JetBrainsMono-Regular"),
+            Some(17),
+            FontPxProbeResult {
+                pixel_size: 14,
+                height: 17,
+                ascent: 11,
+                descent: 6,
+                max_width: 9,
+                space_width: 8,
+                average_width: 8,
+            },
+            None,
+        )),
+        match_char: Some(u32::from(' ')),
+        ..Default::default()
+    }));
+    let after_rotate = font_at(&mut eval, &[Value::fixnum(1)]).unwrap();
+    assert_ne!(
+        before_rotate, after_rotate,
+        "rotating display host must retire stale opened_font_objects"
+    );
+    assert_eq!(
+        after_rotate
+            .as_font_data()
+            .expect("opened font")
+            .metrics
+            .ascent,
+        11,
+        "rotated display host must serve fresh font metrics"
+    );
+}
+
+#[test]
+fn realized_font_object_key_and_ref_hash_equivalently_and_canonicalize_relative_zero() {
+    use neovm_eval::emacs_core::eval::data::face::{
+        OpenedFontObjectCache, RealizedFontHeightKey, RealizedFontObjectKeyRef,
+        bump_font_cache_generation,
+    };
+    use neovm_value::gc_trace::GcTrace;
+    use std::hash::{Hash, Hasher};
+
+    fn hash_of(value: &impl Hash) -> u64 {
+        let mut hasher = rustc_hash::FxHasher::default();
+        value.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    let pos_zero = RealizedFontHeightKey::from_face_height(Some(&FaceHeight::Relative(0.0)));
+    let neg_zero = RealizedFontHeightKey::from_face_height(Some(&FaceHeight::Relative(-0.0)));
+    assert_eq!(
+        pos_zero, neg_zero,
+        "-0.0 and +0.0 relative scales must canonicalize to the same height key"
+    );
+
+    let nan_canon = RealizedFontHeightKey::from_face_height(Some(&FaceHeight::Relative(f64::NAN)));
+    let nan_neg = RealizedFontHeightKey::from_face_height(Some(&FaceHeight::Relative(-f64::NAN)));
+    let nan_payload = RealizedFontHeightKey::from_face_height(Some(&FaceHeight::Relative(
+        f64::from_bits(0x7ff8_0000_0000_0001),
+    )));
+    assert_eq!(
+        nan_canon, nan_neg,
+        "-NaN and NaN must canonicalize identically"
+    );
+    assert_eq!(
+        nan_canon, nan_payload,
+        "distinct NaN payloads must canonicalize identically"
+    );
+
+    let mut cache = OpenedFontObjectCache::default();
+    let variants = [
+        (
+            RealizedFontHeightKey::from_face_height(None),
+            Value::fixnum(10),
+        ),
+        (
+            RealizedFontHeightKey::from_face_height(Some(&FaceHeight::Absolute(120))),
+            Value::fixnum(20),
+        ),
+        (
+            RealizedFontHeightKey::from_face_height(Some(&FaceHeight::Relative(1.25))),
+            Value::fixnum(30),
+        ),
+    ];
+
+    for (height, sentinel) in variants {
+        let key_ref = RealizedFontObjectKeyRef {
+            stable_key: "font@path:index",
+            pixel_size: 16,
+            device_scale_bits: 1.0_f32.to_bits(),
+            family: "Mono:h=a120",
+            height,
+        };
+        let owned = key_ref.to_owned_key();
+        assert_eq!(
+            hash_of(&key_ref),
+            hash_of(&owned),
+            "borrowed and owned RealizedFontObjectKey must hash identically for hashbrown::Equivalent"
+        );
+        cache.insert(owned.clone(), sentinel);
+        assert_eq!(cache.get(key_ref), Some(sentinel));
+        assert_eq!(cache.get_owned(&owned), Some(sentinel));
+
+        // Different device scale must not collide with the 1.0x entry.
+        let hidpi_ref = RealizedFontObjectKeyRef {
+            device_scale_bits: 2.0_f32.to_bits(),
+            ..key_ref
+        };
+        assert_eq!(cache.get(hidpi_ref), None);
+    }
+
+    // All stored values must be traced as GC roots.
+    let mut roots = Vec::new();
+    cache.trace_roots(&mut roots);
+    assert_eq!(roots.len(), variants.len());
+    for (_, sentinel) in variants {
+        assert!(roots.contains(&sentinel));
+    }
+
+    // Advancing `font_cache_generation` retires cached entries immediately.
+    bump_font_cache_generation();
+    let probe = RealizedFontObjectKeyRef {
+        stable_key: "font@path:index",
+        pixel_size: 16,
+        device_scale_bits: 1.0_f32.to_bits(),
+        family: "Mono:h=a120",
+        height: RealizedFontHeightKey::from_face_height(None),
+    };
+    assert_eq!(cache.get(probe), None);
+    assert_eq!(cache.get_owned(&probe.to_owned_key()), None);
+}
