@@ -122,7 +122,8 @@ fn graphical_recenter_context(
                     ((target.as_i64() - viewport_start.as_i64()).max(0) / 5 + 1) as usize;
                 (viewport_start, through_target.min(viewport_count))
             }
-            WindowLayoutQueryScope::TextExtent { .. } => {
+            WindowLayoutQueryScope::TextExtent { .. }
+            | WindowLayoutQueryScope::TextExtentGeometry { .. } => {
                 return WindowLayoutQueryOutcome::Unavailable;
             }
         };

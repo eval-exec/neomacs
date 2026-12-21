@@ -208,6 +208,8 @@ mod scroll_input_policy_test;
 mod scroll_surface_test;
 #[path = "single_pass_whole_run_engine_test.rs"]
 mod single_pass_whole_run_engine_test;
+#[path = "text_extent_and_prepared_fonts_test.rs"]
+mod text_extent_and_prepared_fonts_test;
 #[path = "text_snapshot_cow_test.rs"]
 mod text_snapshot_cow_test;
 

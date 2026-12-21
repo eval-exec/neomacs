@@ -433,6 +433,13 @@ impl LayoutEngine {
             .retain_live_frames(|frame| evaluator.frame_manager().get(frame).is_some());
         self.retained_by_frame
             .retain(|frame, _| evaluator.frame_manager().get(*frame).is_some());
+        if self
+            .cached_prepared_gui_fonts
+            .as_ref()
+            .is_some_and(|parked| evaluator.frame_manager().get(parked.key.frame_id).is_none())
+        {
+            self.invalidate_prepared_gui_fonts();
+        }
         // Five cache retains and the global order lock run only after a
         // frame that owns fontset state has actually disappeared. A live
         // redisplay pays for a small frame-id set, not the CJK caches.

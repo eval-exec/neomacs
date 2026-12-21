@@ -77,6 +77,7 @@ fn query_source_start(scope: WindowLayoutQueryScope, window_start: LispCharPos1)
     match scope {
         WindowLayoutQueryScope::Viewport | WindowLayoutQueryScope::Position { .. } => window_start,
         WindowLayoutQueryScope::TextExtent { start, .. }
+        | WindowLayoutQueryScope::TextExtentGeometry { start, .. }
         | WindowLayoutQueryScope::Rows { start, .. }
         | WindowLayoutQueryScope::RowsUntil { start, .. }
         | WindowLayoutQueryScope::RowGeometry { start, .. }
@@ -350,6 +351,7 @@ impl QueryCache {
                 }
                 WindowLayoutQueryScope::Viewport
                 | WindowLayoutQueryScope::TextExtent { .. }
+                | WindowLayoutQueryScope::TextExtentGeometry { .. }
                 | WindowLayoutQueryScope::Rows { .. }
                 | WindowLayoutQueryScope::RowsUntil { .. }
                 | WindowLayoutQueryScope::RowGeometry { .. }

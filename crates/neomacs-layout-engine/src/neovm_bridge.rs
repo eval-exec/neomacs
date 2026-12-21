@@ -32,6 +32,7 @@ pub(crate) use borrowed_buffer::BorrowedLayoutBuffer;
 #[cfg(test)]
 pub(crate) use buffer_snapshot::CATEGORY_PLIST_SCANS;
 use buffer_snapshot::capture_string_composition_rules;
+pub(crate) use buffer_snapshot::resolve_single_layout_var;
 pub(crate) use buffer_snapshot::{LayoutBufferSnapshot, OverlaySourceMode, overlay_source_mode};
 
 #[cfg(test)]
@@ -2543,6 +2544,34 @@ pub fn window_params_from_neovm_with_font_sizing(
     )
 }
 
+/// Face-resolver source for [`window_params_from_neovm_with_font_sizing_and_resolver`].
+///
+/// Layout passes that already realized the frame's [`FaceResolver`] pass
+/// [`Self::PreparedFrame`] (immediately after `realize_frame_fonts` with no
+/// intervening Lisp) or [`Self::VerifyShared`] (after Lisp callbacks may have
+/// run), avoiding a second `FaceResolver` construction and a second parse of
+/// `font-encoding-charset-alist` per window.
+#[derive(Clone, Copy)]
+pub(crate) enum WindowParamsFaceResolver<'a> {
+    PreparedFrame(&'a FaceResolver),
+    VerifyShared(&'a FaceResolver),
+    BuildFresh {
+        gui_distant_cache: Option<&'a std::sync::Arc<GuiDistantPaintCache>>,
+    },
+}
+
+/// Which `WindowParams` fields a caller actually consumes.
+///
+/// `TextExtent` / `TextExtentGeometry` walks never render window chrome
+/// (`mode-line`, `header-line`, `tab-line`), cursors, or fill-column
+/// indicators, so encoding that distinction as an enum skips resolving chrome
+/// faces and cursor profiles on every `buffer-text-pixel-size` call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowParamsScope {
+    FullWindow,
+    TextExtentOnly,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
     window: &Window,
@@ -2557,6 +2586,39 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
     x_cursor_fore_pixel: Option<Value>,
     font_sizing: FontSizing,
     gui_distant_cache: Option<&std::sync::Arc<GuiDistantPaintCache>>,
+) -> Option<WindowParams> {
+    window_params_from_neovm_with_font_sizing_and_resolver(
+        window,
+        buffer,
+        frame,
+        vars,
+        face_table,
+        default_font_ascent,
+        display_role,
+        window_cursor_type,
+        window_cursor_effect,
+        x_cursor_fore_pixel,
+        font_sizing,
+        WindowParamsFaceResolver::BuildFresh { gui_distant_cache },
+        WindowParamsScope::FullWindow,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn window_params_from_neovm_with_font_sizing_and_resolver(
+    window: &Window,
+    buffer: &Buffer,
+    frame: &Frame,
+    vars: VariableView<'_>,
+    face_table: &FaceTable,
+    default_font_ascent: Option<f32>,
+    display_role: WindowDisplayRole,
+    window_cursor_type: Value,
+    window_cursor_effect: Value,
+    x_cursor_fore_pixel: Option<Value>,
+    font_sizing: FontSizing,
+    resolver_source: WindowParamsFaceResolver<'_>,
+    params_scope: WindowParamsScope,
 ) -> Option<WindowParams> {
     let WindowDisplayRole {
         is_selected,
@@ -2651,20 +2713,57 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
     // One authority for the default face's realized pixels, shared with the
     // image builtins so a spec keys the image cache identically from Lisp and
     // from layout (GNU: `lookup_image` via `DEFAULT_FACE_ID`).
-    let (default_fg, default_bg) = face_table.default_face_colors();
-    let mut face_resolver = FaceResolver::new_with_font_sizing_and_threshold(
-        face_table,
-        default_fg,
-        default_bg,
-        frame.font_pixel_size,
-        window_system,
-        font_sizing,
-        face_near_same_color_threshold_from_vars(vars),
-    );
-    if let Some(cache) = gui_distant_cache {
-        face_resolver.attach_gui_distant_cache(std::sync::Arc::clone(cache));
+    enum ActiveFaceResolver<'a> {
+        Borrowed(&'a FaceResolver),
+        Owned(Box<FaceResolver>),
     }
-    face_resolver.set_font_encoding_charset_alist_from_vars(vars);
+    impl std::ops::Deref for ActiveFaceResolver<'_> {
+        type Target = FaceResolver;
+        fn deref(&self) -> &Self::Target {
+            match self {
+                Self::Borrowed(shared) => shared,
+                Self::Owned(owned) => owned,
+            }
+        }
+    }
+    let build_fresh_resolver =
+        |distant_cache: Option<&std::sync::Arc<GuiDistantPaintCache>>| -> ActiveFaceResolver<'_> {
+            let (default_fg, default_bg) = face_table.default_face_colors();
+            let mut fresh = FaceResolver::new_with_font_sizing_and_threshold(
+                face_table,
+                default_fg,
+                default_bg,
+                frame.font_pixel_size,
+                window_system,
+                font_sizing,
+                face_near_same_color_threshold_from_vars(vars),
+            );
+            if let Some(cache) = distant_cache {
+                fresh.attach_gui_distant_cache(std::sync::Arc::clone(cache));
+            }
+            fresh.set_font_encoding_charset_alist_from_vars(vars);
+            ActiveFaceResolver::Owned(Box::new(fresh))
+        };
+    let active_face_resolver = match resolver_source {
+        WindowParamsFaceResolver::PreparedFrame(shared)
+            if shared.can_reuse_prepared_frame_resolver(frame) =>
+        {
+            ActiveFaceResolver::Borrowed(shared)
+        }
+        WindowParamsFaceResolver::VerifyShared(shared)
+            if shared.can_reuse_for_window_params(face_table, frame, vars, font_sizing) =>
+        {
+            ActiveFaceResolver::Borrowed(shared)
+        }
+        WindowParamsFaceResolver::PreparedFrame(shared)
+        | WindowParamsFaceResolver::VerifyShared(shared) => {
+            build_fresh_resolver(Some(shared.gui_distant_cache()))
+        }
+        WindowParamsFaceResolver::BuildFresh { gui_distant_cache } => {
+            build_fresh_resolver(gui_distant_cache)
+        }
+    };
+    let face_resolver: &FaceResolver = &active_face_resolver;
 
     // Convert neovm-core Rect to display Rect (same fields, different types).
     let display_bounds = Rect::new(bounds.x, bounds.y, bounds.width, bounds.height);
@@ -2743,109 +2842,157 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
             .and_then(Value::as_float),
     );
 
-    // GNU window.c gates chrome reservation through window_wants_*:
-    // a mode/header/tab line is shown only for leaf non-minibuffer
-    // windows whose window parameter is not `none`, whose window
-    // parameter or buffer-local format is non-nil, and whose window is
-    // high enough to hold the requested chrome.
-    let chrome =
-        neovm_core::window::WindowChromePresence::resolve(window, buffer, frame, is_minibuffer);
-    use neovm_core::window::WindowChromeLine;
-    let wants_mode_line = chrome.contains(WindowChromeLine::ModeLine);
-    let wants_header_line = chrome.contains(WindowChromeLine::HeaderLine);
-    let wants_tab_line = chrome.contains(WindowChromeLine::TabLine);
-
-    // Window chrome is buffer-owned in GNU: `face-remapping-alist` can remap
-    // mode-line, header-line, and tab-line independently for this buffer.  Keep
-    // the buffer in the resolution seam for both the geometry estimate and the
-    // later row render so they cannot select different effective faces.
-    let mut chrome_face_next_check = buffer.point_max_char_pos().get();
-    let mut resolve_window_chrome_face = |origin: DisplayOrigin| {
-        face_resolver.default_base_face_for_origin(
-            Some(buffer),
-            &origin,
-            &mut chrome_face_next_check,
-        )
-    };
-
     let overline_margin = crate::types::OverlineMargin::from_gnu(effective_buffer_int(
         buffer,
         vars,
         LayoutVar::OverlineMargin,
         2,
     ));
-    let chrome_measurement_mode =
-        crate::display_row::face_state::DisplayRowMeasurementMode::of_frame(frame);
 
-    // GNU xdisp.c's estimate_mode_line_height starts from the frame line
-    // height and lets realized face metrics grow from there.
-    let mode_line_height = if wants_mode_line {
-        chrome_face_pixel_height(
-            &resolve_window_chrome_face(DisplayOrigin::ModeLine {
-                selected: mode_line_active,
-            }),
-            char_height,
-            device_scale,
-            overline_margin,
-            chrome_measurement_mode,
-        )
-    } else {
-        0.0
-    };
-
-    let cursor_spec = effective_cursor_spec(
-        frame,
-        buffer,
-        cursor_role,
-        is_minibuffer,
-        window_cursor_type,
-    )
-    .unwrap_or(CursorSpec {
-        cursor_kind: CursorKind::NoCursor,
-        bar_width: CursorBarWidth::DEFAULT,
-    });
-    let cursor_color = frame_cursor_color_pixel(frame, face_table);
-    let cursor_foreground = frame_cursor_foreground_pixel(frame, face_table, x_cursor_fore_pixel);
-    let cursor_effects = parse_cursor_effect_profile(window_cursor_effect).or_else(|| {
-        buffer_local_value(buffer, LayoutVar::NeomacsCursorEffect)
-            .and_then(parse_cursor_effect_profile)
-    });
-    let visual_cursors = parse_visual_cursors(buffer, cursor_color, face_table.platform_colors());
-    // GNU reads `x-stretch-cursor` while drawing the cursor from the window's
-    // buffer: display_and_set_cursor (xdisp.c:2727) and
-    // x_draw_stretch_glyph_string (xterm.c:10645) run inside redisplay_window,
-    // which made the window's buffer current (xdisp.c:20555).  The
-    // buffer-local binding therefore wins over the global default.
-    let x_stretch_cursor = effective_buffer_bool_id(buffer, vars, &X_STRETCH_CURSOR);
-    let fill_column_indicator = buffer_fill_column_indicator(buffer, vars);
-
-    let header_line_height = if wants_header_line {
-        chrome_face_pixel_height(
-            &resolve_window_chrome_face(DisplayOrigin::HeaderLine {
-                selected: mode_line_active,
-            }),
-            char_height,
-            device_scale,
-            overline_margin,
-            chrome_measurement_mode,
-        )
-    } else {
-        0.0
-    };
-
-    let tab_line_height = if wants_tab_line {
-        chrome_face_pixel_height(
-            &face_resolver.resolve_buffer_tab_line_face(
+    let (
+        mode_line_height,
+        header_line_height,
+        tab_line_height,
+        cursor_spec,
+        cursor_color,
+        cursor_foreground,
+        cursor_effects,
+        visual_cursors,
+        x_stretch_cursor,
+        fill_column_indicator,
+    ) = match params_scope {
+        WindowParamsScope::TextExtentOnly => (
+            0.0,
+            0.0,
+            0.0,
+            CursorSpec {
+                cursor_kind: CursorKind::NoCursor,
+                bar_width: CursorBarWidth::DEFAULT,
+            },
+            0,
+            0,
+            None,
+            Vec::new(),
+            false,
+            None,
+        ),
+        WindowParamsScope::FullWindow => {
+            // GNU window.c gates chrome reservation through window_wants_*:
+            // a mode/header/tab line is shown only for leaf non-minibuffer
+            // windows whose window parameter is not `none`, whose window
+            // parameter or buffer-local format is non-nil, and whose window is
+            // high enough to hold the requested chrome.
+            let chrome = neovm_core::window::WindowChromePresence::resolve(
+                window,
                 buffer,
-                crate::display_face_policy::TabLineFaceRole::from(mode_line_active),
-            ),
-            char_height,
-            device_scale,
-            overline_margin,
-            chrome_measurement_mode,
-        )
-    } else {
-        0.0
+                frame,
+                is_minibuffer,
+            );
+            use neovm_core::window::WindowChromeLine;
+            let wants_mode_line = chrome.contains(WindowChromeLine::ModeLine);
+            let wants_header_line = chrome.contains(WindowChromeLine::HeaderLine);
+            let wants_tab_line = chrome.contains(WindowChromeLine::TabLine);
+
+            // Window chrome is buffer-owned in GNU: `face-remapping-alist` can remap
+            // mode-line, header-line, and tab-line independently for this buffer.  Keep
+            // the buffer in the resolution seam for both the geometry estimate and the
+            // later row render so they cannot select different effective faces.
+            let mut chrome_face_next_check = buffer.point_max_char_pos().get();
+            let mut resolve_window_chrome_face = |origin: DisplayOrigin| {
+                face_resolver.default_base_face_for_origin(
+                    Some(buffer),
+                    &origin,
+                    &mut chrome_face_next_check,
+                )
+            };
+            let chrome_measurement_mode =
+                crate::display_row::face_state::DisplayRowMeasurementMode::of_frame(frame);
+
+            // GNU xdisp.c's estimate_mode_line_height starts from the frame line
+            // height and lets realized face metrics grow from there.
+            let mode_line_height = if wants_mode_line {
+                chrome_face_pixel_height(
+                    &resolve_window_chrome_face(DisplayOrigin::ModeLine {
+                        selected: mode_line_active,
+                    }),
+                    char_height,
+                    device_scale,
+                    overline_margin,
+                    chrome_measurement_mode,
+                )
+            } else {
+                0.0
+            };
+
+            let cursor_spec = effective_cursor_spec(
+                frame,
+                buffer,
+                cursor_role,
+                is_minibuffer,
+                window_cursor_type,
+            )
+            .unwrap_or(CursorSpec {
+                cursor_kind: CursorKind::NoCursor,
+                bar_width: CursorBarWidth::DEFAULT,
+            });
+            let cursor_color = frame_cursor_color_pixel(frame, face_table);
+            let cursor_foreground =
+                frame_cursor_foreground_pixel(frame, face_table, x_cursor_fore_pixel);
+            let cursor_effects = parse_cursor_effect_profile(window_cursor_effect).or_else(|| {
+                buffer_local_value(buffer, LayoutVar::NeomacsCursorEffect)
+                    .and_then(parse_cursor_effect_profile)
+            });
+            let visual_cursors =
+                parse_visual_cursors(buffer, cursor_color, face_table.platform_colors());
+            // GNU reads `x-stretch-cursor` while drawing the cursor from the window's
+            // buffer: display_and_set_cursor (xdisp.c:2727) and
+            // x_draw_stretch_glyph_string (xterm.c:10645) run inside redisplay_window,
+            // which made the window's buffer current (xdisp.c:20555).  The
+            // buffer-local binding therefore wins over the global default.
+            let x_stretch_cursor = effective_buffer_bool_id(buffer, vars, &X_STRETCH_CURSOR);
+            let fill_column_indicator = buffer_fill_column_indicator(buffer, vars);
+
+            let header_line_height = if wants_header_line {
+                chrome_face_pixel_height(
+                    &resolve_window_chrome_face(DisplayOrigin::HeaderLine {
+                        selected: mode_line_active,
+                    }),
+                    char_height,
+                    device_scale,
+                    overline_margin,
+                    chrome_measurement_mode,
+                )
+            } else {
+                0.0
+            };
+
+            let tab_line_height = if wants_tab_line {
+                chrome_face_pixel_height(
+                    &face_resolver.resolve_buffer_tab_line_face(
+                        buffer,
+                        crate::display_face_policy::TabLineFaceRole::from(mode_line_active),
+                    ),
+                    char_height,
+                    device_scale,
+                    overline_margin,
+                    chrome_measurement_mode,
+                )
+            } else {
+                0.0
+            };
+            (
+                mode_line_height,
+                header_line_height,
+                tab_line_height,
+                cursor_spec,
+                cursor_color,
+                cursor_foreground,
+                cursor_effects,
+                visual_cursors,
+                x_stretch_cursor,
+                fill_column_indicator,
+            )
+        }
     };
 
     let buffer_default_face = face_resolver.resolve_buffer_default_face(buffer);
@@ -3119,6 +3266,22 @@ pub(crate) fn collect_layout_params_with_font_sizing_and_cache(
     font_sizing: FontSizing,
     gui_distant_cache: Option<&std::sync::Arc<GuiDistantPaintCache>>,
 ) -> Option<(FrameParams, Vec<WindowParams>)> {
+    collect_layout_params_with_font_sizing_and_resolver(
+        evaluator,
+        frame_id,
+        default_font_ascent,
+        font_sizing,
+        WindowParamsFaceResolver::BuildFresh { gui_distant_cache },
+    )
+}
+
+pub(crate) fn collect_layout_params_with_font_sizing_and_resolver(
+    evaluator: &Context,
+    frame_id: FrameId,
+    default_font_ascent: Option<f32>,
+    font_sizing: FontSizing,
+    resolver_source: WindowParamsFaceResolver<'_>,
+) -> Option<(FrameParams, Vec<WindowParams>)> {
     let frame = evaluator.frame_manager().get(frame_id)?;
     let frame_is_selected = evaluator
         .frame_manager()
@@ -3158,7 +3321,7 @@ pub(crate) fn collect_layout_params_with_font_sizing_and_cache(
             .frame_manager()
             .window_parameter(*win_id, &Value::symbol(&NEOMACS_CURSOR_EFFECT))
             .unwrap_or(Value::NIL);
-        if let Some(wp) = window_params_from_neovm_with_font_sizing_and_cache(
+        if let Some(wp) = window_params_from_neovm_with_font_sizing_and_resolver(
             window,
             buffer,
             frame,
@@ -3175,7 +3338,8 @@ pub(crate) fn collect_layout_params_with_font_sizing_and_cache(
             window_cursor_effect,
             x_cursor_fore_pixel,
             font_sizing,
-            gui_distant_cache,
+            resolver_source,
+            WindowParamsScope::FullWindow,
         ) {
             tracing::debug!(
                 "layout window cursor: win={} selected={} minibuffer={} kind={:?} width={} color=#{:06x} window-cursor-type={:?}",
@@ -3213,7 +3377,7 @@ pub(crate) fn collect_layout_params_with_font_sizing_and_cache(
                 .frame_manager()
                 .window_parameter(mini_leaf.id(), &Value::symbol(&NEOMACS_CURSOR_EFFECT))
                 .unwrap_or(Value::NIL);
-            if let Some(wp) = window_params_from_neovm_with_font_sizing_and_cache(
+            if let Some(wp) = window_params_from_neovm_with_font_sizing_and_resolver(
                 mini_leaf,
                 buffer,
                 frame,
@@ -3230,7 +3394,8 @@ pub(crate) fn collect_layout_params_with_font_sizing_and_cache(
                 window_cursor_effect,
                 x_cursor_fore_pixel,
                 font_sizing,
-                gui_distant_cache,
+                resolver_source,
+                WindowParamsScope::FullWindow,
             ) {
                 tracing::debug!(
                     "layout window cursor: win={} selected={} minibuffer=true kind={:?} width={} color=#{:06x} window-cursor-type={:?}",
@@ -6558,6 +6723,27 @@ pub struct FaceResolver {
             Option<neovm_core::emacs_core::SymId>,
         )],
     >,
+    /// True when the `default` face itself specified both foreground and
+    /// background colors, so constructor fallback colors never affect resolution.
+    has_explicit_default_colors: bool,
+}
+
+/// RAII scope guard that binds a window's filter parameters and window id on a
+/// [`FaceResolver`] and unconditionally clears both on drop.
+///
+/// Clearing on drop guarantees that neither stale `:window` filter parameters
+/// nor transient Lisp `Value`s can leak across windows or survive when a GUI
+/// `FaceResolver` is parked across layout passes.
+#[must_use = "WindowFaceResolverScope resets window filter state on drop"]
+pub(crate) struct WindowFaceResolverScope<'a> {
+    resolver: &'a FaceResolver,
+}
+
+impl Drop for WindowFaceResolverScope<'_> {
+    fn drop(&mut self) {
+        self.resolver.current_window_parameters.borrow_mut().clear();
+        self.resolver.current_window_id.set(None);
+    }
 }
 
 /// Shared-source interning for face compositions, mirroring GNU's face cache
@@ -6643,6 +6829,19 @@ impl ComposedSourceCache {
         // insert methods), where the journal is already empty; clearing it
         // here keeps that invariant explicit rather than accidental.
         self.speculation_journal.clear();
+    }
+
+    /// Evict folded named-face entries that depended on a buffer-local
+    /// `face-remapping-alist`. Those folds can embed Lisp `Value`s from the
+    /// remapping alist (not `FaceTable`) and are keyed by raw `alist_bits`;
+    /// clearing them across pass boundaries prevents GC ABA reuse from
+    /// surfacing unrooted `Value`s while keeping pure `FaceTable` folds warm.
+    fn evict_alist_dependent_named_specs(&mut self) {
+        let before = self.named_specs.len();
+        self.named_specs
+            .retain(|_, entry| entry.alist_bits == 0 || entry.alist_bits == ALIST_INDEPENDENT);
+        let removed = before.saturating_sub(self.named_specs.len());
+        self.len = self.len.saturating_sub(removed);
     }
 }
 
@@ -6778,6 +6977,7 @@ impl ComposedSourcePin {
     /// named specifications dropped (see below).
     pub(crate) fn apply_to(&self, resolver: &mut FaceResolver) {
         if resolver.face_table.same_snapshot(&self.table) {
+            self.cache.borrow_mut().evict_alist_dependent_named_specs();
             resolver.composed_sources = std::rc::Rc::clone(&self.cache);
             return;
         }
@@ -7079,6 +7279,8 @@ impl FaceResolver {
         let frame_font_domain =
             FrameFontDomain::for_frame(window_system.is_some(), default_font_size);
         let neo_default = FixedFace::Default.resolve(face_table);
+        let has_explicit_default_colors =
+            neo_default.foreground.is_some() && neo_default.background.is_some();
         let mut df = ResolvedFace::default();
         df.frame_font = true;
         if let Some(color) = neo_default.foreground.as_ref() {
@@ -7158,6 +7360,7 @@ impl FaceResolver {
             near_same_color_threshold,
             committed_gui_distant_cache: std::sync::Arc::default(),
             font_encoding_charset_alist: std::sync::Arc::from([]),
+            has_explicit_default_colors,
         }
     }
 
@@ -7170,6 +7373,89 @@ impl FaceResolver {
             .map(neovm_core::emacs_core::fontset::parse_font_encoding_charset_alist)
             .unwrap_or_default();
         self.font_encoding_charset_alist = std::sync::Arc::from(pairs);
+    }
+
+    pub(crate) fn same_face_table(&self, table: &FaceTable) -> bool {
+        self.face_table.same_snapshot(table)
+    }
+
+    pub(crate) fn matches_font_encoding_charset_alist_vars(&self, vars: VariableView<'_>) -> bool {
+        match vars.value_without_buffer(
+            neovm_core::emacs_core::eval::BufferlessAccess::ExplicitDefault,
+            LayoutVar::FontEncodingCharsetAlist.sym_id(),
+        ) {
+            Some(alist) => {
+                neovm_core::emacs_core::fontset::font_encoding_charset_alist_matches_pairs(
+                    alist,
+                    &self.font_encoding_charset_alist,
+                )
+            }
+            None => self.font_encoding_charset_alist.is_empty(),
+        }
+    }
+
+    /// True when this resolver is a pure GUI resolver with no TTY root leases
+    /// or TTY realization state, so it may safely be parked across frames once
+    /// [`Self::reset_transient_window_state`] clears transient window values.
+    pub(crate) fn is_parkable_gui_resolver(&self) -> bool {
+        self.is_window_system()
+            && self.face_table_roots.is_none()
+            && self.tty_face_source.is_none()
+            && self.realized_basic_faces.is_none()
+    }
+
+    /// Clear every per-window transient slot, diagnostic buffer, and
+    /// `face-remapping-alist`-dependent named-face fold so zero transient or
+    /// non-`FaceTable` Lisp `Value`s survive when parking across layout passes.
+    pub(crate) fn reset_transient_window_state(&self) {
+        self.current_window_parameters.borrow_mut().clear();
+        self.current_window_id.set(None);
+        self.invalid_face_references.borrow_mut().clear();
+        self.composed_sources
+            .borrow_mut()
+            .evict_alist_dependent_named_specs();
+    }
+
+    /// O(1) reuse check when this resolver was just prepared by
+    /// `realize_frame_fonts` in the same layout pass with no intervening Lisp.
+    pub(crate) fn can_reuse_prepared_frame_resolver(&self, frame: &Frame) -> bool {
+        !self.has_tty_realization()
+            && self.has_explicit_default_colors
+            && self.default_face.font_size.to_bits() == frame.font_pixel_size.to_bits()
+            && self.current_window_parameters.borrow().is_empty()
+            && self.current_window_id.get().is_none()
+    }
+
+    /// True when this prepared resolver produces identical `WindowParams` face
+    /// resolutions to constructing a fresh resolver for `(face_table, frame,
+    /// vars, font_sizing)`.
+    pub(crate) fn can_reuse_for_window_params(
+        &self,
+        face_table: &FaceTable,
+        frame: &Frame,
+        vars: VariableView<'_>,
+        font_sizing: FontSizing,
+    ) -> bool {
+        if self.has_tty_realization()
+            || !self.has_explicit_default_colors
+            || !self.same_face_table(face_table)
+            || self.font_sizing != font_sizing
+            || self.near_same_color_threshold != face_near_same_color_threshold_from_vars(vars)
+            || !self.current_window_parameters.borrow().is_empty()
+            || self.current_window_id.get().is_some()
+        {
+            return false;
+        }
+        let frame_ws = frame
+            .effective_window_system()
+            .and_then(|v| v.as_bare_symbol_name());
+        if self.window_system.as_deref() != frame_ws {
+            return false;
+        }
+        if self.default_face.font_size.to_bits() != frame.font_pixel_size.to_bits() {
+            return false;
+        }
+        self.matches_font_encoding_charset_alist_vars(vars)
     }
 
     /// Resolve a `charset` text/overlay/category property value into a
@@ -7573,6 +7859,20 @@ impl FaceResolver {
     /// Call at each window boundary alongside `set_current_window_parameters`.
     pub fn set_current_window_id(&self, window_id: Option<u64>) {
         self.current_window_id.set(window_id);
+    }
+
+    /// Bind window-scoped face filter state for the duration of one window
+    /// layout pass; automatically resets `current_window_parameters` and
+    /// `current_window_id` on drop so transient Lisp `Value`s can never escape
+    /// the window scope or leak into a parked resolver.
+    pub(crate) fn enter_window_scope(
+        &self,
+        params: Vec<(Value, Value)>,
+        window_id: Option<u64>,
+    ) -> WindowFaceResolverScope<'_> {
+        self.set_current_window_parameters(params);
+        self.set_current_window_id(window_id);
+        WindowFaceResolverScope { resolver: self }
     }
 
     /// The window whose faces are currently being resolved (see

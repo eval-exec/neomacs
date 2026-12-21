@@ -1461,6 +1461,55 @@ pub fn parse_font_encoding_charset_alist(alist: Value) -> Vec<(SymId, Option<Sym
     pairs
 }
 
+/// Compare a live `font-encoding-charset-alist` value against a previously
+/// parsed [`parse_font_encoding_charset_alist`] snapshot without allocating.
+///
+/// Mirrors [`parse_font_encoding_charset_alist`] exactly: first-entry-wins per
+/// source symbol (including invalid targets recorded as `None`), with Floyd's
+/// tortoise-and-hare cycle detection on the outer list spine.
+pub fn font_encoding_charset_alist_matches_pairs(
+    alist: Value,
+    pairs: &[(SymId, Option<SymId>)],
+) -> bool {
+    let mut matched = 0usize;
+    let mut slow = alist;
+    let mut fast = alist;
+    let mut advance_slow = false;
+    while fast.is_cons() {
+        let entry = fast.cons_car();
+        if entry.is_cons()
+            && let Some(key) = entry.cons_car().as_bare_symbol_id()
+            && !pairs[..matched]
+                .iter()
+                .any(|(existing, _)| *existing == key)
+        {
+            let Some(&(expected_key, expected_target)) = pairs.get(matched) else {
+                return false;
+            };
+            if expected_key != key {
+                return false;
+            }
+            let target = entry
+                .cons_cdr()
+                .as_bare_symbol_id()
+                .filter(|mapped| charset_exists(resolve_sym(*mapped)));
+            if expected_target != target {
+                return false;
+            }
+            matched += 1;
+        }
+        fast = fast.cons_cdr();
+        if advance_slow {
+            slow = slow.cons_cdr();
+        }
+        advance_slow = !advance_slow;
+        if fast.is_cons() && fast.bits() == slow.bits() {
+            break;
+        }
+    }
+    matched == pairs.len()
+}
+
 /// Resolve an explicit `charset` text/overlay property value using a
 /// pre-parsed [`parse_font_encoding_charset_alist`] snapshot.
 pub fn preferred_charset_from_property_with_pairs(

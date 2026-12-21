@@ -8660,7 +8660,13 @@ fn invalid_named_face_diagnostics_in_buffer_region(
     let Some(buf) = eval.edit.buffers.get(buffer_id) else {
         return Vec::new();
     };
-    let face = Value::symbol("face");
+    if from >= to || buf.text_props_is_empty() {
+        return Vec::new();
+    }
+    let face = Value::from_sym_id(neovm_value::intern::WellKnown::Face.id());
+    if !buf.text_props_has_property_anywhere(face) {
+        return Vec::new();
+    }
     let mut pos = buf.emacs_byte_pos_to_char_pos_clamped(from);
     let end = buf.emacs_byte_pos_to_char_pos_clamped(to);
     let mut diagnostics = Vec::new();

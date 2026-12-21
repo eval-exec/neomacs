@@ -678,6 +678,17 @@ impl DisplayRowMeasurementMode {
         matches!(self, Self::ConcreteFont)
     }
 
+    pub(crate) fn resolve_ascii_byte_advance_px(
+        self,
+        measured: f32,
+        fallback_adv: f32,
+        face_char_w: f32,
+    ) -> f32 {
+        let measured = Some(measured);
+        let minimum = self.minimum_glyph_advance_px(measured, face_char_w);
+        self.quantization().resolve(measured, fallback_adv, minimum)
+    }
+
     fn minimum_glyph_advance_px(self, measured: Option<f32>, logical_advance_px: f32) -> f32 {
         match self {
             // GNU GUI redisplay takes an ordinary character's width from the
@@ -736,6 +747,44 @@ fn realized_selection_for_resolved_face<'face>(
     .with_fontset(frame, face_id.get(), face_epoch)
 }
 
+/// Resolved per-byte printable-ASCII advances and uniform vertical metrics for
+/// one concrete GUI face.
+///
+/// Shared by [`measure_gui_ascii_segment`] and direct `TextExtentGeometry`
+/// measurement so both use the exact same `resolved_face_ascii_metrics`,
+/// `:box`, and `overline-margin` vertical metric rules.
+pub(crate) struct ResolvedGuiAsciiFaceMetrics {
+    pub(crate) ascii_widths: [f32; 128],
+    pub(crate) vertical: Option<crate::display_row::builder::DisplayRowVerticalMetrics>,
+}
+
+pub(crate) fn resolve_gui_ascii_face_metrics(
+    service: &mut FontMetricsService,
+    face_id: FaceId,
+    face: &ResolvedFace,
+    mode: DisplayRowMeasurementMode,
+    overline_margin: crate::types::OverlineMargin,
+) -> Option<ResolvedGuiAsciiFaceMetrics> {
+    let device_scale = service.device_scale();
+    let default_family = neomacs_display_protocol::face::default_font_family();
+    let selection = realized_selection_for_resolved_face(
+        Some(&*service),
+        face_id,
+        face,
+        default_family.as_ref(),
+    );
+    let resolved = service.resolved_face_ascii_metrics(selection);
+    let box_type = BoxType::from_gnu_code(face.box_type).unwrap_or_default();
+    let box_edge = positive_box_edge_px_for_parts(box_type, face.box_line_width, device_scale);
+    let overline_margin = positive_overline_margin_px(face.overline, overline_margin, device_scale);
+    let vertical =
+        resolve_ascii_vertical_metrics(resolved.ascii_vertical, mode, box_edge, overline_margin)?;
+    Some(ResolvedGuiAsciiFaceMetrics {
+        ascii_widths: resolved.ascii_widths,
+        vertical,
+    })
+}
+
 /// Zero-allocation printable-ASCII measurement for `GUI_ROW_GEOMETRY_ONLY` on
 /// classified plain-text segments (`!has_tab && !has_wide && composed.is_empty()`).
 ///
@@ -763,30 +812,14 @@ pub(crate) fn measure_gui_ascii_segment<B: crate::neovm_bridge::LayoutBufferView
     let quantization = mode.quantization();
 
     let (ascii_widths, vertical) = if let Some(service) = font_metrics.as_mut() {
-        let device_scale = service.device_scale();
-        let default_family = neomacs_display_protocol::face::default_font_family();
-        let selection = realized_selection_for_resolved_face(
-            Some(&*service),
-            face_id,
-            face,
-            default_family.as_ref(),
-        );
-        let resolved = service.resolved_face_ascii_metrics(selection);
-        let box_type = BoxType::from_gnu_code(face.box_type).unwrap_or_default();
-        let box_edge = positive_box_edge_px_for_parts(box_type, face.box_line_width, device_scale);
-        let overline_margin =
-            positive_overline_margin_px(face.overline, overline_margin, device_scale);
-        let Some(vmetrics) = resolve_ascii_vertical_metrics(
-            resolved.ascii_vertical,
-            mode,
-            box_edge,
-            overline_margin,
-        ) else {
+        let Some(resolved) =
+            resolve_gui_ascii_face_metrics(service, face_id, face, mode, overline_margin)
+        else {
             // Heterogeneous per-character ASCII vertical metrics (e.g. mixed
             // fallback fonts): defer to the canonical per-character path.
             return GuiAsciiSegmentMeasure::Fallback;
         };
-        (Some(resolved.ascii_widths), vmetrics)
+        (Some(resolved.ascii_widths), resolved.vertical)
     } else {
         (None, None)
     };

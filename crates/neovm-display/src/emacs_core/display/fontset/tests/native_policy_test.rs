@@ -1225,3 +1225,76 @@ fn captured_chain_rendering_stage_groups_for_charset_matches_canonical() {
         .collect();
     assert_eq!(promoted_matching_families, vec!["IsoSans", "UnicodeMono"]);
 }
+
+#[test]
+fn font_encoding_charset_alist_matches_pairs_matches_parser_semantics() {
+    use super::super::{
+        font_encoding_charset_alist_matches_pairs, parse_font_encoding_charset_alist,
+    };
+    use neovm_eval::emacs_core::eval::Context;
+    use neovm_value::tagged::value::TaggedValue as Value;
+
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    let entry = |k: &'static str, v: Value| Value::cons(Value::symbol(k), v);
+
+    // Empty / non-list values match empty pairs.
+    assert!(font_encoding_charset_alist_matches_pairs(Value::NIL, &[]));
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        Value::NIL,
+        &[(intern("ascii"), Some(intern("iso-8859-1")))]
+    ));
+
+    // Standard alist with duplicate key (first entry wins) and invalid-target shadowing.
+    let alist = Value::list(vec![
+        entry("ascii", Value::symbol("iso-8859-1")),
+        entry("ascii", Value::symbol("unicode")), // shadowed by first entry
+        entry("iso-8859-1", Value::fixnum(42)),   // invalid target shadows later valid entry
+        entry("iso-8859-1", Value::symbol("ascii")),
+        entry("unicode", Value::symbol("iso-8859-1")),
+    ]);
+    let parsed = parse_font_encoding_charset_alist(alist);
+    assert_eq!(
+        parsed,
+        vec![
+            (intern("ascii"), Some(intern("iso-8859-1"))),
+            (intern("iso-8859-1"), None),
+            (intern("unicode"), Some(intern("iso-8859-1"))),
+        ]
+    );
+    assert!(font_encoding_charset_alist_matches_pairs(alist, &parsed));
+
+    // Mutated, truncated, extended, or reordered pairs must fail to match.
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        alist,
+        &parsed[..2]
+    ));
+    let mut extended = parsed.clone();
+    extended.push((intern("extra"), Some(intern("ascii"))));
+    assert!(!font_encoding_charset_alist_matches_pairs(alist, &extended));
+    let mut reordered = parsed.clone();
+    reordered.swap(0, 2);
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        alist, &reordered
+    ));
+    let mut changed_val = parsed.clone();
+    changed_val[0].1 = Some(intern("unicode"));
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        alist,
+        &changed_val
+    ));
+    let mut unshadowed = parsed.clone();
+    unshadowed[1].1 = Some(intern("ascii"));
+    assert!(!font_encoding_charset_alist_matches_pairs(
+        alist,
+        &unshadowed
+    ));
+
+    // Circular list must terminate cleanly without hanging and agree with parser.
+    let head = Value::cons(entry("ascii", Value::symbol("iso-8859-1")), Value::NIL);
+    head.set_cdr(head);
+    let cyclic_parsed = parse_font_encoding_charset_alist(head);
+    assert!(font_encoding_charset_alist_matches_pairs(
+        head,
+        &cyclic_parsed
+    ));
+}
