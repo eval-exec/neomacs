@@ -203,6 +203,35 @@ fn ghostel_perf_bench_1500_lines() {
     }
     let text_extent_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
 
+    // 6b. TextExtentGeometry query over visible viewport (window-text-pixel-size fast path, 20 iters)
+    let visible_start = neovm_edit::buffer::LispCharPos1::new(line_starts[1475] as i64);
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {}) (goto-char (point-max)))",
+        visible_start.as_i64()
+    ))
+    .expect("position visible viewport for TextExtentGeometry");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let geom_scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: visible_start,
+        end: end_pos,
+        width: Some(1200),
+        height: None,
+    };
+    let t0 = Instant::now();
+    for _ in 0..20 {
+        let _ = engine
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                geom_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("TextExtentGeometry query");
+    }
+    let text_extent_geom_ms = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+
     eprintln!("\n=== Ghostel 1500-line Headless Layout Benchmark ===");
     eprintln!("1. Full cold layout (50 rows):       {full_ms:7.3} ms/frame");
     eprintln!(
@@ -234,6 +263,7 @@ fn ghostel_perf_bench_1500_lines() {
         scroll_v7_stats.window_classes.values().collect::<Vec<_>>(),
     );
     eprintln!("6. TextExtent query (50 rows):       {text_extent_ms:7.3} ms/query");
+    eprintln!("6b. TextExtentGeometry (visible):    {text_extent_geom_ms:7.3} ms/query");
     eprintln!("===================================================\n");
 }
 
@@ -643,4 +673,154 @@ fn preserved_vscroll_replay_matches_full_layout_on_clipped_cursor_and_eob_filler
         inc_eob, ref_eob,
         "indicate-empty-lines fillers on EOB replay with vscroll=7 must match full layout"
     );
+}
+
+#[test]
+fn published_gui_text_extent_matches_canonical_with_cjk_display_and_vscroll() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    // Position window-start so the last 25 lines (including EOB) fit inside the viewport.
+    let start_pos = neovm_edit::buffer::LispCharPos1::new(line_starts[1475] as i64);
+    let mid_end = neovm_edit::buffer::LispCharPos1::new(line_starts[1490] as i64);
+    let eob_pos = eval
+        .edit
+        .buffers
+        .get(buf_id)
+        .unwrap()
+        .point_max_lisp_char_pos();
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {}) (goto-char (point-max)))",
+        start_pos.as_i64()
+    ))
+    .expect("position viewport near EOB");
+
+    for vscroll in [0.0f64, 7.0f64] {
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, vscroll, true, true)
+            .expect("set vscroll");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        let cases = [
+            (
+                "full-eob-geometry",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: eob_pos,
+                    width: Some(1200),
+                    height: None,
+                },
+                true,
+            ),
+            (
+                "full-eob-geometry-unbounded-width",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: eob_pos,
+                    width: None,
+                    height: None,
+                },
+                true,
+            ),
+            (
+                "interior-end-geometry",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: mid_end,
+                    width: Some(1200),
+                    height: None,
+                },
+                true,
+            ),
+            (
+                "y-limit-geometry",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: eob_pos,
+                    width: Some(1200),
+                    height: std::num::NonZeroUsize::new(200),
+                },
+                true,
+            ),
+            (
+                "narrow-width-declines-to-canonical",
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: start_pos,
+                    end: mid_end,
+                    width: Some(40),
+                    height: None,
+                },
+                false,
+            ),
+        ];
+
+        for (label, scope, expect_published_hit) in cases {
+            let published = warm.query_published_gui_rows(&eval, frame_id, win_id, scope);
+            assert_eq!(
+                published.is_some(),
+                expect_published_hit,
+                "vscroll={vscroll} case={label}: unexpected published hit={}",
+                published.is_some()
+            );
+
+            let fast = warm
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    scope,
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("fast TextExtent query");
+            let mut cold = crate::font::metrics::test_catalog::layout_engine();
+            let canonical = cold
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    scope,
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("canonical TextExtent query");
+
+            let fast_rows = &fast.geometry().expect("fast geometry").rows;
+            let canonical_rows = &canonical.geometry().expect("canonical geometry").rows;
+            let summarize = |rows: &[neovm_core::window::DisplayRowSnapshot]| {
+                rows.iter()
+                    .map(|r| {
+                        (
+                            r.row,
+                            r.y,
+                            r.height,
+                            r.end_x,
+                            r.start_buffer_pos,
+                            r.end_buffer_pos,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                summarize(fast_rows),
+                summarize(canonical_rows),
+                "vscroll={vscroll} case={label}: published TextExtent rows must match canonical"
+            );
+            assert_eq!(
+                fast.end(),
+                canonical.end(),
+                "vscroll={vscroll} case={label}: query end must match canonical"
+            );
+        }
+    }
 }
