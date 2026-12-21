@@ -561,6 +561,13 @@ redisplay that does not show the CJK line is an error."
           (neomacs-perf-workload--lsp-message 120))
     (fundamental-mode))
    ((equal scenario "copy-mode-position-queries")
+    (require 'ghostel)
+    ;; Pinned ghostel installs `ghostel--focus-change' globally on focus/window
+    ;; hooks, which invokes the native-module symbol `ghostel--focus-event'
+    ;; without checking `ghostel--term' or `fboundp'.  Stub it to return nil
+    ;; when the native module is absent (matching native mode-1004 off).
+    (unless (fboundp 'ghostel--focus-event)
+      (fset 'ghostel--focus-event #'ignore))
     (rename-buffer "copy-mode-position-queries" t)
     (let ((inhibit-modification-hooks t))
       (dotimes (i 1500)
@@ -569,21 +576,33 @@ redisplay that does not show the CJK line is an error."
                           i (* i 2654435761)))
           (put-text-property start (+ start 6) 'face 'font-lock-keyword-face)
           (put-text-property (+ start 7) (+ start 16) 'face 'font-lock-string-face))))
-    (fundamental-mode)
-    (setq-local mode-line-format
-                '(:eval (format "[Copy L%d]" (line-number-at-pos))))
-    (let ((ov (make-overlay (point-max) (point-max))))
-      (overlay-put ov 'after-string (propertize " " 'face '(:inverse-video t))))
-    (pop-to-buffer (current-buffer))
+    (ghostel-mode)
+    (setq ghostel--cursor-char-pos (point-max))
     (goto-char (point-min))
     (forward-line 1400)
-    (set-window-start (selected-window) (point) t)
-    (forward-line 5)
-    (set-window-vscroll (selected-window) 7 t t)
+    ;; Enter copy mode with point away from `ghostel--cursor-char-pos' and
+    ;; before displaying the buffer so `ghostel--fake-cursor-overlay' is
+    ;; materialized immediately and live-terminal anchoring hooks do not run.
+    (let ((start-pos (point)))
+      (ghostel-copy-mode)
+      (unless (eq ghostel--input-mode 'copy)
+        (error "copy-mode-position-queries: expected ghostel copy mode, got %S"
+               ghostel--input-mode))
+      (unless (overlayp ghostel--fake-cursor-overlay)
+        (error "copy-mode-position-queries: expected ghostel--fake-cursor-overlay"))
+      (pop-to-buffer (current-buffer))
+      (delete-other-windows)
+      (set-window-start (selected-window) start-pos t)
+      (goto-char start-pos)
+      (forward-line 5)
+      (set-window-vscroll (selected-window) 7 t t))
     ;; Publish a real redisplay snapshot before the timed loop so GUI runs
-    ;; exercise steady-state copy-mode point motion (`pos-visible-in-window-p`
-    ;; / `posn-at-point`) rather than cold first-layout cost.
-    (redisplay t))
+    ;; exercise steady-state `ghostel-copy-mode' point motion
+    ;; (`pos-visible-in-window-p` / `posn-at-point`) rather than cold
+    ;; first-layout cost.
+    (redisplay t)
+    (unless (overlayp ghostel--fake-cursor-overlay)
+      (error "copy-mode-position-queries: fake-cursor overlay cleared by redisplay")))
    ((equal scenario "pixel-scroll-vscroll")
     (rename-buffer "pixel-scroll-vscroll" t)
     (let ((inhibit-modification-hooks t))
