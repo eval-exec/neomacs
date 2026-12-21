@@ -1667,22 +1667,19 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
     let display_prop_at = |byte: usize| {
         buffer.layout_text_prop_at_emacs_byte_pos(EmacsBytePos::new(byte), display_prop)
     };
-    let char_offset_at = |byte: usize| -> Result<usize, RouteRefusal> {
+    let scan_limit = EmacsBytePos::new(line_end_byte.saturating_add(1));
+    let next_display_change_after = |byte: usize| {
         buffer
-            .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(byte))
-            .get()
-            .checked_sub(row_charpos.max(0) as usize)
-            .ok_or(RouteRefusal::Boundary)
-    };
-    let next_change_after = |byte: usize| {
-        buffer
-            .layout_next_text_prop_boundary_after_emacs_byte_pos(EmacsBytePos::new(byte))
+            .layout_next_single_text_prop_change_after_emacs_byte_pos_bounded(
+                EmacsBytePos::new(byte),
+                display_prop,
+                scan_limit,
+            )
             .map(|change| change.get())
             .filter(|&change| change > byte)
     };
 
-    let line_end = buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(line_end_byte));
-
+    let mut line_end_cache = None;
     let mut scan = RoutedRowDisplayScan {
         replacements: Vec::new(),
         hazards: Vec::new(),
@@ -1690,7 +1687,12 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
     let mut probe_byte = start_byte;
     loop {
         if let Some(value) = display_prop_at(probe_byte) {
-            let probe_offset = char_offset_at(probe_byte)?;
+            let probe_char =
+                buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(probe_byte));
+            let probe_offset = probe_char
+                .get()
+                .checked_sub(row_charpos.max(0) as usize)
+                .ok_or(RouteRefusal::Boundary)?;
             // The routable class: a plain, property-less, single-line string
             // of unambiguous-width chars, anchored strictly inside the line
             // (a row-start anchor replays into the loop's segment-0
@@ -1745,13 +1747,16 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
             let candidate =
                 content.filter(|_| probe_byte > start_byte && probe_byte < line_end_byte);
             let Some((content, advance_cols)) = candidate else {
+                // Any later replacement or hazard on this line sits past
+                // `probe_offset`: if routed coverage reaches `probe_offset`,
+                // this first hazard already refuses; if coverage stops earlier,
+                // later items are never reached.
                 scan.hazards.push((probe_offset, hazard_reason));
-                let Some(change) = next_change_after(probe_byte) else {
-                    break;
-                };
-                probe_byte = change;
-                continue;
+                break;
             };
+            let line_end = *line_end_cache.get_or_insert_with(|| {
+                buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(line_end_byte))
+            });
             // Covered extent: the producer's rule, not a second copy of it.
             // `ReplacementCoveredSpan` owns "how far does one display property
             // reach", and it takes the SOURCE so the overlay-vs-text branch
@@ -1764,8 +1769,8 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
                     value,
                     overlay: None,
                 },
-                buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(probe_byte)),
-                next_change_after(probe_byte)
+                probe_char,
+                next_display_change_after(probe_byte)
                     .map(|change| {
                         buffer.layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(change))
                     })
@@ -1794,9 +1799,15 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
             probe_byte = buffer
                 .layout_char_pos_to_emacs_byte_pos(span.resume())
                 .get();
+            if probe_byte > line_end_byte {
+                break;
+            }
             continue;
         }
-        let Some(change) = next_change_after(probe_byte) else {
+        if probe_byte >= line_end_byte {
+            break;
+        }
+        let Some(change) = next_display_change_after(probe_byte) else {
             break;
         };
         if change > line_end_byte {
