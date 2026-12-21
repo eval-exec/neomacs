@@ -9503,10 +9503,9 @@ impl LayoutEngine {
         }
         let history = self.frame_visual_histories.get(frame_id)?;
         // A `display (when ...)` form can inspect `(point-max)` or buffer state
-        // changed by the off-screen edit; require `NoSites`.
-        if history
-            .display_when_for(window_id)
-            .is_some_and(|r| r.record != crate::display_when::DisplayWhenRecord::NoSites)
+        // changed by the off-screen edit; fail closed unless `NoSites` is proven.
+        if history.display_when_for(window_id)?.record
+            != crate::display_when::DisplayWhenRecord::NoSites
         {
             return None;
         }

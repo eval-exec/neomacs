@@ -726,8 +726,8 @@ fn append_at_eob_on_nonempty_last_line_uses_edit_replay_with_exact_parity() {
         "appending on a non-empty ends_at_zv last row must use edit replay, got stats: {stats:?}"
     );
     assert!(
-        stats.reused_rows >= 25,
-        "expected rows above the last EOB line to be reused, got stats: {stats:?}"
+        stats.relaid_body_rows <= 2 && stats.reused_rows >= 25,
+        "expected only the last EOB line to be relaid and all rows above reused, got stats: {stats:?}"
     );
     assert_eq!(
         inc_trace, ref_trace,

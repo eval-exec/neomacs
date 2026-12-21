@@ -1931,13 +1931,29 @@ impl RetainedWindowMatrix {
             let last_truncated = self.display_snapshot.rows.iter().any(|snap| {
                 snap.row == *last_idx as i64 && snap.truncated_end_buffer_pos.is_some()
             });
-            if last_row.continued || last_truncated {
+            if last_row.continued
+                || last_truncated
+                || last_row.ends_in_ellipsis
+                || last_row.ends_in_newline_from_string
+            {
                 return Err(CursorOnlyDecline::EditTouchesViewport);
             }
             let last_end = last_row.end_charpos as i64;
-            let zv_strictly_below = last_row
-                .next_buffer_row_start()
-                .is_some_and(|next| (next as i64) < self.key.buffer_size);
+            // Verify `last_end` is a real newline in the buffer so no invisible
+            // suffix or display replacement was consumed past `last_end`.
+            let ends_at_real_newline = live_buffer.is_some_and(|buffer| {
+                let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
+                    neovm_core::buffer::CharPos0::new(last_row.end_charpos),
+                );
+                buffer.char_at_emacs_byte_pos(byte) == Some('\n')
+            });
+            if !ends_at_real_newline {
+                return Err(CursorOnlyDecline::EditTouchesViewport);
+            }
+            let zv_strictly_below = last_row.next_buffer_row_start().is_some_and(|next| {
+                let next_i64 = next as i64;
+                next_i64 < self.key.buffer_size && next_i64 < curr.buffer_size
+            });
             if !zv_strictly_below || dirty_start <= last_end {
                 return Err(CursorOnlyDecline::EditTouchesViewport);
             }
