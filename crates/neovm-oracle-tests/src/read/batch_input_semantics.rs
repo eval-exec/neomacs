@@ -28,8 +28,8 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[cfg(test)]
 fn probe_batch_readers(engine: &str, binary: &std::path::Path) -> BatchReaderProbe {
-    use crate::common::oracle_sandbox::{project_root, OracleSandbox};
-    use neomacs_melpa_test_support::{output_with_timeout_pinned, CommandError};
+    use crate::common::oracle_sandbox::{OracleSandbox, project_root};
+    use neomacs_melpa_test_support::{CommandError, output_with_timeout_pinned};
     use std::process::Stdio;
     use std::time::Duration;
 
