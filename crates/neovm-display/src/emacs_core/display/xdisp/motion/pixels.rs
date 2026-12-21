@@ -22,16 +22,25 @@ pub(crate) fn backward_extent(
     offset: i64,
 ) -> Result<Option<BackwardPixelExtent>, Flow> {
     debug_assert!(offset < 0);
+    let char_h = eval
+        .frame_manager()
+        .get(frame)
+        .map_or(16.0, |f| f64::from(f.char_height.max(1.0)));
+    let est_lines = ((offset.unsigned_abs() as f64) / char_h)
+        .ceil()
+        .clamp(1.0, 32.0) as usize;
     let Some(source) = eval.edit.buffers.get(buffer) else {
         return Ok(None);
     };
-    let mut start = measurement::backtrack(source, origin, 1);
-    // Start near the requested anchor. Wrapped lines and larger pixel
-    // displacements expand through the same canonical row query below.
-    let mut count = 4usize;
+    let mut start = measurement::backtrack(source, origin, est_lines);
+    // Start near the requested anchor using `RowGeometry` (skips per-char
+    // `DisplayPoint`s while still populating `QueryCache` for the immediately
+    // following `pos-visible-in-window-p` query). Wrapped lines and larger
+    // pixel displacements expand through the loop.
+    let mut count = est_lines.saturating_add(1).max(2);
     let mut progress_guard = super::MeasurementProgressGuard::new();
     loop {
-        let Some(snapshot) = measurement::query(
+        let Some(snapshot) = measurement::query_row_geometry(
             eval,
             frame,
             window,
