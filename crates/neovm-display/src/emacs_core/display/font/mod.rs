@@ -5574,7 +5574,10 @@ struct CompositionFontPassCache {
     overlays_empty: bool,
     no_text_face_props: bool,
     no_charset_props: bool,
-    resolved_fonts: rustc_hash::FxHashMap<CompositionFontCacheKey, Option<String>>,
+    resolved_fonts: rustc_hash::FxHashMap<
+        CompositionFontCacheKey,
+        Option<neovm_eval::emacs_core::eval::data::face::RealizedFontObjectKey>,
+    >,
 }
 
 impl CompositionFontPassCache {
@@ -5791,12 +5794,12 @@ fn composition_font_or_frame_at_with_pass(
             match cached_entry {
                 None => return None,
                 Some(obj_key) => {
-                    if let Some(existing) = eval
-                        .frame_manager()
-                        .get(frame_id)
-                        .and_then(|frame| frame.face_realization.opened_font_objects.get(obj_key))
-                        .copied()
-                    {
+                    if let Some(existing) = eval.frame_manager().get(frame_id).and_then(|frame| {
+                        frame
+                            .face_realization
+                            .opened_font_objects
+                            .get_owned(obj_key)
+                    }) {
                         return Some(existing);
                     }
                 }
@@ -5829,10 +5832,15 @@ fn composition_font_or_frame_at_with_pass(
             }
             return None;
         };
-        let obj_key = realized_font_object_key(face_ref, &matched);
+        let device_scale_bits = frame_device_scale(eval.frame_manager(), frame_id)
+            .get()
+            .to_bits();
+        let key_ref = realized_font_object_key_ref(face_ref, &matched, device_scale_bits);
         let font_object =
-            realized_face_font_object_with_key(eval, frame_id, face_ref, &matched, obj_key.clone());
-        cache.resolved_fonts.insert(lookup_key, Some(obj_key));
+            realized_face_font_object_with_key_ref(eval, frame_id, face_ref, &matched, key_ref);
+        cache
+            .resolved_fonts
+            .insert(lookup_key, Some(key_ref.to_owned_key()));
         return Some(font_object);
     }
 
@@ -6187,33 +6195,38 @@ pub(crate) fn internal_char_font(
     ))
 }
 
-/// The Lisp font object for this realization, built once per opened font.
+/// The Lisp font object for this opened strike, built once per frame per
+/// font-cache generation.
 ///
-/// GNU returns `face->font` (`src/font.c` `Finternal_char_font`). A later
-/// call with the same realized font is `eq` to the first. Face realization
-/// clears the map, so the next face change builds one new object.
+/// Matches GNU `font_open_entity` (`src/font.c:2935-2986`) and
+/// `Finternal_char_font`: repeated calls resolving the same opened strike stay
+/// `eq` across face-attribute edits and across `font-at` / `internal-char-font`
+/// / composition interleavings, and retire cleanly on `(clear-font-cache)` or
+/// display-host rotation.
 pub(crate) fn realized_face_font_object(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     face: &RuntimeFace,
     matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch,
 ) -> Value {
-    let key = realized_font_object_key(face, matched);
-    realized_face_font_object_with_key(eval, frame_id, face, matched, key)
+    let device_scale_bits = frame_device_scale(eval.frame_manager(), frame_id)
+        .get()
+        .to_bits();
+    let key_ref = realized_font_object_key_ref(face, matched, device_scale_bits);
+    realized_face_font_object_with_key_ref(eval, frame_id, face, matched, key_ref)
 }
 
-fn realized_face_font_object_with_key(
+fn realized_face_font_object_with_key_ref(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     face: &RuntimeFace,
     matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch,
-    key: String,
+    key_ref: neovm_eval::emacs_core::eval::data::face::RealizedFontObjectKeyRef<'_>,
 ) -> Value {
     if let Some(existing) = eval
         .frame_manager()
         .get(frame_id)
-        .and_then(|frame| frame.face_realization.opened_font_objects.get(&key))
-        .copied()
+        .and_then(|frame| frame.face_realization.opened_font_objects.get(key_ref))
     {
         return existing;
     }
@@ -6222,31 +6235,24 @@ fn realized_face_font_object_with_key(
         frame
             .face_realization
             .opened_font_objects
-            .insert(key, font_object);
+            .insert(key_ref.to_owned_key(), font_object);
     }
     font_object
 }
 
-fn realized_font_object_key(
+fn realized_font_object_key_ref<'a>(
     face: &RuntimeFace,
-    matched: &neovm_eval::emacs_core::eval::ResolvedFontMatch,
-) -> String {
+    matched: &'a neovm_eval::emacs_core::eval::ResolvedFontMatch,
+    device_scale_bits: u32,
+) -> neovm_eval::emacs_core::eval::data::face::RealizedFontObjectKeyRef<'a> {
     let font = &matched.font;
-    match face.height {
-        None => format!(
-            "{}@{}:{}",
-            font.resolved.identity.stable_key, font.metrics.pixel_size, font.resolved.family
-        ),
-        Some(FaceHeight::Absolute(tenths)) => format!(
-            "{}@{}:{}:h=a{tenths}",
-            font.resolved.identity.stable_key, font.metrics.pixel_size, font.resolved.family
-        ),
-        Some(FaceHeight::Relative(scale)) => format!(
-            "{}@{}:{}:h=r{:016x}",
-            font.resolved.identity.stable_key,
-            font.metrics.pixel_size,
-            font.resolved.family,
-            scale.to_bits()
+    neovm_eval::emacs_core::eval::data::face::RealizedFontObjectKeyRef {
+        stable_key: font.resolved.identity.stable_key.as_str(),
+        pixel_size: font.metrics.pixel_size,
+        device_scale_bits,
+        family: font.resolved.family.as_str(),
+        height: neovm_eval::emacs_core::eval::data::face::RealizedFontHeightKey::from_face_height(
+            face.height.as_ref(),
         ),
     }
 }
