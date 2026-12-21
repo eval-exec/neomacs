@@ -118,7 +118,7 @@ fn face_geometry_matches_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let root = neomacs_infra::workspace_root();
     let artifacts = TestScratchDir::new("gui-face-geometry-x11").expect("create owned GUI scratch");

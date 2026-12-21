@@ -8,7 +8,7 @@
 //! before.
 //!
 //! The expected matrix below records GNU Emacs 31.1's answers
-//! (`$NEOVM_FORCE_ORACLE_PATH -Q --batch` evaluating `memq`/`assq` across
+//! (`$GNU_EMACS_ORACLE_BIN -Q --batch` evaluating `memq`/`assq` across
 //! `symbols-with-pos-enabled` = `nil`/`t`, yielding rows
 //! `OP swp=N TARGET ELEMENT INDEX`, the index of the matched cell).
 //! Each case is checked against GNU's expected value, against the builtin

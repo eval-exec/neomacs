@@ -336,7 +336,7 @@ fn run_sweep(seed: u64, batches: u64, k: usize) -> usize {
 
 /// Small, fast smoke variant that runs in the normal suite.  In the default
 /// snapshot mode this compares neomacs against itself (a structural/round-trip
-/// check); with `NEOVM_FORCE_ORACLE_PATH` set it is a real GNU differential.
+/// check); with `GNU_EMACS_ORACLE_BIN` set it is a real GNU differential.
 #[test]
 fn regex_parity_proptest_smoke() {
     if !oracle_prop_enabled() {
@@ -349,8 +349,8 @@ fn regex_parity_proptest_smoke() {
 /// Full ≥50k-case sweep, one test per seed stream so the four ~13.5k-case
 /// sweeps run in parallel instead of serially behind one watchdog. In snapshot
 /// mode each is a structural self-check. All non-snapshot modes compare every
-/// batch with GNU Emacs found on `PATH` or selected via
-/// `NEOVM_FORCE_ORACLE_PATH`.
+/// batch with the checked GNU Emacs oracle (`GNU_EMACS_ORACLE_BIN`, defaulting
+/// to `./tmp/gnu-emacs-oracle/bin/emacs`).
 fn regex_parity_full_seed(seed: u64) {
     if !oracle_prop_enabled() {
         return;

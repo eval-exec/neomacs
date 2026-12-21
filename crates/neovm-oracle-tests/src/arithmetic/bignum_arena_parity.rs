@@ -7,7 +7,7 @@
 //! non-numbers must still take GNU's coercing or signalling paths.
 //!
 //! Expectations are GNU's, refreshed with `NEOVM_ORACLE_MODE=refresh
-//! UPDATE_EXPECT=1 NEOVM_FORCE_ORACLE_PATH=...`; never hand-written.
+//! UPDATE_EXPECT=1 GNU_EMACS_ORACLE_BIN=...`; never hand-written.
 
 use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 

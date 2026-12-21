@@ -39,7 +39,7 @@ fn gnu_oracle_binary() -> PathBuf {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GNU 31.1 GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GNU 31.1 GUI oracle"
     );
     oracle.executable_path().to_path_buf()
 }

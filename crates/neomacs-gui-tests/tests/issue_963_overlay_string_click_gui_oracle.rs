@@ -107,7 +107,7 @@ fn assert_matches_gnu(neo_backend: GuiBackend) {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neomacs_test_env::neomacs_binary_path(&root);
 
@@ -333,7 +333,7 @@ fn issue_963_real_x11_mouse_click_on_overlay_inlay_matches_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neomacs_test_env::neomacs_binary_path(&root);
     let gnu_scratch = neomacs_test_env::TestScratchDir::new("gui-issue-963-x11-click-gnu")

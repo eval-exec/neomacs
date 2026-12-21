@@ -178,7 +178,7 @@ fn editors(root: &Path) -> [(&'static str, PathBuf); 2] {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs"
     );
     let neo = neomacs_test_env::neomacs_binary_path(root);
     [("gnu", oracle.executable_path()), ("neo", neo)]

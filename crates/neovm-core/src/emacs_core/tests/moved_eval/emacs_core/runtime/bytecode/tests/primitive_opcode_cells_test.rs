@@ -2,7 +2,7 @@
 
 //! GNU primitive opcodes bypass function cells; genuine Bcall/eval/funcall
 //! and apply still resolve them. Refresh fixtures from GNU 31.1 with
-//! `UPDATE_EXPECT=1 NEOVM_FORCE_ORACLE_PATH=/path/to/emacs cargo nextest run ...`.
+//! `UPDATE_EXPECT=1 GNU_EMACS_ORACLE_BIN=/path/to/emacs cargo nextest run ...`.
 //! Threading: evaluator state and Lisp roots belong to this test's mutator;
 //! scoped compiler overrides contain only scalar settings and restore on exit.
 

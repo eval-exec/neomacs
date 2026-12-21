@@ -7,7 +7,7 @@
 //! oracle features: CAIRO DBUS FREETYPE GIF GLIB GMP GNUTLS GSETTINGS HARFBUZZ JPEG LCMS2 LIBXML2 MODULES NOTIFY INOTIFY PDUMPER PNG RSVG SECCOMP THREADS TIFF TOOLKIT_SCROLL_BARS TREE_SITTER WEBP X11 XDBE XIM XINERAMA XINPUT2 XPM XRANDR GTK3 ZLIB
 //!
 //! Run against a fresh candidate and the checked oracle:
-//! `NEOVM_ORACLE_MODE=verify NEOVM_FORCE_ORACLE_PATH="$oracle"`
+//! `NEOVM_ORACLE_MODE=verify GNU_EMACS_ORACLE_BIN="$oracle"`
 //! `NEOMACS_BIN="$candidate/runtime/neomacs"`
 //! `NEOMACS_RUNTIME_ROOT="$candidate/runtime-root"`
 //! `cargo nextest run --locked --cargo-profile release-fast -p neovm-oracle-tests`

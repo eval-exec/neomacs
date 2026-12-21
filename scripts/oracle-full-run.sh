@@ -12,7 +12,8 @@
 # arm is an independent test under the ordinary oracle watchdog.
 #
 # Environment:
-#   NEOVM_FORCE_ORACLE_PATH  Pinned GNU Emacs 31.1 binary; defaults to emacs.
+#   GNU_EMACS_ORACLE_BIN     Pinned GNU Emacs 31.1 binary; defaults to
+#                            $root/tmp/gnu-emacs-oracle/bin/emacs.
 #   NEOMACS_BIN              Optimized pdump Neomacs binary; defaults to
 #                            $CARGO_TARGET_DIR/release/neomacs (or
 #                            target/release/neomacs).
@@ -37,9 +38,9 @@ die() {
 }
 
 # --- GNU Emacs 31.1 oracle -------------------------------------------------
-oracle="${NEOVM_FORCE_ORACLE_PATH:-$(command -v emacs 2>/dev/null || true)}"
-[ -n "$oracle" ] || die "no GNU Emacs oracle found: set NEOVM_FORCE_ORACLE_PATH to the pinned GNU Emacs 31.1 binary"
-[ -x "$oracle" ] || die "NEOVM_FORCE_ORACLE_PATH=$oracle is not executable"
+oracle="${GNU_EMACS_ORACLE_BIN:-$root/tmp/gnu-emacs-oracle/bin/emacs}"
+[ -n "$oracle" ] || die "no GNU Emacs oracle found: set GNU_EMACS_ORACLE_BIN to the pinned GNU Emacs 31.1 binary"
+[ -x "$oracle" ] || die "GNU_EMACS_ORACLE_BIN=$oracle is not executable (build ./tmp/gnu-emacs-oracle or set GNU_EMACS_ORACLE_BIN)"
 oracle_version="$("$oracle" --version 2>/dev/null | head -1)"
 case "$oracle_version" in
     *"GNU Emacs 31.1"*) ;;
@@ -73,7 +74,7 @@ esac
 # NEOMACS_RUNTIME_ROOT mirrors the CI convention.
 export NEOMACS_BIN="$binary"
 export NEOMACS_RUNTIME_ROOT="$root"
-export NEOVM_FORCE_ORACLE_PATH="$oracle"
+export GNU_EMACS_ORACLE_BIN="$oracle"
 export NEOVM_ORACLE_MODE="$mode"
 export TMPDIR="${TMPDIR:-/tmp}"
 export RUST_LOG="${RUST_LOG:-error}"

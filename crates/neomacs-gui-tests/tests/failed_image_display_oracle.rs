@@ -79,7 +79,7 @@ fn failed_image_display_geometry_and_hollow_box_match_gnu() {
     let fixture =
         root.join("crates/neomacs-gui-tests/fixtures/failed-image-display-oracle/init.el");
 
-    // 1. Attested GNU Emacs 31.1 oracle run (NEOVM_FORCE_ORACLE_PATH required).
+    // 1. Attested GNU Emacs 31.1 oracle run (GNU_EMACS_ORACLE_BIN required).
     let gnu_program = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))
@@ -250,7 +250,7 @@ fn inline_media_row_paint_order_matches_gnu() {
     let fixture =
         root.join("crates/neomacs-gui-tests/fixtures/inline-media-paint-order-oracle/init.el");
 
-    // 1. Attested GNU Emacs 31.1 oracle run (NEOVM_FORCE_ORACLE_PATH required).
+    // 1. Attested GNU Emacs 31.1 oracle run (GNU_EMACS_ORACLE_BIN required).
     let gnu_program = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))

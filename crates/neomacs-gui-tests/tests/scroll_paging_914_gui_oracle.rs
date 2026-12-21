@@ -76,7 +76,7 @@ fn scroll_paging_914_40x40_burst_and_8x8x8x8_match_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neomacs_test_env::neomacs_binary_path(&root);
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
@@ -276,7 +276,7 @@ fn scroll_burst_914_redisplay_count_matches_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neomacs_test_env::neomacs_binary_path(&root);
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
@@ -363,7 +363,7 @@ fn scroll_preserve_x_914_wrapped_cjk_tabs_match_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neomacs_test_env::neomacs_binary_path(&root);
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)

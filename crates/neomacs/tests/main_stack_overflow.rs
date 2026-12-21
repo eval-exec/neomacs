@@ -411,51 +411,10 @@ fn batch_signal_after_a_guard_fallback_shows_each_lisp_frame_once() {
     }
 }
 
-/// The pinned GNU reference's executable: `GNU_EMACS_BINARY`, or `src/emacs`
-/// under the `GNU_EMACS_SOURCE` checkout, or the CI oracle install.  A
-/// missing reference is a hard error: this suite asserts parity with the
-/// pinned GNU, so silently substituting a recorded number would hide a
-/// moved or absent oracle.
+/// The pinned GNU 31.1 oracle resolved through the shared attested resolver
+/// (`GNU_EMACS_ORACLE_BIN`, defaulting to `./tmp/gnu-emacs-oracle/bin/emacs`).
 fn oracle_binary() -> PathBuf {
-    if let Some(binary) = std::env::var_os("GNU_EMACS_BINARY") {
-        let binary = PathBuf::from(binary);
-        if binary.is_file() {
-            return binary;
-        }
-    }
-    if let Some(source) = std::env::var_os("GNU_EMACS_SOURCE") {
-        let binary = PathBuf::from(source).join("src").join("emacs");
-        if binary.is_file() {
-            return binary;
-        }
-    }
-    let ci = PathBuf::from("/opt/gnu-emacs-oracle/bin/emacs");
-    if ci.is_file() {
-        return ci;
-    }
-    panic!(
-        "the exactness oracle is required: set GNU_EMACS_SOURCE to the pinned \
-         emacs-31.1 checkout, GNU_EMACS_BINARY to its executable, or provide \
-         /opt/gnu-emacs-oracle/bin/emacs; refusing to assert the \
-         bytecode-stack depth without the pinned reference"
-    );
-}
-
-/// Check once that the resolved oracle is the pinned GNU Emacs 31.1.
-fn oracle_version_checked(binary: &std::path::Path) {
-    static CHECKED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    CHECKED.get_or_init(|| {
-        let output = Command::new(binary)
-            .args(["-Q", "--batch", "--eval", "(princ emacs-version)"])
-            .output()
-            .unwrap_or_else(|error| panic!("run {}: {error}", binary.display()));
-        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-        text.push_str(&String::from_utf8_lossy(&output.stderr));
-        assert!(
-            text.starts_with("31.1"),
-            "the exactness oracle must be GNU Emacs 31.1 (got {text:?})"
-        );
-    });
+    neomacs_test_oracle::gnu::gnu_oracle().executable_path()
 }
 
 /// The recorded pinned-GNU answers for one form label.  Each value was
@@ -509,7 +468,6 @@ fn recorded_answer(label: &str) -> (String, String, u64) {
 /// them without the comparison (used only to record a new form's values).
 fn gnu_expected(label: &str, form: &str) -> (String, String, u64) {
     let binary = oracle_binary();
-    oracle_version_checked(&binary);
     let output = Command::new(&binary)
         .args(["-Q", "--batch", "--eval", form])
         .output()
@@ -546,7 +504,6 @@ fn gnu_expected(label: &str, form: &str) -> (String, String, u64) {
 /// version check as [`gnu_expected`]) and return its `key` line.
 fn gnu_line(key: &str, form: &str) -> String {
     let binary = oracle_binary();
-    oracle_version_checked(&binary);
     let output = Command::new(&binary)
         .args(["-Q", "--batch", "--eval", form])
         .output()

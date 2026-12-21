@@ -16,7 +16,7 @@
 //! absolute widths cancels the engines' different default font metrics.
 //! GNU's own deltas are the authority; Neo's must match them.
 //!
-//! Prerequisites: GNU GUI Emacs 31.1 (`NEOVM_FORCE_ORACLE_PATH`), Xvfb and
+//! Prerequisites: GNU GUI Emacs 31.1 (`GNU_EMACS_ORACLE_BIN`), Xvfb and
 //! ImageMagick `import`, as for the other native GUI suites.
 
 use std::path::{Path, PathBuf};

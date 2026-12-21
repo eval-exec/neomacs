@@ -75,7 +75,7 @@ jobs:
       # oracle and tui suites run against.
       - name: Point the oracle helpers at the pinned GNU build
         if: inputs.suite == 'core' || inputs.suite == 'oracle'
-        run: echo "NEOVM_FORCE_ORACLE_PATH=/opt/gnu-emacs-oracle/bin/emacs" >> "$GITHUB_ENV"
+        run: echo "GNU_EMACS_ORACLE_BIN=/opt/gnu-emacs-oracle/bin/emacs" >> "$GITHUB_ENV"
 
       - name: Set up Rust tooling
         uses: ./.github/actions/setup-rust

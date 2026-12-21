@@ -480,11 +480,11 @@ jobs:
             "${{ steps.oracle.outputs.emacs }}"
 
       # Oracle families resolve GNU through the attested resolver
-      # (neomacs-test-oracle) from NEOVM_FORCE_ORACLE_PATH, and a missing
+      # (neomacs-test-oracle) from GNU_EMACS_ORACLE_BIN, and a missing
       # oracle panics inside them rather than skipping.
       - name: Run the macOS neovm-core suite
         env:
-          NEOVM_FORCE_ORACLE_PATH: ${{ steps.oracle.outputs.emacs }}
+          GNU_EMACS_ORACLE_BIN: ${{ steps.oracle.outputs.emacs }}
         run: |
           cargo nextest run \
             --archive-file neomacs-macos-tests.tar.zst \
@@ -576,7 +576,7 @@ jobs:
           LOGNAME: exec
           HOSTNAME: oracle-host
           EMAIL: exec@oracle-host
-          NEOVM_FORCE_ORACLE_PATH: ${{ steps.oracle.outputs.emacs }}
+          GNU_EMACS_ORACLE_BIN: ${{ steps.oracle.outputs.emacs }}
           NEOVM_ORACLE_MODE: verify
           NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
           NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
@@ -1060,7 +1060,7 @@ jobs:
 
       - name: Prefetch pinned Tree-sitter grammars
         env:
-          NEOVM_FORCE_ORACLE_PATH: /opt/gnu-emacs-oracle/bin/emacs
+          GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
         # Verified entries short-circuit, so each retry re-fetches only the
         # grammars whose GitHub clone failed (TLS EOFs are transient).
         run: |
@@ -1117,7 +1117,7 @@ jobs:
       - name: Run evaluator tests with VM profiling
         env:
           NEOVM_ORACLE_MODE: snapshot
-          NEOVM_FORCE_ORACLE_PATH: /opt/gnu-emacs-oracle/bin/emacs
+          GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
           NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
         run: cargo nextest run --cargo-profile release-fast -p neovm-eval --locked --features vm-profile --no-fail-fast
 
@@ -1190,7 +1190,7 @@ jobs:
       NEXTEST_FILTER: ${{ matrix.filter }}
       NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
-      NEOMACS_MELPA_ORACLE_EMACS: /opt/gnu-emacs-oracle/bin/emacs
+      GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
       NEOMACS_GUI_TEST_BACKEND: x11
     steps:
       - *checkout
@@ -1431,11 +1431,11 @@ jobs:
       NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       # display_line_numbers::native_line_number_gui_matrix_capacity_matches_attested_gnu
       # compares live X11 getters with the attested GNU GUI oracle and states
-      # that requirement as NEOVM_ORACLE_MODE=verify + NEOVM_FORCE_ORACLE_PATH
+      # that requirement as NEOVM_ORACLE_MODE=verify + GNU_EMACS_ORACLE_BIN
       # (the same pair nextest-shards uses). Supply them rather than weaken
       # the test's "unsupported setup is a failure, never a skip" contract.
       NEOVM_ORACLE_MODE: verify
-      NEOVM_FORCE_ORACLE_PATH: /opt/gnu-emacs-oracle/bin/emacs
+      GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
     steps:
       - *checkout
       - *prepare_workspace_tmp

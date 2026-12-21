@@ -257,7 +257,7 @@ fn x11_frame_monitor_workarea_matches_gnu_across_ewmh_and_gtk_workareas() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neo_binary(&root);
 
@@ -315,7 +315,7 @@ fn x11_frame_monitor_workarea_ignores_stale_property_without_ewmh_wm_check_like_
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neo_binary(&root);
 

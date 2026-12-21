@@ -171,7 +171,7 @@ fn macos_menu_bar_geometry_and_mode_toggles_match_gnu() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
     let neomacs_bin = neo_binary(&root);
 
@@ -611,7 +611,7 @@ mod native_nsmenu_e2e {
         let oracle = neomacs_test_oracle::gnu::gnu_oracle();
         assert!(
             oracle.is_attested(),
-            "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+            "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
         );
         let gnu_events = observe_gnu_event_shape(
             &root,
@@ -1454,7 +1454,7 @@ mod native_nsmenu_e2e {
         let oracle = neomacs_test_oracle::gnu::gnu_oracle();
         assert!(
             oracle.is_attested(),
-            "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+            "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
         );
         let gnu = observe_hook_boundary(
             &root,
@@ -1598,7 +1598,7 @@ mod native_nsmenu_e2e {
         let oracle = neomacs_test_oracle::gnu::gnu_oracle();
         assert!(
             oracle.is_attested(),
-            "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+            "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
         );
         let gnu = observe_hook_flow(&root, "gui-macos-hook-flow-gnu", &oracle.executable_path());
         let neo = observe_hook_flow(&root, "gui-macos-hook-flow-neo", &neo_binary(&root));

@@ -145,7 +145,7 @@ fn coding_mnemonics_preserve_full_emacs_characters_like_gnu_on_x11() {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
-        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+        "set GNU_EMACS_ORACLE_BIN to the pinned GUI oracle"
     );
     let neo = neomacs_test_env::neomacs_binary_path(&root);
     let run_scratch_1 =

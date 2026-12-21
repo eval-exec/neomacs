@@ -99,7 +99,7 @@ fn assert_probe_completed(observation: &Observation, name: &str) {
 fn percent_inputs_follow_live_eval_like_gnu() {
     // The workspace's one resolver attests GNU, and the canonical-build
     // probe refuses a same-version rebuild with a non-canonical Lisp tree.
-    // There is deliberately no `ORACLE_EMACS`/PATH fallback here.
+    // There is deliberately no legacy env or PATH fallback here.
     let gnu_program = neomacs_tui_tests::gnu_oracle_program();
     let gnu = run_probe("GNU", gnu_program, true);
     assert_probe_completed(&gnu, "GNU");
