@@ -1246,7 +1246,7 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
             &const {
                 spec(
                     ScenarioId::CopyModePositionQueries,
-                    "GUI pos-visible-in-window-p and posn-at-point queries across visible lines with :eval mode-line, preserved vscroll, and EOB after-string overlay",
+                    "GUI pos-visible-in-window-p and posn-at-point queries across visible lines in revision-pinned ghostel-copy-mode with preserved vscroll and fake-cursor overlay",
                     GUI_DEFAULT,
                     20,
                     MetricName::PerOperationWallTime,
