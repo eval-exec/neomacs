@@ -1172,6 +1172,7 @@ impl LayoutEngine {
         let snapshot = neovm_core::window::WindowDisplaySnapshot {
             window_id: published.window_id,
             content_kind: published.content_kind,
+            cell_origin: published.cell_origin,
             rows: shifted_rows,
             body_rows: shifted_body_rows,
             points: shifted_points,
@@ -1180,8 +1181,14 @@ impl LayoutEngine {
             chrome_strings: Default::default(),
             regions: published.regions,
             regions_materialized: published.regions_materialized,
+            text_area_left_offset: published.text_area_left_offset,
+            mode_line_height: published.mode_line_height,
+            header_line_height: published.header_line_height,
+            tab_line_height: published.tab_line_height,
             line_number_cols: published.line_number_cols,
             line_number_pixel_width: published.line_number_pixel_width,
+            line_number_row_capacity: published.line_number_row_capacity,
+            buffer_modiff: published.buffer_modiff,
             logical_cursor: None,
             logical_cursor_dimensions: None,
             phys_cursor: None,
@@ -1193,6 +1200,7 @@ impl LayoutEngine {
             window_end_record: None,
             layout_freshness: None,
             display_when_status: published.display_when_status,
+            fontified_span_memo: Default::default(),
             ..Default::default()
         };
         Some(WindowLayoutQuery::new(query_end, Some(snapshot)))

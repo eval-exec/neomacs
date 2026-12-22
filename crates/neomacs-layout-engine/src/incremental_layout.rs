@@ -416,8 +416,10 @@ pub struct RetainedWindowKey {
     /// (`set-window-display-table` + in-place `aset` / glyph-vector edits).
     pub window_display_table: neovm_core::window::DisplayVarFingerprint,
     /// Raw `Value::bits()` of buffer-local/global `face-remapping-alist`
-    /// observed when this retained matrix was built (pairs with `display_vars`
-    /// to catch both rebindings and in-place `setcar`/`setcdr` mutations).
+    /// observed when this retained matrix was built. Detects rebindings
+    /// (including direct `Buffer::set_buffer_local` calls), while
+    /// `display_vars` (`DisplayVarFingerprint`) detects in-place
+    /// `setcar`/`setcdr` mutations.
     pub face_remapping_alist_bits: usize,
 }
 
@@ -774,6 +776,7 @@ impl RetainedWindowKey {
             && prev.overlay_modified_tick == curr.overlay_modified_tick
             && prev.overlay_arrows == curr.overlay_arrows
             && prev.window_display_table == curr.window_display_table
+            && prev.face_remapping_alist_bits == curr.face_remapping_alist_bits
     }
 
     /// Whether a window may take the pure-scroll fast path: every layout input is
