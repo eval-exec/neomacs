@@ -36,7 +36,9 @@ use std::ptr;
 use std::sync::{Arc, Mutex};
 use winapi::Interface;
 use winapi::shared::minwindef::{BOOL, FALSE, TRUE};
-use winapi::shared::winerror::{ERROR_INSUFFICIENT_BUFFER, HRESULT_FROM_WIN32, S_OK};
+use winapi::shared::winerror::{
+    DWRITE_E_NOFONT, ERROR_INSUFFICIENT_BUFFER, HRESULT_FROM_WIN32, S_OK,
+};
 use winapi::um::dwrite::{
     DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES, IDWriteFontFamily, IDWriteLocalizedStrings,
 };
@@ -197,6 +199,42 @@ impl FontBackend for DirectWriteBackend {
                 native_fallback_candidate(query).into_iter().collect()
             }
         }
+    }
+
+    /// An exact identity names one file face. For the whole-catalog scope,
+    /// DirectWrite places that face (`IDWriteFontCollection::GetFontFromFontFace`)
+    /// and only its family is enumerated, so the query costs one family
+    /// rather than every installed font. The catalog walk remains for faces
+    /// it cannot place: native identities, files it cannot open, and
+    /// variable-font instances that DirectWrite lists under another family.
+    fn list_candidates_for_identity(
+        &self,
+        query: &FontCandidateQuery,
+        identity: &ResolvedFontIdentity,
+    ) -> Vec<FontCandidate> {
+        if matches!(query.scope, FontCandidateScope::All) {
+            let placed = match place_identity(identity) {
+                IdentityPlacement::Static(Some(font)) => {
+                    Some(identity_candidates_in_family_of(&font, query, identity))
+                }
+                IdentityPlacement::Static(None) => Some(Vec::new()),
+                IdentityPlacement::Variable(font) => {
+                    Some(identity_candidates_in_family_of(&font, query, identity))
+                        .filter(|candidates| !candidates.is_empty())
+                }
+                IdentityPlacement::Unplaced => None,
+            };
+            if let Some(mut candidates) = placed {
+                if candidates.len() > 1 {
+                    self.gdi_family_order().sort(&mut candidates);
+                }
+                return candidates;
+            }
+        }
+        self.list_candidates(query)
+            .into_iter()
+            .filter(|candidate| candidate.matched.identity == *identity)
+            .collect()
     }
 
     fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
@@ -498,6 +536,83 @@ fn rebind_file_candidate_to_gdi_face(
         "rebound Windows font match to GDI-authoritative font file"
     );
     Some(rebound)
+}
+
+/// Where DirectWrite's system collection holds the file face an identity
+/// names.
+enum IdentityPlacement {
+    /// A face without variation axes. Every collection font with its
+    /// identity is the returned font or a simulated sibling in its family;
+    /// `None` means the collection does not hold the face.
+    Static(Option<Font>),
+    /// A variable face. Its named instances share the file and can sit in
+    /// other families, so this font's family is only the first place to
+    /// look.
+    Variable(Font),
+    /// DirectWrite cannot place the face; only a catalog walk can decide.
+    Unplaced,
+}
+
+fn place_identity(identity: &ResolvedFontIdentity) -> IdentityPlacement {
+    // DirectWrite places case spellings of a file but not its verbatim
+    // `\\?\` spelling, which the identity's file key equates. Open the
+    // face under the native spelling so DirectWrite and the key agree on
+    // which collection font is this file.
+    let Some(face) = identity
+        .file_path
+        .as_deref()
+        .and_then(|path| FontFile::new_from_path(&*PathComparison::HOST.native_spelling(path)))
+        .and_then(|file| {
+            file.create_face(identity.file_face_index(), DWRITE_FONT_SIMULATIONS_NONE)
+                .ok()
+        })
+    else {
+        return IdentityPlacement::Unplaced;
+    };
+    let Some(axes) = font_variations(&face) else {
+        return IdentityPlacement::Unplaced;
+    };
+    match (
+        FontCollection::system().font_from_face(&face),
+        axes.is_empty(),
+    ) {
+        (Ok(font), true) => IdentityPlacement::Static(Some(font)),
+        (Ok(font), false) => IdentityPlacement::Variable(font),
+        (Err(DWRITE_E_NOFONT), true) => IdentityPlacement::Static(None),
+        (Err(_), _) => IdentityPlacement::Unplaced,
+    }
+}
+
+/// The candidates with IDENTITY in FONT's family, as the whole-catalog
+/// enumeration would list them.
+fn identity_candidates_in_family_of(
+    font: &Font,
+    query: &FontCandidateQuery,
+    identity: &ResolvedFontIdentity,
+) -> Vec<FontCandidate> {
+    let Some(family) = font_family_of(font) else {
+        return Vec::new();
+    };
+    (0..family.get_font_count())
+        .filter_map(|index| family.font(index).ok())
+        .filter(|font| font_supports_query(font, query))
+        .filter_map(font_candidate_from_font)
+        .filter(|candidate| candidate.matched.identity == *identity)
+        .collect()
+}
+
+/// The family object FONT belongs to, which a lookup by name could confuse
+/// with another family sharing a localized name.
+fn font_family_of(font: &Font) -> Option<FontFamily> {
+    let mut family: *mut IDWriteFontFamily = ptr::null_mut();
+    // SAFETY: `font` owns a live COM `IDWriteFont`; on `S_OK`, DirectWrite
+    // returns an owned `IDWriteFontFamily` reference in `family`.
+    let status = unsafe { (*font.as_ptr()).GetFontFamily(&mut family) };
+    if status != S_OK || family.is_null() {
+        return None;
+    }
+    // SAFETY: `family` is a newly returned owned `IDWriteFontFamily`.
+    Some(FontFamily::take(unsafe { ComPtr::from_raw(family) }))
 }
 
 pub(super) fn open_font_face_from_identity(identity: &ResolvedFontIdentity) -> Option<FontFace> {

@@ -731,3 +731,203 @@ fn whole_catalog_candidates_follow_gdi_family_order_for_every_collection_object(
         "another collection object of the same fonts gives the same order"
     );
 }
+
+fn whole_catalog_identity_query() -> FontCandidateQuery {
+    FontCandidateQuery {
+        scope: FontCandidateScope::All,
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        any_of_chars: None,
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    }
+}
+
+/// The direct lookup answers what the whole-catalog walk answers, for
+/// every face in the catalog: collection faces, simulated siblings and
+/// variable-font instances included.
+#[test]
+fn identity_lookup_lists_what_the_catalog_walk_lists_for_every_face() {
+    let backend = DirectWriteBackend::default();
+    let query = whole_catalog_identity_query();
+    let catalog = backend.list_candidates(&query);
+    assert!(!catalog.is_empty(), "DirectWrite lists system fonts");
+    let mut placed = 0;
+    for candidate in &catalog {
+        let identity = &candidate.matched.identity;
+        let walked: Vec<_> = catalog
+            .iter()
+            .filter(|listed| listed.matched.identity == *identity)
+            .cloned()
+            .collect();
+        assert_eq!(
+            backend.list_candidates_for_identity(&query, identity),
+            walked,
+            "{identity:?}"
+        );
+        if matches!(
+            place_identity(identity),
+            IdentityPlacement::Static(Some(_)) | IdentityPlacement::Variable(_)
+        ) {
+            placed += 1;
+        }
+    }
+    assert!(
+        placed * 2 > catalog.len(),
+        "DirectWrite placed only {placed} of {} faces",
+        catalog.len()
+    );
+}
+
+/// fontdb reads a font file's name from the directory, DirectWrite from
+/// the registry, and the two can differ in case ("Fonts\cour.ttf" against
+/// "FONTS\COUR.TTF"); a canonicalized path carries the `\\?\` prefix, and
+/// a path built with `/` separators names the same file.
+/// Every spelling names one face, and DirectWrite places each without a
+/// catalog walk.
+#[test]
+fn an_identity_spelled_as_the_directory_spells_it_is_placed_directly() {
+    let backend = DirectWriteBackend::default();
+    let mut query = whole_catalog_identity_query();
+    query.scope =
+        FontCandidateScope::Family(FontFamilyName::new("Courier New").expect("valid family name"));
+    let courier = backend
+        .list_candidates(&query)
+        .into_iter()
+        .find(|candidate| candidate.matched.file_path().is_some())
+        .expect("Windows ships Courier New as a font file");
+    query.scope = FontCandidateScope::All;
+    // DirectWrite can list a simulated sibling with the same file face, so
+    // the expectation is what the catalog walk lists for the face.
+    let walked: Vec<_> = backend
+        .list_candidates(&query)
+        .into_iter()
+        .filter(|candidate| candidate.matched.identity == courier.matched.identity)
+        .collect();
+    let path = courier.matched.file_path().expect("file face").to_owned();
+    for spelling in [
+        path.clone(),
+        path.to_lowercase(),
+        path.to_uppercase(),
+        format!(r"\\?\{path}"),
+        path.replace('\\', "/"),
+    ] {
+        let identity = ResolvedFontIdentity::from_file_with_variations(
+            &spelling,
+            courier.matched.identity.file_face_index(),
+            None,
+            courier
+                .matched
+                .identity
+                .variation_coords
+                .as_slice()
+                .to_vec(),
+        );
+        assert_eq!(identity, courier.matched.identity, "{spelling}");
+        assert!(
+            matches!(
+                place_identity(&identity),
+                IdentityPlacement::Static(Some(_))
+            ),
+            "DirectWrite did not place {spelling}"
+        );
+        assert_eq!(
+            DirectWriteBackend::default().list_candidates_for_identity(&query, &identity),
+            walked,
+            "{spelling}"
+        );
+    }
+}
+
+/// A copy of a system font outside the collection is a different file.
+/// DirectWrite says so for the static face, and nothing is listed.
+#[test]
+fn a_face_outside_the_collection_is_absent_without_a_catalog_walk() {
+    let backend = DirectWriteBackend::default();
+    let mut query = whole_catalog_identity_query();
+    query.scope =
+        FontCandidateScope::Family(FontFamilyName::new("Courier New").expect("valid family name"));
+    let courier = backend
+        .list_candidates(&query)
+        .into_iter()
+        .find_map(|candidate| candidate.matched.file_path().map(str::to_owned))
+        .expect("Windows ships Courier New as a font file");
+    let copy = RemovedOnDrop(std::env::temp_dir().join(format!(
+        "neomacs-copy-of-courier-{}.ttf",
+        std::process::id()
+    )));
+    std::fs::copy(&courier, &copy.0).expect("copy the font file");
+    let identity = ResolvedFontIdentity::from_file_with_variations(
+        copy.0.to_str().expect("UTF-8 temp path"),
+        0,
+        None,
+        Vec::new(),
+    );
+    assert!(matches!(
+        place_identity(&identity),
+        IdentityPlacement::Static(None)
+    ));
+    query.scope = FontCandidateScope::All;
+    assert!(
+        backend
+            .list_candidates_for_identity(&query, &identity)
+            .is_empty()
+    );
+}
+
+/// A test file removed when the test ends, pass or fail.
+struct RemovedOnDrop(PathBuf);
+
+impl Drop for RemovedOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Observing an exact face (`observe_exact_font` with no usable family,
+/// `font_has_char_in_identity`) asks for one identity in the whole-catalog
+/// scope. That must not build a candidate for every installed font, which
+/// cost about 200 ms at Windows startup for 577 fonts.
+#[test]
+fn an_exact_identity_query_does_not_enumerate_the_whole_catalog() {
+    let backend = DirectWriteBackend::default();
+    let mut query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(
+            FontFamilyName::new("Courier New").expect("valid family name"),
+        ),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        any_of_chars: None,
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+    let courier = backend
+        .list_candidates(&query)
+        .into_iter()
+        .find(|candidate| candidate.matched.file_path().is_some())
+        .expect("Windows ships Courier New as a font file");
+    query.scope = FontCandidateScope::All;
+    let listed = backend.list_candidates_for_identity(&query, &courier.matched.identity);
+    assert!(listed.contains(&courier), "{listed:?}");
+    assert!(
+        listed
+            .iter()
+            .all(|candidate| candidate.matched.identity == courier.matched.identity),
+        "{listed:?}"
+    );
+    assert!(
+        backend
+            .candidate_cache
+            .lock()
+            .unwrap()
+            .get(&CandidateQueryKey::of(&query))
+            .is_none(),
+        "the identity query enumerated the whole catalog"
+    );
+}

@@ -4,6 +4,7 @@
 //! `neomacs_display_protocol::font::*`; bodies are unchanged from the
 //! pre-move protocol module.
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 
 /// Which platform font catalog discovered an identity.
@@ -231,6 +232,28 @@ impl PathComparison {
                 Self::Exact => ch,
                 Self::OrdinalIgnoreCase => fold_ordinal(ch),
             })
+    }
+
+    /// PATH as the host's file APIs spell it without a namespace prefix:
+    /// under [`Self::OrdinalIgnoreCase`] the verbatim `\\?\` prefix is
+    /// dropped (`\\?\UNC\server` becomes `\\server`) and every separator
+    /// is `\`. The result names the same file ([`Self::same_path`]); case
+    /// is kept. Use it when handing a path to a catalog that compares
+    /// spellings more strictly than the file system does.
+    pub fn native_spelling(self, path: &str) -> Cow<'_, str> {
+        match self {
+            Self::Exact => Cow::Borrowed(path),
+            Self::OrdinalIgnoreCase => {
+                let (prefix, rest) = without_verbatim_prefix(path);
+                if prefix.is_empty() && rest.len() == path.len() && !rest.contains('/') {
+                    return Cow::Borrowed(path);
+                }
+                let mut spelled = String::with_capacity(prefix.len() + rest.len());
+                spelled.push_str(prefix);
+                spelled.extend(rest.chars().map(|ch| if ch == '/' { '\\' } else { ch }));
+                Cow::Owned(spelled)
+            }
+        }
     }
 
     /// Whether A and B name the same file under this comparison.
@@ -649,6 +672,30 @@ mod tests {
                 FontFileKey::under(right, ntfs)
             );
         }
+    }
+
+    #[test]
+    fn native_spelling_drops_the_namespace_prefix_and_names_the_same_file() {
+        let ntfs = PathComparison::OrdinalIgnoreCase;
+        let spelled = [
+            (
+                r"\\?\C:\Windows\Fonts\cour.ttf",
+                r"C:\Windows\Fonts\cour.ttf",
+            ),
+            (r"\\?\UNC\server\share\a.ttf", r"\\server\share\a.ttf"),
+            ("C:/Windows/Fonts/COUR.TTF", r"C:\Windows\Fonts\COUR.TTF"),
+            (r"C:\WINDOWS\FONTS\COUR.TTF", r"C:\WINDOWS\FONTS\COUR.TTF"),
+        ];
+        for (path, native) in spelled {
+            assert_eq!(ntfs.native_spelling(path), native, "{path}");
+            assert!(ntfs.same_path(path, &ntfs.native_spelling(path)), "{path}");
+        }
+        assert!(matches!(
+            ntfs.native_spelling(r"C:\Fonts\a.ttf"),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let exact = PathComparison::Exact;
+        assert_eq!(exact.native_spelling(r"\\?\C:/a.ttf"), r"\\?\C:/a.ttf");
     }
 
     #[test]
