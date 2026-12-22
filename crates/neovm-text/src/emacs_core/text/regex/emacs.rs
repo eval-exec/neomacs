@@ -6577,6 +6577,22 @@ fn match_syntaxspec_at<H: Haystack + ?Sized>(
     if is != negate { Some(len) } else { None }
 }
 
+/// Whether the `jump` at JUMP_PC leads, through one more `jump`, back to an
+/// `on_failure_jump_loop` at LOOP_PC that is followed by the
+/// `on_failure_jump` of the alternation it repeats.
+///
+/// LOOP_PC is a guess until the jump chain lands on it: jump targets of sealed
+/// bytecode are op boundaries, which makes LOOP_PC and the op after it real.
+#[inline]
+fn alternation_star_returns_to(bytecode: &[u8], jump_pc: usize, loop_pc: usize) -> bool {
+    bytecode[loop_pc] == RegexOp::OnFailureJumpLoop as u8
+        && bytecode[loop_pc + 3] == RegexOp::OnFailureJump as u8
+        && jump_target(bytecode, jump_pc).is_some_and(|back| {
+            bytecode.get(back) == Some(&(RegexOp::Jump as u8))
+                && jump_target(bytecode, back) == Some(loop_pc)
+        })
+}
+
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// `SyntaxSpecSet`: char's syntax class is in the bitmask.
 #[inline]
@@ -8119,6 +8135,54 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                                 if quit_ctrl.poll_abort() {
                                     return None;
                                 }
+                                match match_charset_at(
+                                    pattern,
+                                    charset_op_pos,
+                                    text,
+                                    d,
+                                    stop,
+                                    target_multibyte,
+                                    translate,
+                                    syntax.lookup,
+                                ) {
+                                    Some(ch_len) => d += ch_len,
+                                    None => break,
+                                }
+                            }
+                            try_fail!('main_loop);
+                            continue 'main_loop;
+                        }
+                        // Alternation-star fusion: `\(?:[...]\|ALT\)*`, the
+                        // shape of a string-literal regexp, compiles to
+                        // `LOOP: OFJL exit; OFJ alt; Charset; Jump J; alt: ...;
+                        // J: Jump LOOP`. While the charset keeps matching, run
+                        // the loop here instead of dispatching four ops per
+                        // character. Both failure frames are still pushed each
+                        // time, so the backtracking order and the stack
+                        // overflow GNU signals on long input are unchanged.
+                        if SEALED
+                            && charset_op_pos >= 6
+                            && unsafe { *bytecode.get_unchecked(pc) } == RegexOp::Jump as u8
+                            && alternation_star_returns_to(bytecode, pc, charset_op_pos - 6)
+                        {
+                            let loop_pc = charset_op_pos - 6;
+                            let alt_pc = charset_op_pos - 3;
+                            let exit = ((alt_pc as i64) + bc_num!(loop_pc + 1) as i64) as usize;
+                            let alt =
+                                ((charset_op_pos as i64) + bc_num!(alt_pc + 1) as i64) as usize;
+                            loop {
+                                if quit_ctrl.poll_abort() {
+                                    return None;
+                                }
+                                // The charset consumed a character, so the loop
+                                // op's empty-iteration check cannot fire.
+                                debug_assert!(!check_infinite_loop(
+                                    frames,
+                                    FailureOrigin(loop_pc),
+                                    d
+                                ));
+                                push_failure_point!(loop_pc, exit, FailureInput::Restore(d));
+                                push_failure_point!(alt_pc, alt, FailureInput::Restore(d));
                                 match match_charset_at(
                                     pattern,
                                     charset_op_pos,
@@ -11467,6 +11531,14 @@ pub(crate) fn re_search_with_quit(
                         (Some(_), Some(FoldedScan::Sparse(bytes))) => Some(*bytes),
                         (Some(_), _) => None,
                     };
+                    // The remaining single-table scans: the folded table, which
+                    // admits no byte >= 0x80 of multibyte text, or the raw
+                    // fastmap, which may admit a continuation byte.
+                    let table_scan = match (translate, folded) {
+                        (None, _) => Some((&pattern.fastmap, pattern.target_multibyte)),
+                        (Some(_), Some(FoldedScan::Table(accept))) => Some((&**accept, false)),
+                        (Some(_), _) => None,
+                    };
                     if let Some(bytes) = sparse {
                         // The candidate first-byte set is tiny and pure ASCII
                         // (e.g. `{'('}` for the font-lock defun matchers, or
@@ -11509,16 +11581,14 @@ pub(crate) fn re_search_with_quit(
                             }
                             pos += 1;
                         }
-                    } else if let Some(FoldedScan::Table(accept)) = folded {
-                        let accept: &[bool; 256] = accept;
+                    } else if let Some((accept, skip_continuation)) = table_scan {
                         // GNU `while (range > lim && !fastmap[*d]) d++`, with
-                        // TRANSLATE and the fastmap folded into one table.  The
-                        // table admits no byte >= 0x80 of multibyte text, so no
-                        // continuation byte is ever a candidate.
+                        // TRANSLATE already folded into the table.
                         let hi = if end < text_len { end + 1 } else { text_len };
                         while pos <= end {
                             if pos < hi {
-                                match text[pos..hi].iter().position(|&b| accept[b as usize]) {
+                                let scan = AsciiScan::Table(accept);
+                                match scan_forward(&text[pos..hi], scan, skip_continuation) {
                                     Some(idx) => pos += idx,
                                     // Only the end of the text remains, when in range.
                                     None => pos = hi,
@@ -11592,27 +11662,6 @@ pub(crate) fn re_search_with_quit(
                             }
                             pos += 1;
                         }
-                    } else {
-                        while pos <= end {
-                            if pos > text_len {
-                                break;
-                            }
-                            if pattern.target_multibyte
-                                && pos < text_len
-                                && (text[pos] & 0xC0) == 0x80
-                            {
-                                pos += 1;
-                                continue;
-                            }
-                            if pos < text_len && !pattern.fastmap[text[pos] as usize] {
-                                pos += 1;
-                                continue;
-                            }
-                            if let Some(result) = try_candidate!(pos, end) {
-                                break 'scan Some((pos, result.1));
-                            }
-                            pos += 1;
-                        }
                     }
                 }
             } else {
@@ -11633,6 +11682,32 @@ pub(crate) fn re_search_with_quit(
         } else {
             // Backward search
             let end = start.saturating_sub((-range) as usize);
+            if bol_anchored && start <= text_len {
+                // As forward: only position 0 and the byte after a newline can
+                // match, so visit those with memrchr. A newline at `start - 1`
+                // yields `start`; one at `end - 1` yields `end`.
+                let first_ok = |pos: usize| {
+                    !use_fastmap
+                        || pos >= text_len
+                        || match translate {
+                            Some(table) => {
+                                pattern.fastmap[table.translate_byte(text[pos]) as usize]
+                            }
+                            None => pattern.fastmap[text[pos] as usize],
+                        }
+                };
+                let base = end.saturating_sub(1);
+                let after_newline =
+                    memchr::memrchr_iter(b'\n', &text[base..start]).map(|at| base + at + 1);
+                for pos in after_newline.chain((end == 0).then_some(0)) {
+                    if first_ok(pos)
+                        && let Some(result) = try_candidate!(pos, start)
+                    {
+                        break 'scan Some((pos, result.1));
+                    }
+                }
+                break 'scan None;
+            }
             if use_fastmap {
                 // A case-folded search scans with its folded table, as forward,
                 // built by the first search long enough to repay it.
@@ -12494,6 +12569,37 @@ fn re_search_haystack<H: Haystack + ?Sized>(
         } else {
             // Backward search
             let end = start.saturating_sub((-range) as usize);
+            if bol_anchored && start <= text_len {
+                // As forward: only position 0 and the byte after a newline can
+                // match, so visit those with memrchr, last chunk first. A
+                // newline at `start - 1` yields `start`; one at `end - 1`
+                // yields `end`.
+                let first_ok = |pos: usize| {
+                    !use_fastmap
+                        || pos >= text_len
+                        || match translate {
+                            Some(table) => {
+                                pattern.fastmap[table.translate_byte(text.byte(pos)) as usize]
+                            }
+                            None => pattern.fastmap[text.byte(pos) as usize],
+                        }
+                };
+                let base = end.saturating_sub(1);
+                let (first, second) = text.chunks(base, start);
+                let after_newline = [(base + first.len(), second), (base, first)]
+                    .into_iter()
+                    .flat_map(|(base, chunk)| {
+                        memchr::memrchr_iter(b'\n', chunk).map(move |at| base + at + 1)
+                    });
+                for pos in after_newline.chain((end == 0).then_some(0)) {
+                    if first_ok(pos)
+                        && let Some(result) = try_candidate!(pos, start)
+                    {
+                        break 'scan Some((pos, result.1));
+                    }
+                }
+                break 'scan None;
+            }
             if use_fastmap {
                 // A case-folded search scans with its folded table, as forward,
                 // built by the first search long enough to repay it.
@@ -12652,7 +12758,7 @@ enum AsciiScan<'a> {
     Table(&'a [bool; 256]),
 }
 
-#[inline]
+#[inline(always)]
 fn scan_forward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Option<usize> {
     match scan {
         AsciiScan::Sparse(SparseAsciiFastmap::One(b0)) => memchr::memchr(b0, hay),
@@ -12660,10 +12766,48 @@ fn scan_forward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Opt
         AsciiScan::Sparse(SparseAsciiFastmap::Three(b0, b1, b2)) => {
             memchr::memchr3(b0, b1, b2, hay)
         }
-        AsciiScan::Table(accept) => hay
-            .iter()
-            .position(|&b| (!skip_continuation || (b & 0xC0) != 0x80) && accept[b as usize]),
+        AsciiScan::Table(accept) => {
+            let mut from = 0;
+            loop {
+                let at = from + position_accepted(&hay[from..], accept)?;
+                if !skip_continuation || (hay[at] & 0xC0) != 0x80 {
+                    return Some(at);
+                }
+                from = at + 1;
+            }
+        }
     }
+}
+
+/// Bytes tested singly before the table is read in blocks. Under `[a-z]+`
+/// the next candidate is usually this close, and a block would be wasted.
+const SINGLE_BYTES: usize = 8;
+
+/// First byte of HAY that ACCEPT admits.
+// Always inlined: a call per candidate costs `[a-z]+` searches about 4%.
+#[inline(always)]
+fn position_accepted(hay: &[u8], accept: &[bool; 256]) -> Option<usize> {
+    for (at, &byte) in hay.iter().take(SINGLE_BYTES).enumerate() {
+        if accept[usize::from(byte)] {
+            return Some(at);
+        }
+    }
+    let far = hay.get(SINGLE_BYTES..)?;
+    position_in_blocks(far, accept).map(|at| SINGLE_BYTES + at)
+}
+
+/// [`position_accepted`] where candidates are far apart: rejecting eight
+/// bytes per branch more than doubles the scan's throughput.
+#[inline(never)]
+fn position_in_blocks(hay: &[u8], accept: &[bool; 256]) -> Option<usize> {
+    let accepted = |&byte: &u8| accept[usize::from(byte)];
+    let (chunks, tail) = hay.as_chunks::<8>();
+    for (index, chunk) in chunks.iter().enumerate() {
+        if chunk.iter().fold(false, |any, byte| any | accepted(byte)) {
+            return Some(index * 8 + chunk.iter().position(accepted)?);
+        }
+    }
+    Some(chunks.len() * 8 + tail.iter().position(accepted)?)
 }
 
 #[inline]
@@ -12873,6 +13017,10 @@ mod short_literal_tests;
 #[cfg(test)]
 #[path = "tests/simple_char_class_run_test.rs"]
 mod simple_char_class_run_tests;
+
+#[cfg(test)]
+#[path = "tests/scan_fast_paths_test.rs"]
+mod scan_fast_paths_tests;
 
 #[cfg(test)]
 #[path = "tests/opcode_decode_test.rs"]
