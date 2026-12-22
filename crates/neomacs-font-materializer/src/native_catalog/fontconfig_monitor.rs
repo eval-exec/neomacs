@@ -170,13 +170,16 @@ impl CatalogSource for FontconfigSource {
     }
 }
 
-/// What the worker should do when it next wakes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// What the worker should do when it next wakes. Later variants take
+/// precedence over earlier ones when several arrive before it wakes.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Signal {
     /// Nothing: a timed-out wait means a scheduled rescan is due.
     Idle,
     /// The schedule may have changed. Wait again without rescanning.
     Reschedule,
+    /// A desktop component reported a font change: rescan now.
+    Rescan,
     Stop,
 }
 
@@ -203,10 +206,7 @@ impl Shared {
 
     fn send(&self, signal: Signal) {
         let mut pending = self.signal();
-        // A pending stop is never downgraded.
-        if *pending != Signal::Stop {
-            *pending = signal;
-        }
+        *pending = (*pending).max(signal);
         self.wake.notify_all();
     }
 
@@ -230,7 +230,7 @@ impl Shared {
             match std::mem::replace(&mut *pending, Signal::Idle) {
                 Signal::Stop => return,
                 Signal::Reschedule => continue,
-                Signal::Idle => {}
+                Signal::Rescan | Signal::Idle => {}
             }
             drop(pending);
             let _ = self.tracker().rescan(changes);
@@ -278,6 +278,12 @@ impl Monitor {
         self.shared.tracker().refresh(self.changes);
         // The rebuilt configuration may carry a different `<rescan>`.
         self.shared.send(Signal::Reschedule);
+    }
+
+    /// Rescan now instead of at the next scheduled check, for desktop
+    /// notices such as GNOME's portal `org.gnome.fontconfig` serial.
+    pub(crate) fn request_rescan(&self) {
+        self.shared.send(Signal::Rescan);
     }
 
     #[cfg(test)]

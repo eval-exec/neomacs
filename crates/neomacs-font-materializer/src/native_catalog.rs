@@ -221,6 +221,15 @@ impl NativeCatalog {
         SNAPSHOTS.database(discover)
     }
 
+    /// Check the native catalog now instead of at the monitor's next
+    /// scheduled rescan. Desktop components that watch font directories
+    /// call this: GNOME's portal bumps `org.gnome.fontconfig` `serial`, and
+    /// GTK answers it with the same check. A change it finds is published.
+    #[cfg(target_os = "linux")]
+    pub fn request_rescan(&self) {
+        self.monitor.request_rescan();
+    }
+
     fn refresh(&self) {
         self.monitor.refresh();
     }

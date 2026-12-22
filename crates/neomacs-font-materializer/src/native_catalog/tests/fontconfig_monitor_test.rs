@@ -189,3 +189,24 @@ fn a_disabled_schedule_is_kept_and_an_explicit_refresh_still_publishes_once() {
         "the refresh rebuilt the configuration"
     );
 }
+
+#[test]
+fn a_requested_rescan_runs_without_waiting_for_the_schedule() {
+    let fixture = CurrentConfig::install(0);
+    fixture.install_font();
+    let changes: &'static FontCatalogChangeCounter =
+        Box::leak(Box::new(FontCatalogChangeCounter::new()));
+    let monitor = Monitor::start(changes);
+    assert_eq!(monitor.schedule(), RescanSchedule::Disabled);
+
+    monitor.request_rescan();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while changes.current().get() == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the requested rescan published nothing"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!fixture.is_current());
+}
