@@ -1324,6 +1324,131 @@ fn skip_chars_set(buffers: &BufferManager, string: Value) -> Result<SkipCharsSet
     Ok(set)
 }
 
+/// Compiled matcher for `skip-chars-forward` and `skip-chars-backward`.
+///
+/// Pure ASCII patterns without ISO C character classes compile directly on the
+/// stack with zero heap allocations and no syntax-table lookup:
+/// - `UntilAsciiByte(b)` covers negated single-byte scans (`"^\n"`, `"^ "`, …)
+///   and runs via SIMD `memchr` / `memrchr`.
+/// - `AsciiTable` covers all other pure-ASCII sets in `O(1)` per byte.
+/// - `General` handles non-ASCII ranges and ISO C `[:class:]` specifications.
+enum SkipCharsMatcher {
+    UntilAsciiByte(u8),
+    AsciiTable { table: [bool; 128], non_ascii: bool },
+    General(SkipCharsSet),
+}
+
+impl SkipCharsMatcher {
+    fn compile(buffers: &BufferManager, string: Value) -> Result<Self, Flow> {
+        let Some(lisp_string) = string.as_lisp_string() else {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("stringp"), string],
+            ));
+        };
+        let bytes = lisp_string.as_bytes();
+        if let Some(fast) = Self::try_compile_ascii(bytes) {
+            return Ok(fast);
+        }
+        Ok(Self::General(skip_chars_set(buffers, string)?))
+    }
+
+    /// Try to compile a pure-ASCII pattern without ISO C `[:...:]` classes on
+    /// the stack. Returns `None` if any byte is `>= 0x80` or if a closed
+    /// `[:...:]` token appears (which delegates to `parse_skip_chars_set` for
+    /// exact class validation and matching).
+    fn try_compile_ascii(bytes: &[u8]) -> Option<Self> {
+        if bytes.iter().any(|&b| b >= 0x80) {
+            return None;
+        }
+        let mut table = [false; 128];
+        let mut negate = false;
+        let mut i = 0usize;
+        if i < bytes.len() && bytes[i] == b'^' {
+            negate = true;
+            i += 1;
+        }
+        while i < bytes.len() {
+            if bytes[i] == b'[' && bytes.get(i + 1) == Some(&b':') {
+                // If closed by `:]`, fall back to general parser (handles valid
+                // classes and exact `Invalid ISO C character class` error).
+                let mut end = i + 2;
+                while end + 1 < bytes.len() {
+                    if bytes[end] == b':' && bytes[end + 1] == b']' {
+                        return None;
+                    }
+                    end += 1;
+                }
+            }
+            let c = if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                i += 1;
+                bytes[i]
+            } else {
+                bytes[i]
+            };
+            i += 1;
+            if i + 1 < bytes.len() && bytes[i] == b'-' {
+                i += 1;
+                let end_c = if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 1;
+                    bytes[i]
+                } else {
+                    bytes[i]
+                };
+                i += 1;
+                if c <= end_c {
+                    for slot in &mut table[c as usize..=end_c as usize] {
+                        *slot = true;
+                    }
+                }
+            } else {
+                table[c as usize] = true;
+            }
+        }
+        if negate {
+            let mut single_excluded: Option<u8> = None;
+            let mut excluded_count = 0usize;
+            for (idx, slot) in table.iter_mut().enumerate() {
+                if *slot {
+                    single_excluded = Some(idx as u8);
+                    excluded_count += 1;
+                }
+                *slot = !*slot;
+            }
+            if excluded_count == 1
+                && let Some(stop_byte) = single_excluded
+            {
+                return Some(Self::UntilAsciiByte(stop_byte));
+            }
+            return Some(Self::AsciiTable {
+                table,
+                non_ascii: true,
+            });
+        }
+        Some(Self::AsciiTable {
+            table,
+            non_ascii: false,
+        })
+    }
+
+    #[inline]
+    fn matches_code(&self, code: u32, syntax_table: Option<SyntaxTableView>) -> bool {
+        match self {
+            Self::UntilAsciiByte(stop) => code != u32::from(*stop),
+            Self::AsciiTable { table, non_ascii } => {
+                if code < 0x80 {
+                    table[code as usize]
+                } else {
+                    *non_ascii
+                }
+            }
+            Self::General(set) => {
+                skip_char_matches(set, code, syntax_table.expect("general set has syntax"))
+            }
+        }
+    }
+}
+
 #[doc(hidden)]
 pub fn builtin_skip_chars_forward_2(
     buffers: &mut BufferManager,
@@ -1332,11 +1457,12 @@ pub fn builtin_skip_chars_forward_2(
 ) -> EvalResult {
     let args: [Value; 2] = [string, lim];
     expect_min_args("skip-chars-forward", &args, 1)?;
-    let char_set = skip_chars_set(buffers, args[0])?;
+    let matcher = SkipCharsMatcher::compile(buffers, args[0])?;
     let current_id = buffers.current_buffer_id().ok_or_else(no_buffer)?;
     let (start_pos, pos, limit, moved_chars) = {
         let buf = buffers.get(current_id).ok_or_else(no_buffer)?;
-        let syntax_table = SyntaxTableView::for_buffer(buf);
+        let syntax_table = matches!(matcher, SkipCharsMatcher::General(_))
+            .then(|| SyntaxTableView::for_buffer(buf));
         let accessible = buf.accessible_emacs_byte_region();
         let lim_byte = skip_chars_limit_byte(buffers, buf, args.get(1), accessible.end())?;
         let start_pos = buf.point_emacs_byte_pos();
@@ -1349,6 +1475,8 @@ pub fn builtin_skip_chars_forward_2(
         // once, as GNU's skip_chars walks bytes.  Two per-character buffer
         // lookups made this ~200 instructions a character against GNU's 15.
         let multibyte = buf.get_multibyte();
+        let single_byte =
+            !multibyte || buf.total_char_len().get() == buf.total_emacs_byte_len().get();
         while pos < limit {
             let Some((win_start, base, win_len)) = buf.contiguous_window_at(pos.get()) else {
                 // A chunked backend (rope, piece tree) lends no window: step
@@ -1356,7 +1484,7 @@ pub fn builtin_skip_chars_forward_2(
                 let Some(code) = buf.char_code_after_emacs_byte_pos(pos) else {
                     break;
                 };
-                if !skip_char_matches(&char_set, code, syntax_table) {
+                if !matcher.matches_code(code, syntax_table) {
                     break;
                 }
                 pos = pos.add_len(
@@ -1372,19 +1500,66 @@ pub fn builtin_skip_chars_forward_2(
             let end = (limit.get() - win_start).min(win_len);
             let mut off = pos.get() - win_start;
             let mut stopped = false;
-            while off < end {
-                let (code, len) = if !multibyte || window[off] < 0x80 {
-                    (window[off] as u32, 1)
-                } else {
-                    let (c, n) = neovm_value::emacs_char::string_char(&window[off..]);
-                    (c.code(), n)
-                };
-                if !skip_char_matches(&char_set, code, syntax_table) {
-                    stopped = true;
-                    break;
+            match &matcher {
+                SkipCharsMatcher::UntilAsciiByte(stop) => {
+                    let slice = &window[off..end];
+                    let advance = match memchr::memchr(*stop, slice) {
+                        Some(idx) => {
+                            stopped = true;
+                            idx
+                        }
+                        None => slice.len(),
+                    };
+                    if advance > 0 {
+                        let chars = if single_byte {
+                            advance
+                        } else {
+                            neovm_value::emacs_char::chars_in_multibyte(&slice[..advance])
+                        };
+                        moved_chars += chars as i64;
+                        off += advance;
+                    }
                 }
-                off += len.max(1);
-                moved_chars += 1;
+                SkipCharsMatcher::AsciiTable { table, non_ascii } => {
+                    while off < end {
+                        let b = window[off];
+                        if b < 0x80 {
+                            if !table[b as usize] {
+                                stopped = true;
+                                break;
+                            }
+                            off += 1;
+                            moved_chars += 1;
+                        } else if !*non_ascii {
+                            stopped = true;
+                            break;
+                        } else if !multibyte {
+                            off += 1;
+                            moved_chars += 1;
+                        } else {
+                            let (_, n) = neovm_value::emacs_char::string_char(&window[off..]);
+                            off += n.max(1);
+                            moved_chars += 1;
+                        }
+                    }
+                }
+                SkipCharsMatcher::General(char_set) => {
+                    let st = syntax_table.expect("general set has syntax");
+                    while off < end {
+                        let (code, len) = if !multibyte || window[off] < 0x80 {
+                            (window[off] as u32, 1)
+                        } else {
+                            let (c, n) = neovm_value::emacs_char::string_char(&window[off..]);
+                            (c.code(), n)
+                        };
+                        if !skip_char_matches(char_set, code, st) {
+                            stopped = true;
+                            break;
+                        }
+                        off += len.max(1);
+                        moved_chars += 1;
+                    }
+                }
             }
             pos = EmacsBytePos::new(win_start + off);
             if stopped {
@@ -1412,11 +1587,12 @@ pub fn builtin_skip_chars_backward_2(
 ) -> EvalResult {
     let args: [Value; 2] = [string, lim];
     expect_min_args("skip-chars-backward", &args, 1)?;
-    let char_set = skip_chars_set(buffers, args[0])?;
+    let matcher = SkipCharsMatcher::compile(buffers, args[0])?;
     let current_id = buffers.current_buffer_id().ok_or_else(no_buffer)?;
     let (pos, moved_chars) = {
         let buf = buffers.get(current_id).ok_or_else(no_buffer)?;
-        let syntax_table = SyntaxTableView::for_buffer(buf);
+        let syntax_table = matches!(matcher, SkipCharsMatcher::General(_))
+            .then(|| SyntaxTableView::for_buffer(buf));
         let accessible = buf.accessible_emacs_byte_region();
         let limit = skip_chars_limit_byte(buffers, buf, args.get(1), accessible.start())?;
         let start_pos = buf.point_emacs_byte_pos();
@@ -1425,13 +1601,15 @@ pub fn builtin_skip_chars_backward_2(
 
         // As forward: the character before `pos` read from its window.
         let multibyte = buf.get_multibyte();
+        let single_byte =
+            !multibyte || buf.total_char_len().get() == buf.total_emacs_byte_len().get();
         while pos > limit {
             let Some((win_start, base, win_len)) = buf.contiguous_window_at(pos.get() - 1) else {
                 // A chunked backend lends no window (see forward).
                 let Some(code) = buf.char_code_before_emacs_byte_pos(pos) else {
                     break;
                 };
-                if !skip_char_matches(&char_set, code, syntax_table) {
+                if !matcher.matches_code(code, syntax_table) {
                     break;
                 }
                 pos = pos.saturating_sub_len(
@@ -1447,26 +1625,78 @@ pub fn builtin_skip_chars_backward_2(
             let floor = limit.get().max(win_start) - win_start;
             let mut off = pos.get() - win_start;
             let mut stopped = false;
-            while off > floor {
-                let mut start = off - 1;
-                if multibyte {
-                    while start > 0 && (window[start] & 0xC0) == 0x80 {
-                        start -= 1;
+            match &matcher {
+                SkipCharsMatcher::UntilAsciiByte(stop) => {
+                    let slice = &window[floor..off];
+                    let retreat = match memchr::memrchr(*stop, slice) {
+                        Some(idx) => {
+                            stopped = true;
+                            slice.len() - (idx + 1)
+                        }
+                        None => slice.len(),
+                    };
+                    if retreat > 0 {
+                        let chars = if single_byte {
+                            retreat
+                        } else {
+                            neovm_value::emacs_char::chars_in_multibyte(
+                                &slice[slice.len() - retreat..],
+                            )
+                        };
+                        moved_chars -= chars as i64;
+                        off -= retreat;
                     }
                 }
-                let code = if !multibyte || window[start] < 0x80 {
-                    window[start] as u32
-                } else {
-                    neovm_value::emacs_char::string_char(&window[start..off])
-                        .0
-                        .code()
-                };
-                if !skip_char_matches(&char_set, code, syntax_table) {
-                    stopped = true;
-                    break;
+                SkipCharsMatcher::AsciiTable { table, non_ascii } => {
+                    while off > floor {
+                        let mut start = off - 1;
+                        let b = window[start];
+                        if b < 0x80 {
+                            if !table[b as usize] {
+                                stopped = true;
+                                break;
+                            }
+                            off = start;
+                            moved_chars -= 1;
+                        } else if !*non_ascii {
+                            stopped = true;
+                            break;
+                        } else if !multibyte {
+                            off = start;
+                            moved_chars -= 1;
+                        } else {
+                            while start > floor && (window[start] & 0xC0) == 0x80 {
+                                start -= 1;
+                            }
+                            off = start;
+                            moved_chars -= 1;
+                        }
+                    }
                 }
-                off = start;
-                moved_chars -= 1;
+                SkipCharsMatcher::General(char_set) => {
+                    let st = syntax_table.expect("general set has syntax");
+                    while off > floor {
+                        let mut start = off - 1;
+                        if multibyte {
+                            while start > 0 && (window[start] & 0xC0) == 0x80 {
+                                start -= 1;
+                            }
+                        }
+                        let code = if !multibyte || window[start] < 0x80 {
+                            window[start] as u32
+                        } else {
+                            neovm_value::emacs_char::string_char(&window[start..off])
+                                .0
+                                .code()
+                        };
+                        if !skip_char_matches(char_set, code, st) {
+                            stopped = true;
+                            break;
+                        }
+                        off = start;
+                        moved_chars -= 1;
+                    }
+                }
             }
             pos = EmacsBytePos::new(win_start + off);
             if stopped {
@@ -1536,3 +1766,52 @@ pub fn builtin_region_end(buffers: &BufferManager) -> EvalResult {
 // ===========================================================================
 // Tests
 // ===========================================================================
+
+#[cfg(test)]
+mod skip_chars_matcher_tests {
+    use super::*;
+
+    #[test]
+    fn ascii_fast_paths_match_general_parser_for_edge_patterns() {
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"^\n"),
+            Some(SkipCharsMatcher::UntilAsciiByte(b'\n'))
+        ));
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"^\\-"),
+            Some(SkipCharsMatcher::UntilAsciiByte(b'-'))
+        ));
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"^aa"),
+            Some(SkipCharsMatcher::UntilAsciiByte(b'a'))
+        ));
+        // Unclosed `[:` stays ASCII table (literal `[` and `:`), while closed
+        // `[:digit:]` and invalid `[:bogus:]` fall back to the general parser.
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"[:abc"),
+            Some(SkipCharsMatcher::AsciiTable {
+                non_ascii: false,
+                ..
+            })
+        ));
+        assert!(SkipCharsMatcher::try_compile_ascii(b"[:digit:]").is_none());
+        assert!(SkipCharsMatcher::try_compile_ascii(b"[:bogus:]").is_none());
+        // Non-ASCII bytes fall back to the general parser.
+        assert!(SkipCharsMatcher::try_compile_ascii("aé".as_bytes()).is_none());
+        // Reverse range `z-a` matches nothing; `^z-a` matches everything.
+        match SkipCharsMatcher::try_compile_ascii(b"z-a") {
+            Some(SkipCharsMatcher::AsciiTable { table, non_ascii }) => {
+                assert!(!non_ascii);
+                assert!(table.iter().all(|&b| !b));
+            }
+            _ => panic!("expected AsciiTable for reverse range z-a"),
+        }
+        match SkipCharsMatcher::try_compile_ascii(b"^z-a") {
+            Some(SkipCharsMatcher::AsciiTable { table, non_ascii }) => {
+                assert!(non_ascii);
+                assert!(table.iter().all(|&b| b));
+            }
+            _ => panic!("expected AsciiTable for negated reverse range ^z-a"),
+        }
+    }
+}
