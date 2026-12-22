@@ -197,7 +197,9 @@ use neovm_value::value;
 //   `DumpHashKey` is removed because `HashTableStorage` indexes live `Value`s.
 // v65: `DumpByteCodeFunction` adds `doc_string_object` (and mapped `ByteCodeObj`
 //   grows by 8 bytes).
-const FORMAT_VERSION: u32 = 65;
+// v66: `DumpBufferText` adds `gap_pos_chars` and `gap_size_bytes` so dumped
+//   buffers preserve GNU `own_text.gpt` and `own_text.gap_size`.
+const FORMAT_VERSION: u32 = 66;
 
 const FINGERPRINT_PLACEHOLDER: [u8; 32] = *b"NEOMACS_PDUMP_FINGERPRINT_SLOT!!";
 

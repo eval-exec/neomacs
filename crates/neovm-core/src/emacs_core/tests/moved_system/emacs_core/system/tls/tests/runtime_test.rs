@@ -289,7 +289,14 @@ fn backend_errors_render_boundary_messages() {
 fn rustls_backend_advertises_conservative_gnutls_compatibility() {
     assert_eq!(
         gnutls_available_capabilities(),
-        &["ciphers", "macs", "digests", "gnutls3", "gnutls"]
+        &[
+            "macs",
+            "AEAD-ciphers",
+            "ciphers",
+            "digests",
+            "gnutls3",
+            "gnutls",
+        ]
     );
 }
 

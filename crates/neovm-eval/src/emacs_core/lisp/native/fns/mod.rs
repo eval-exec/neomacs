@@ -580,12 +580,9 @@ pub fn builtin_md5(eval: &mut super::eval::Context, args: &[Value]) -> EvalResul
             )?;
             Ok(Value::string(md5_hash(&input)))
         }
-        _ => Err(signal(
-            "error",
-            vec![
-                Value::string("Invalid object argument"),
-                invalid_object_payload(object),
-            ],
+        _ => Err(neovm_value::error::signal_error_with_arg(
+            "Invalid object argument",
+            invalid_object_payload(object),
         )),
     }
 }
@@ -894,12 +891,9 @@ pub fn builtin_secure_hash(eval: &mut super::eval::Context, args: &[Value]) -> E
         )?,
         _ if is_iv_auto(eval, object) => iv_auto_random_bytes(eval, args.get(2))?,
         _ => {
-            return Err(signal(
-                "error",
-                vec![
-                    Value::string("Invalid object argument"),
-                    invalid_object_payload(object),
-                ],
+            return Err(neovm_value::error::signal_error_with_arg(
+                "Invalid object argument",
+                invalid_object_payload(object),
             ));
         }
     };

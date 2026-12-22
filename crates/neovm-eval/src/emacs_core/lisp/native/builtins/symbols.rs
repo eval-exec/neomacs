@@ -3664,10 +3664,67 @@ pub fn builtin_subr_type(args: &[Value]) -> EvalResult {
     Ok(Value::NIL)
 }
 
+/// Known tool-bar styles recognized by GNU `Ftool_bar_get_system_style`
+/// (`src/xsettings.c:1345-1361`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KnownToolBarStyle {
+    Image,
+    Text,
+    Both,
+    BothHoriz,
+    TextImageHoriz,
+}
+
+impl KnownToolBarStyle {
+    /// Match against canonical interned symbol IDs only (GNU `EQ`), so
+    /// uninterned symbols like `(make-symbol "text")` do not match while
+    /// positioned symbols match when `symbols-with-pos-enabled` is non-nil.
+    fn from_value(value: Value, mode: SymbolMode) -> Option<Self> {
+        let sym_id = value.as_symbol_id(mode)?;
+        if sym_id == intern("image") {
+            Some(Self::Image)
+        } else if sym_id == intern("text") {
+            Some(Self::Text)
+        } else if sym_id == intern("both") {
+            Some(Self::Both)
+        } else if sym_id == intern("both-horiz") {
+            Some(Self::BothHoriz)
+        } else if sym_id == intern("text-image-horiz") {
+            Some(Self::TextImageHoriz)
+        } else {
+            None
+        }
+    }
+
+    fn default_symbol() -> Value {
+        match Self::Image {
+            Self::Image => Value::symbol("image"),
+            Self::Text => Value::symbol("text"),
+            Self::Both => Value::symbol("both"),
+            Self::BothHoriz => Value::symbol("both-horiz"),
+            Self::TextImageHoriz => Value::symbol("text-image-horiz"),
+        }
+    }
+}
+
 #[doc(hidden)]
-pub fn builtin_tool_bar_get_system_style(args: &[Value]) -> EvalResult {
+pub fn builtin_tool_bar_get_system_style(
+    eval: &crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("tool-bar-get-system-style", &args, 0)?;
-    Ok(Value::NIL)
+    match eval.find_symbol_value_by_id(intern("tool-bar-style"))? {
+        super::eval::SymbolValueLookup::Bound(value)
+            if KnownToolBarStyle::from_value(value, eval.symbol_mode()).is_some() =>
+        {
+            // Return the original value (preserving `symbol-with-pos` wrapper),
+            // matching GNU `return Vtool_bar_style` (`src/xsettings.c:1357`).
+            Ok(value)
+        }
+        super::eval::SymbolValueLookup::Bound(_) | super::eval::SymbolValueLookup::Unbound => {
+            Ok(KnownToolBarStyle::default_symbol())
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -5610,16 +5667,103 @@ pub fn builtin_malloc_trim(args: &[Value]) -> EvalResult {
     Ok(Value::T)
 }
 
+/// System RAM and swap counters in KiB, matching GNU `Fmemory_info`
+/// (`src/alloc.c:7118-7172`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SystemMemoryKiB {
+    total_ram: u128,
+    free_ram: u128,
+    total_swap: u128,
+    free_swap: u128,
+}
+
+impl SystemMemoryKiB {
+    fn query() -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `libc::sysinfo` writes all fields of `sysinfo` on success (return value 0).
+            let mut si = std::mem::MaybeUninit::<libc::sysinfo>::zeroed();
+            if unsafe { libc::sysinfo(si.as_mut_ptr()) } != 0 {
+                return None;
+            }
+            let si = unsafe { si.assume_init() };
+            let units = u128::from(si.mem_unit.max(1));
+            Some(Self {
+                total_ram: u128::from(si.totalram) * units / 1024,
+                free_ram: u128::from(si.freeram) * units / 1024,
+                total_swap: u128::from(si.totalswap) * units / 1024,
+                free_swap: u128::from(si.freeswap) * units / 1024,
+            })
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::SystemInformation::{
+                GlobalMemoryStatusEx, MEMORYSTATUSEX,
+            };
+            let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+            status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+            // SAFETY: `dwLength` is initialized to `size_of::<MEMORYSTATUSEX>()`.
+            if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+                return None;
+            }
+            Some(Self {
+                total_ram: u128::from(status.ullTotalPhys) / 1024,
+                free_ram: u128::from(status.ullAvailPhys) / 1024,
+                total_swap: u128::from(status.ullTotalPageFile) / 1024,
+                free_swap: u128::from(status.ullAvailPageFile) / 1024,
+            })
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            None
+        }
+    }
+
+    fn into_lisp_list(self) -> Value {
+        let to_int = |v: u128| Value::make_integer(malachite::Integer::from(v));
+        Value::list(vec![
+            to_int(self.total_ram),
+            to_int(self.free_ram),
+            to_int(self.total_swap),
+            to_int(self.free_swap),
+        ])
+    }
+}
+
 #[doc(hidden)]
-pub fn builtin_memory_info(args: &[Value]) -> EvalResult {
+pub fn builtin_memory_info(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("memory-info", &args, 0)?;
-    let counts = Value::memory_use_counts_snapshot();
-    Ok(Value::list(vec![
-        Value::fixnum(counts[0]),
-        Value::fixnum(counts[1]),
-        Value::fixnum(counts[2]),
-        Value::fixnum(counts[3]),
-    ]))
+    // GNU `src/alloc.c:7127-7131` unconditionally calls
+    // `Ffind_file_name_handler (BVAR (current_buffer, directory), Qmemory_info)`,
+    // which enforces `CHECK_STRING (filename)` (`src/fileio.c:388`) even when
+    // `file-name-handler-alist` is nil.
+    let dir = match eval.find_symbol_value_by_id(intern("default-directory"))? {
+        super::eval::SymbolValueLookup::Bound(val) => val,
+        super::eval::SymbolValueLookup::Unbound => Value::NIL,
+    };
+    if !dir.is_string() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("stringp"), dir],
+        ));
+    }
+    let has_handlers = matches!(
+        eval.find_symbol_value_by_id(intern("file-name-handler-alist"))?,
+        super::eval::SymbolValueLookup::Bound(v) if v.is_truthy()
+    );
+    if has_handlers {
+        let op = Value::symbol("memory-info");
+        let handler = eval.apply(Value::symbol("find-file-name-handler"), vec![dir, op])?;
+        if handler.is_truthy() {
+            return eval.apply(handler, vec![op]);
+        }
+    }
+    Ok(SystemMemoryKiB::query()
+        .map(SystemMemoryKiB::into_lisp_list)
+        .unwrap_or(Value::NIL))
 }
 
 // `memory-limit' is not here.  GNU dropped the C `Fmemory_limit' after

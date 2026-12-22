@@ -4455,10 +4455,10 @@ fn waiting_for_user_input_p_rejects_args() {
 }
 
 #[test]
-fn read_char_returns_nil() {
+fn read_char_with_zero_timeout_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_char(&mut ev, &[]).unwrap();
+    let result = builtin_read_char(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert!(result.is_nil());
 }
 

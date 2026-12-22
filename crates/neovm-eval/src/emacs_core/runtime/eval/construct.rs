@@ -1271,11 +1271,11 @@ impl Context {
         // two `propertize`d strings (`completions-group-separator` and
         // `completions-group-title`), and a plain-string seed would win forever
         // over that `defcustom`, dropping the faces the grouping display needs.
+        // `completions-header-format` is deliberately NOT seeded: GNU's
+        // `lisp/minibuffer.el:2293-2294` defines it with `defcustom` as
+        // `(propertize "%s possible completions:\n" 'face 'shadow)`, and a
+        // plain-string seed would win over that `defcustom` and lose the face.
         obarray.seed_value("completions-group-sort", Value::NIL);
-        obarray.seed_value(
-            "completions-header-format",
-            Value::string("%s possible completions:\n"),
-        );
         obarray.seed_value(
             "completions-highlight-face",
             Value::symbol("completions-highlight"),
@@ -2238,15 +2238,9 @@ impl Context {
         );
         // --- src/doc.c: syms_of_doc ---
         // `doc.c:691' / `695' DEFVAR_LISP, both `Qnil' at declaration time.
-        // `Fsnarf_documentation' is what gives either one a value, and it does
-        // so only when there is a DOC file: `Vbuild_files' is filled from
-        // `buildobj.h' (`doc.c:542-553') and `Vdoc_file_name = filename' is
-        // assigned *after* `doc_open' succeeds (`doc.c:555-566'), so a failed
-        // open signals and leaves the name alone.  This port has no
-        // `make-docfile', no `buildobj.h' and no `etc/DOC' -- `doc.rs''s
-        // `Snarf-documentation' is a shim that opens nothing -- so nil is what
-        // is true here as well as what GNU's declaration ships.  Writing "DOC"
-        // would name a file that does not exist.
+        // `Fsnarf_documentation' populates `build-files' (when nil) and
+        // assigns `internal-doc-file-name' when `loadup.el' runs
+        // `(Snarf-documentation "DOC")'.
         obarray.define_special_variable("internal-doc-file-name", Value::NIL);
         obarray.define_special_variable("build-files", Value::NIL);
         // --- src/syntax.c: syms_of_syntax ---

@@ -528,10 +528,17 @@ fn locale_info_days_months_and_paper_return_oracle_shapes() {
     assert_eq!(months_vec[11], Value::string("December"));
 
     let paper = builtin_locale_info(&[Value::symbol("paper")]).unwrap();
-    assert_eq!(
-        paper,
-        Value::list(vec![Value::fixnum(210), Value::fixnum(297)])
-    );
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let dims = neovm_value::value::list_to_vec(&paper)
+            .expect("paper should be a two-element list on glibc Linux");
+        assert_eq!(dims.len(), 2);
+        assert!(dims.iter().all(|v| v.as_int().is_some_and(|n| n > 0)));
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        assert!(paper.is_nil());
+    }
 }
 
 #[test]

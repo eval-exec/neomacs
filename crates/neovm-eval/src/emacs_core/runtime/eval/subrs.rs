@@ -4368,10 +4368,11 @@ crate::emacs_core::subr::define_subrs! {
         },
         FixedMin3::Three,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("memory-info", |_ctx| {
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("memory-info", |ctx| {
         let args = [];
-        builtin_memory_info(&args)
-    })),
+        builtin_memory_info(ctx, &args)
+    }))
+    .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("menu-or-popup-active-p", |_ctx| {
         let args = [];
         builtin_menu_or_popup_active_p(&args)
@@ -4530,10 +4531,11 @@ crate::emacs_core::subr::define_subrs! {
     .placeholder(NoEvalPlaceholder::Nil)
     .interactive(crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec::String("")),
     #[cfg(not(any(windows, target_os = "macos")))]
-    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("tool-bar-get-system-style", |_ctx| {
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("tool-bar-get-system-style", |ctx| {
         let args = [];
-        builtin_tool_bar_get_system_style(&args)
-    })),
+        builtin_tool_bar_get_system_style(ctx, &args)
+    }))
+    .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "translate-region-internal",
         |ctx, start, end, table| neovm_edit::emacs_core::editfns::builtin_translate_region_internal(ctx, start, end, table),

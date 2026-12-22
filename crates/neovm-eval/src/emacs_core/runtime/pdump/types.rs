@@ -582,6 +582,8 @@ impl From<DumpBufferTextBackendKind> for BufferTextBackendKind {
 pub struct DumpBufferText {
     pub backend_kind: DumpBufferTextBackendKind,
     pub text: Vec<u8>,
+    pub gap_pos_chars: usize,
+    pub gap_size_bytes: usize,
 }
 
 // `DumpInsertionType` was retired in v26 alongside `DumpMarkerEntry`:
