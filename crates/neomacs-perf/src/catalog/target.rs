@@ -317,6 +317,7 @@ pub(crate) enum ScaleStressScenario {
 }
 
 impl ScaleStressScenario {
+    #[cfg(test)]
     pub(crate) const fn scenario_id(self) -> ScenarioId {
         match self {
             Self::FoldMotion => ScenarioId::ScaleFoldMotion,
