@@ -278,32 +278,91 @@ fn previous_logical_line_start(
     ))
 }
 
+/// Byte position proven to begin a displayed screen line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScreenLineStart(EmacsBytePos);
+
+impl ScreenLineStart {
+    #[inline(always)]
+    fn pos(self) -> EmacsBytePos {
+        self.0
+    }
+}
+
+/// Result of resolving the screen line containing a target position.
+///
+/// When the forward scan from the logical line start already computed the step
+/// beginning at `start` (to confirm the target sits on this screen line),
+/// `first_step` retains it so forward `vertical-motion` / `next-line` does not
+/// rescan the same screen line a second time.
+#[derive(Clone, Copy, Debug)]
+struct ResolvedScreenLine {
+    start: ScreenLineStart,
+    first_step: Option<ScreenLineStep>,
+}
+
+/// Jump backward to the start of the logical line containing the start of the
+/// `'invisible` property run ending at `search_end_lisp` (whose initial sample
+/// character is `search_end_lisp - 1`).
+fn previous_invisible_run_line_start<H: EditHost>(
+    host: &mut H,
+    buffer_id: BufferId,
+    search_end_lisp: i64,
+    point_min: EmacsBytePos,
+) -> Result<EmacsBytePos, Flow> {
+    let (edit, vars) = host.edit_and_vars();
+    let Some(buf) = edit.buffers.get(buffer_id) else {
+        return Ok(point_min);
+    };
+    let point_min_lisp = super::textprop::byte_to_elisp_pos(buf, point_min);
+    if search_end_lisp <= point_min_lisp {
+        return Ok(point_min);
+    }
+    let prev =
+        super::textprop::builtin_previous_single_char_property_change_in_buffers_with_symbols(
+            vars,
+            |_| super::textprop::WindowBufferLookup::NotAvailable,
+            &edit.buffers,
+            &[
+                Value::fixnum(search_end_lisp),
+                invisible_prop_symbol(),
+                Value::make_buffer(buffer_id),
+                Value::fixnum(point_min_lisp),
+            ],
+            neovm_value::tagged::SymbolMode::Bare,
+        )?;
+    let run_start_byte = match prev.as_fixnum() {
+        Some(pos) => EmacsBytePos::new(super::textprop::validate_buffer_point(buf, pos)?),
+        None => point_min,
+    };
+    Ok(line_start_at_or_before(buf, run_start_byte).max(point_min))
+}
+
 /// Move backward by several displayed rows without restarting at `point-min`
 /// for every row.
 ///
 /// GNU's `move_it_by_lines` first backs up across approximately the requested
 /// number of logical lines, then scans forward once to correct for wrapping
-/// and display properties.  Do the same here.  If invisible logical lines
-/// leave too few displayed rows, grow the backward search geometrically; the
-/// total forward work remains linear in the traversed buffer region.
+/// and display properties.  Do the same here.  When an anchor lands inside an
+/// `invisible` run, jump directly to that run's starting line via
+/// `previous-single-char-property-change` in `O(log N)` instead of stepping
+/// through hundreds of thousands of hidden lines.
 fn previous_screen_line_target<H: EditHost>(
     host: &mut H,
     buffer_id: crate::buffer::BufferId,
-    pos: EmacsBytePos,
+    current: ScreenLineStart,
     screen_width: usize,
     wrap: LineWrap,
     count: usize,
 ) -> Result<(EmacsBytePos, i64), Flow> {
+    let current = current.pos();
     if count == 0 {
-        return Ok((pos, 0));
+        return Ok((current, 0));
     }
     let point_min = match host.edit_and_vars().0.buffers.get(buffer_id) {
         Some(buf) => buf.accessible_emacs_byte_region().start(),
-        None => return Ok((pos, 0)),
+        None => return Ok((current, 0)),
     };
-    let current =
-        current_screen_line_start_with_truncation(host, buffer_id, pos, screen_width, wrap)?
-            .unwrap_or(point_min);
     if current <= point_min {
         return Ok((current, 0));
     }
@@ -332,25 +391,95 @@ fn previous_screen_line_target<H: EditHost>(
         // back_to_previous_visible_line_start). Even a hidden accessible
         // beginning is a valid anchor: measure forward from it to retain
         // the actual row count and position reached by backward motion.
-        let anchor_hidden_by_selective = anchor > point_min
-            && host
+        let mut selective_back = 1usize;
+        while anchor > point_min {
+            let anchor_hidden_by_selective = host
                 .edit_and_vars()
                 .0
                 .buffers
                 .get(buffer_id)
                 .is_some_and(|buf| SelectiveDisplayMode::buffer_hides_line_at(buf, anchor));
-        if anchor_hidden_by_selective
-            || (anchor > point_min
-                && host
-                    .invisible_source_run_end(
-                        buffer_id,
-                        anchor.get(),
-                        InvisibleRunContext::DisplayMotion,
-                    )?
-                    .is_some_and(|next_visible| next_visible > anchor.get()))
-        {
-            logical_lines_to_back = logical_lines_to_back.saturating_mul(2);
-            continue;
+            if anchor_hidden_by_selective {
+                if let Some(buf) = host.edit_and_vars().0.buffers.get(buffer_id) {
+                    for _ in 0..selective_back {
+                        let Some(previous) = previous_logical_line_start(buf, anchor) else {
+                            anchor = point_min;
+                            break;
+                        };
+                        anchor = previous;
+                    }
+                }
+                selective_back = selective_back.saturating_mul(2);
+                continue;
+            }
+            if host
+                .invisible_source_run_end(
+                    buffer_id,
+                    anchor.get(),
+                    InvisibleRunContext::DisplayMotion,
+                )?
+                .is_some_and(|next_visible| next_visible > anchor.get())
+            {
+                let prev_anchor = anchor;
+                let next_char_lisp = host
+                    .edit_and_vars()
+                    .0
+                    .buffers
+                    .get(buffer_id)
+                    .map(|buf| {
+                        let anchor_lisp = buf.emacs_byte_pos_to_lisp_char_pos(anchor).as_i64();
+                        let point_max = buf.point_max_lisp_char_pos().as_i64();
+                        anchor_lisp.saturating_add(1).min(point_max)
+                    })
+                    .unwrap_or(1);
+                anchor =
+                    previous_invisible_run_line_start(host, buffer_id, next_char_lisp, point_min)?;
+                if anchor >= prev_anchor {
+                    anchor = host
+                        .edit_and_vars()
+                        .0
+                        .buffers
+                        .get(buffer_id)
+                        .and_then(|buf| previous_logical_line_start(buf, prev_anchor))
+                        .unwrap_or(point_min);
+                }
+                continue;
+            }
+            // GNU `back_to_previous_visible_line_start` (`src/xdisp.c`): an
+            // invisible newline immediately before `anchor` merges this line
+            // onto the preceding visual row, even when `anchor` itself is
+            // visible.
+            let preceding = anchor.saturating_sub_len(EmacsByteLen::new(1));
+            if host
+                .invisible_source_run_end(
+                    buffer_id,
+                    preceding.get(),
+                    InvisibleRunContext::DisplayMotion,
+                )?
+                .is_some_and(|next_visible| next_visible > preceding.get())
+            {
+                let prev_anchor = anchor;
+                let anchor_lisp = host
+                    .edit_and_vars()
+                    .0
+                    .buffers
+                    .get(buffer_id)
+                    .map(|buf| buf.emacs_byte_pos_to_lisp_char_pos(anchor).as_i64())
+                    .unwrap_or(1);
+                anchor =
+                    previous_invisible_run_line_start(host, buffer_id, anchor_lisp, point_min)?;
+                if anchor >= prev_anchor {
+                    anchor = host
+                        .edit_and_vars()
+                        .0
+                        .buffers
+                        .get(buffer_id)
+                        .and_then(|buf| previous_logical_line_start(buf, prev_anchor))
+                        .unwrap_or(point_min);
+                }
+                continue;
+            }
+            break;
         }
 
         let mut recent_rows = VecDeque::with_capacity(count.saturating_add(1));
@@ -490,16 +619,13 @@ fn vertical_motion_screen_extent<H: EditHost>(
     }
 }
 
+#[inline]
 fn line_start_at_or_before(buf: &crate::buffer::buffer::Buffer, pos: EmacsBytePos) -> EmacsBytePos {
     let accessible = buf.accessible_emacs_byte_region();
     let begv = accessible.start();
-    let mut bol = accessible.clamp(pos);
-    while bol > begv
-        && buf.emacs_byte_at_pos(bol.saturating_sub_len(EmacsByteLen::new(1))) != Some(b'\n')
-    {
-        bol = bol.saturating_sub_len(EmacsByteLen::new(1));
-    }
-    bol
+    let clamped = accessible.clamp(pos);
+    buf.prev_newline_emacs_byte(clamped, begv)
+        .map_or(begv, |nl| nl.add_len(EmacsByteLen::new(1)))
 }
 
 fn current_screen_line_start_with_truncation<H: EditHost>(
@@ -508,7 +634,7 @@ fn current_screen_line_start_with_truncation<H: EditHost>(
     pos: EmacsBytePos,
     screen_width: usize,
     wrap: LineWrap,
-) -> Result<Option<EmacsBytePos>, Flow> {
+) -> Result<Option<ResolvedScreenLine>, Flow> {
     let (accessible, target, mut current) = {
         let Some(buf) = host.edit_and_vars().0.buffers.get(buffer_id) else {
             return Ok(None);
@@ -532,15 +658,32 @@ fn current_screen_line_start_with_truncation<H: EditHost>(
             .is_some_and(|buf| SelectiveDisplayMode::buffer_hides_line_at(buf, current));
         if !hidden_by_selective {
             let preceding = current.saturating_sub_len(EmacsByteLen::new(1));
-            let preceding_lisp_pos = host
+            if host
+                .invisible_source_run_end(
+                    buffer_id,
+                    preceding.get(),
+                    InvisibleRunContext::DisplayMotion,
+                )?
+                .is_none()
+            {
+                break;
+            }
+            let current_lisp = host
                 .edit_and_vars()
                 .0
                 .buffers
                 .get(buffer_id)
-                .map(|buf| buf.emacs_byte_pos_to_lisp_char_pos(preceding).as_i64())
+                .map(|buf| buf.emacs_byte_pos_to_lisp_char_pos(current).as_i64())
                 .unwrap_or(1);
-            if !host.invisible_value_hides_source(Value::fixnum(preceding_lisp_pos))? {
-                break;
+            let jumped = previous_invisible_run_line_start(
+                host,
+                buffer_id,
+                current_lisp,
+                accessible.start(),
+            )?;
+            if jumped < current {
+                current = jumped;
+                continue;
             }
         }
         let Some(previous) = host
@@ -556,15 +699,32 @@ fn current_screen_line_start_with_truncation<H: EditHost>(
         current = previous;
     }
 
+    // When `current == target` (point already sits at a logical line start
+    // whose preceding newline is visible), every valid forward step has
+    // `step.next > current == target`, so `current` is guaranteed to begin the
+    // screen line without running an extra scan.
+    if current == target {
+        return Ok(Some(ResolvedScreenLine {
+            start: ScreenLineStart(current),
+            first_step: None,
+        }));
+    }
+
     loop {
         let Some(step) = next_screen_line_start_from(host, buffer_id, current, screen_width, wrap)?
         else {
-            return Ok(Some(current));
+            return Ok(Some(ResolvedScreenLine {
+                start: ScreenLineStart(current),
+                first_step: None,
+            }));
         };
         if step.next <= target && step.starts_a_row() {
             current = step.next;
         } else {
-            return Ok(Some(current));
+            return Ok(Some(ResolvedScreenLine {
+                start: ScreenLineStart(current),
+                first_step: Some(step),
+            }));
         }
     }
 }
@@ -635,6 +795,10 @@ mod screen_line_scan_seal {
 /// data, refreshed after any display stop that can enter Lisp.
 trait ScreenLineScanPolicy<H: EditHost>: screen_line_scan_seal::Sealed {
     type State;
+
+    /// Whether `observe` inspects every character (true for word-wrap, false
+    /// for truncate/window-wrap where printable ASCII runs can batch in SWAR).
+    const NEEDS_PER_CHAR_OBSERVE: bool = false;
 
     fn initial() -> Self::State;
 
@@ -765,6 +929,8 @@ impl<H: EditHost> ScreenLineScanPolicy<H> for WindowWrapScan {
 impl<H: EditHost> ScreenLineScanPolicy<H> for WordWrapScan {
     type State = WordWrapScanState;
 
+    const NEEDS_PER_CHAR_OBSERVE: bool = true;
+
     #[inline(always)]
     fn initial() -> WordWrapScanState {
         WordWrapScanState {
@@ -860,10 +1026,14 @@ fn next_screen_line_scan<H: EditHost, P: ScreenLineScanPolicy<H>>(
     start: EmacsBytePos,
     screen_width: usize,
 ) -> Result<Option<ScreenLineStep>, Flow> {
-    let point_max = match host.edit_and_vars().0.buffers.get(buffer_id) {
-        Some(buf) => buf.accessible_emacs_byte_region().end(),
-        None => return Ok(None),
+    let mut headers = {
+        let (edit, vars) = host.edit_and_vars();
+        let Some(buf) = edit.buffers.get(buffer_id) else {
+            return Ok(None);
+        };
+        DisplayCharacterHeaders::read(vars, buf)
     };
+    let point_max = headers.end;
     let mut scan = start;
     let mut column = 0usize;
     let mut word_wrap = P::initial();
@@ -873,15 +1043,109 @@ fn next_screen_line_scan<H: EditHost, P: ScreenLineScanPolicy<H>>(
     let stop_cache = DisplayStopCache::new();
 
     while scan < point_max {
-        // The accessor below is test-support-visible; display's window tests
-        // assert this counter, so it must move in that build too.
-        #[cfg(any(test, feature = "test-support"))]
-        SCREEN_LINE_SCAN_STEPS.with(|steps| steps.set(steps.get().saturating_add(1)));
         let probes_can_run = stop_cache.probes_at(scan.get());
-        let Some(advance) = display_advance_at(host, buffer_id, scan.get(), column, &stop_cache)?
-        else {
-            return Ok(None);
+        // Below the cached stop (and when display-stop validation is off), no
+        // property probe can enter Lisp: reuse hoisted `headers` and batch
+        // printable ASCII runs for policies that do not observe per character.
+        let advance = {
+            #[cfg(not(feature = "display-stop-validate"))]
+            let fast_path = !probes_can_run;
+            #[cfg(feature = "display-stop-validate")]
+            let fast_path = false;
+
+            if fast_path {
+                if scan >= headers.end {
+                    return Ok(None);
+                }
+                let stop_limit = headers
+                    .end
+                    .get()
+                    .min(point_max.get())
+                    .min(stop_cache.recompute_at.get());
+                if !P::NEEDS_PER_CHAR_OBSERVE
+                    && headers.display_table.is_none()
+                    && headers.selective == SelectiveDisplayMode::Off
+                    && scan.get() < stop_limit
+                    && column < screen_width
+                {
+                    let taken = host
+                        .edit_and_vars()
+                        .0
+                        .buffers
+                        .get(buffer_id)
+                        .and_then(|buf| {
+                            let (win_start, base, win_len) =
+                                buf.contiguous_window_at(scan.get())?;
+                            // SAFETY: pure read of the buffer's contiguous window;
+                            // nothing mutates `buf` within this closure.
+                            let window = unsafe { std::slice::from_raw_parts(base, win_len) };
+                            let off = scan.get() - win_start;
+                            let end = (stop_limit - win_start).min(win_len);
+                            let remaining_cols = screen_width.saturating_sub(column);
+                            let run =
+                                printable_ascii_prefix_len(&window[off..end]).min(remaining_cols);
+                            (run > 0).then_some(run)
+                        });
+                    if let Some(run) = taken {
+                        #[cfg(any(test, feature = "test-support"))]
+                        SCREEN_LINE_SCAN_STEPS
+                            .with(|steps| steps.set(steps.get().saturating_add(run)));
+                        scan = scan.add_len(EmacsByteLen::new(run));
+                        column = column.saturating_add(run);
+                        if column >= screen_width {
+                            if host
+                                .edit_and_vars()
+                                .0
+                                .buffers
+                                .get(buffer_id)
+                                .is_some_and(|buf| {
+                                    buf.char_code_after_emacs_byte_pos(scan) == Some(b'\n' as u32)
+                                })
+                            {
+                                continue;
+                            }
+                            return Ok(Some(P::full_row_step(
+                                host, buffer_id, scan, point_max, word_wrap,
+                            )?));
+                        }
+                        continue;
+                    }
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                SCREEN_LINE_SCAN_STEPS.with(|steps| steps.set(steps.get().saturating_add(1)));
+                let Some(advance) = host
+                    .edit_and_vars()
+                    .0
+                    .buffers
+                    .get(buffer_id)
+                    .and_then(|buf| {
+                        decode_display_character(buf, headers, scan, DisplayColumn::new(column))
+                    })
+                else {
+                    return Ok(None);
+                };
+                advance
+            } else {
+                // The accessor below is test-support-visible; display's window tests
+                // assert this counter, so it must move in that build too.
+                #[cfg(any(test, feature = "test-support"))]
+                SCREEN_LINE_SCAN_STEPS.with(|steps| steps.set(steps.get().saturating_add(1)));
+                let Some(advance) =
+                    display_advance_at(host, buffer_id, scan.get(), column, &stop_cache)?
+                else {
+                    return Ok(None);
+                };
+                if probes_can_run {
+                    P::after_display_stop(&mut word_wrap, host, buffer_id);
+                    let (edit, vars) = host.edit_and_vars();
+                    if let Some(buf) = edit.buffers.get(buffer_id) {
+                        headers = DisplayCharacterHeaders::read(vars, buf);
+                    }
+                }
+                advance
+            }
         };
+
         if advance.next_byte <= scan.get() {
             return Ok(None);
         }
@@ -891,9 +1155,6 @@ fn next_screen_line_scan<H: EditHost, P: ScreenLineScanPolicy<H>>(
                 next,
                 end: ScreenLineEnd::Newline,
             }));
-        }
-        if probes_can_run {
-            P::after_display_stop(&mut word_wrap, host, buffer_id);
         }
         P::observe(&mut word_wrap, host, buffer_id, scan, start);
         if let Some(step) = P::truncate_overflow(
@@ -926,8 +1187,7 @@ fn next_screen_line_scan<H: EditHost, P: ScreenLineScanPolicy<H>>(
                 .is_some_and(|buf| match buf.char_code_after_emacs_byte_pos(scan) {
                     Some(code) if code == b'\n' as u32 => true,
                     Some(code) if code == b'\r' as u32 => {
-                        SelectiveDisplayMode::from_buffer(buf)
-                            == SelectiveDisplayMode::HideAfterCarriageReturn
+                        headers.selective == SelectiveDisplayMode::HideAfterCarriageReturn
                     }
                     _ => false,
                 })
@@ -1193,7 +1453,7 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         // Move to beginning of current screen line.
         let bol =
             current_screen_line_start_with_truncation(host, current_id, pt, screen_width, wrap)?
-                .unwrap_or(begv);
+                .map_or(begv, |r| r.start.pos());
         let _ = host
             .edit_and_vars()
             .0
@@ -1202,15 +1462,18 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         return Ok(Value::fixnum(0));
     }
 
-    let mut pos =
-        current_screen_line_start_with_truncation(host, current_id, pt, screen_width, wrap)?
-            .unwrap_or(pt);
+    let resolved =
+        current_screen_line_start_with_truncation(host, current_id, pt, screen_width, wrap)?;
+    let mut pos = resolved.map_or(pt, |r| r.start.pos());
+    let mut first_step = resolved.and_then(|r| r.first_step);
     let mut moved: i64 = 0;
 
     if lines > 0 {
         for _ in 0..lines {
-            let Some(step) = next_visible_line_start(host, current_id, pos, screen_width, wrap)?
-            else {
+            let Some(step) = (match first_step.take() {
+                Some(step) => Some(step),
+                None => next_visible_line_start(host, current_id, pos, screen_width, wrap)?,
+            }) else {
                 break;
             };
             pos = step.next;
@@ -1223,7 +1486,7 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         (pos, moved) = previous_screen_line_target(
             host,
             current_id,
-            pos,
+            resolved.map_or(ScreenLineStart(pt), |r| r.start),
             screen_width,
             wrap,
             (-lines) as usize,
@@ -1238,8 +1501,7 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         pos = if forward_from_point {
             pt
         } else {
-            current_screen_line_start_with_truncation(host, current_id, pt, screen_width, wrap)?
-                .unwrap_or(begv)
+            resolved.map_or(begv, |r| r.start.pos())
         };
     }
 
@@ -1558,17 +1820,19 @@ fn scan_screen_line_motion_target_with_engine<H: EditHost>(
 
     let screen_width = vertical_motion_screen_extent(host, window).last_visible_col;
     let wrap = host.window_line_wrap(current_buffer, window, engine);
-    let mut target =
-        current_screen_line_start_with_truncation(host, current_buffer, point, screen_width, wrap)?
-            .unwrap_or(point);
+    let resolved =
+        current_screen_line_start_with_truncation(host, current_buffer, point, screen_width, wrap)?;
+    let mut target = resolved.map_or(point, |r| r.start.pos());
+    let mut first_step = resolved.and_then(|r| r.first_step);
     let mut moved = 0_i64;
     let mut last_occupied_target = target;
 
     if lines > 0 {
         for _ in 0..lines {
-            let Some(step) =
-                next_visible_line_start(host, current_buffer, target, screen_width, wrap)?
-            else {
+            let Some(step) = (match first_step.take() {
+                Some(step) => Some(step),
+                None => next_visible_line_start(host, current_buffer, target, screen_width, wrap)?,
+            }) else {
                 break;
             };
             target = step.next;
@@ -1582,7 +1846,7 @@ fn scan_screen_line_motion_target_with_engine<H: EditHost>(
         (target, moved) = previous_screen_line_target(
             host,
             current_buffer,
-            target,
+            resolved.map_or(ScreenLineStart(point), |r| r.start),
             screen_width,
             wrap,
             (-lines) as usize,
@@ -2322,7 +2586,7 @@ fn indented_beyond_p(
 /// They are detached from World storage, with exactly the original read timing.
 /// Character decoding after a probe still uses these captured headers, while
 /// its Buffer loan is freshly acquired.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct DisplayCharacterHeaders {
     end: EmacsBytePos,
     tab_width: TabWidth,

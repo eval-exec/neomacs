@@ -8329,45 +8329,76 @@ fn invisible_prop_symbol() -> Value {
 }
 
 /// `buffer-invisibility-spec` (DEFVAR_PER_BUFFER, src/buffer.c), read through
-/// `eval_symbol_by_id` so buffer-local bindings still apply.
+/// `VariableView::value_in_buffer` so buffer-local slots and dynamic `let`
+/// bindings both apply.
 #[inline(always)]
 fn buffer_invisibility_spec_sym_id() -> neovm_value::intern::SymId {
     static SYMBOL: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
     *SYMBOL.get_or_init(|| intern("buffer-invisibility-spec"))
 }
 
-/// Read a char property through the edit layer, with this display caller's
-/// window lookup (stage-5 C4; the Lisp entry wrapper stays in commands).
-fn char_property_at_position(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
+/// Read a char property through the edit layer for `object` (`nil` = current
+/// buffer, or an explicit `Buffer` value). Since callers never pass a window
+/// object here, no frame-manager lookup is needed.
+#[inline]
+fn char_property_in_buffer_object(
+    eval: &neovm_eval::emacs_core::eval::Context,
     position: Value,
     prop: Value,
+    object: Value,
 ) -> EvalResult {
-    let args = [position, prop, Value::NIL];
+    let args = [position, prop, object];
     neovm_edit::emacs_core::textprop::builtin_get_char_property_with_window_lookup(
         eval.variables(),
         &eval.edit.buffers,
-        neovm_eval::emacs_core::eval::data::window_state::char_property_window_lookup(Some(
-            &eval.frame_manager(),
-        )),
+        |_| neovm_edit::emacs_core::textprop::WindowBufferLookup::NotAvailable,
         &args,
     )
+}
+
+#[inline]
+fn read_invisibility_spec(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    buffer_id: Option<BufferId>,
+) -> Result<Value, Flow> {
+    let sym = buffer_invisibility_spec_sym_id();
+    let buf = match buffer_id {
+        Some(id) => eval.edit.buffers.get(id),
+        None => eval.edit.buffers.current_buffer(),
+    };
+    if let Some(val) = eval.variables().value_in_buffer(buf, sym) {
+        return Ok(val);
+    }
+    eval.eval_symbol_by_id(sym)
 }
 
 pub(crate) fn invisible_status_for_value(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     pos_or_prop: Value,
 ) -> Result<Invisibility, Flow> {
+    let invisibility_spec = read_invisibility_spec(eval, None)?;
     let prop = match pos_or_prop.kind() {
         ValueKind::Fixnum(v) if v >= 0 => {
-            char_property_at_position(eval, pos_or_prop, invisible_prop_symbol())?
+            if invisibility_spec.is_nil()
+                && let Some(buf) = eval.edit.buffers.current_buffer()
+            {
+                // GNU `Finvisible_p` validates POS before checking
+                // `buffer-invisibility-spec`; range check in O(1) without
+                // char-to-byte conversion.
+                let point_min = buf.point_min_lisp_char_pos().as_i64();
+                let point_max = buf.point_max_lisp_char_pos().as_i64();
+                if !(point_min <= v && v <= point_max) {
+                    return Err(signal("args-out-of-range", vec![Value::fixnum(v)]));
+                }
+                return Ok(Invisibility::Visible);
+            }
+            char_property_in_buffer_object(eval, pos_or_prop, invisible_prop_symbol(), Value::NIL)?
         }
         _ if neovm_edit::emacs_core::marker::is_marker(&pos_or_prop) => {
-            char_property_at_position(eval, pos_or_prop, invisible_prop_symbol())?
+            char_property_in_buffer_object(eval, pos_or_prop, invisible_prop_symbol(), Value::NIL)?
         }
         _ => pos_or_prop,
     };
-    let invisibility_spec = eval.eval_symbol_by_id(buffer_invisibility_spec_sym_id())?;
     Ok(text_prop_means_invisible(prop, invisibility_spec))
 }
 
@@ -8378,43 +8409,80 @@ pub(crate) fn invisible_source_run_end_byte(
     context: InvisibleRunContext,
 ) -> Result<Option<usize>, Flow> {
     let byte_pos = EmacsBytePos::new(byte_pos);
-    let lisp_pos = {
+    let (mut cursor_lisp, zv_byte) = {
         let Some(buf) = eval.edit.buffers.get(buffer_id) else {
             return Ok(None);
         };
-        if byte_pos >= buf.accessible_emacs_byte_region().end() {
+        let zv = buf.accessible_emacs_byte_region().end();
+        if byte_pos >= zv {
             return Ok(None);
         }
-        neovm_edit::emacs_core::textprop::byte_to_elisp_pos(buf, byte_pos)
+        (
+            neovm_edit::emacs_core::textprop::byte_to_elisp_pos(buf, byte_pos),
+            zv,
+        )
     };
+    let invisibility_spec = read_invisibility_spec(eval, Some(buffer_id))?;
+    if invisibility_spec.is_nil() {
+        return Ok(None);
+    }
 
+    let inv_sym = invisible_prop_symbol();
+    let buf_val = Value::make_buffer(buffer_id);
+    let initial_prop =
+        char_property_in_buffer_object(eval, Value::fixnum(cursor_lisp), inv_sym, buf_val)?;
     // This helper answers only the source boundary, never an estimated
     // ellipsis width. The typed context preserves GNU's deliberate distinction
     // between display motion and column scans.
     if !invisibility_elides_source_for(
         context,
-        invisible_status_for_value(eval, Value::fixnum(lisp_pos))?,
+        text_prop_means_invisible(initial_prop, invisibility_spec),
     ) {
         return Ok(None);
     }
 
-    let next = neovm_eval::emacs_core::builtins::builtin_next_char_property_change(
-        eval,
-        &[Value::fixnum(lisp_pos)],
-    )?;
-    let next_byte = {
-        let Some(buf) = eval.edit.buffers.get(buffer_id) else {
-            return Ok(None);
+    // Advance across the entire contiguous elided `invisible` run using
+    // `next-single-char-property-change` for `'invisible` (ignoring unrelated
+    // properties such as `'face`), coalescing adjacent runs whose distinct
+    // `'invisible` values both elide source under `context`.
+    loop {
+        let next = neovm_edit::emacs_core::textprop::builtin_next_single_char_property_change_in_buffers_with_symbols(
+            eval.variables(),
+            |_| neovm_edit::emacs_core::textprop::WindowBufferLookup::NotAvailable,
+            &eval.edit.buffers,
+            &[Value::fixnum(cursor_lisp), inv_sym, buf_val],
+            neovm_value::tagged::SymbolMode::Bare,
+        )?;
+        let (next_lisp, next_byte) = {
+            let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+                return Ok(None);
+            };
+            match next.as_fixnum() {
+                Some(pos) => (
+                    pos,
+                    EmacsBytePos::new(neovm_edit::emacs_core::textprop::validate_buffer_point(
+                        buf, pos,
+                    )?),
+                ),
+                None => (
+                    neovm_edit::emacs_core::textprop::byte_to_elisp_pos(buf, zv_byte),
+                    zv_byte,
+                ),
+            }
         };
-        match next.as_fixnum() {
-            Some(pos) => EmacsBytePos::new(
-                neovm_edit::emacs_core::textprop::validate_buffer_point(buf, pos)?,
-            ),
-            None => buf.accessible_emacs_byte_region().end(),
+        if next_byte >= zv_byte || next_lisp <= cursor_lisp {
+            return Ok(Some(next_byte.get()));
         }
-    };
-
-    Ok(Some(next_byte.get()))
+        let next_prop =
+            char_property_in_buffer_object(eval, Value::fixnum(next_lisp), inv_sym, buf_val)?;
+        if !invisibility_elides_source_for(
+            context,
+            text_prop_means_invisible(next_prop, invisibility_spec),
+        ) {
+            return Ok(Some(next_byte.get()));
+        }
+        cursor_lisp = next_lisp;
+    }
 }
 
 /// (invisible-p POS-OR-PROP) -> boolean
