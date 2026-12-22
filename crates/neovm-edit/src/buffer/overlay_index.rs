@@ -29,8 +29,9 @@ pub(crate) use neovm_value::heap_types::overlay_storage::{
 use neovm_value::heap_types::overlay_storage::{
     IntervalBPlusQuery, IntervalBPlusTree, IntervalDeletionQuery, IntervalIntersectionQuery,
 };
+use neovm_value::intern::{NIL_SYM_ID, SymId, T_SYM_ID};
 use neovm_value::plist;
-use neovm_value::value::Value;
+use neovm_value::value::{Value, ValueKind};
 
 use super::position::{EmacsByteDelta, EmacsByteLen, EmacsBytePos, EmacsByteRange};
 
@@ -295,6 +296,7 @@ pub(super) struct OverlayPropertyKeys {
     handle: OverlayPositionHandle,
     attachment_order: u64,
     keys: SmallVec<[usize; 8]>,
+    category: Option<SymId>,
 }
 
 // Count actual plist-loop work, including repeated walks of the same owners.
@@ -353,10 +355,34 @@ fn record_owner_query_for_test(index: &OverlayIndex) {
     }
 }
 
-fn overlay_direct_property_keys(overlay: Value) -> SmallVec<[usize; 8]> {
+#[inline]
+pub(super) fn category_property_bits() -> usize {
+    static BITS: OnceLock<usize> = OnceLock::new();
+    *BITS.get_or_init(|| Value::from_sym_id(neovm_value::intern::intern("category")).bits())
+}
+
+#[inline]
+pub(super) fn category_symbol_id_from_value(value: Value) -> Option<SymId> {
+    match value.kind() {
+        ValueKind::Nil => Some(NIL_SYM_ID),
+        ValueKind::T => Some(T_SYM_ID),
+        ValueKind::Symbol(id) => Some(id),
+        _ => None,
+    }
+}
+
+struct OverlayDirectPropertySummary {
+    keys: SmallVec<[usize; 8]>,
+    category: Option<SymId>,
+}
+
+fn overlay_direct_property_summary(overlay: Value) -> OverlayDirectPropertySummary {
     let mut keys = SmallVec::new();
+    let mut category = None;
+    let mut saw_category = false;
+    let cat_bits = category_property_bits();
     let Some(data) = overlay.as_overlay_data() else {
-        return keys;
+        return OverlayDirectPropertySummary { keys, category };
     };
     let mut tail = data.plist;
     while tail.is_cons() {
@@ -367,12 +393,17 @@ fn overlay_direct_property_keys(overlay: Value) -> SmallVec<[usize; 8]> {
         if !rest.is_cons() {
             break;
         }
+        let prop_bits = property.bits();
         // plist_get / overlay_plist_put use eq_value: exact tagged bits.
         // Count duplicate pairs too, so attachment and removal balance.
-        keys.push(property.bits());
+        keys.push(prop_bits);
+        if !saw_category && prop_bits == cat_bits {
+            saw_category = true;
+            category = category_symbol_id_from_value(rest.cons_car());
+        }
         tail = rest.cons_cdr();
     }
-    keys
+    OverlayDirectPropertySummary { keys, category }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -554,9 +585,132 @@ pub(super) struct OverlayEndpoint {
 const ENDPOINT_CHUNK_SIZE: usize = 64;
 
 #[derive(Clone, Copy)]
-enum EndpointScanDirection {
+pub(super) enum EndpointScanDirection {
     Forward,
     Reverse,
+}
+
+/// Guard-free chunked endpoint stream for an owner-borrowed [`OverlayIndex`].
+///
+/// Acquires `core.read()` once per [`ENDPOINT_CHUNK_SIZE`] endpoints and drops
+/// the guard before yielding, so callers may safely query `intervals.read()`
+/// during traversal without inverting the `intervals -> core` lock order.
+pub(super) struct GuardFreeEndpointRecords<'a> {
+    core: &'a RwLock<OverlayIndexCore>,
+    bounds: EmacsByteRange,
+    property_filter: OverlayPropertyFilter,
+    direction: EndpointScanDirection,
+    cursor_key: Option<EndpointKey>,
+    buffer: SmallVec<[OverlayEndpoint; ENDPOINT_CHUNK_SIZE]>,
+    index: usize,
+    exhausted: bool,
+}
+
+impl<'a> GuardFreeEndpointRecords<'a> {
+    fn new(
+        intervals: &'a Arc<RwLock<IntervalBPlusTree>>,
+        core: &'a Arc<RwLock<OverlayIndexCore>>,
+        #[cfg(test)] cold_intervals_probe: &'a ColdIntervalsLockProbe,
+        bounds: EmacsByteRange,
+        property_filter: OverlayPropertyFilter,
+        direction: EndpointScanDirection,
+    ) -> Self {
+        let _ = publish_endpoints_for(
+            intervals,
+            core,
+            None,
+            #[cfg(test)]
+            Some(cold_intervals_probe),
+        );
+        Self {
+            core,
+            bounds,
+            property_filter,
+            direction,
+            cursor_key: None,
+            buffer: SmallVec::new(),
+            index: 0,
+            exhausted: false,
+        }
+    }
+
+    fn refill(&mut self) {
+        if self.exhausted {
+            return;
+        }
+        let core = self.core.read();
+        let Some(endpoints) = core.endpoints.get() else {
+            self.exhausted = true;
+            return;
+        };
+        let query = match self.direction {
+            EndpointScanDirection::Forward => LiveEndpointRangeQuery {
+                bounds: self.bounds,
+                property_filter: self.property_filter,
+                after_key: self.cursor_key,
+                before_key: None,
+            },
+            EndpointScanDirection::Reverse => LiveEndpointRangeQuery {
+                bounds: self.bounds,
+                property_filter: self.property_filter,
+                after_key: None,
+                before_key: self.cursor_key,
+            },
+        };
+        self.buffer.clear();
+        self.index = 0;
+        let mut last_key: Option<EndpointKey> = None;
+        let mut push_record = |record: EndpointRecord| {
+            last_key = Some(record.key);
+            self.buffer.push(OverlayEndpoint {
+                position: record.key.position,
+                overlay: record.overlay,
+                kind: record.kind,
+            });
+        };
+        match self.direction {
+            EndpointScanDirection::Forward => {
+                for record in endpoints.records.matches(query).take(ENDPOINT_CHUNK_SIZE) {
+                    push_record(record);
+                }
+            }
+            EndpointScanDirection::Reverse => {
+                for record in endpoints
+                    .records
+                    .matches_reverse(query)
+                    .take(ENDPOINT_CHUNK_SIZE)
+                {
+                    push_record(record);
+                }
+            }
+        }
+        drop(core);
+        if self.buffer.len() < ENDPOINT_CHUNK_SIZE {
+            self.exhausted = true;
+        } else {
+            self.cursor_key = last_key;
+        }
+    }
+}
+
+impl Iterator for GuardFreeEndpointRecords<'_> {
+    type Item = OverlayEndpoint;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.index >= self.buffer.len() {
+            if self.exhausted {
+                return None;
+            }
+            self.refill();
+            if self.index >= self.buffer.len() {
+                return None;
+            }
+        }
+        let endpoint = self.buffer[self.index];
+        self.index += 1;
+        Some(endpoint)
+    }
 }
 
 /// Guard-free chunked endpoint stream for `LiveOverlayView`. Each chunk takes
@@ -574,7 +728,7 @@ struct LiveEndpointRecords<'a> {
     property_filter: OverlayPropertyFilter,
     direction: EndpointScanDirection,
     cursor_key: Option<EndpointKey>,
-    buffer: SmallVec<[(OverlayEndpoint, EndpointKey); ENDPOINT_CHUNK_SIZE]>,
+    buffer: SmallVec<[OverlayEndpoint; ENDPOINT_CHUNK_SIZE]>,
     index: usize,
     exhausted: bool,
 }
@@ -659,20 +813,19 @@ impl<'a> LiveEndpointRecords<'a> {
         };
         self.buffer.clear();
         self.index = 0;
-        let map_record = |record: EndpointRecord| {
-            (
-                OverlayEndpoint {
-                    position: record.key.position,
-                    overlay: record.overlay,
-                    kind: record.kind,
-                },
-                record.key,
-            )
+        let mut last_key: Option<EndpointKey> = None;
+        let mut push_record = |record: EndpointRecord| {
+            last_key = Some(record.key);
+            self.buffer.push(OverlayEndpoint {
+                position: record.key.position,
+                overlay: record.overlay,
+                kind: record.kind,
+            });
         };
         match self.direction {
             EndpointScanDirection::Forward => {
                 for record in endpoints.records.matches(query).take(ENDPOINT_CHUNK_SIZE) {
-                    self.buffer.push(map_record(record));
+                    push_record(record);
                 }
             }
             EndpointScanDirection::Reverse => {
@@ -681,7 +834,7 @@ impl<'a> LiveEndpointRecords<'a> {
                     .matches_reverse(query)
                     .take(ENDPOINT_CHUNK_SIZE)
                 {
-                    self.buffer.push(map_record(record));
+                    push_record(record);
                 }
             }
         }
@@ -690,7 +843,7 @@ impl<'a> LiveEndpointRecords<'a> {
         if self.buffer.len() < ENDPOINT_CHUNK_SIZE {
             self.exhausted = true;
         } else {
-            self.cursor_key = self.buffer.last().map(|&(_, key)| key);
+            self.cursor_key = last_key;
         }
     }
 
@@ -702,7 +855,7 @@ impl<'a> LiveEndpointRecords<'a> {
                 return None;
             }
         }
-        let item = self.buffer[self.index].0;
+        let item = self.buffer[self.index];
         self.index += 1;
         Some(item)
     }
@@ -965,6 +1118,11 @@ struct OverlayIndexCore {
     // Exact direct-key pair counts, maintained by this index's owner.
     // Keys are eq identities, not rooted Lisp values or alias/category meaning.
     direct_property_keys: FxHashMap<usize, usize>,
+    /// Exact refcounts of effective `'category` symbols on attached overlays,
+    /// maintained alongside `direct_property_keys` so single-property queries
+    /// can prove in O(distinct categories) that no overlay supplies `prop`
+    /// through a category symbol plist.
+    category_symbols: FxHashMap<SymId, usize>,
     /// Conservative per-overlay property signature masks for attached overlays,
     /// maintained alongside `direct_property_keys` at mutation time so lazy
     /// endpoint publication reads cached masks without walking Lisp plists.
@@ -1003,6 +1161,33 @@ impl OverlayIndexCore {
             }
         }
         distinct_changed
+    }
+
+    fn add_category_symbol(&mut self, category: Option<SymId>) -> bool {
+        let Some(sym) = category else {
+            return false;
+        };
+        let entry = self.category_symbols.entry(sym).or_default();
+        let added_new = *entry == 0;
+        *entry += 1;
+        added_new
+    }
+
+    fn remove_category_symbol(&mut self, category: Option<SymId>) -> bool {
+        let Some(sym) = category else {
+            return false;
+        };
+        let count = self
+            .category_symbols
+            .get_mut(&sym)
+            .expect("attached overlay category symbol was not counted");
+        *count -= 1;
+        if *count == 0 {
+            self.category_symbols.remove(&sym);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -1442,8 +1627,60 @@ fn direct_property_key_bloom_bit(bits: usize) -> u64 {
 }
 
 const DIRECT_PROPERTY_KEYS_INLINE_CAP: usize = 8;
+const CATEGORY_SYMBOLS_INLINE_CAP: usize = 8;
 
 type DirectPropertyKeyCache = (u64, [usize; DIRECT_PROPERTY_KEYS_INLINE_CAP], u8);
+
+/// Lock-free owner-side summary of distinct `'category` symbols present on
+/// attached overlays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OverlayCategorySummary {
+    /// Exact set of distinct `'category` symbols (`len <= CATEGORY_SYMBOLS_INLINE_CAP`).
+    Exact {
+        symbols: [SymId; CATEGORY_SYMBOLS_INLINE_CAP],
+        len: u8,
+    },
+    /// More than [`CATEGORY_SYMBOLS_INLINE_CAP`] distinct category symbols exist;
+    /// callers read `core.category_symbols` under `core.read()`.
+    Overflow,
+}
+
+impl OverlayCategorySummary {
+    const EMPTY: Self = Self::Exact {
+        symbols: [NIL_SYM_ID; CATEGORY_SYMBOLS_INLINE_CAP],
+        len: 0,
+    };
+
+    fn from_counts(counts: &FxHashMap<SymId, usize>) -> Self {
+        if counts.len() > CATEGORY_SYMBOLS_INLINE_CAP {
+            return Self::Overflow;
+        }
+        let mut symbols = [NIL_SYM_ID; CATEGORY_SYMBOLS_INLINE_CAP];
+        for (idx, &sym) in counts.keys().enumerate() {
+            symbols[idx] = sym;
+        }
+        Self::Exact {
+            symbols,
+            len: counts.len() as u8,
+        }
+    }
+
+    #[inline]
+    fn note_added(&mut self, sym: SymId) {
+        if let Self::Exact { symbols, len } = self {
+            let cur = *len as usize;
+            if symbols[..cur].contains(&sym) {
+                return;
+            }
+            if cur < CATEGORY_SYMBOLS_INLINE_CAP {
+                symbols[cur] = sym;
+                *len = (cur + 1) as u8;
+            } else {
+                *self = Self::Overflow;
+            }
+        }
+    }
+}
 
 fn snapshot_direct_property_key_cache(keys: &FxHashMap<usize, usize>) -> DirectPropertyKeyCache {
     let mut bloom = 0u64;
@@ -1480,6 +1717,10 @@ pub(super) struct OverlayIndex {
     direct_property_key_bloom: u64,
     direct_property_keys_inline: [usize; DIRECT_PROPERTY_KEYS_INLINE_CAP],
     direct_property_keys_inline_len: u8,
+    /// Lock-free owner-side summary of distinct `'category` symbols on attached
+    /// overlays so single-property queries can skip category-bearing overlays
+    /// when none of those categories carry the queried property.
+    category_summary: OverlayCategorySummary,
 }
 
 /// Search direction for filtered overlay boundary queries.
@@ -1560,6 +1801,7 @@ impl OverlayIndex {
             core: Arc::new(RwLock::new(OverlayIndexCore {
                 endpoints: OnceLock::new(),
                 direct_property_keys: FxHashMap::default(),
+                category_symbols: FxHashMap::default(),
                 property_masks: FxHashMap::default(),
                 generation: 0,
             })),
@@ -1568,6 +1810,7 @@ impl OverlayIndex {
             direct_property_key_bloom: 0,
             direct_property_keys_inline: [0; DIRECT_PROPERTY_KEYS_INLINE_CAP],
             direct_property_keys_inline_len: 0,
+            category_summary: OverlayCategorySummary::EMPTY,
         }
     }
 
@@ -1655,11 +1898,13 @@ impl OverlayIndex {
         if !handle.belongs_to(overlay, &self.intervals) {
             return None;
         }
+        let summary = overlay_direct_property_summary(overlay);
         Some(OverlayPropertyKeys {
             overlay: OverlayIdentity::of(overlay),
             handle: handle.clone(),
             attachment_order: handle.attachment_order()?,
-            keys: overlay_direct_property_keys(overlay),
+            keys: summary.keys,
+            category: summary.category,
         })
     }
 
@@ -1690,13 +1935,17 @@ impl OverlayIndex {
         // Initialize the fresh attachment before property reads observe it.
         // A later handle write would invalidate an enclosing read capture.
         set_overlay_position_handle(overlay, &self.intervals);
-        let keys = overlay_direct_property_keys(overlay);
-        let property_mask = filter_mask_for_direct_keys(&keys);
-        for &key in &keys {
+        let summary = overlay_direct_property_summary(overlay);
+        let property_mask = filter_mask_for_direct_keys(&summary.keys);
+        for &key in &summary.keys {
             self.note_direct_property_key_added(key);
         }
+        if let Some(cat) = summary.category {
+            self.category_summary.note_added(cat);
+        }
         self.write_core(|core| {
-            core.add_property_keys(&keys);
+            core.add_property_keys(&summary.keys);
+            core.add_category_symbol(summary.category);
             core.property_masks.insert(identity, property_mask);
             if let Some(endpoints) = core.endpoints.get_mut() {
                 assert!(endpoints.insert(
@@ -1786,6 +2035,7 @@ impl OverlayIndex {
         self.intervals = Arc::new(RwLock::new(intervals));
         self.gnu_order = gnu_order;
         let mut direct_property_keys = FxHashMap::default();
+        let mut category_symbols = FxHashMap::default();
         let mut property_masks =
             FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
         for (overlay, _) in entries {
@@ -1794,19 +2044,24 @@ impl OverlayIndex {
             if install_position_handles {
                 set_overlay_position_handle(*overlay, &self.intervals);
             }
-            let keys = overlay_direct_property_keys(*overlay);
+            let summary = overlay_direct_property_summary(*overlay);
             property_masks.insert(
                 OverlayIdentity::of(*overlay),
-                filter_mask_for_direct_keys(&keys),
+                filter_mask_for_direct_keys(&summary.keys),
             );
-            for key in keys {
+            for key in summary.keys {
                 *direct_property_keys.entry(key).or_default() += 1;
+            }
+            if let Some(cat) = summary.category {
+                *category_symbols.entry(cat).or_default() += 1;
             }
         }
         self.sync_direct_property_key_cache(&direct_property_keys);
+        self.category_summary = OverlayCategorySummary::from_counts(&category_symbols);
         self.write_core(|core| {
             core.endpoints = OnceLock::new();
             core.direct_property_keys = direct_property_keys;
+            core.category_symbols = category_symbols;
             core.property_masks = property_masks;
         });
         true
@@ -1816,14 +2071,15 @@ impl OverlayIndex {
     pub(super) fn detach(&mut self, overlay: Value) -> Option<EmacsByteRange> {
         let (range, _) = self.intervals.write().take(overlay)?;
         let identity = OverlayIdentity::of(overlay);
-        let keys = overlay_direct_property_keys(overlay);
+        let summary = overlay_direct_property_summary(overlay);
         assert!(
             self.gnu_order.remove(identity).is_ok(),
             "indexed overlay missing from GNU order mirror"
         );
         materialize_overlay_position(overlay, range);
-        let cache = self.write_core(|core| {
-            let distinct_changed = core.remove_property_keys(&keys);
+        let (cache, cat_summary) = self.write_core(|core| {
+            let distinct_changed = core.remove_property_keys(&summary.keys);
+            let cat_changed = core.remove_category_symbol(summary.category);
             assert!(
                 core.property_masks.remove(&identity).is_some(),
                 "detached overlay missing cached property mask"
@@ -1838,10 +2094,17 @@ impl OverlayIndex {
                     Some(range.end())
                 );
             }
-            distinct_changed.then(|| snapshot_direct_property_key_cache(&core.direct_property_keys))
+            (
+                distinct_changed
+                    .then(|| snapshot_direct_property_key_cache(&core.direct_property_keys)),
+                cat_changed.then(|| OverlayCategorySummary::from_counts(&core.category_symbols)),
+            )
         });
         if let Some(cache) = cache {
             self.apply_direct_property_key_cache(cache);
+        }
+        if let Some(cat_summary) = cat_summary {
+            self.category_summary = cat_summary;
         }
         Some(range)
     }
@@ -2386,7 +2649,7 @@ impl OverlayIndex {
                 .rev()
         });
         let mut evaporated = SmallVec::<[OverlayIdentity; 8]>::new();
-        let mut evaporated_keys = SmallVec::<[SmallVec<[usize; 8]>; 4]>::new();
+        let mut evaporated_summaries = SmallVec::<[OverlayDirectPropertySummary; 4]>::new();
         let mut restored = SmallVec::<[(Value, EmacsByteRange); 8]>::new();
         for &(overlay, old_range, mut attachment_order) in &detached {
             if old_range.start() >= range.start() {
@@ -2418,7 +2681,7 @@ impl OverlayIndex {
                 });
             if evaporates {
                 evaporated.push(OverlayIdentity::of(overlay));
-                evaporated_keys.push(overlay_direct_property_keys(overlay));
+                evaporated_summaries.push(overlay_direct_property_summary(overlay));
                 materialize_overlay_position(overlay, new_range);
                 effects.push(OverlayEditEffect::Evaporated {
                     overlay,
@@ -2450,16 +2713,18 @@ impl OverlayIndex {
         }
         // Apply evaporated key removals, endpoint updates, and the generation
         // bump in one critical section after all interval edits have finished.
-        let cache = self.write_core(|core| {
+        let (cache, cat_summary) = self.write_core(|core| {
             let mut distinct_changed = false;
+            let mut cat_changed = false;
             for &identity in &evaporated {
                 assert!(
                     core.property_masks.remove(&identity).is_some(),
                     "evaporated overlay missing cached property mask"
                 );
             }
-            for keys in &evaporated_keys {
-                distinct_changed |= core.remove_property_keys(keys);
+            for summary in &evaporated_summaries {
+                distinct_changed |= core.remove_property_keys(&summary.keys);
+                cat_changed |= core.remove_category_symbol(summary.category);
             }
             if let Some(endpoints) = core.endpoints.get_mut() {
                 for &(overlay, old_range, _) in &detached {
@@ -2492,10 +2757,17 @@ impl OverlayIndex {
                     ));
                 }
             }
-            distinct_changed.then(|| snapshot_direct_property_key_cache(&core.direct_property_keys))
+            (
+                distinct_changed
+                    .then(|| snapshot_direct_property_key_cache(&core.direct_property_keys)),
+                cat_changed.then(|| OverlayCategorySummary::from_counts(&core.category_symbols)),
+            )
         });
         if let Some(cache) = cache {
             self.apply_direct_property_key_cache(cache);
+        }
+        if let Some(cat_summary) = cat_summary {
+            self.category_summary = cat_summary;
         }
         effects
     }
@@ -2562,9 +2834,11 @@ impl OverlayIndex {
         self.intervals = Arc::new(RwLock::new(IntervalBPlusTree::new()));
         self.gnu_order = GnuOverlayOrder::new();
         self.apply_direct_property_key_cache((0, [0; DIRECT_PROPERTY_KEYS_INLINE_CAP], 0));
+        self.category_summary = OverlayCategorySummary::EMPTY;
         self.write_core(|core| {
             core.endpoints = OnceLock::new();
             core.direct_property_keys.clear();
+            core.category_symbols.clear();
             core.property_masks.clear();
         });
     }
@@ -2613,15 +2887,19 @@ impl OverlayIndex {
     }
 
     /// Visit all point matches in the same ascending record order as
-    /// overlays_at_iter. The visitor owns no resumable traversal state; this
-    /// lookup keeps the owning buffer's read lock for its complete reduction.
+    /// overlays_at_iter, passing each record's live range directly so callers
+    /// need not re-acquire `intervals` or walk the tree per overlay.
     #[inline]
-    pub(super) fn for_each_overlay_at(&self, pos: EmacsBytePos, mut visit: impl FnMut(Value)) {
+    pub(super) fn for_each_overlay_record_at(
+        &self,
+        pos: EmacsBytePos,
+        mut visit: impl FnMut(Value, EmacsByteRange),
+    ) {
         let intervals = self.intervals.read();
         intervals
             .records()
             .for_each_match(IntervalBPlusQuery::Point(pos), |record| {
-                visit(record.overlay());
+                visit(record.overlay(), record.range());
             });
     }
 
@@ -2734,6 +3012,39 @@ impl OverlayIndex {
         self.core.read().direct_property_keys.contains_key(&bits)
     }
 
+    /// Test whether any distinct `'category` symbol currently assigned to an
+    /// attached overlay satisfies `pred`. Lock-free when at most
+    /// [`CATEGORY_SYMBOLS_INLINE_CAP`] distinct categories are present.
+    #[inline]
+    pub(super) fn any_category_symbol(&self, mut pred: impl FnMut(SymId) -> bool) -> bool {
+        match self.category_summary {
+            OverlayCategorySummary::Exact { symbols, len } => {
+                symbols[..len as usize].iter().copied().any(pred)
+            }
+            OverlayCategorySummary::Overflow => {
+                let core = self.core.read();
+                core.category_symbols.keys().copied().any(&mut pred)
+            }
+        }
+    }
+
+    pub(super) fn endpoint_records_chunked_strictly_within(
+        &self,
+        bounds: EmacsByteRange,
+        property_filter: OverlayPropertyFilter,
+        direction: EndpointScanDirection,
+    ) -> GuardFreeEndpointRecords<'_> {
+        GuardFreeEndpointRecords::new(
+            &self.intervals,
+            &self.core,
+            #[cfg(test)]
+            self.cold_intervals_probe.as_ref(),
+            bounds,
+            property_filter,
+            direction,
+        )
+    }
+
     pub(super) fn endpoint_records_strictly_within(
         &self,
         bounds: EmacsByteRange,
@@ -2802,7 +3113,7 @@ impl OverlayIndex {
         previous: Option<OverlayPropertyKeys>,
     ) {
         debug_assert_eq!(self.contains(overlay), previous.is_some());
-        let new_keys = previous.as_ref().map(|previous| {
+        let new_summary = previous.as_ref().map(|previous| {
             debug_assert_eq!(previous.overlay, OverlayIdentity::of(overlay));
             debug_assert!(
                 previous.handle.belongs_to(overlay, &self.intervals),
@@ -2821,42 +3132,75 @@ impl OverlayIndex {
                 Some(previous.attachment_order),
                 "property token crossed an attachment change"
             );
-            overlay_direct_property_keys(overlay)
+            overlay_direct_property_summary(overlay)
         });
-        let new_mask = new_keys
-            .as_deref()
-            .map(filter_mask_for_direct_keys)
+        let new_mask = new_summary
+            .as_ref()
+            .map(|summary| filter_mask_for_direct_keys(&summary.keys))
             .unwrap_or(OrderedFilterMask::EMPTY);
-        let cache = self.write_core(|core| {
-            let distinct_changed = if let (Some(previous), Some(new_keys)) = (previous, new_keys) {
-                let removed = core.remove_property_keys(&previous.keys);
-                let added = core.add_property_keys(&new_keys);
-                core.property_masks.insert(previous.overlay, new_mask);
-                removed || added
-            } else {
-                false
-            };
+        let (cache, cat_summary) = self.write_core(|core| {
+            let (distinct_changed, cat_changed) =
+                if let (Some(previous), Some(new_summary)) = (previous, new_summary) {
+                    let removed = core.remove_property_keys(&previous.keys);
+                    let added = core.add_property_keys(&new_summary.keys);
+                    let cat_removed = core.remove_category_symbol(previous.category);
+                    let cat_added = core.add_category_symbol(new_summary.category);
+                    core.property_masks.insert(previous.overlay, new_mask);
+                    (removed || added, cat_removed || cat_added)
+                } else {
+                    (false, false)
+                };
             if let Some(endpoints) = core.endpoints.get_mut() {
                 endpoints.replace_overlay_property_mask(overlay, new_mask);
             }
-            distinct_changed.then(|| snapshot_direct_property_key_cache(&core.direct_property_keys))
+            (
+                distinct_changed
+                    .then(|| snapshot_direct_property_key_cache(&core.direct_property_keys)),
+                cat_changed.then(|| OverlayCategorySummary::from_counts(&core.category_symbols)),
+            )
         });
         if let Some(cache) = cache {
             self.apply_direct_property_key_cache(cache);
         }
+        if let Some(cat_summary) = cat_summary {
+            self.category_summary = cat_summary;
+        }
+    }
+
+    /// Update the owner-maintained `'category` symbol refcount table when
+    /// `overlay-put` sets or overwrites `'category` on an attached overlay.
+    pub(super) fn overlay_category_changed(
+        &mut self,
+        old_category: Option<SymId>,
+        new_category: Option<SymId>,
+    ) {
+        if old_category == new_category {
+            return;
+        }
+        let cat_summary = self.write_core(|core| {
+            let removed = core.remove_category_symbol(old_category);
+            let added = core.add_category_symbol(new_category);
+            (removed || added).then(|| OverlayCategorySummary::from_counts(&core.category_symbols))
+        });
+        if let Some(cat_summary) = cat_summary {
+            self.category_summary = cat_summary;
+        }
     }
 
     /// Record the one pair prepended to an already-resolved member by
-    /// overlay-put. The caller holds this owner's exclusive loan, resolves
-    /// membership before writing, and runs no Lisp or attachment change
-    /// between that resolution and this update. Existing-key writes change
-    /// neither key counts nor endpoint classes.
-    pub(super) fn overlay_property_key_added_to_member(&mut self, overlay: Value, property: Value) {
+    /// overlay-put (along with any simultaneous `'category` symbol delta) in
+    /// one `core.write()` critical section and one generation bump.
+    pub(super) fn overlay_property_key_added_to_member(
+        &mut self,
+        overlay: Value,
+        property: Value,
+        category_delta: Option<(Option<SymId>, Option<SymId>)>,
+    ) {
         let bits = property.bits();
         let identity = OverlayIdentity::of(overlay);
         let bit = overlay_property_signature_bit_raw(bits);
         self.note_direct_property_key_added(bits);
-        self.write_core(|core| {
+        let cat_summary = self.write_core(|core| {
             *core.direct_property_keys.entry(bits).or_default() += 1;
             let mask = core
                 .property_masks
@@ -2866,7 +3210,20 @@ impl OverlayIndex {
             if let Some(endpoints) = core.endpoints.get_mut() {
                 endpoints.add_overlay_property_key(overlay, property);
             }
+            if let Some((old_category, new_category)) = category_delta
+                && old_category != new_category
+            {
+                let removed = core.remove_category_symbol(old_category);
+                let added = core.add_category_symbol(new_category);
+                (removed || added)
+                    .then(|| OverlayCategorySummary::from_counts(&core.category_symbols))
+            } else {
+                None
+            }
         });
+        if let Some(cat_summary) = cat_summary {
+            self.category_summary = cat_summary;
+        }
     }
 
     #[cfg(test)]
@@ -3117,25 +3474,58 @@ impl OverlayIndex {
         self.gnu_order.assert_invariants();
         assert_eq!(interval_len, self.gnu_order.len());
         let mut expected_keys = FxHashMap::default();
+        let mut expected_categories = FxHashMap::default();
         let mut expected_masks = FxHashMap::default();
         for overlay in self.values() {
-            for key in overlay_direct_property_keys(overlay) {
+            let summary = overlay_direct_property_summary(overlay);
+            for key in summary.keys {
                 *expected_keys.entry(key).or_insert(0usize) += 1;
+            }
+            if let Some(cat) = summary.category {
+                *expected_categories.entry(cat).or_insert(0usize) += 1;
             }
             expected_masks.insert(
                 OverlayIdentity::of(overlay),
                 overlay_indexed_property_mask(overlay),
             );
         }
-        let (actual_keys, actual_masks) = {
+        let (actual_keys, actual_categories, actual_masks) = {
             let core = self.core.read();
             (
                 core.direct_property_keys.clone(),
+                core.category_symbols.clone(),
                 core.property_masks.clone(),
             )
         };
         assert_eq!(actual_keys, expected_keys);
+        assert_eq!(actual_categories, expected_categories);
         assert_eq!(actual_masks, expected_masks);
+        match (
+            self.category_summary,
+            OverlayCategorySummary::from_counts(&expected_categories),
+        ) {
+            (
+                OverlayCategorySummary::Exact {
+                    symbols: actual_syms,
+                    len: actual_len,
+                },
+                OverlayCategorySummary::Exact {
+                    len: expected_len, ..
+                },
+            ) => {
+                assert_eq!(actual_len, expected_len);
+                for &sym in expected_categories.keys() {
+                    assert!(
+                        actual_syms[..actual_len as usize].contains(&sym),
+                        "inline category_summary missing symbol {sym:?}"
+                    );
+                }
+            }
+            (OverlayCategorySummary::Overflow, OverlayCategorySummary::Overflow) => {}
+            (actual, expected) => panic!(
+                "inline category_summary state mismatch: actual={actual:?} expected={expected:?}"
+            ),
+        }
         let (expected_bloom, _, expected_len) = snapshot_direct_property_key_cache(&expected_keys);
         assert_eq!(self.direct_property_key_bloom, expected_bloom);
         assert_eq!(self.direct_property_keys_inline_len, expected_len);

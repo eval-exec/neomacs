@@ -109,7 +109,7 @@ fn property_mask_writers_advance_generation() {
 
     let face = Value::symbol("face");
     let before_add = index.generation();
-    index.overlay_property_key_added_to_member(ov, face);
+    index.overlay_property_key_added_to_member(ov, face, None);
     let after_add = index.generation();
     assert!(
         after_add > before_add,
