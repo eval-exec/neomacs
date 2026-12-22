@@ -81,7 +81,7 @@ pub(crate) fn prepare(
         gui_weston_log: run_directory.join("weston.log"),
         gui_runtime_directory: prepare_gui_runtime_directory(workspace_root)?,
         sandbox,
-        workload: PreparedWorkload::SearchShape,
+        workload: PreparedWorkload::FixtureOnly,
     })
 }
 
@@ -250,7 +250,8 @@ pub(crate) fn measurements(result: &SearchShapeResult, process_us: u128) -> Vec<
     )
 }
 
-fn search_measurements(
+/// Shared by the search families: totals and per-operation times.
+pub(super) fn search_measurements(
     iterations: u32,
     completed: u32,
     cpu_us: u64,

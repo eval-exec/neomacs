@@ -79,6 +79,7 @@ cargo xtask perf run magit-log-doubling
 cargo xtask perf run large-file-editing
 cargo xtask perf run indentation
 cargo xtask perf run regex-search
+cargo xtask perf run regex-buffer-looking-at
 cargo xtask perf run sustained-native-video \
   --video-file target/perf-inputs/4k60.mp4
 # The sustained-native-video scenario additionally needs GStreamer discovery
@@ -367,6 +368,13 @@ phases. Narrower workflows emit their applicable subset.
   read, and the harness re-verifies its hash after the run.
 - `large-file-editing`, `indentation`, and `regex-search` isolate their named
   workloads over committed or deterministically generated source.
+- `regex-buffer-forward`, `regex-buffer-forward-casefold`,
+  `regex-buffer-numbers`, `regex-buffer-backward`, and
+  `regex-buffer-looking-at` run common Emacs Lisp or number regexps over a generated 100 KB buffer with the gap in the middle. Match
+  counts and positions are pinned to the GNU Emacs 31.1 oracle. They stay out
+  of `standard`; `cargo xtask perf suite regex-buffer-guard` gates them on
+  instructions with a fixed +2.0% budget. For the engine alone, use
+  `cargo bench -p neovm-text --features regex-bench --bench regex_engine`.
 
 ## Harness layout
 

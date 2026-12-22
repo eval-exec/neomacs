@@ -11,6 +11,7 @@ pub(crate) mod gui_startup;
 pub(crate) mod image_preview;
 pub(crate) mod mx_tab;
 pub(crate) mod org_journal;
+pub(crate) mod regex_buffer;
 pub(crate) mod rust_lsp;
 pub(crate) mod scale_stress;
 pub(crate) mod scrolling;

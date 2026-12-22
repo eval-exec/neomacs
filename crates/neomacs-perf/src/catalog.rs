@@ -120,6 +120,15 @@ pub enum ScenarioId {
     SearchRegexpBackward,
     SearchPosixForward,
     SearchPosixBackward,
+    /// Regexp work over a whole buffer: many patterns, long scans and a gap in
+    /// the text, where the rows above time one search of a seven-character
+    /// buffer. Excluded from the whole-editor score; gated via
+    /// `SuiteId::RegexBufferGuard`.
+    RegexBufferForward,
+    RegexBufferForwardCasefold,
+    RegexBufferNumbers,
+    RegexBufferBackward,
+    RegexBufferLookingAt,
 
     EditingSimulation,
     Startup,
@@ -926,6 +935,61 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     "Warmed backward POSIX regexp searches over multibyte text, including point repositioning and bytecode loop overhead",
                     Frontend::Batch,
                     2_000_000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferForward => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferForward,
+                    "Every match of eleven common Emacs Lisp regexps over a 100 KB buffer with the gap in the middle",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferForwardCasefold => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferForwardCasefold,
+                    "The regex-buffer-forward walk under case-fold-search",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferNumbers => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferNumbers,
+                    "Every match of four number regexps over a 100 KB buffer with as few digits as real source",
+                    Frontend::Batch,
+                    1000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferBackward => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferBackward,
+                    "The regex-buffer-forward regexps searched backward from the end of the buffer",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferLookingAt => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferLookingAt,
+                    "Five looking-at calls, mostly misses, at every line start of the regex-buffer-forward text",
+                    Frontend::Batch,
+                    200,
                     MetricName::PerOperationWallTime,
                 )
             }

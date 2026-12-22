@@ -15,8 +15,9 @@ use crate::{
 };
 
 use super::definitions::{
-    ORG_EDITING_GUARD_SCENARIOS, SCROLLING_LONG_LINES_GUARD_SCENARIOS,
-    SCROLLING_LONG_LINES_JITLOCK_GUARD_SCENARIOS, STANDARD_SCENARIOS,
+    ORG_EDITING_GUARD_SCENARIOS, REGEX_BUFFER_GUARD_SCENARIOS,
+    SCROLLING_LONG_LINES_GUARD_SCENARIOS, SCROLLING_LONG_LINES_JITLOCK_GUARD_SCENARIOS,
+    STANDARD_SCENARIOS,
 };
 
 pub(crate) const SUITE_ARTIFACT_SCHEMA_VERSION: u32 = 1;
@@ -48,6 +49,8 @@ pub enum SuiteId {
     /// long-line truncated scrolling band (`scrolling-long-lines-jitlock`,
     /// 10,000 lines/overlays, byte-compiled `jit-lock`, 200x50 TUI).
     ScrollingLongLinesJitlockGuard,
+    /// Instruction-gated regression guard for whole-buffer regexp work.
+    RegexBufferGuard,
 }
 
 impl SuiteId {
@@ -61,6 +64,7 @@ impl SuiteId {
             Self::OrgEditingGuard => ORG_EDITING_GUARD_SCENARIOS,
             Self::ScrollingLongLinesGuard => SCROLLING_LONG_LINES_GUARD_SCENARIOS,
             Self::ScrollingLongLinesJitlockGuard => SCROLLING_LONG_LINES_JITLOCK_GUARD_SCENARIOS,
+            Self::RegexBufferGuard => REGEX_BUFFER_GUARD_SCENARIOS,
         }
     }
 
@@ -68,7 +72,8 @@ impl SuiteId {
         match self {
             Self::Standard
             | Self::ScrollingLongLinesGuard
-            | Self::ScrollingLongLinesJitlockGuard => false,
+            | Self::ScrollingLongLinesJitlockGuard
+            | Self::RegexBufferGuard => false,
             Self::OrgEditingGuard => true,
         }
     }
@@ -82,7 +87,8 @@ impl SuiteId {
             Self::Standard => false,
             Self::OrgEditingGuard
             | Self::ScrollingLongLinesGuard
-            | Self::ScrollingLongLinesJitlockGuard => true,
+            | Self::ScrollingLongLinesJitlockGuard
+            | Self::RegexBufferGuard => true,
         }
     }
 
@@ -91,7 +97,8 @@ impl SuiteId {
             Self::Standard
             | Self::OrgEditingGuard
             | Self::ScrollingLongLinesGuard
-            | Self::ScrollingLongLinesJitlockGuard => Some(CounterScope::EditLoop),
+            | Self::ScrollingLongLinesJitlockGuard
+            | Self::RegexBufferGuard => Some(CounterScope::EditLoop),
         }
     }
 }
@@ -452,7 +459,8 @@ impl SuiteRequest {
                 }
                 SuiteId::OrgEditingGuard
                 | SuiteId::ScrollingLongLinesGuard
-                | SuiteId::ScrollingLongLinesJitlockGuard => actual == expected,
+                | SuiteId::ScrollingLongLinesJitlockGuard
+                | SuiteId::RegexBufferGuard => actual == expected,
             };
             if !allowed {
                 return Err(PerfError::CounterScopeMismatch {
