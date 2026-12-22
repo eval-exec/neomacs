@@ -2314,7 +2314,7 @@ pub fn builtin_garbage_collect_maybe(
 #[doc(hidden)]
 pub fn builtin_garbage_collect_heapsize(args: &[Value]) -> EvalResult {
     expect_args("garbage-collect-heapsize", &args, 0)?;
-    Ok(Value::fixnum(0))
+    crate::emacs_core::builtins_extra::builtin_garbage_collect_stats()
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

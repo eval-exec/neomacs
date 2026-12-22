@@ -22,7 +22,14 @@ use x509_parser::prelude::{FromDer, X509Certificate, parse_x509_pem};
 
 #[doc(hidden)]
 pub fn gnutls_available_capabilities() -> &'static [&'static str] {
-    &["ciphers", "macs", "digests", "gnutls3", "gnutls"]
+    &[
+        "macs",
+        "AEAD-ciphers",
+        "ciphers",
+        "digests",
+        "gnutls3",
+        "gnutls",
+    ]
 }
 
 #[doc(hidden)]

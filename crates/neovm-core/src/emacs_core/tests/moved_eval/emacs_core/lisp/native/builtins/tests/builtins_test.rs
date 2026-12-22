@@ -7964,10 +7964,22 @@ fn pure_dispatch_tty_tool_bar_placeholder_cluster_matches_compat_contracts() {
         .expect("builtin thread--blocker should evaluate");
     assert!(thread_blocker.is_nil());
 
-    assert_x11_nil_subr_or_ns_void(
-        "tool-bar-get-system-style",
-        dispatch_builtin_pure("tool-bar-get-system-style", vec![]),
+    assert!(
+        dispatch_builtin_pure("tool-bar-get-system-style", vec![]).is_none(),
+        "tool-bar-get-system-style reads tool-bar-style on X11 and is void on macOS/Windows"
     );
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let mut eval = crate::test_utils::new_context();
+        let default_style = eval
+            .eval_str("(tool-bar-get-system-style)")
+            .expect("tool-bar-get-system-style should evaluate");
+        assert_eq!(default_style, Value::symbol("image"));
+        let overridden_style = eval
+            .eval_str("(let ((tool-bar-style 'both-horiz)) (tool-bar-get-system-style))")
+            .expect("tool-bar-get-system-style with known tool-bar-style should evaluate");
+        assert_eq!(overridden_style, Value::symbol("both-horiz"));
+    }
 
     let tool_bar_width = dispatch_builtin_pure("tool-bar-pixel-width", vec![])
         .expect("builtin tool-bar-pixel-width should resolve")
@@ -8785,12 +8797,26 @@ fn pure_dispatch_memory_module_placeholder_cluster_matches_compat_contracts() {
         }
     }
 
-    let memory_info = dispatch_builtin_pure("memory-info", vec![])
-        .expect("builtin memory-info should resolve")
-        .expect("builtin memory-info should evaluate");
-    let items = list_to_vec(&memory_info).expect("memory-info should return list");
-    assert_eq!(items.len(), 4);
-    assert!(items.iter().all(|item| item.is_fixnum()));
+    assert!(
+        dispatch_builtin_pure("memory-info", vec![]).is_none(),
+        "memory-info checks find-file-name-handler on default-directory"
+    );
+    {
+        let mut eval = crate::test_utils::new_context();
+        let memory_info = eval
+            .eval_str("(memory-info)")
+            .expect("builtin memory-info should evaluate");
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            let items = list_to_vec(&memory_info).expect("memory-info should return list");
+            assert_eq!(items.len(), 4);
+            assert!(items.iter().all(|item| item.is_integer()));
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            assert!(memory_info.is_nil());
+        }
+    }
 
     let module_path = "__neovm_missing_module__.so";
     let module_load_err = dispatch_builtin_pure("module-load", vec![Value::string(module_path)])
@@ -13109,8 +13135,9 @@ fn dispatch_builtin_pure_handles_gnutls_query_and_error_placeholders() {
     assert_eq!(
         available,
         Value::list(vec![
-            Value::symbol("ciphers"),
             Value::symbol("macs"),
+            Value::symbol("AEAD-ciphers"),
+            Value::symbol("ciphers"),
             Value::symbol("digests"),
             Value::symbol("gnutls3"),
             Value::symbol("gnutls"),

@@ -44,7 +44,6 @@ fn assert_within_buffer_limit(len: usize) {
 /// Floor for the gap after shrinking — not enforced today because we don't
 /// shrink yet, but kept as a named constant to match GNU's `GAP_BYTES_MIN`
 /// (`src/buffer.h:210`).
-#[allow(dead_code)]
 pub(crate) const GAP_BYTES_MIN: usize = 20;
 
 /// A gap buffer holding raw Emacs bytes.
@@ -164,7 +163,12 @@ impl GapBuffer {
         );
         let gap_start_bytes = emacs_char_to_byte_in_slice(text, gap_start_chars, multibyte);
         let gap = gap_state.byte_len().get();
-        let mut buf = Vec::with_capacity(text.len() + gap);
+        let alloc_len = text
+            .len()
+            .checked_add(gap)
+            .expect("from_emacs_bytes_with_gap_compat_state: text + gap length overflow");
+        assert_within_buffer_limit(alloc_len);
+        let mut buf = Vec::with_capacity(alloc_len);
         buf.extend_from_slice(&text[..gap_start_bytes]);
         buf.resize(gap_start_bytes + gap, 0);
         buf.extend_from_slice(&text[gap_start_bytes..]);
@@ -1338,26 +1342,19 @@ impl GapBuffer {
         out.extend_from_slice(&self.buf[self.gap_end..]);
         out
     }
-    /// Reconstruct from text bytes (for pdump load).
+    /// Reconstruct from text bytes (for pdump load), preserving at least
+    /// GNU's `GAP_BYTES_MIN` gap when no explicit gap state is supplied.
     pub(crate) fn from_dump(text: Vec<u8>, multibyte: bool) -> Self {
-        assert_within_buffer_limit(text.len());
-        let len = text.len();
-        let char_count = emacs_char_count_bytes(&text, multibyte).get();
-        let byte_count = text.len();
-        Self {
-            buf: text,
+        Self::from_emacs_bytes_with_gap_compat_state(
+            &text,
             multibyte,
-            gap_start: len,
-            gap_end: len,
-            gap_start_chars: char_count,
-            total_chars: char_count,
-            gap_start_bytes: byte_count,
-            total_bytes: byte_count,
-            position_anchors: Cell::new([TextPositionAnchor::ZERO; POSITION_ANCHOR_RING]),
-            anchor_next: Cell::new(0),
-            #[cfg(test)]
-            char_to_byte_walked_bytes: Cell::new(0),
-        }
+            GapCompatState::new(
+                crate::buffer::position::CharPos0::new(
+                    emacs_char_count_bytes(&text, multibyte).get(),
+                ),
+                crate::buffer::position::EmacsByteLen::new(GAP_BYTES_MIN),
+            ),
+        )
     }
 }
 

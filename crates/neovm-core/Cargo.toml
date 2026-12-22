@@ -70,6 +70,7 @@ portable-pty.workspace = true
 os_pipe.workspace = true
 smallvec.workspace = true
 rustls.workspace = true
+ring.workspace = true
 webpki-roots.workspace = true
 rustls-pki-types.workspace = true
 x509-parser.workspace = true

@@ -4198,9 +4198,14 @@ fn dump_buffer(encoder: &mut DumpEncoder, buf: &Buffer) -> DumpBuffer {
         last_name_lisp: buf.last_name_value().as_lisp_string().map(dump_lisp_string),
         last_name: None,
         base_buffer: buf.base_buffer().map(|id| DumpBufferId(id.0)),
-        text: DumpBufferText {
-            backend_kind: dump_buffer_text_backend_kind(buf.dump_text_backend_kind()),
-            text: buf.dump_text_bytes(),
+        text: {
+            let (gap_pos_chars, gap_size_bytes) = buf.dump_gap_state();
+            DumpBufferText {
+                backend_kind: dump_buffer_text_backend_kind(buf.dump_text_backend_kind()),
+                text: buf.dump_text_bytes(),
+                gap_pos_chars,
+                gap_size_bytes,
+            }
         },
         pt: buf.point_emacs_byte_pos().get(),
         pt_char: Some(buf.point_char_pos().get()),
@@ -6176,10 +6181,13 @@ fn load_buffer(
     db: &DumpBuffer,
     saved_point_before_command: SavedPointBeforeCommand,
 ) -> Result<Buffer, DumpError> {
-    let text = BufferText::from_snapshot_with_backend_kind(
+    let text = BufferText::from_snapshot_with_backend_kind_and_gap(
         BufferTextBytesSnapshot::new(db.text.text.clone(), db.multibyte),
         load_buffer_text_backend_kind(db.text.backend_kind),
-    );
+        db.text.gap_pos_chars,
+        db.text.gap_size_bytes,
+    )
+    .map_err(|err| DumpError::ImageFormatError(err.to_string()))?;
     let total_chars = text.char_count().get();
     let begv_char = db
         .begv_char

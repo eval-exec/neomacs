@@ -414,6 +414,7 @@ pub(crate) mod timer {
         (installed().timer.next_ordinary_gnu_timer_timeout_before)(ctx)
     }
 
+    #[allow(dead_code)] // hook slot preserved for cross-crate ABI stability
     pub(crate) fn next_idle_gnu_timer_timeout(ctx: &Context) -> Option<Duration> {
         (installed().timer.next_idle_gnu_timer_timeout)(ctx)
     }
