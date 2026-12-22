@@ -1454,8 +1454,12 @@ fn r5_b_command_error_on_main_preserves_parallel_peer_press_and_clears_owned_pre
     main.run_main_lisp_in_read_char(|ctx| {
         ctx.eval_str("(setq command-error-function (lambda (_data _ctx _sig) nil))")
             .unwrap();
-        ctx.report_command_error(neovm_value::value::Value::symbol("error"), "timer")
-            .expect("report_command_error succeeds");
+        ctx.report_command_error(
+            neovm_value::value::Value::symbol("error"),
+            "timer",
+            neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::RestoreBinding,
+        )
+        .expect("report_command_error succeeds");
     });
     main.set_read_char_idle_state(prev_idle);
 
@@ -1476,8 +1480,12 @@ fn r5_b_command_error_on_main_preserves_parallel_peer_press_and_clears_owned_pre
     main.unregister_parallel_peer_for_test(44);
     main.quit_requested.request();
     assert_eq!(main.quit_requested.owned_pending(), 1);
-    main.report_command_error(neovm_value::value::Value::symbol("error"), "main")
-        .expect("single-thread report_command_error succeeds");
+    main.report_command_error(
+        neovm_value::value::Value::symbol("error"),
+        "main",
+        neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::ResetTopLevel,
+    )
+    .expect("single-thread report_command_error succeeds");
     assert_eq!(
         main.quit_requested.observe().pending,
         0,

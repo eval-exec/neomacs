@@ -4711,3 +4711,56 @@ fn deleted_window_in_active_presentation_never_leaks_to_mouse_edge_help_or_glyph
         "grabbed_window_edge must not start an edge drag on a deleted window"
     );
 }
+
+#[test]
+fn top_level_command_loop_resets_inhibit_quit_after_user_error_and_keyboard_quit() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.set_variable("noninteractive", Value::NIL);
+    eval.eval_str(
+        r#"(progn
+             (defvar test-1271-results nil)
+             (defun test-1271-user-error ()
+               (interactive)
+               (user-error "synthetic command error"))
+             (defun test-1271-check-after-error ()
+               (interactive)
+               (push (list 'after-error inhibit-quit (default-value 'inhibit-quit) quit-flag)
+                     test-1271-results))
+             (defun test-1271-quit ()
+               (interactive)
+               (keyboard-quit))
+             (defun test-1271-check-after-quit ()
+               (interactive)
+               (push (list 'after-quit inhibit-quit (default-value 'inhibit-quit) quit-flag)
+                     test-1271-results)
+               (throw 'exit nil))
+             (global-set-key [f6] #'test-1271-user-error)
+             (global-set-key [f7] #'test-1271-check-after-error)
+             (global-set-key [f8] #'test-1271-quit)
+             (global-set-key [f9] #'test-1271-check-after-quit))"#,
+    )
+    .expect("setup 1271 commands");
+
+    // Queue real key events through the host input channel so `cmd_error`
+    // clearing `unread-command-events` does not drop the follow-up commands.
+    let tx = HostInputPublisher::install(&mut eval);
+    for fnum in [6u8, 7, 8, 9] {
+        tx.send(InputEvent::KeyPress {
+            key: KeyEvent::named(NamedKey::F(fnum)),
+            emacs_frame_id: 0,
+        })
+        .expect("queue test key");
+    }
+    drop(tx);
+    // Run one recursive-edit command loop (calls `command_loop_2` directly).
+    eval.recursive_edit_inner()
+        .expect("recursive-edit exits cleanly");
+    let results = eval
+        .eval_str("(nreverse test-1271-results)")
+        .expect("read results");
+    assert_eq!(
+        crate::emacs_core::print_value(&results),
+        "((after-error nil nil nil) (after-quit nil nil nil))"
+    );
+}

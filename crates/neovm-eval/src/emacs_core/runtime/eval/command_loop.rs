@@ -4461,14 +4461,15 @@ impl Context {
     /// Set the active binding of `inhibit-quit` without running variable
     /// watchers (GNU `Vinhibit_quit = Qnil`, `src/keyboard.c:12717-12718`).
     ///
-    /// Routes through [`Self::set_projected_internal`] (`SetInternalBind::Set`,
+    /// Routes through [`Self::set_projected_internal`] (`SetInternalBind::Bind`,
     /// `#21794` F1+F2):
     /// 1. If this owner holds a `let` binding in its `OwnerSlab` on the channel
     ///    the store meets (`Channel::BufferLocal(buf)` for `let`-over-local, or
     ///    `Channel::Default` for plain `let`), writes that slab slot without
     ///    corrupting the underlying buffer-local or canonical global value.
-    /// 2. Otherwise writes the current buffer's local binding (keeping
-    ///    `local-variable-p == t`) or canonical global storage.
+    /// 2. Otherwise updates an existing buffer-local binding (keeping
+    ///    `local-variable-p == t`) or canonical global storage without creating
+    ///    a new buffer-local binding under `make-variable-buffer-local`.
     /// 3. Publishes the global `inhibit-quit` mirror strictly from
     ///    `canonical_value_raw` (never leaking a `let` write into the global
     ///    mirror).
@@ -4476,8 +4477,12 @@ impl Context {
     #[doc(hidden)]
     pub fn set_inhibit_quit_value(&mut self, value: Value) {
         let sym = self.inhibit_quit_symbol;
-        let _ =
-            self.set_projected_internal(sym, sym, value, neovm_value::symbol::SetInternalBind::Set);
+        let _ = self.set_projected_internal(
+            sym,
+            sym,
+            value,
+            neovm_value::symbol::SetInternalBind::Bind,
+        );
         self.inhibit_quit = value;
     }
 

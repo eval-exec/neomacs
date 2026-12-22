@@ -8247,6 +8247,12 @@ pub trait ProcessContextExt {
         result: EvalResult,
         kind: AsyncCallbackKind,
     ) -> Result<(), Flow>;
+    fn finish_callback_flow_with_policy(
+        &mut self,
+        result: EvalResult,
+        kind: AsyncCallbackKind,
+        policy: neovm_eval::emacs_core::eval::CommandErrorQuitPolicy<'_>,
+    ) -> Result<(), Flow>;
     fn run_process_filter_callback(
         &mut self,
         pid: ProcessId,
@@ -8826,51 +8832,78 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         args: Vec<Value>,
         kind: AsyncCallbackKind,
     ) -> Result<(), Flow> {
-        let saved_match_data = self.match_data.clone();
-        let saved_current_buffer = self.edit.buffers.current_buffer_id();
-        let saved_waiting_for_input = self.waiting_for_user_input();
-        let saved_deactivate_mark = self.eval_symbol("deactivate-mark").unwrap_or(Value::NIL);
-        let specpdl_count = self.specpdl().len();
+        self.run_main_lisp_in_read_char(|ctx| {
+            // Root `callback` and `args` (including freshly allocated process
+            // output strings) BEFORE `with_specbound_inhibit_quit`, whose
+            // `try_specbind_or_unwind_to` can run Lisp variable watchers and
+            // trigger GC.
+            let outer_gc_roots = ctx.save_specpdl_roots();
+            ctx.push_specpdl_root(callback);
+            for arg in &args {
+                ctx.push_specpdl_root(*arg);
+            }
+            // GNU `read_and_dispose_of_process_output` (`src/process.c:6537`)
+            // and `exec_sentinel` (`src/process.c:7826, 7860`) specbind
+            // `inhibit-quit` to `t` ONCE across both the callback and its
+            // `cmd_error_internal` error handler, then unwind it once on exit.
+            let outcome = ctx.with_specbound_inhibit_quit(|ctx, inhibit_quit_token| {
+                let saved_match_data = ctx.match_data.clone();
+                let saved_current_buffer = ctx.edit.buffers.current_buffer_id();
+                let saved_waiting_for_input = ctx.waiting_for_user_input();
+                let saved_deactivate_mark =
+                    ctx.eval_symbol("deactivate-mark").unwrap_or(Value::NIL);
+                let inner_specpdl_count = ctx.specpdl().len();
 
-        let gc_roots = self.save_specpdl_roots();
-        self.push_specpdl_root(callback);
-        for arg in &args {
-            self.push_specpdl_root(*arg);
-        }
-        // The saved state below lives only in Rust locals across the
-        // callback (arbitrary Lisp): the saved match-data's searched string
-        // and the saved deactivate-mark value are heap objects whose prior
-        // roots the callback can replace (a new string-match, a plain setq).
-        // Root them for the callback span; unbind_to pops these with the
-        // specbinds. GNU parks the same state on its specpdl
-        // (record_unwind_protect restore_match_data, keyboard.c/process.c).
-        if let Some(neovm_text::emacs_core::regex::SearchedString::Heap(searched)) =
-            saved_match_data
-                .as_ref()
-                .and_then(neovm_text::emacs_core::regex::MatchData::searched_string)
-        {
-            self.push_specpdl_root(*searched);
-        }
-        self.push_specpdl_root(saved_deactivate_mark);
+                let inner_gc_roots = ctx.save_specpdl_roots();
+                // The saved state below lives only in Rust locals across the
+                // callback (arbitrary Lisp): the saved match-data's searched
+                // string and the saved deactivate-mark value are heap objects
+                // whose prior roots the callback can replace (a new
+                // string-match, a plain setq). Root them for the callback span;
+                // unbind_to pops these with the specbinds. GNU parks the same
+                // state on its specpdl (record_unwind_protect
+                // restore_match_data, keyboard.c/process.c).
+                if let Some(neovm_text::emacs_core::regex::SearchedString::Heap(searched)) =
+                    saved_match_data
+                        .as_ref()
+                        .and_then(neovm_text::emacs_core::regex::MatchData::searched_string)
+                {
+                    ctx.push_specpdl_root(*searched);
+                }
+                ctx.push_specpdl_root(saved_deactivate_mark);
 
-        let result = self.run_main_lisp_in_read_char(|ctx| {
-            ctx.try_specbind_or_unwind_to(specpdl_count, sym_inhibit_quit(), Value::T)?;
-            ctx.try_specbind_or_unwind_to(specpdl_count, sym_last_nonmenu_event(), Value::T)?;
-            ctx.apply(callback, args)
-        });
-        self.match_data = saved_match_data;
-        if let Some(buffer_id) = saved_current_buffer {
-            self.restore_current_buffer_if_live(buffer_id);
-        }
-        self.set_waiting_for_user_input(saved_waiting_for_input);
-        // Restore deactivate-mark BEFORE unbinding: its saved value loses
-        // its root when unbind_to pops the GcRoot above, and GNU's specpdl
-        // ordering restores it under the still-bound inhibit-quit anyway.
-        self.assign("deactivate-mark", saved_deactivate_mark);
-        let result = self.unbind_to_with_result(specpdl_count, result);
-        self.restore_specpdl_roots(gc_roots);
+                let result = (|| {
+                    ctx.try_specbind_or_unwind_to(
+                        inner_specpdl_count,
+                        sym_last_nonmenu_event(),
+                        Value::T,
+                    )?;
+                    ctx.apply(callback, args)
+                })();
+                ctx.match_data = saved_match_data;
+                if let Some(buffer_id) = saved_current_buffer {
+                    ctx.restore_current_buffer_if_live(buffer_id);
+                }
+                ctx.set_waiting_for_user_input(saved_waiting_for_input);
+                // Restore deactivate-mark BEFORE unbinding: its saved value
+                // loses its root when unbind_to pops the GcRoot above, and
+                // GNU's specpdl ordering restores it under the still-bound
+                // inhibit-quit anyway.
+                ctx.assign("deactivate-mark", saved_deactivate_mark);
+                let result = ctx.unbind_to_with_result(inner_specpdl_count, result);
+                ctx.restore_specpdl_roots(inner_gc_roots);
 
-        self.finish_callback_flow(result, kind)
+                ctx.finish_callback_flow_with_policy(
+                    result,
+                    kind,
+                    neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::WithinSpecbind(
+                        inhibit_quit_token,
+                    ),
+                )
+            });
+            ctx.restore_specpdl_roots(outer_gc_roots);
+            outcome
+        })
     }
 
     /// Resolve the control flow that escaped a timer/process callback after the
@@ -8898,6 +8931,19 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         result: EvalResult,
         kind: AsyncCallbackKind,
     ) -> Result<(), Flow> {
+        self.finish_callback_flow_with_policy(
+            result,
+            kind,
+            neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::RestoreBinding,
+        )
+    }
+
+    fn finish_callback_flow_with_policy(
+        &mut self,
+        result: EvalResult,
+        kind: AsyncCallbackKind,
+        policy: neovm_eval::emacs_core::eval::CommandErrorQuitPolicy<'_>,
+    ) -> Result<(), Flow> {
         match result {
             Ok(_) => Ok(()),
             Err(err) if err.is_signal() => {
@@ -8913,7 +8959,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                     // error escaped from is not resumed.
                     Some(context) => {
                         let data = self.signal_error_data_value(sig);
-                        self.report_command_error(data, context)
+                        self.report_command_error(data, context, policy)
                     }
                     // Reported by the callback's own Lisp handler in GNU; the
                     // trace above is all this boundary owes.
