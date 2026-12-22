@@ -179,6 +179,10 @@ pub(crate) enum Shim {
     /// `neovm_jit_fboundp_spec`: the dedicated 4-argument `fboundp` shim
     /// (vmctx, slot, arg, out), appended after every existing ID.
     FboundpSpec,
+    /// `neovm_jit_cbsym_move`: fast GC-free point-motion shim for
+    /// `forward-char`, `backward-char`, and `goto-char`, appended after every
+    /// existing ID.
+    CbsymMove,
 }
 
 /// The parameter shapes of the shim signatures.
@@ -272,6 +276,7 @@ impl Shim {
             Shim::SetcarCollection => "neovm_jit_setcar_collection",
             Shim::SetcdrCollection => "neovm_jit_setcdr_collection",
             Shim::FboundpSpec => "neovm_jit_fboundp_spec",
+            Shim::CbsymMove => "neovm_jit_cbsym_move",
         }
     }
 
@@ -295,7 +300,7 @@ impl Shim {
             | Shim::EqInclPropsSpec
             | Shim::ArithSpec
             | Shim::FboundpSpec => ShimGroup::SubrSpec,
-            Shim::CbsymSpec | Shim::CbsymRead => ShimGroup::CbsymSpec,
+            Shim::CbsymSpec | Shim::CbsymRead | Shim::CbsymMove => ShimGroup::CbsymSpec,
             Shim::TierRequest
             | Shim::T2CallProf
             | Shim::T2CallSubrProf
@@ -455,7 +460,9 @@ impl Shim {
             Shim::BuiltinSlice => (&[I64, Ptr, I64, Ptr], true),
             // (vmctx, variant, sym, args_ptr, nargs, out_ptr) -> status;
             // (vmctx, which, sym, args_ptr, nargs, out_ptr) -> status
-            Shim::NamedBuiltin | Shim::CbsymRead => (&[Ptr, I64, I64, Ptr, I64, Ptr], true),
+            Shim::NamedBuiltin | Shim::CbsymRead | Shim::CbsymMove => {
+                (&[Ptr, I64, I64, Ptr, I64, Ptr], true)
+            }
             // (vmctx, sym, expected, slot_ptr, args_ptr, nargs, out_ptr) -> status;
             // CallSpec's `sym` is the symbol's tagged bits, CallSubrSpec's its id
             Shim::CallSpec | Shim::CallSubrSpec | Shim::CallSpecCensus => {

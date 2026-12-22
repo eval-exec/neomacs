@@ -3120,20 +3120,11 @@ pub fn builtin_following_char_0<H: crate::emacs_core::edit_host::EditHost>(
 }
 
 fn following_char_value(buffers: &BufferManager) -> EvalResult {
-    match buffers.current_buffer() {
-        Some(buf) => {
-            let accessible = buf.accessible_emacs_byte_region();
-            let point = buf.point_emacs_byte_pos();
-            match (point < accessible.end())
-                .then(|| buf.char_code_after_emacs_byte_pos(point))
-                .flatten()
-            {
-                Some(code) => Ok(Value::fixnum(code as i64)),
-                None => Ok(Value::fixnum(0)),
-            }
-        }
-        None => Ok(Value::fixnum(0)),
-    }
+    let code = buffers
+        .current_buffer()
+        .and_then(|buf| buf.char_code_after_point())
+        .unwrap_or(0);
+    Ok(Value::fixnum(i64::from(code)))
 }
 
 /// `(preceding-char)` — return character before point (0 if at beginning).
@@ -3141,20 +3132,14 @@ fn following_char_value(buffers: &BufferManager) -> EvalResult {
 pub fn builtin_preceding_char<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
 ) -> EvalResult {
-    match host.edit_and_vars().0.buffers.current_buffer() {
-        Some(buf) => {
-            let accessible = buf.accessible_emacs_byte_region();
-            let point = buf.point_emacs_byte_pos();
-            match (point > accessible.start())
-                .then(|| buf.char_code_before_emacs_byte_pos(point))
-                .flatten()
-            {
-                Some(code) => Ok(Value::fixnum(code as i64)),
-                None => Ok(Value::fixnum(0)),
-            }
-        }
-        None => Ok(Value::fixnum(0)),
-    }
+    let code = host
+        .edit_and_vars()
+        .0
+        .buffers
+        .current_buffer()
+        .and_then(|buf| buf.char_code_before_point())
+        .unwrap_or(0);
+    Ok(Value::fixnum(i64::from(code)))
 }
 
 // ---------------------------------------------------------------------------

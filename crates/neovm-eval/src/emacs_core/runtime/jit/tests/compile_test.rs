@@ -4359,8 +4359,10 @@ fn cbsym_classifier_selects_shipset_by_name() {
     );
     assert_eq!(
         sites.get(&4).map(|s| s.kind),
-        Some(SpecCalleeKind::CbsymTierB),
-        "goto-char -> Tier-B"
+        Some(SpecCalleeKind::CbsymFastMove {
+            op: CbsymMoveOp::GotoChar
+        }),
+        "goto-char -> CbsymFastMove"
     );
     assert_eq!(
         sites.get(&5).map(|s| s.kind),
@@ -4368,6 +4370,32 @@ fn cbsym_classifier_selects_shipset_by_name() {
             which: CBSYM_A_MATCH_BEGINNING
         }),
         "match-beginning -> Tier-A (does a byte->char conversion; must delegate)"
+    );
+    // 1-arg `char-after` (GNU's `Bchar_after` bytecode always has arity 1)
+    // must classify as Tier-A, and `forward-char` / `backward-char` as CbsymFastMove.
+    assert_eq!(
+        cbsym_spec_kind(intern("char-after"), 0),
+        Some(SpecCalleeKind::CbsymTierA {
+            which: CBSYM_A_CHAR_AFTER
+        })
+    );
+    assert_eq!(
+        cbsym_spec_kind(intern("char-after"), 1),
+        Some(SpecCalleeKind::CbsymTierA {
+            which: CBSYM_A_CHAR_AFTER
+        })
+    );
+    assert_eq!(
+        cbsym_spec_kind(intern("forward-char"), 1),
+        Some(SpecCalleeKind::CbsymFastMove {
+            op: CbsymMoveOp::ForwardChar
+        })
+    );
+    assert_eq!(
+        cbsym_spec_kind(intern("backward-char"), 1),
+        Some(SpecCalleeKind::CbsymFastMove {
+            op: CbsymMoveOp::BackwardChar
+        })
     );
     // Every classified CBSym site reports `is_cbsym`; none report `is_round1_subr`.
     for idx in [0u32, 1, 2, 4, 5] {

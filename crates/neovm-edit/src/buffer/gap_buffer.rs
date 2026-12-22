@@ -314,6 +314,7 @@ impl GapBuffer {
 
     /// Return the Emacs character code whose first byte begins at logical
     /// byte position `pos`, or `None` if `pos >= self.len()`.
+    #[inline]
     fn char_code_at(&self, pos: usize) -> Option<u32> {
         if pos >= self.len() {
             return None;
@@ -322,19 +323,23 @@ impl GapBuffer {
             self.is_char_boundary(pos),
             "char_code_at: byte position {pos} is not a character boundary"
         );
-        if !self.multibyte {
-            return Some(self.byte_at(pos) as u32);
-        }
         // The gap is always kept at a character boundary, so a character never
-        // straddles it: its bytes are contiguous in one physical segment. Decode
-        // directly from that slice -- like GNU `FETCH_MULTIBYTE_CHAR` reading from
-        // `BUF_BYTE_ADDRESS` -- instead of copying up to MAX_MULTIBYTE_LENGTH bytes
-        // one at a time through the gap-mapped `byte_at` (which, for the common
-        // ASCII-in-a-multibyte-buffer character, copied 5 bytes to decode 1).
-        let (phys_start, phys_end) = if pos < self.gap_start {
-            (pos, self.gap_start)
+        // straddles it: its bytes are contiguous in one physical segment. Fast-path
+        // unibyte and ASCII (`< 0x80`) with a single indexed load before calling
+        // `string_char`.
+        let phys_start = if pos < self.gap_start {
+            pos
         } else {
-            (pos + self.gap_size(), self.buf.len())
+            pos + self.gap_size()
+        };
+        let first = self.buf[phys_start];
+        if !self.multibyte || first < 0x80 {
+            return Some(u32::from(first));
+        }
+        let phys_end = if pos < self.gap_start {
+            self.gap_start
+        } else {
+            self.buf.len()
         };
         Some(
             neovm_value::emacs_char::string_char(&self.buf[phys_start..phys_end])

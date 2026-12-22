@@ -1449,6 +1449,10 @@ pub(crate) static JIT_SHIM_TABLE: &[(&str, ShimAddr)] = &[
         ShimAddr(neovm_jit_cbsym_read as *const ()),
     ),
     (
+        "neovm_jit_cbsym_move",
+        ShimAddr(neovm_jit_cbsym_move as *const ()),
+    ),
+    (
         "neovm_jit_cbsym_spec",
         ShimAddr(neovm_jit_cbsym_spec as *const ()),
     ),

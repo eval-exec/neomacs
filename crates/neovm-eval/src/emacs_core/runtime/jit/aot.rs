@@ -179,9 +179,9 @@ include!("shim_names.rs");
 /// AOT imports retain the original ABI26 prefix and add the ABI31 collection
 /// stores. Selected Opt and cold refinement exports remain JIT-only.
 const AOT_SHIM_NAMES: [&str;
-    NEOVM_JIT_AOT_ABI_SHIM_COUNT + NEOVM_JIT_AOT_COLLECTION_SHIM_INDICES.len() + 1] = {
+    NEOVM_JIT_AOT_ABI_SHIM_COUNT + NEOVM_JIT_AOT_COLLECTION_SHIM_INDICES.len() + 2] = {
     let mut names =
-        [""; NEOVM_JIT_AOT_ABI_SHIM_COUNT + NEOVM_JIT_AOT_COLLECTION_SHIM_INDICES.len() + 1];
+        [""; NEOVM_JIT_AOT_ABI_SHIM_COUNT + NEOVM_JIT_AOT_COLLECTION_SHIM_INDICES.len() + 2];
     let mut i = 0;
     while i < NEOVM_JIT_AOT_ABI_SHIM_COUNT {
         names[i] = NEOVM_JIT_SHIM_NAMES[i];
@@ -195,6 +195,9 @@ const AOT_SHIM_NAMES: [&str;
     }
     // ABI52: the appended dedicated `fboundp` spec shim.
     names[i] = NEOVM_JIT_SHIM_NAMES[NEOVM_JIT_AOT_FBOUNDP_SHIM_INDEX];
+    i += 1;
+    // Fast GC-free CallBuiltinSym point-motion shim.
+    names[i] = NEOVM_JIT_SHIM_NAMES[NEOVM_JIT_AOT_CBSYM_MOVE_SHIM_INDEX];
     names
 };
 
@@ -312,6 +315,14 @@ const fn compute_abi_tag() -> u32 {
     mix_u64!(super::compile::CBSYM_A_CURRENT_BUFFER as u64);
     mix_u64!(super::compile::CBSYM_A_MATCH_BEGINNING as u64);
     mix_u64!(super::compile::CBSYM_A_MATCH_END as u64);
+    // `CBSYM_A_*` discriminants are ABI-pinned above; mix every `CbsymMoveOp`
+    // discriminant via `VariantArray` so any addition/renumbering invalidates AOT.
+    let move_ops = <super::compile::CbsymMoveOp as strum::VariantArray>::VARIANTS;
+    let mut move_op_idx = 0usize;
+    while move_op_idx < move_ops.len() {
+        mix_u64!(move_ops[move_op_idx].as_u8() as u64);
+        move_op_idx += 1;
+    }
     // R2 increment B2 (Op::Call spec-in-AOT): the descriptor spec-section format +
     // the runtime spec ABI. A `SpecSlot` layout change, a `SpecCalleeKind`
     // discriminant renumber/count change, or a spec-encoding bump MUST re-tag stale

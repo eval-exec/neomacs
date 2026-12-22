@@ -2439,6 +2439,16 @@ impl SavedRestrictionState {
     }
 }
 
+/// Outcome of attempting a hook-free single-borrow point move within `[BEGV, ZV]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FastPointMoveResult {
+    /// Point was updated directly; no hooks, intangible adjustment, state
+    /// markers, or boundary signals apply.
+    Moved,
+    /// Point was left unchanged; caller must run the full motion path.
+    NeedsSlowPath,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutermostRestrictionResetState {
     pub(crate) affected_buffers: Vec<BufferId>,
@@ -4058,6 +4068,58 @@ impl Buffer {
         self.set_point_anchor_unchecked(self.accessible_anchor_for_emacs_byte_pos(pos));
     }
 
+    /// Advance point by `displacement` characters in a single storage borrow
+    /// when within `[BEGV, ZV]` and free of text properties, overlays, and
+    /// indirect-buffer state markers.
+    ///
+    /// Returns [`FastPointMoveResult::NeedsSlowPath`] without mutating point
+    /// whenever hooks, intangible adjustments, state markers, or boundary
+    /// signals may apply.
+    #[inline]
+    pub fn step_point_by_chars_fast(&mut self, displacement: i64) -> FastPointMoveResult {
+        if self.state_markers.is_some() || !self.overlays.is_empty() {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let cur_char = self.point.char_pos().get() as i64;
+        let Some(desired) = cur_char.checked_add(displacement) else {
+            return FastPointMoveResult::NeedsSlowPath;
+        };
+        if desired < self.accessible_start.char_pos().get() as i64
+            || desired > self.accessible_end.char_pos().get() as i64
+        {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let Some(new_anchor) =
+            self.text
+                .step_anchor_if_no_text_props(self.point, displacement, self.get_multibyte())
+        else {
+            return FastPointMoveResult::NeedsSlowPath;
+        };
+        self.set_point_anchor_unchecked(new_anchor);
+        FastPointMoveResult::Moved
+    }
+
+    /// Move point to 1-based `lisp_pos` (clamped to `[BEGV, ZV]`) in a single
+    /// storage borrow when free of text properties, overlays, and
+    /// indirect-buffer state markers.
+    ///
+    /// Returns [`FastPointMoveResult::NeedsSlowPath`] without mutating point
+    /// whenever hooks, intangible adjustments, or state markers may apply.
+    #[inline]
+    pub fn goto_lisp_char_fast(&mut self, lisp_pos: LispCharPos1) -> FastPointMoveResult {
+        if self.state_markers.is_some() || !self.overlays.is_empty() {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let clamped_char = lisp_pos
+            .to_char_pos()
+            .clamp(self.point_min_char_pos(), self.point_max_char_pos());
+        let Some(new_anchor) = self.text.anchor_for_char_pos_if_no_text_props(clamped_char) else {
+            return FastPointMoveResult::NeedsSlowPath;
+        };
+        self.set_point_anchor_unchecked(new_anchor);
+        FastPointMoveResult::Moved
+    }
+
     // -- Undo helpers --------------------------------------------------------
 
     /// Get the current `buffer-undo-list` value from buffer-local properties.
@@ -5154,6 +5216,55 @@ impl Buffer {
             return Some(u32::from(self.text.byte_at_emacs_byte_pos(pos)));
         }
         self.text.char_code_at_emacs_byte_pos(pos)
+    }
+
+    /// Single-borrow Emacs character code at point within `[BEGV, ZV)`, or `None`.
+    #[inline]
+    pub fn char_code_after_point(&self) -> Option<u32> {
+        let point = self.point.emacs_byte_pos();
+        if point < self.accessible_start.emacs_byte_pos()
+            || point >= self.accessible_end.emacs_byte_pos()
+        {
+            return None;
+        }
+        if !self.get_multibyte() {
+            return Some(u32::from(self.text.byte_at_emacs_byte_pos(point)));
+        }
+        self.text.char_code_at_emacs_byte_pos(point)
+    }
+
+    /// Single-borrow Emacs character code immediately before point within
+    /// `(BEGV, ZV]`, or `None`.
+    #[inline]
+    pub fn char_code_before_point(&self) -> Option<u32> {
+        let point = self.point.emacs_byte_pos();
+        if point <= self.accessible_start.emacs_byte_pos()
+            || point > self.accessible_end.emacs_byte_pos()
+        {
+            return None;
+        }
+        self.text
+            .char_code_before_emacs_byte_pos(point, self.get_multibyte())
+    }
+
+    /// Emacs character code at 1-based Lisp character position `lisp_pos`
+    /// within `[BEGV, ZV)`, or `None` if out of the accessible range.
+    #[inline]
+    pub fn char_code_after_lisp_char_pos(&self, lisp_pos: LispCharPos1) -> Option<u32> {
+        let raw = lisp_pos.as_i64();
+        if raw <= 0 {
+            return None;
+        }
+        let Ok(char0) = usize::try_from(raw - 1) else {
+            return None;
+        };
+        if char0 < self.accessible_start.char_pos().get()
+            || char0 >= self.accessible_end.char_pos().get()
+        {
+            return None;
+        }
+        self.text
+            .char_code_at_char_pos(CharPos0::new(char0), self.get_multibyte())
     }
 
     /// Read at a marker byte coordinate originating in another buffer.

@@ -241,6 +241,18 @@ pub(crate) fn check_point_motion_hooks<H: EditHost>(
     if old_byte == new_byte {
         return Ok(());
     }
+    // GNU `src/intervals.c:1879-1883`: when neither text properties nor
+    // overlays exist on the current buffer, no `point-left` / `point-entered`
+    // hooks can fire; skip the obarray lookup of `inhibit-point-motion-hooks`.
+    {
+        let (edit, _vars) = host.edit_and_vars();
+        let Some(buf) = edit.buffers.current_buffer() else {
+            return Ok(());
+        };
+        if !buf.text_props_tree_present() && buf.overlays.is_empty() {
+            return Ok(());
+        }
+    }
     let inhibit = host
         .forwarded_variable_value(inhibit_point_motion_hooks_sym())
         .unwrap_or(Value::NIL);
@@ -393,20 +405,18 @@ pub(crate) fn adjust_for_intangible<'a, Vars: EditVariableRead<'a>>(
     pos: EmacsBytePos,
     direction: i32,
 ) -> EmacsBytePos {
+    let Some(buf) = buffers.current_buffer() else {
+        return pos;
+    };
+    if !buf.text_props_tree_present() && buf.overlays.is_empty() {
+        return pos;
+    }
     let inhibit = vars
-        .value_in_buffer(buffers.current_buffer(), inhibit_point_motion_hooks_sym())
+        .value_in_buffer(Some(buf), inhibit_point_motion_hooks_sym())
         .unwrap_or(Value::NIL);
     if inhibit.is_truthy() {
         return pos;
     }
-    let current_id = match buffers.current_buffer_id() {
-        Some(id) => id,
-        None => return pos,
-    };
-    let buf = match buffers.get(current_id) {
-        Some(b) => b,
-        None => return pos,
-    };
     let accessible = buf.accessible_emacs_byte_region();
     let intangible =
         lookup_buffer_char_property(vars, buffers, buf, pos.get(), Value::symbol("intangible"));
@@ -969,6 +979,13 @@ fn move_characters<H: EditHost>(host: &mut H, count: Value, motion: CharacterMot
         CharacterMotion::Forward => i64::from(count),
         CharacterMotion::Backward => -i64::from(count),
     };
+    {
+        let (edit, _vars) = host.edit_and_vars();
+        let buf = edit.buffers.current_buffer_mut().ok_or_else(no_buffer)?;
+        if buf.step_point_by_chars_fast(displacement) == crate::buffer::FastPointMoveResult::Moved {
+            return Ok(Value::NIL);
+        }
+    }
     let (current_id, old_byte, cur_char, begv_char, zv_char, new_byte) = {
         let (edit, _vars) = host.edit_and_vars();
         let current_id = edit.buffers.current_buffer_id().ok_or_else(no_buffer)?;

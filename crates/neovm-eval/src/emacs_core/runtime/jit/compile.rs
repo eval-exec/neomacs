@@ -1708,6 +1708,12 @@ pub(crate) enum SpecCalleeKind {
     /// materialized). Classified BY NAME off `Op::CallBuiltinSym` (advice/fset
     /// immune — the op name-dispatches the static subr table).
     CbsymTierA { which: u8 },
+    /// R2 CallBuiltinSym intrinsic, fast point motion: `forward-char`,
+    /// `backward-char`, `goto-char` via `neovm_jit_cbsym_move`, which updates
+    /// point GC-free when within `[BEGV, ZV]` with no motion properties, state
+    /// markers, or pending quit, and bounces to [`STATUS_NEED_GENERIC`] before
+    /// mutating on any edge case.
+    CbsymFastMove { op: CbsymMoveOp },
     /// R2 CallBuiltinSym intrinsic, Tier-B (dispatch-skip): a plain builtin
     /// reached via `neovm_jit_cbsym_spec`, which reproduces the CBSym
     /// interpreter arm EXACTLY (fresh entry re-read, SUBR-value backtrace frame
@@ -1747,6 +1753,43 @@ pub(crate) const CBSYM_A_CHAR_AFTER: u8 = 9;
 pub(crate) const CBSYM_A_CURRENT_BUFFER: u8 = 10;
 pub(crate) const CBSYM_A_MATCH_BEGINNING: u8 = 11;
 pub(crate) const CBSYM_A_MATCH_END: u8 = 12;
+
+/// Fast point-motion opcodes baked into generated code as a `u8` discriminant
+/// and decoded exhaustively by [`neovm_jit_cbsym_move`].
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    num_enum::IntoPrimitive,
+    num_enum::TryFromPrimitive,
+    strum::VariantArray,
+)]
+#[repr(u8)]
+#[doc(hidden)]
+pub enum CbsymMoveOp {
+    ForwardChar = 0,
+    BackwardChar = 1,
+    GotoChar = 2,
+}
+
+impl CbsymMoveOp {
+    /// ABI discriminant baked into generated code and AOT ABI tags.
+    #[inline]
+    pub(crate) const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Arity accepted by the fast point-motion shim for this opcode.
+    #[inline]
+    pub(crate) const fn accepts_nargs(self, nargs: usize) -> bool {
+        match self {
+            Self::ForwardChar | Self::BackwardChar => nargs <= 1,
+            Self::GotoChar => nargs == 1,
+        }
+    }
+}
 
 impl SpecCalleeKind {
     /// Kinds whose direct path passes its 1–2 args in REGISTERS with no
@@ -1788,13 +1831,16 @@ impl SpecCalleeKind {
         )
     }
 
-    /// The CallBuiltinSym intrinsic kinds (Tier-A read shims / Tier-B
-    /// dispatch-skip). Keyed by the op's own SymId, resolved BY NAME.
+    /// The CallBuiltinSym intrinsic kinds (Tier-A read shims, fast point
+    /// motion, or Tier-B dispatch-skip). Keyed by the op's own SymId, resolved
+    /// BY NAME.
     #[doc(hidden)]
     pub fn is_cbsym(self) -> bool {
         matches!(
             self,
-            SpecCalleeKind::CbsymTierA { .. } | SpecCalleeKind::CbsymTierB
+            SpecCalleeKind::CbsymTierA { .. }
+                | SpecCalleeKind::CbsymFastMove { .. }
+                | SpecCalleeKind::CbsymTierB
         )
     }
 
@@ -1830,7 +1876,9 @@ impl SpecCalleeKind {
             SpecCalleeKind::PredClTypeOf => Some(12),
             SpecCalleeKind::PredFboundp => Some(13),
             SpecCalleeKind::PredAutoloadDoLoad => Some(14),
-            SpecCalleeKind::CbsymTierA { .. } | SpecCalleeKind::CbsymTierB => None,
+            SpecCalleeKind::CbsymTierA { .. }
+            | SpecCalleeKind::CbsymFastMove { .. }
+            | SpecCalleeKind::CbsymTierB => None,
             // JIT-only: never baked into an AOT object.
             SpecCalleeKind::Source | SpecCalleeKind::Constant => None,
         }

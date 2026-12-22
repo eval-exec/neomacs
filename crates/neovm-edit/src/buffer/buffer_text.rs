@@ -1505,6 +1505,156 @@ impl BufferText {
             .char_code_at_emacs_byte_pos(pos)
     }
 
+    /// Single-borrow decode of the character ending at `pos` (`pos > 0`).
+    pub(crate) fn char_code_before_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+        multibyte: bool,
+    ) -> Option<u32> {
+        let storage = self.storage.borrow();
+        let total = storage.metrics.emacs_byte_len().get();
+        if pos.get() == 0 || pos.get() > total {
+            return None;
+        }
+        let mut prior = pos.get() - 1;
+        if multibyte {
+            let mut steps = 0usize;
+            while prior > 0
+                && steps < 4
+                && (storage
+                    .backend
+                    .byte_at_emacs_byte_pos(EmacsBytePos::new(prior))
+                    & 0xC0)
+                    == 0x80
+            {
+                prior -= 1;
+                steps += 1;
+            }
+            storage
+                .backend
+                .char_code_at_emacs_byte_pos(EmacsBytePos::new(prior))
+        } else {
+            Some(u32::from(
+                storage
+                    .backend
+                    .byte_at_emacs_byte_pos(EmacsBytePos::new(prior)),
+            ))
+        }
+    }
+
+    /// Single-borrow decode of the character at 0-based `char_pos` when within
+    /// total buffer bounds.
+    pub(crate) fn char_code_at_char_pos(&self, char_pos: CharPos0, multibyte: bool) -> Option<u32> {
+        {
+            let storage = self.storage.borrow();
+            let char_len = storage.metrics.char_len().get();
+            if char_pos.get() >= char_len {
+                return None;
+            }
+            if char_len == storage.metrics.emacs_byte_len().get() {
+                let byte_pos = EmacsBytePos::new(char_pos.get());
+                return if multibyte {
+                    storage.backend.char_code_at_emacs_byte_pos(byte_pos)
+                } else {
+                    Some(u32::from(storage.backend.byte_at_emacs_byte_pos(byte_pos)))
+                };
+            }
+        }
+        let byte_pos = self.char_pos_to_emacs_byte_pos(char_pos);
+        if multibyte {
+            self.char_code_at_emacs_byte_pos(byte_pos)
+        } else {
+            Some(u32::from(self.byte_at_emacs_byte_pos(byte_pos)))
+        }
+    }
+
+    /// Advance `anchor` by `displacement` characters in a single storage borrow
+    /// when no text-property interval tree is present. Caller guarantees
+    /// `anchor.char_pos() + displacement` is within `[BEGV, ZV]`.
+    pub(crate) fn step_anchor_if_no_text_props(
+        &self,
+        anchor: TextPositionAnchor,
+        displacement: i64,
+        multibyte: bool,
+    ) -> Option<TextPositionAnchor> {
+        let target_char = CharPos0::new((anchor.char_pos().get() as i64 + displacement) as usize);
+        {
+            let storage = self.storage.borrow();
+            if storage.text_props.interval_tree_present() {
+                return None;
+            }
+            if displacement == 0 {
+                return Some(anchor);
+            }
+            let total_chars = storage.metrics.char_len().get();
+            let total_bytes = storage.metrics.emacs_byte_len().get();
+            if total_chars == total_bytes {
+                let target_byte = EmacsBytePos::new(
+                    (anchor.emacs_byte_pos().get() as i64 + displacement) as usize,
+                );
+                return Some(TextPositionAnchor::new(target_char, target_byte));
+            }
+            if displacement == 1 {
+                let pt_byte = anchor.emacs_byte_pos();
+                let lead = storage.backend.byte_at_emacs_byte_pos(pt_byte);
+                let len = if !multibyte || lead < 0x80 {
+                    1
+                } else {
+                    neovm_value::emacs_char::bytes_by_char_head(lead).max(1)
+                };
+                let next_byte = EmacsBytePos::new((pt_byte.get() + len).min(total_bytes));
+                return Some(TextPositionAnchor::new(target_char, next_byte));
+            }
+            if displacement == -1 {
+                let mut prior = anchor.emacs_byte_pos().get().saturating_sub(1);
+                if multibyte {
+                    let mut steps = 0usize;
+                    while prior > 0
+                        && steps < 4
+                        && (storage
+                            .backend
+                            .byte_at_emacs_byte_pos(EmacsBytePos::new(prior))
+                            & 0xC0)
+                            == 0x80
+                    {
+                        prior -= 1;
+                        steps += 1;
+                    }
+                }
+                return Some(TextPositionAnchor::new(
+                    target_char,
+                    EmacsBytePos::new(prior),
+                ));
+            }
+        }
+        // Multi-character jump in a multibyte buffer with non-ASCII text:
+        // still avoids the second `byte->char` round trip.
+        let target_byte = self.char_pos_to_emacs_byte_pos(target_char);
+        Some(TextPositionAnchor::new(target_char, target_byte))
+    }
+
+    /// Resolve `target_char` to a paired `TextPositionAnchor` when no
+    /// text-property interval tree is present.
+    pub(crate) fn anchor_for_char_pos_if_no_text_props(
+        &self,
+        target_char: CharPos0,
+    ) -> Option<TextPositionAnchor> {
+        {
+            let storage = self.storage.borrow();
+            if storage.text_props.interval_tree_present() {
+                return None;
+            }
+            if storage.metrics.char_len().get() == storage.metrics.emacs_byte_len().get() {
+                return Some(TextPositionAnchor::new(
+                    target_char,
+                    EmacsBytePos::new(target_char.get()),
+                ));
+            }
+        }
+        let target_byte = self.char_pos_to_emacs_byte_pos(target_char);
+        Some(TextPositionAnchor::new(target_char, target_byte))
+    }
+
     /// See `PhysicalTextBackend::contiguous_window_at`. The returned pointer
     /// outlives the internal borrow taken here and is valid only until the
     /// next text mutation; callers must confine it to a pure-read scan.
