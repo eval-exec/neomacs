@@ -2590,8 +2590,9 @@ impl OverlayIndex {
         self.intervals.read().len()
     }
 
+    #[inline]
     pub(super) fn is_empty(&self) -> bool {
-        self.intervals.read().is_empty()
+        self.gnu_order.is_empty()
     }
 
     pub(super) fn values(&self) -> impl Iterator<Item = Value> + '_ {
@@ -3025,7 +3026,7 @@ impl OverlayIndex {
         pos: EmacsBytePos,
         limit: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
-        if pos >= limit {
+        if self.is_empty() || pos >= limit {
             return None;
         }
         {
@@ -3061,7 +3062,7 @@ impl OverlayIndex {
         pos: EmacsBytePos,
         limit: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
-        if pos <= limit {
+        if self.is_empty() || pos <= limit {
             return None;
         }
         {

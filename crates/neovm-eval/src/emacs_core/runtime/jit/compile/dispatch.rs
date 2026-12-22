@@ -3726,15 +3726,15 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_spec(
     })
 }
 
-/// The fixed arity of a Tier-A CallBuiltinSym read (all 0-arg except
-/// match-beginning/match-end, which take the group number). The shim bounces to
-/// STATUS_NEED_GENERIC on an arity mismatch so the general path signals
-/// wrong-number-of-arguments identically to the interpreter.
+/// Whether `nargs` is valid for Tier-A CallBuiltinSym read `which`.
+/// `match-beginning`/`match-end` take 1 arg; `char-after` takes 0 or 1 arg
+/// (GNU's `Bchar_after` always passes 1 arg); all other reads are nullary.
 #[inline]
-pub(crate) fn cbsym_read_expected_nargs(which: u8) -> usize {
+pub(crate) fn cbsym_read_accepts_nargs(which: u8, nargs: usize) -> bool {
     match which {
-        CBSYM_A_MATCH_BEGINNING | CBSYM_A_MATCH_END => 1,
-        _ => 0,
+        CBSYM_A_MATCH_BEGINNING | CBSYM_A_MATCH_END => nargs == 1,
+        CBSYM_A_CHAR_AFTER => nargs <= 1,
+        _ => nargs == 0,
     }
 }
 
@@ -3790,7 +3790,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
     // the static entry is no longer a plain builtin, the arity is unexpected,
     // or the harness forces it. Decided once, for both paths below.
     if force_cbsym_generic()
-        || nargs as usize != cbsym_read_expected_nargs(which)
+        || !cbsym_read_accepts_nargs(which, nargs as usize)
         // SAFETY: round-trip of interned ids stored in dispatch descriptors (peer seal N8).
         || !crate::emacs_core::eval::global_subr_is_builtin(unsafe { SymId::from_raw(sym as u32) })
     {
@@ -3850,6 +3850,46 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
         CBSYM_A_EOLP => navigation::builtin_eolp_0(&ctx_ref.edit.buffers).ok(),
         CBSYM_A_BOBP => navigation::builtin_bobp_0(&ctx_ref.edit.buffers).ok(),
         CBSYM_A_EOBP => navigation::builtin_eobp_0(&ctx_ref.edit.buffers).ok(),
+        CBSYM_A_FOLLOWING_CHAR => match ctx_ref.edit.buffers.current_buffer() {
+            Some(buf) => {
+                let code = buf.char_code_after_point().unwrap_or(0);
+                Some(Value::fixnum(i64::from(code)))
+            }
+            None => return STATUS_NEED_GENERIC,
+        },
+        CBSYM_A_PRECEDING_CHAR => match ctx_ref.edit.buffers.current_buffer() {
+            Some(buf) => {
+                let code = buf.char_code_before_point().unwrap_or(0);
+                Some(Value::fixnum(i64::from(code)))
+            }
+            None => return STATUS_NEED_GENERIC,
+        },
+        CBSYM_A_CHAR_AFTER => match ctx_ref.edit.buffers.current_buffer() {
+            Some(buf) => {
+                let arg = if nargs == 0 {
+                    Value::NIL
+                } else {
+                    // SAFETY: generated code stored `nargs == 1` argument word at `args_ptr`.
+                    unsafe { Value::from_bits({ *args_ptr } as usize) }
+                };
+                if arg.is_nil() {
+                    Some(
+                        buf.char_code_after_point()
+                            .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))),
+                    )
+                } else if let Some(pos) = arg.as_fixnum() {
+                    Some(
+                        buf.char_code_after_lisp_char_pos(neovm_edit::buffer::LispCharPos1::new(
+                            pos,
+                        ))
+                        .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))),
+                    )
+                } else {
+                    return STATUS_NEED_GENERIC;
+                }
+            }
+            None => return STATUS_NEED_GENERIC,
+        },
         _ => None,
     };
     if let Some(value) = answered {
@@ -3863,9 +3903,122 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
     unsafe { cbsym_read_contained(ctx, which, args_ptr, out) }
 }
 
-/// The Tier-A reads the fast path above does not answer: the two character
-/// reads, `current-buffer', and any arm that declined. Out of line and panic
-/// contained, as [`neovm_jit_aref`]'s slow path is.
+/// Fast GC-free CallBuiltinSym point-motion shim for `forward-char`,
+/// `backward-char`, and `goto-char`.
+///
+/// Updates point directly in a single buffer borrow when:
+/// - the static subr is still a plain builtin and `force_cbsym_generic()` is off,
+/// - `ctx.maybe_quit_hot_ok()` is clear (no quit/signal/profiler attention),
+/// - the argument is a fixnum (or `nil` for optional count on `forward/backward-char`),
+/// - the current buffer has no text properties, overlays, or indirect-buffer
+///   state markers, and the destination lies inside `[BEGV, ZV]`.
+///
+/// Any other case returns [`STATUS_NEED_GENERIC`] before mutating point, so the
+/// caller's generic fallback roots the residual stack and executes the full
+/// builtin (including hooks, intangible adjustment, boundary errors, markers,
+/// and `maybe_quit`).
+///
+/// # Safety
+/// `args_ptr` points to `nargs` readable words owned by the caller.
+/// `out` points to a writable `i64` slot owned by the calling frame.
+/// Same vmctx contract as [`neovm_jit_call`].
+#[unsafe(no_mangle)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) unsafe extern "C" fn neovm_jit_cbsym_move(
+    ctx: *mut u8,
+    which: i64,
+    sym: i64,
+    args_ptr: *const i64,
+    nargs: i64,
+    out: *mut i64,
+) -> i64 {
+    // SAFETY: see neovm_jit_call's function-level contract.
+    let ctx_ref = unsafe { &mut *(ctx as *mut Context) };
+    let Some(op) = u8::try_from(which)
+        .ok()
+        .and_then(|raw| CbsymMoveOp::try_from(raw).ok())
+    else {
+        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+        CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+        return STATUS_NEED_GENERIC;
+    };
+    let nargs = nargs as usize;
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    CBSYM_SPEC_COUNT.fetch_add(1, Ordering::Relaxed);
+    if force_cbsym_generic()
+        || !op.accepts_nargs(nargs)
+        || !ctx_ref.maybe_quit_hot_ok()
+        // SAFETY: round-trip of interned ids stored in dispatch descriptors (peer seal N8).
+        || !crate::emacs_core::eval::global_subr_is_builtin(unsafe { SymId::from_raw(sym as u32) })
+    {
+        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+        CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+        return STATUS_NEED_GENERIC;
+    }
+    let Some(buf) = ctx_ref.edit.buffers.current_buffer_mut() else {
+        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+        CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+        return STATUS_NEED_GENERIC;
+    };
+    let step_chars = |buf: &mut neovm_edit::buffer::Buffer, sign: i64| -> Option<Value> {
+        let arg = if nargs == 0 {
+            Value::NIL
+        } else {
+            // SAFETY: generated code stored `nargs == 1` argument word at `args_ptr`.
+            unsafe { Value::from_bits({ *args_ptr } as usize) }
+        };
+        let count = if arg.is_nil() { 1i64 } else { arg.as_fixnum()? };
+        // Lisp fixnums are 62-bit signed, so `count * sign` never overflows `i64`.
+        match buf.step_point_by_chars_fast(count * sign) {
+            neovm_edit::buffer::FastPointMoveResult::Moved => Some(Value::NIL),
+            neovm_edit::buffer::FastPointMoveResult::NeedsSlowPath => None,
+        }
+    };
+    let result_val = match op {
+        CbsymMoveOp::ForwardChar => match step_chars(buf, 1) {
+            Some(v) => v,
+            None => {
+                #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+                return STATUS_NEED_GENERIC;
+            }
+        },
+        CbsymMoveOp::BackwardChar => match step_chars(buf, -1) {
+            Some(v) => v,
+            None => {
+                #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+                return STATUS_NEED_GENERIC;
+            }
+        },
+        CbsymMoveOp::GotoChar => {
+            // SAFETY: `CbsymMoveOp::GotoChar.accepts_nargs` verified `nargs == 1`.
+            let arg = unsafe { Value::from_bits({ *args_ptr } as usize) };
+            let Some(pos) = arg.as_fixnum() else {
+                #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+                return STATUS_NEED_GENERIC;
+            };
+            match buf.goto_lisp_char_fast(neovm_edit::buffer::LispCharPos1::new(pos)) {
+                neovm_edit::buffer::FastPointMoveResult::Moved => arg,
+                neovm_edit::buffer::FastPointMoveResult::NeedsSlowPath => {
+                    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                    CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+                    return STATUS_NEED_GENERIC;
+                }
+            }
+        }
+    };
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    CBSYM_SPEC_FAST_COUNT.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: `out` is the generated code's result stack slot.
+    unsafe { *out = result_val.bits() as i64 };
+    STATUS_OK
+}
+
+/// The Tier-A reads the fast path above does not answer: `current-buffer`
+/// and any predicate arm that returned `Err` (no current buffer). Out of line
+/// and panic contained, as [`neovm_jit_aref`]'s slow path is.
 /// # Safety
 /// `args_ptr` points to readable words owned by the caller for the duration of the call.
 /// `out` points to a writable `i64` slot owned by the calling frame.
@@ -3921,18 +4074,12 @@ unsafe fn cbsym_read_contained(
         // inline opcodes: like the interpreter's inline tier (`Vm::op_point`,
         // `call_fixed_builtin_direct`) they neither poll for quit nor push a
         // frame.
-        use neovm_edit::emacs_core::{editfns, navigation};
+        use neovm_edit::emacs_core::navigation;
         let res = match which {
             CBSYM_A_BOLP => navigation::builtin_bolp_0(&ctx.edit.buffers),
             CBSYM_A_EOLP => navigation::builtin_eolp_0(&ctx.edit.buffers),
             CBSYM_A_BOBP => navigation::builtin_bobp_0(&ctx.edit.buffers),
             CBSYM_A_EOBP => navigation::builtin_eobp_0(&ctx.edit.buffers),
-            CBSYM_A_FOLLOWING_CHAR => editfns::builtin_following_char_0(ctx),
-            CBSYM_A_PRECEDING_CHAR => editfns::builtin_preceding_char(ctx),
-            CBSYM_A_CHAR_AFTER => neovm_edit::emacs_core::buffer::builtin_char_after_1(
-                &mut ctx.edit.buffers,
-                Value::NIL,
-            ),
             _ => return STATUS_NEED_GENERIC,
         };
         match res {

@@ -9019,6 +9019,18 @@ fn lower_simple_op_arms(
             } else {
                 None
             };
+            // Fast point-motion shim (`neovm_jit_cbsym_move`): its OK path
+            // returns an immediate and never allocates or calls Lisp, so the
+            // fast path skips residual-stack rooting; NEED_GENERIC routes to
+            // `generic_fallback` (which roots before calling `NamedBuiltin`).
+            let cbsym_m_op: Option<CbsymMoveOp> = if matches!(op, Op::CallBuiltinSym(..)) {
+                match spec {
+                    Some((_, _, _, _, SpecCalleeKind::CbsymFastMove { op })) => Some(op),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let at = stack.len() - nargs;
             for (i, &v) in stack[at..].iter().enumerate() {
                 fb.ins()
@@ -9026,10 +9038,11 @@ fn lower_simple_op_arms(
             }
             stack.truncate(at);
             // Root remaining live values (arbitrary lisp may run; the shim roots
-            // the operands themselves). The Tier-A read shim is GC-free by
-            // contract, so its fast path needs NO residual rooting; its
-            // NEED_GENERIC fallback block re-roots for the general call.
-            let saved = if stack.is_empty() || cbsym_a_which.is_some() {
+            // the operands themselves). Both the Tier-A read shim and fast
+            // point-motion shim are GC-free on their OK paths, so they skip
+            // residual rooting; their NEED_GENERIC fallback block re-roots for
+            // the general call.
+            let saved = if stack.is_empty() || cbsym_a_which.is_some() || cbsym_m_op.is_some() {
                 CondRoots::NONE
             } else {
                 emit_model_roots_pre(fb, rt, stack, reps)
@@ -9076,7 +9089,7 @@ fn lower_simple_op_arms(
             if let Some(which) = cbsym_a_which
                 && !aot
                 && !super::force_cbsym_generic()
-                && nargs == super::dispatch::cbsym_read_expected_nargs(which)
+                && super::dispatch::cbsym_read_accepts_nargs(which, nargs)
             {
                 inline_status = emit_inline_cbsym_read(fb, rt, which, sym);
                 if inline_status.is_some() {
@@ -9092,6 +9105,17 @@ fn lower_simple_op_arms(
                     .try_get(fb.func, Shim::CbsymRead)
                     .ok_or(CompileError::UnsupportedOp("cbsym-read-refs"))?;
                 let which_v = fb.ins().iconst(types::I64, which as i64);
+                Some(
+                    fb.ins()
+                        .call(f, &[vmctx, which_v, sym_v, args_addr, n_val, out_addr]),
+                )
+            } else if let Some(move_op) = cbsym_m_op {
+                generic_fallback = Some(fb.create_block());
+                let f = rt
+                    .refs
+                    .try_get(fb.func, Shim::CbsymMove)
+                    .ok_or(CompileError::UnsupportedOp("cbsym-move-refs"))?;
+                let which_v = fb.ins().iconst(types::I64, u8::from(move_op) as i64);
                 Some(
                     fb.ins()
                         .call(f, &[vmctx, which_v, sym_v, args_addr, n_val, out_addr]),
