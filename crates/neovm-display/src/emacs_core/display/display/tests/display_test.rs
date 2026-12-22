@@ -3174,7 +3174,7 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         vec![term, Value::NIL],
     ] {
         #[cfg(windows)]
-        assert_eq!(builtin_x_synchronize(&mut eval, args).unwrap(), Value::NIL);
+        assert_eq!(builtin_x_synchronize(&mut eval, &args).unwrap(), Value::NIL);
         #[cfg(not(windows))]
         match builtin_x_synchronize(&mut eval, &args).kinded() {
             Err(FlowKind::Signal(sig)) => {
