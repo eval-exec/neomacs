@@ -265,15 +265,27 @@ fn assert_opcode_present(case: &Case, ops: &[Op]) {
     );
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ConstantPoolAdapterMode {
+    Original,
+    /// Adapted chunk passed standalone (`Value::NIL`), exercising direct
+    /// non-GC-object execution.
+    AdaptedStandalone,
+    /// Adapted chunk paired with the unrelated original bytecode `Value`,
+    /// verifying `InterpreterFunction::from_func_and_value` rejects a
+    /// mismatched owner and reads the adapted constants vector.
+    AdaptedMismatchedOwner,
+}
+
 fn run_cases(cases: &[Case], kind: Mutation, mode: Mode) -> String {
-    run_cases_with_constant_pool(cases, kind, mode, false)
+    run_cases_with_constant_pool(cases, kind, mode, ConstantPoolAdapterMode::Original)
 }
 
 fn run_cases_with_constant_pool(
     cases: &[Case],
     kind: Mutation,
     mode: Mode,
-    constant_pool_builtin: bool,
+    adapter_mode: ConstantPoolAdapterMode,
 ) -> String {
     let mut ctx = crate::test_utils::runtime_startup_context();
     ctx.set_lexical_binding(true);
@@ -290,36 +302,38 @@ fn run_cases_with_constant_pool(
             .expect("byte-compile returns bytecode");
         assert_opcode_present(case, &ops_of(source));
         let mut adapted = None;
-        let f = if constant_pool_builtin {
-            // CallBuiltin is the older constants-index primitive adapter.
-            // It is not emitted by today's GNU decoder, so exercise it with
-            // the exact decoded opcode body and an equivalent symbol pool.
-            let mut f = ByteCodeFunction::new(source.params().clone());
-            f.set_lexical(source.lexical());
-            f.set_arglist(source.arglist());
-            f.set_max_stack(source.max_stack());
-            let mut constants = source.constants().to_vec();
-            let mut replaced = false;
-            f.set_ops(
-                ops_of(source)
-                    .iter()
-                    .map(|op| match *op {
-                        Op::CallBuiltinSym(symbol, arity) => {
-                            let index = u16::try_from(constants.len()).unwrap();
-                            constants.push(Value::from_sym_id(symbol));
-                            replaced = true;
-                            Op::CallBuiltin(index, arity)
-                        }
-                        _ => op.clone(),
-                    })
-                    .collect(),
-            );
-            assert!(replaced, "constant-pool primitive adapter was installed");
-            f.set_constants(constants.into());
-            neovm_eval::test_support::authority::seal_hand_assembled_ops_for_test(&mut f);
-            adapted.insert(f)
-        } else {
-            source
+        let f = match adapter_mode {
+            ConstantPoolAdapterMode::Original => source,
+            ConstantPoolAdapterMode::AdaptedStandalone
+            | ConstantPoolAdapterMode::AdaptedMismatchedOwner => {
+                // CallBuiltin is the older constants-index primitive adapter.
+                // It is not emitted by today's GNU decoder, so exercise it with
+                // the exact decoded opcode body and an equivalent symbol pool.
+                let mut f = ByteCodeFunction::new(source.params().clone());
+                f.set_lexical(source.lexical());
+                f.set_arglist(source.arglist());
+                f.set_max_stack(source.max_stack());
+                let mut constants = source.constants().to_vec();
+                let mut replaced = false;
+                f.set_ops(
+                    ops_of(source)
+                        .iter()
+                        .map(|op| match *op {
+                            Op::CallBuiltinSym(symbol, arity) => {
+                                let index = u16::try_from(constants.len()).unwrap();
+                                constants.push(Value::from_sym_id(symbol));
+                                replaced = true;
+                                Op::CallBuiltin(index, arity)
+                            }
+                            _ => op.clone(),
+                        })
+                        .collect(),
+                );
+                assert!(replaced, "constant-pool primitive adapter was installed");
+                f.set_constants(constants.into());
+                neovm_eval::test_support::authority::seal_hand_assembled_ops_for_test(&mut f);
+                adapted.insert(f)
+            }
         };
         #[cfg(feature = "jit")]
         let leaf = match mode {
@@ -330,10 +344,11 @@ fn run_cases_with_constant_pool(
             .expect("mutate function cell after compilation");
         let args = list_to_vec(&ctx.eval_str("gnuop--args").expect("rooted operands"))
             .expect("argument list");
-        let func_value = if constant_pool_builtin {
-            Value::NIL
-        } else {
-            value
+        let func_value = match adapter_mode {
+            ConstantPoolAdapterMode::Original | ConstantPoolAdapterMode::AdaptedMismatchedOwner => {
+                value
+            }
+            ConstantPoolAdapterMode::AdaptedStandalone => Value::NIL,
         };
         let result = match mode {
             Mode::Vm => Vm::from_context(&mut ctx)
@@ -380,11 +395,16 @@ fn constant_pool_builtin_matches_gnu(
         ),
     ] {
         let expected = gnu_expect(test_spawn, name, &gnu_program(upcase, kind), fixture);
-        assert_eq!(
-            run_cases_with_constant_pool(upcase, kind, mode, true),
-            expected,
-            "constants-index primitive adapter: {kind:?} {mode:?}"
-        );
+        for adapter_mode in [
+            ConstantPoolAdapterMode::AdaptedStandalone,
+            ConstantPoolAdapterMode::AdaptedMismatchedOwner,
+        ] {
+            assert_eq!(
+                run_cases_with_constant_pool(upcase, kind, mode, adapter_mode),
+                expected,
+                "constants-index primitive adapter ({adapter_mode:?}): {kind:?} {mode:?}"
+            );
+        }
     }
 }
 

@@ -1194,24 +1194,72 @@ fn recursive_edit_without_input_receiver_still_runs_noninteractive_top_level() {
 fn host_input_mode_batch_blocking_waits_while_detached_returns_eof() {
     crate::test_utils::init_test_tracing();
 
-    // Default embedded Context starts in DetachedEof and returns nil on unbounded read-event.
+    // Default embedded Context starts in DetachedEof: with no pending timers,
+    // unbounded `(read-event)` returns synthetic EOF (`nil`) immediately
+    // without entering the wait loop or yielding to a runnable Lisp thread.
     let mut ev = crate::test_utils::new_context();
     assert_eq!(
         ev.host_input_mode(),
         neovm_eval::emacs_core::eval::host_input::HostInputMode::DetachedEof
     );
-    assert_eq!(format_eval_result(&ev.eval_str("(read-event)")), "OK nil");
+    assert_eq!(
+        format_eval_result(&ev.eval_str(
+            r#"(let ((main (current-thread)))
+                 (setq detached-eof-thread-ran nil)
+                 (setq detached-eof-thread
+                       (make-thread
+                        (lambda ()
+                          (setq detached-eof-thread-ran t)
+                          (thread-signal main 'error '("unexpected-detached-wake")))))
+                 (list (read-event) detached-eof-thread-ran))"#
+        )),
+        "OK (nil nil)"
+    );
+    drop(ev);
 
     // Opting into BatchBlocking (as CLI `--batch` does) mirrors GNU 31.1:
-    // unbounded read-event blocks until a timer or signal wakes it rather than
-    // returning synthetic EOF.
+    // even with an empty `timer-list` and no live processes at entry,
+    // unbounded `(read-event)` enters `wait_for_command_input_with_idle_policy`
+    // rather than returning synthetic EOF. That yields to the runnable Lisp
+    // thread, which spawns a short-lived process whose output wakes the poller
+    // and whose filter throws `'waited` (proving `BatchBlocking` did not
+    // short-circuit to synthetic EOF `nil`).
+    let mut ev = crate::test_utils::new_context();
     ev.enable_batch_blocking_input();
     assert_eq!(
         ev.host_input_mode(),
         neovm_eval::emacs_core::eval::host_input::HostInputMode::BatchBlocking
     );
-    let timed = ev.eval_str("(read-event nil nil 0.02)");
-    assert_eq!(format_eval_result(&timed), "OK nil");
+    let wake_cmd = if cfg!(windows) {
+        r#"("cmd" "/C" "echo x")"#
+    } else {
+        r#"("/bin/sh" "-c" "printf x")"#
+    };
+    assert_eq!(
+        format_eval_result(&ev.eval_str(&format!(
+            r#"(progn
+                 (setq batch-blocking-thread-woke nil)
+                 (setq batch-blocking-thread
+                       (make-thread
+                        (lambda ()
+                          (setq batch-blocking-thread-woke t)
+                          (make-process
+                           :name "batch-blocking-wake"
+                           :command '{wake_cmd}
+                           :filter (lambda (proc _chunk)
+                                     (delete-process proc)
+                                     (throw 'batch-blocking-done 'waited))))))
+                 (catch 'batch-blocking-done
+                   (read-event)))"#
+        ))),
+        "OK waited"
+    );
+    assert_eq!(
+        format_eval_result(
+            &ev.eval_str("(progn (thread-join batch-blocking-thread) batch-blocking-thread-woke)")
+        ),
+        "OK t"
+    );
     // Verify a host channel transitions BatchBlocking -> Attached, and retract
     // returns to DetachedEof.
     let publisher = crate::host_input::HostInputPublisher::install(&mut ev);

@@ -5115,6 +5115,17 @@ impl Buffer {
         self.text.prev_newline_emacs_byte(from, floor)
     }
 
+    /// Byte position of the last line terminator strictly before `from` at or
+    /// after `floor`, honoring `line_end`.
+    pub(crate) fn prev_line_end_emacs_byte(
+        &self,
+        from: EmacsBytePos,
+        floor: EmacsBytePos,
+        line_end: crate::buffer::buffer_text::LineEnd,
+    ) -> Option<EmacsBytePos> {
+        self.text.prev_line_end_emacs_byte(from, floor, line_end)
+    }
+
     /// What ends a line when this buffer's lines are counted: GNU
     /// `display_count_lines` also stops at `\r` while `selective-display` is
     /// non-nil and not an integer.
