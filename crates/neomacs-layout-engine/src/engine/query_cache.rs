@@ -277,6 +277,71 @@ impl QueryCache {
         let live_point = buffer.point_lisp_char_pos();
         let current =
             evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buffer_id)?;
+
+        // Chain up to 16 contiguous cached prefix hops (e.g. `[start_k, start_{k-1})`,
+        // ..., `[start_1, old_window_start)`) produced by back-to-back
+        // `pixel-scroll-precision-scroll-up-page` events before redisplay.
+        const MAX_PREFIX_HOPS: usize = 16;
+        let mut cursor = start;
+        let mut total_rows = 0usize;
+        let mut total_height = 0i64;
+        let mut first_row_height = None;
+
+        for _ in 0..MAX_PREFIX_HOPS {
+            let (next_anchor, hop) = self.cached_prefix_hop(
+                evaluator,
+                frame,
+                window,
+                buffer_id,
+                buffer,
+                &current,
+                live_point,
+                cursor,
+                end,
+                point_move_affects_geometry,
+                text_body_width,
+            )?;
+            if next_anchor <= cursor || next_anchor > end {
+                return None;
+            }
+            if first_row_height.is_none() {
+                first_row_height = Some(hop.first_row_height);
+            }
+            total_rows = total_rows.checked_add(hop.rows)?;
+            total_height = total_height.checked_add(hop.height)?;
+            cursor = next_anchor;
+            if cursor == end {
+                return Some(CachedPrefixMetrics {
+                    rows: total_rows,
+                    height: total_height,
+                    first_row_height: first_row_height?,
+                });
+            }
+            // Intermediate hop boundaries must sit right after a literal '\n'
+            // so the next hop's row layout is independent of earlier rows.
+            let next_byte = buffer.lisp_pos_to_emacs_byte_pos(cursor);
+            if buffer.char_before_emacs_byte_pos(next_byte) != Some('\n') {
+                return None;
+            }
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cached_prefix_hop(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+        buffer_id: neovm_core::buffer::BufferId,
+        buffer: &neovm_core::buffer::Buffer,
+        current: &neovm_core::window::WindowDisplaySnapshotFreshness,
+        live_point: neovm_core::buffer::LispCharPos1,
+        start: neovm_core::buffer::LispCharPos1,
+        final_end: neovm_core::buffer::LispCharPos1,
+        point_move_affects_geometry: bool,
+        text_body_width: i64,
+    ) -> Option<(neovm_core::buffer::LispCharPos1, CachedPrefixMetrics)> {
         self.entries.iter().rev().find_map(|entry| {
             let text_extent_limits = match entry.scope {
                 WindowLayoutQueryScope::TextExtentGeometry {
@@ -307,13 +372,18 @@ impl QueryCache {
             {
                 return None;
             }
-            if is_text_extent && !span_has_no_rtl_or_bidi_controls(buffer, start, end) {
-                return None;
-            }
             let (query, collections) = match &entry.payload {
                 Payload::Legacy { query, collections } => (query, collections),
                 Payload::Certified(_) => return None,
             };
+            let hop_end = if is_text_extent && query.end() > start && query.end() < final_end {
+                query.end()
+            } else {
+                final_end
+            };
+            if is_text_extent && !span_has_no_rtl_or_bidi_controls(buffer, start, hop_end) {
+                return None;
+            }
             let snapshot = query.geometry()?;
             if (!is_text_extent && !snapshot.regions_materialized)
                 || !snapshot.chrome_strings.is_empty()
@@ -326,24 +396,21 @@ impl QueryCache {
             // Point movement (either buffer point or a non-selected window's
             // saved point) invalidates cached prefix geometry whenever
             // point-sensitive layout is active or either the recorded or live
-            // point falls inside the measured prefix `[start, end)`. Point at
-            // `end` itself (`(goto-char (window-start))` during backward
-            // `vertical-motion`) sits on the next line after the prefix's
-            // terminating newline and does not affect rows in `[start, end)`.
+            // point falls inside the measured prefix `[start, hop_end)`.
             let buffer_point_moved = entry.source_point != live_point;
             let window_point_moved = recorded.window.point != current.window.point;
             if (buffer_point_moved || window_point_moved) && point_move_affects_geometry {
                 return None;
             }
             if buffer_point_moved
-                && ((entry.source_point >= start && entry.source_point < end)
-                    || (live_point >= start && live_point < end))
+                && ((entry.source_point >= start && entry.source_point < hop_end)
+                    || (live_point >= start && live_point < hop_end))
             {
                 return None;
             }
             if window_point_moved
-                && ((recorded.window.point >= start && recorded.window.point < end)
-                    || (current.window.point >= start && current.window.point < end))
+                && ((recorded.window.point >= start && recorded.window.point < hop_end)
+                    || (current.window.point >= start && current.window.point < hop_end))
             {
                 return None;
             }
@@ -366,7 +433,7 @@ impl QueryCache {
             if !collections.unchanged_and_observe() {
                 return None;
             }
-            if !layout_query_plists_are_current(evaluator, buffer, snapshot, start, end) {
+            if !layout_query_plists_are_current(evaluator, buffer, snapshot, start, hop_end) {
                 return None;
             }
             let body_rows: Vec<&neovm_core::window::DisplayRowSnapshot> = snapshot
@@ -410,25 +477,28 @@ impl QueryCache {
                 expected_row = expected_row.checked_add(1)?;
                 expected_y = expected_y.checked_add(row.height)?;
                 if let Some(next) = body_rows.get(first + idx + 1) {
-                    if next.start_buffer_pos == Some(end) {
+                    if next.start_buffer_pos == Some(hop_end) {
                         let height_ok = text_extent_limits
                             .and_then(|(_, h)| h)
                             .is_none_or(|h| total_height < h.get() as i64);
                         let restart_ok = entry
                             .restart_rows
                             .iter()
-                            .any(|(anchor, index)| *anchor == end && *index == next.row)
-                            || (is_text_extent && query.end() == end && height_ok);
+                            .any(|(anchor, index)| *anchor == hop_end && *index == next.row)
+                            || (is_text_extent && query.end() == hop_end && height_ok);
                         if next.row == expected_row && next.y == expected_y && restart_ok {
-                            return Some(CachedPrefixMetrics {
-                                rows: count,
-                                height: total_height,
-                                first_row_height: first_row.height,
-                            });
+                            return Some((
+                                hop_end,
+                                CachedPrefixMetrics {
+                                    rows: count,
+                                    height: total_height,
+                                    first_row_height: first_row.height,
+                                },
+                            ));
                         }
                         return None;
                     }
-                    if next.start_buffer_pos.is_some_and(|p| p > end) {
+                    if next.start_buffer_pos.is_some_and(|p| p > hop_end) {
                         return None;
                     }
                 }
