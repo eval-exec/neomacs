@@ -18,13 +18,13 @@ flate2.workspace = true
 fontdb.workspace = true
 neomacs-display-protocol.workspace = true
 resvg.workspace = true
+sys-locale.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
 ttf-parser.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-sys-locale.workspace = true
 freetype-rs = { version = "0.38.0" }
 yeslogic-fontconfig-sys.workspace = true
 
