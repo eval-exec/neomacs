@@ -711,12 +711,7 @@ impl LayoutEngine {
             });
         }
 
-        let snapshot = WindowDisplaySnapshot {
-            window_id: request.window_id,
-            content_kind: neovm_core::window::SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY,
-            rows,
-            ..Default::default()
-        };
+        let snapshot = WindowDisplaySnapshot::gui_row_geometry_only(request.window_id, rows);
         #[cfg(test)]
         {
             self.direct_text_extent_hits += 1;

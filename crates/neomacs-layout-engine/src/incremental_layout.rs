@@ -415,12 +415,10 @@ pub struct RetainedWindowKey {
     /// Per-window fail-closed structural fingerprint of `window.display_table`
     /// (`set-window-display-table` + in-place `aset` / glyph-vector edits).
     pub window_display_table: neovm_core::window::DisplayVarFingerprint,
-    /// Raw `Value::bits()` of buffer-local/global `face-remapping-alist`
-    /// observed when this retained matrix was built. Detects rebindings
-    /// (including direct `Buffer::set_buffer_local` calls), while
-    /// `display_vars` (`DisplayVarFingerprint`) detects in-place
-    /// `setcar`/`setcdr` mutations.
-    pub face_remapping_alist_bits: usize,
+    /// Per-buffer fail-closed structural fingerprint of `face-remapping-alist`
+    /// (catches both rebindings and in-place `setcar`/`setcdr` without storing
+    /// raw unrooted `Value::bits()`).
+    pub face_remapping_alist: neovm_core::window::DisplayVarFingerprint,
 }
 
 /// GNU `gui_set_line_spacing` (`src/frame.c:5516-5570`): convert a frame's
@@ -537,6 +535,7 @@ impl RetainedWindowKey {
         };
         if !same_fp(self.display_vars, other.display_vars)
             || !same_fp(self.window_display_table, other.window_display_table)
+            || !same_fp(self.face_remapping_alist, other.face_remapping_alist)
         {
             return false;
         }
@@ -546,6 +545,8 @@ impl RetainedWindowKey {
         rhs.display_vars = DisplayVarFingerprint::Cached(0);
         lhs.window_display_table = DisplayVarFingerprint::Cached(0);
         rhs.window_display_table = DisplayVarFingerprint::Cached(0);
+        lhs.face_remapping_alist = DisplayVarFingerprint::Cached(0);
+        rhs.face_remapping_alist = DisplayVarFingerprint::Cached(0);
         lhs == rhs
     }
 
@@ -689,18 +690,8 @@ impl RetainedWindowKey {
             window_display_table: evaluator.window_display_table_fingerprint_by_window(
                 neovm_core::window::WindowId(p.window_id as u64),
             ),
-            face_remapping_alist_bits: evaluator
-                .buffer_manager()
-                .get(neovm_core::buffer::BufferId(p.buffer_id))
-                .and_then(|buf| {
-                    crate::neovm_bridge::resolve_single_layout_var(
-                        buf,
-                        evaluator.variables(),
-                        crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
-                    )
-                })
-                .unwrap_or(neovm_core::emacs_core::Value::NIL)
-                .bits(),
+            face_remapping_alist: evaluator
+                .buffer_face_remapping_alist_fingerprint(neovm_core::buffer::BufferId(p.buffer_id)),
         }
     }
 
@@ -776,7 +767,7 @@ impl RetainedWindowKey {
             && prev.overlay_modified_tick == curr.overlay_modified_tick
             && prev.overlay_arrows == curr.overlay_arrows
             && prev.window_display_table == curr.window_display_table
-            && prev.face_remapping_alist_bits == curr.face_remapping_alist_bits
+            && prev.face_remapping_alist == curr.face_remapping_alist
     }
 
     /// Whether a window may take the pure-scroll fast path: every layout input is
@@ -897,6 +888,7 @@ impl RetainedWindowKey {
             face_change_count,
             display_vars,
             window_display_table,
+            face_remapping_alist,
         )
     }
 }

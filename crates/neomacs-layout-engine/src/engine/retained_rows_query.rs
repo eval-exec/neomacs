@@ -43,14 +43,44 @@ struct PublishedTextExtentRequest {
     height: Option<std::num::NonZeroUsize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowSelectionRequirement {
+    AnyWindow,
+    SelectedWindowOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VscrollRequirement {
+    AnyVscroll,
+    ZeroVscrollOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExtraLineSpacingRequirement {
+    IntegerPixels,
+    ZeroOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CursorSourceReplayRequirement {
+    OrdinaryProofOnly,
+    ReplayableAndUnchanged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverlayAndRemappingPolicy {
+    FaceOnlyOverlaysAndNoRemapping,
+    AllowDisjointOverlaysAndVerifiedRemapping,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct PublishedGuiMatrixRequirements {
-    require_selected_window: bool,
+    window_selection: WindowSelectionRequirement,
     expected_buffer: Option<neovm_core::buffer::BufferId>,
-    require_zero_vscroll: bool,
-    require_zero_extra_line_spacing: bool,
-    require_replayable_cursor_sources: bool,
-    allow_disjoint_overlays_and_remapping: bool,
+    vscroll: VscrollRequirement,
+    extra_line_spacing: ExtraLineSpacingRequirement,
+    cursor_sources: CursorSourceReplayRequirement,
+    overlays_and_remapping: OverlayAndRemappingPolicy,
 }
 
 struct ValidatedPublishedSnapshotBase<'a> {
@@ -210,7 +240,13 @@ impl LayoutEngine {
         if base.live_frame.effective_window_system().is_none() {
             return None;
         }
-        if requirements.require_selected_window && base.live_frame.selected_window != window {
+        let selection_ok = match requirements.window_selection {
+            WindowSelectionRequirement::AnyWindow => true,
+            WindowSelectionRequirement::SelectedWindowOnly => {
+                base.live_frame.selected_window == window
+            }
+        };
+        if !selection_ok {
             return None;
         }
         if requirements
@@ -222,10 +258,11 @@ impl LayoutEngine {
         let buffer = base.buffer;
         let retained = base.retained;
         let accepted = retained.display_snapshot.as_ref();
-        let line_spacing_ok = if requirements.require_zero_extra_line_spacing {
-            retained.key.extra_line_spacing == 0.0
-        } else {
-            retained.key.extra_line_spacing.fract() == 0.0
+        let line_spacing_ok = match requirements.extra_line_spacing {
+            ExtraLineSpacingRequirement::ZeroOnly => retained.key.extra_line_spacing == 0.0,
+            ExtraLineSpacingRequirement::IntegerPixels => {
+                retained.key.extra_line_spacing.fract() == 0.0
+            }
         };
         if retained.key.show_trailing_whitespace
             || retained.key.display_line_numbers.enabled()
@@ -248,9 +285,17 @@ impl LayoutEngine {
             SnapshotReuseScope::ExactIgnoringPoint,
             FontificationHookMatch::DeferredToPendingFontificationCheck,
         )?;
-        if (!current.overlays_face_only && !requirements.allow_disjoint_overlays_and_remapping)
+        let overlays_ok = match requirements.overlays_and_remapping {
+            OverlayAndRemappingPolicy::FaceOnlyOverlaysAndNoRemapping => current.overlays_face_only,
+            OverlayAndRemappingPolicy::AllowDisjointOverlaysAndVerifiedRemapping => true,
+        };
+        let vscroll_ok = match requirements.vscroll {
+            VscrollRequirement::ZeroVscrollOnly => current.window.vscroll == 0,
+            VscrollRequirement::AnyVscroll => true,
+        };
+        if !overlays_ok
             || current.window.hscroll != 0
-            || (requirements.require_zero_vscroll && current.window.vscroll != 0)
+            || !vscroll_ok
             || buffer.point_lisp_char_pos() != current.window.point
             || point_breaks_static_composition(
                 buffer,
@@ -266,34 +311,31 @@ impl LayoutEngine {
             return None;
         };
 
-        if (requirements.require_replayable_cursor_sources
-            && (!base.sources.can_replay() || !base.sources.unchanged()))
-            || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(base.buffer_id))
-            || if requirements.allow_disjoint_overlays_and_remapping {
-                let live_face_remap_bits = crate::neovm_bridge::resolve_single_layout_var(
-                    buffer,
-                    evaluator.variables(),
-                    crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
-                )
-                .unwrap_or(Value::NIL)
-                .bits();
-                let live_display_vars = evaluator.buffer_display_var_fingerprint(base.buffer_id);
-                retained.key.face_remapping_alist_bits != live_face_remap_bits
-                    || !matches!(
-                        (retained.key.display_vars, live_display_vars),
-                        (
-                            neovm_core::window::DisplayVarFingerprint::Cached(a),
-                            neovm_core::window::DisplayVarFingerprint::Cached(b),
-                        ) if a == b
-                    )
-            } else {
+        let cursor_sources_ok = match requirements.cursor_sources {
+            CursorSourceReplayRequirement::OrdinaryProofOnly => true,
+            CursorSourceReplayRequirement::ReplayableAndUnchanged => {
+                base.sources.can_replay() && base.sources.unchanged()
+            }
+        };
+        let remapping_ok = match requirements.overlays_and_remapping {
+            OverlayAndRemappingPolicy::AllowDisjointOverlaysAndVerifiedRemapping => {
+                let live_face_remap =
+                    evaluator.buffer_face_remapping_alist_fingerprint(base.buffer_id);
+                retained.key.display_vars == current.display_vars
+                    && retained.key.face_remapping_alist == live_face_remap
+            }
+            OverlayAndRemappingPolicy::FaceOnlyOverlaysAndNoRemapping => {
                 crate::neovm_bridge::resolve_single_layout_var(
                     buffer,
                     evaluator.variables(),
                     crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
                 )
-                .is_some_and(|value| !value.is_nil())
+                .is_none_or(|value| value.is_nil())
             }
+        };
+        if !cursor_sources_ok
+            || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(base.buffer_id))
+            || !remapping_ok
             || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
                 visible_display_value(evaluator, base.buffer_id, property.id())
                     .is_some_and(|value| !value.is_nil())
@@ -330,12 +372,12 @@ impl LayoutEngine {
             frame,
             window,
             PublishedGuiMatrixRequirements {
-                require_selected_window: true,
+                window_selection: WindowSelectionRequirement::SelectedWindowOnly,
                 expected_buffer: None,
-                require_zero_vscroll: true,
-                require_zero_extra_line_spacing: false,
-                require_replayable_cursor_sources: false,
-                allow_disjoint_overlays_and_remapping: false,
+                vscroll: VscrollRequirement::ZeroVscrollOnly,
+                extra_line_spacing: ExtraLineSpacingRequirement::IntegerPixels,
+                cursor_sources: CursorSourceReplayRequirement::OrdinaryProofOnly,
+                overlays_and_remapping: OverlayAndRemappingPolicy::FaceOnlyOverlaysAndNoRemapping,
             },
         )?;
 
@@ -419,12 +461,13 @@ impl LayoutEngine {
             frame,
             window,
             PublishedGuiMatrixRequirements {
-                require_selected_window: false,
+                window_selection: WindowSelectionRequirement::AnyWindow,
                 expected_buffer: Some(request.buffer_id),
-                require_zero_vscroll: false,
-                require_zero_extra_line_spacing: true,
-                require_replayable_cursor_sources: true,
-                allow_disjoint_overlays_and_remapping: true,
+                vscroll: VscrollRequirement::AnyVscroll,
+                extra_line_spacing: ExtraLineSpacingRequirement::ZeroOnly,
+                cursor_sources: CursorSourceReplayRequirement::ReplayableAndUnchanged,
+                overlays_and_remapping:
+                    OverlayAndRemappingPolicy::AllowDisjointOverlaysAndVerifiedRemapping,
             },
         )?;
 
@@ -719,12 +762,8 @@ impl LayoutEngine {
         if let Some(empty_row) = trailing_empty_row {
             rows.push(empty_row);
         }
-        let snapshot = neovm_core::window::WindowDisplaySnapshot {
-            window_id: window,
-            content_kind: SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY,
-            rows,
-            ..Default::default()
-        };
+        let snapshot =
+            neovm_core::window::WindowDisplaySnapshot::gui_row_geometry_only(window, rows);
         Some(WindowLayoutQuery::new(reached_end, Some(snapshot)))
     }
 
@@ -1149,7 +1188,11 @@ impl LayoutEngine {
                     let Some(new_row) = map_row(row.row()) else {
                         continue;
                     };
-                    mapped.push(row.try_replaced_placement(new_row, row.y().checked_add(dy)?, 0)?);
+                    mapped.push(row.try_replaced_placement(
+                        new_row,
+                        row.y().checked_add(dy)?,
+                        0,
+                    )?);
                 }
                 Some(neovm_core::window::DisplayPointRows { rows: mapped })
             }
@@ -1166,40 +1209,14 @@ impl LayoutEngine {
             .unwrap_or(window_start);
         let mut invisible_entry_starts = published.invisible_entry_starts.clone();
         invisible_entry_starts.retain(|&pos| pos >= window_start && pos <= query_end);
-        let snapshot = neovm_core::window::WindowDisplaySnapshot {
-            window_id: published.window_id,
-            content_kind: published.content_kind,
-            cell_origin: published.cell_origin,
+        let snapshot = published.project_shifted_body(neovm_core::window::ShiftedBodyProjection {
             rows: shifted_rows,
             body_rows: shifted_body_rows,
             points: shifted_points,
             point_rows: shifted_point_rows,
             display_strings: shifted_display_strings,
-            chrome_strings: Default::default(),
-            regions: published.regions,
-            regions_materialized: published.regions_materialized,
-            text_area_left_offset: published.text_area_left_offset,
-            mode_line_height: published.mode_line_height,
-            header_line_height: published.header_line_height,
-            tab_line_height: published.tab_line_height,
-            line_number_cols: published.line_number_cols,
-            line_number_pixel_width: published.line_number_pixel_width,
-            line_number_row_capacity: published.line_number_row_capacity,
-            buffer_modiff: published.buffer_modiff,
-            logical_cursor: None,
-            logical_cursor_dimensions: None,
-            phys_cursor: None,
-            eob_overlay_motion: Default::default(),
-            trailing_newline_ascent: None,
             invisible_entry_starts,
-            full_points_from_row: None,
-            posn_matrix: None,
-            window_end_record: None,
-            layout_freshness: None,
-            display_when_status: published.display_when_status,
-            fontified_span_memo: Default::default(),
-            ..Default::default()
-        };
+        });
         Some(WindowLayoutQuery::new(query_end, Some(snapshot)))
     }
 }

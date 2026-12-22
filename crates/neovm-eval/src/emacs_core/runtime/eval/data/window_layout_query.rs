@@ -210,10 +210,7 @@ impl WindowLayoutQuery {
         }
     }
 
-    pub fn new_shared(
-        end: LispCharPos1,
-        geometry: std::sync::Arc<WindowDisplaySnapshot>,
-    ) -> Self {
+    pub fn new_shared(end: LispCharPos1, geometry: std::sync::Arc<WindowDisplaySnapshot>) -> Self {
         Self {
             end,
             geometry: Some(geometry),
