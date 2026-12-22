@@ -166,6 +166,48 @@ fn watch_settings(
     }
 }
 
+/// The desktop portal setting GNOME bumps when its Fontconfig monitor sees a
+/// font directory change (xdg-desktop-portal-gnome `fontconfig_changed`).
+/// GTK maps it to `gtk-fontconfig-timestamp` and answers every change with
+/// `FcConfigUptoDate`, reinitializing Fontconfig when that reports stale.
+const PORTAL_FONTCONFIG_NAMESPACE: &str = "org.gnome.fontconfig";
+const PORTAL_FONTCONFIG_SERIAL: &str = "serial";
+
+/// Whether `SettingChanged` parameters `(namespace, key, value)` announce a
+/// Fontconfig change.
+fn is_portal_fontconfig_change(parameters: &gio::glib::Variant) -> bool {
+    parameters
+        .get::<(String, String, gio::glib::Variant)>()
+        .is_some_and(|(namespace, key, _)| {
+            namespace == PORTAL_FONTCONFIG_NAMESPACE && key == PORTAL_FONTCONFIG_SERIAL
+        })
+}
+
+/// Forward the portal's Fontconfig notices to the native catalog monitor,
+/// which then rescans without waiting for its schedule. Dropping the
+/// subscription unsubscribes; it must drop on the thread whose default
+/// context it was made on.
+fn watch_portal_font_changes() -> Option<gio::SignalSubscription> {
+    let connection = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
+        .inspect_err(|error| {
+            tracing::debug!(target: "font_catalog", %error, "no session bus for portal font notices");
+        })
+        .ok()?;
+    Some(connection.subscribe_to_signal(
+        Some("org.freedesktop.portal.Desktop"),
+        Some("org.freedesktop.portal.Settings"),
+        Some("SettingChanged"),
+        Some("/org/freedesktop/portal/desktop"),
+        Some(PORTAL_FONTCONFIG_NAMESPACE),
+        gio::DBusSignalFlags::NONE,
+        |signal| {
+            if is_portal_fontconfig_change(signal.parameters) {
+                neomacs_font_materializer::native_catalog::native_catalog().request_rescan();
+            }
+        },
+    ))
+}
+
 pub(super) fn observe() -> io::Result<super::FontDefaultsObserver> {
     let context = gio::glib::MainContext::new();
     let stop = Arc::new(AtomicBool::new(false));
@@ -190,6 +232,7 @@ pub(super) fn observe() -> io::Result<super::FontDefaultsObserver> {
                     // monitor context. Startup and live reads must happen here.
                     let settings = Settings::new_full(&schema, None::<&SettingsBackend>, None);
                     let observation = watch_settings(&schema, &settings, changes_tx, raster_tx);
+                    let portal_font_changes = watch_portal_font_changes();
                     if initial_tx
                         .send(Some((
                             observation.fonts,
@@ -202,6 +245,7 @@ pub(super) fn observe() -> io::Result<super::FontDefaultsObserver> {
                             worker_context.iteration(true);
                         }
                     }
+                    drop(portal_font_changes);
                     settings.disconnect(observation.handler);
                     // Settings and callbacks drop on their owning thread. GLib's
                     // default backend itself is a process-lifetime singleton.
@@ -241,8 +285,34 @@ mod settings_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::text_dpi_from_factor;
+    use super::{is_portal_fontconfig_change, text_dpi_from_factor};
     use gio::glib::variant::ToVariant;
+
+    #[test]
+    fn only_the_portal_fontconfig_serial_requests_a_catalog_rescan() {
+        let change = |namespace: &str, key: &str, value: gio::glib::Variant| {
+            (namespace, key, value).to_variant()
+        };
+        let serial = 7_i32.to_variant();
+        assert!(is_portal_fontconfig_change(&change(
+            "org.gnome.fontconfig",
+            "serial",
+            serial.clone()
+        )));
+        assert!(!is_portal_fontconfig_change(&change(
+            "org.gnome.fontconfig",
+            "other",
+            serial.clone()
+        )));
+        assert!(!is_portal_fontconfig_change(&change(
+            "org.gnome.desktop.interface",
+            "serial",
+            serial
+        )));
+        assert!(!is_portal_fontconfig_change(
+            &("org.gnome.fontconfig", "serial").to_variant()
+        ));
+    }
 
     #[test]
     fn desktop_text_factor_requires_a_positive_finite_double() {
