@@ -5,13 +5,20 @@
 //! waits on the system font set's expiration event, which DirectWrite sets
 //! when fonts are installed, removed or updated
 //! (`IDWriteFontCollection3::GetExpirationEvent`, Windows 10 build 17134).
-//! On an expiration it fetches the collection with `checkForUpdates` and
-//! publishes. Where the event is unavailable it rechecks on Fontconfig's
-//! default interval instead.
+//! On an expiration it fetches the new system set and publishes when the
+//! process's collection was replaced. Where the event is unavailable it
+//! rechecks on Fontconfig's default interval instead.
 //!
-//! Layout reads the collection through `dwrote`'s shared factory without
-//! `checkForUpdates`. DirectWrite has one shared factory per process, so the
-//! update check here refreshes that view as well.
+//! Every fetch passes `checkForUpdates = FALSE`. Without the check the
+//! factory returns the font cache service's system set, which carries the
+//! expiration event and follows installs on its own. With the check the
+//! factory builds a collection of its own instead: it lists the same faces
+//! in another order and has no expiration event, so one such fetch would
+//! leave the monitor polling and reorder every family-less font search.
+//!
+//! Layout reads the collection through `dwrote`'s shared factory, which is
+//! the factory this module uses (DirectWrite has one shared factory per
+//! process), so both see one system set.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -88,13 +95,12 @@ impl DirectWriteSource {
         Ok(Self { factory })
     }
 
-    fn system_collection(&self, check_for_updates: bool) -> Option<SystemCollection> {
+    /// The font cache service's system set; see the module documentation for
+    /// why the update check stays off.
+    fn system_collection(&self) -> Option<SystemCollection> {
         let mut collection = None;
         // SAFETY: `collection` receives one owned reference on success.
-        match unsafe {
-            self.factory
-                .GetSystemFontCollection(&mut collection, check_for_updates)
-        } {
+        match unsafe { self.factory.GetSystemFontCollection(&mut collection, false) } {
             Ok(()) => SystemCollection::new(collection?),
             Err(error) => {
                 tracing::warn!(target: "font_catalog", %error, "DirectWrite system collection unavailable");
@@ -108,16 +114,16 @@ impl CatalogSource for DirectWriteSource {
     type Snapshot = SystemCollection;
 
     fn current(&self) -> Option<SystemCollection> {
-        self.system_collection(false)
+        self.system_collection()
     }
 
-    fn bring_up_to_date(&mut self) {
-        let _ = self.system_collection(true);
-    }
+    /// The font cache service keeps the system set current, so the factory's
+    /// answer is already the up-to-date catalog.
+    fn bring_up_to_date(&mut self) {}
 
-    fn reload(&mut self) {
-        let _ = self.system_collection(true);
-    }
+    /// As above: an explicit refresh re-reads the system set and publishes,
+    /// and there is no stale state of this module's own to rebuild.
+    fn reload(&mut self) {}
 }
 
 /// A manual-reset event this module creates and closes.
@@ -205,9 +211,11 @@ impl Shared {
                 Wake::Stop => return,
                 Wake::Expired => {
                     handled = expiration.map(|expiration| expiration.identity);
-                    // The event is DirectWrite's statement that the set
-                    // changed: rebuild and publish once.
-                    self.tracker().refresh(changes);
+                    // DirectWrite: handle the event by getting a new system
+                    // set. The publication follows the replacement, so a set
+                    // that has not been replaced yet is rechecked on the
+                    // timer instead of being published twice.
+                    let _ = self.tracker().rescan(changes);
                 }
                 Wake::Recheck => {
                     let _ = self.tracker().rescan(changes);
@@ -263,11 +271,22 @@ impl Monitor {
         Self { changes, watch }
     }
 
-    /// Ask DirectWrite for an immediate update check and publish one change.
+    /// Re-read the system set and publish one change.
     pub(crate) fn refresh(&self) {
         match &self.watch {
             Watch::Running { shared, .. } => shared.tracker().refresh(self.changes),
             Watch::Unavailable => self.changes.mark_changed(),
+        }
+    }
+
+    #[cfg(test)]
+    fn observed_identity(&self) -> Option<usize> {
+        match &self.watch {
+            Watch::Running { shared, .. } => shared
+                .tracker()
+                .observed()
+                .map(|collection| collection.identity),
+            Watch::Unavailable => None,
         }
     }
 
