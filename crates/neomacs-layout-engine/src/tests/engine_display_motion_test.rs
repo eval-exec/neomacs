@@ -8741,10 +8741,24 @@ fn gui_scroll_preserve_x_and_next_line_on_long_wrapped_line_avoids_pos1_rewalk_2
                 break;
             }
         }
-        eval.eval_str("(progn (goto-char (window-start)) (vertical-motion '(20 . 4)))")
+        // Point goes 20 characters into the fifth screen row, so the scroll
+        // below has a preserve-x goal on every platform's default font.
+        // `(vertical-motion '(20 . 4))` would not do it: GNU 31.1 moves to the
+        // row start there, as plain `(vertical-motion 4)` does, and the goal
+        // was then non-zero only where window-start falls mid-row.
+        eval.eval_str("(progn (goto-char (window-start)) (vertical-motion 4) (forward-char 20))")
             .expect("place point mid-row");
         display.layout_frame_rust(&mut eval, frame);
         activate_last_engine_presentation(&mut eval, &display, frame);
+        let point_x = eval
+            .eval_str("(car (nth 2 (posn-at-point)))")
+            .expect("point position")
+            .as_fixnum()
+            .expect("point is visible");
+        assert!(
+            point_x > 0,
+            "precondition: point must sit mid-row to give scroll a preserve-x goal, x = {point_x}"
+        );
 
         let snap_pos = |eval: &mut Context| -> (i64, i64) {
             (
