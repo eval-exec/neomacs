@@ -55,9 +55,21 @@ fn count_column_scan_character() {
     COLUMN_SCAN_CHARACTERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[inline(always)]
+fn count_column_scan_characters(n: usize) {
+    if n > 0 {
+        COLUMN_SCAN_CHARACTERS.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 #[inline(always)]
 fn count_column_scan_character() {}
+
+#[cfg(not(any(test, feature = "test-support")))]
+#[inline(always)]
+fn count_column_scan_characters(_n: usize) {}
 
 fn next_visible_line_start<H: EditHost>(
     host: &mut H,
@@ -1602,14 +1614,71 @@ fn scan_screen_line_motion_target_with_engine<H: EditHost>(
 // the buffer id so a buffer switch invalidates the cache, and on the buffer's
 // modification tick so any edit invalidates it (GNU compares `MODIFF').
 
-#[derive(Clone, Copy)]
-struct LastKnownColumn {
-    buffer_id: u64,
-    point: EmacsBytePos,
+/// Column-affecting settings for a simple single-byte buffer with no display
+/// table, overlays, or text properties. Two `current-column` queries on the
+/// same buffer/tick/restriction with an identical `SimpleColumnStyle` can
+/// reuse the cached column incrementally across the byte delta between points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SimpleColumnStyle {
+    tab_width: TabWidth,
+    line_end: LineEndPolicy,
+    control: ControlRendering,
+}
+
+impl SimpleColumnStyle {
+    fn from_buffer(buf: &Buffer) -> Self {
+        let line_end = if buf.slots[crate::buffer::buffer::BUFFER_SLOT_SELECTIVE_DISPLAY.index()]
+            == Value::T
+        {
+            LineEndPolicy::NewlineOrCarriageReturn
+        } else {
+            LineEndPolicy::Newline
+        };
+        Self {
+            tab_width: TabWidth::from(
+                buf.slots[crate::buffer::buffer::BUFFER_SLOT_TAB_WIDTH.index()],
+            ),
+            line_end,
+            control: control_rendering_in_state(buf),
+        }
+    }
+}
+
+/// Identity of a buffer state under which a cached column remains valid.
+///
+/// Point movement, buffer edits, and restriction changes (including from
+/// another parallel thread narrowing/widening the same buffer without bumping
+/// `modiff`) self-invalidate via `(buffer_id, modiff, begv, zv)`, while buffer
+/// switches, same-bounds no-op `widen`/`save-restriction`, and active frame
+/// redisplay call [`invalidate_current_column`] explicitly, matching GNU
+/// `src/indent.c:323-342`, `src/buffer.c:2351`, and `src/editfns.c:2941,3001,3126`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ColumnCacheKey {
+    buffer_id: BufferId,
     modiff: i64,
     begv: EmacsBytePos,
     zv: EmacsBytePos,
+}
+
+impl ColumnCacheKey {
+    #[inline]
+    fn from_buffer(buf: &Buffer) -> Self {
+        let range = buf.accessible_emacs_byte_region().range();
+        Self {
+            buffer_id: buf.id,
+            modiff: buf.modified_tick(),
+            begv: range.start(),
+            zv: range.end(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LastKnownColumn {
+    key: ColumnCacheKey,
+    point: EmacsBytePos,
     column: usize,
+    simple_style: Option<SimpleColumnStyle>,
 }
 
 thread_local! {
@@ -1628,49 +1697,39 @@ pub fn invalidate_current_column() {
 
 /// Record the column of point after it has just been computed.
 fn set_last_known_column(
-    buffer_id: u64,
+    key: ColumnCacheKey,
     point: EmacsBytePos,
-    modiff: i64,
-    begv: EmacsBytePos,
-    zv: EmacsBytePos,
     column: usize,
+    simple_style: Option<SimpleColumnStyle>,
 ) {
     LAST_KNOWN_COLUMN.with(|slot| {
         slot.set(Some(LastKnownColumn {
-            buffer_id,
+            key,
             point,
-            modiff,
-            begv,
-            zv,
             column,
+            simple_style,
         }))
     });
 }
 
-/// Return the cached column if it is still valid for
-/// `(buffer, point, modiff, begv, zv)`.
-///
-/// Point movement, buffer edits, and restriction changes (including from
-/// another parallel thread narrowing/widening the same buffer without bumping
-/// `modiff`) self-invalidate via `(point, modiff, begv, zv)`, while buffer
-/// switches, same-bounds no-op `widen`/`save-restriction`, and active frame
-/// redisplay call [`invalidate_current_column`] explicitly, matching GNU
-/// `src/indent.c:323-342`, `src/buffer.c:2351`, and `src/editfns.c:2941,3001,3126`.
-fn cached_current_column(
-    buffer_id: u64,
-    point: EmacsBytePos,
-    modiff: i64,
-    begv: EmacsBytePos,
-    zv: EmacsBytePos,
-) -> Option<usize> {
+/// Return the cached column if it is still valid for `(key, point)`.
+fn cached_current_column(key: ColumnCacheKey, point: EmacsBytePos) -> Option<usize> {
+    LAST_KNOWN_COLUMN.with(|slot| {
+        slot.get()
+            .and_then(|c| (c.key == key && c.point == point).then_some(c.column))
+    })
+}
+
+/// Return the cached `(point, column)` when it belongs to the same
+/// `ColumnCacheKey` and `SimpleColumnStyle`, so a nearby `current-column`
+/// query on a simple buffer can advance/retract incrementally.
+fn cached_simple_column_anchor(
+    key: ColumnCacheKey,
+    style: SimpleColumnStyle,
+) -> Option<(EmacsBytePos, usize)> {
     LAST_KNOWN_COLUMN.with(|slot| {
         slot.get().and_then(|c| {
-            (c.buffer_id == buffer_id
-                && c.point == point
-                && c.modiff == modiff
-                && c.begv == begv
-                && c.zv == zv)
-                .then_some(c.column)
+            (c.key == key && c.simple_style == Some(style)).then_some((c.point, c.column))
         })
     })
 }
@@ -2957,6 +3016,253 @@ fn advance_column_glyphs(
     Some(ColumnAdvance::Continue(DisplayColumn::new(column)))
 }
 
+/// Length of the longest prefix of `bytes` consisting solely of printable
+/// ASCII (`0x20..=0x7E`), scanned 8 bytes at a time via SWAR.
+///
+/// Proof of correctness for each 64-bit word `w`:
+/// - If every byte `b` is in `0x20..=0x7E`, then `b & 0x80 == 0`, `b - 0x20`
+///   is in `0x00..=0x5E` (no borrow, bit 7 = 0), and `b + 0x01` is in
+///   `0x21..=0x7F` (no carry, bit 7 = 0), so the mask expression is `0`.
+/// - Conversely, if any byte lies outside `0x20..=0x7E`, the least-significant
+///   such byte receives no carry/borrow from earlier bytes and sets bit 7 in
+///   `w` (`>= 0x80`), `w - 0x2020..` (`< 0x20`), or `w + 0x0101..` (`== 0x7F`),
+///   so the mask expression is non-zero.
+#[inline]
+fn printable_ascii_prefix_len(bytes: &[u8]) -> usize {
+    const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
+    const LO_BIAS: u64 = 0x2020_2020_2020_2020;
+    const HI_BIAS: u64 = 0x0101_0101_0101_0101;
+
+    #[inline(always)]
+    fn word_all_printable(w: u64) -> bool {
+        ((w | w.wrapping_sub(LO_BIAS) | w.wrapping_add(HI_BIAS)) & HIGH_BITS) == 0
+    }
+
+    let mut i = 0usize;
+    // 32-byte unrolled loop to maximize instruction-level parallelism.
+    let (chunks32, _) = bytes.as_chunks::<32>();
+    for chunk in chunks32 {
+        let (words, _) = chunk.as_chunks::<8>();
+        if word_all_printable(u64::from_ne_bytes(words[0]))
+            && word_all_printable(u64::from_ne_bytes(words[1]))
+            && word_all_printable(u64::from_ne_bytes(words[2]))
+            && word_all_printable(u64::from_ne_bytes(words[3]))
+        {
+            i += 32;
+        } else {
+            break;
+        }
+    }
+    let (chunks8, _) = bytes[i..].as_chunks::<8>();
+    for &word in chunks8 {
+        if word_all_printable(u64::from_ne_bytes(word)) {
+            i += 8;
+        } else {
+            break;
+        }
+    }
+    while i < bytes.len() && (0x20..=0x7E).contains(&bytes[i]) {
+        i += 1;
+    }
+    i
+}
+
+/// Advance `column` forward across `range` in a simple single-byte buffer with
+/// no display table, resetting to column 0 on any `style.line_end` byte.
+fn advance_simple_column_forward(
+    buf: &Buffer,
+    range: EmacsByteRange,
+    mut column: usize,
+    style: SimpleColumnStyle,
+) -> usize {
+    let tab = style.tab_width.get();
+    let ctrl_width = style.control.width();
+    let _ = buf.try_for_each_emacs_byte_range_chunk::<std::convert::Infallible>(range, |chunk| {
+        count_column_scan_characters(chunk.len());
+        let mut idx = 0usize;
+        while idx < chunk.len() {
+            let run = printable_ascii_prefix_len(&chunk[idx..]);
+            if run > 0 {
+                column = column.saturating_add(run);
+                idx += run;
+                if idx >= chunk.len() {
+                    break;
+                }
+            }
+            let b = chunk[idx];
+            idx += 1;
+            if style.line_end.is_line_end(u32::from(b)) {
+                column = 0;
+            } else if b == b'\t' {
+                column = column.saturating_add(tab - (column % tab));
+            } else if b < 0x20 || b == 0x7F {
+                column = column.saturating_add(ctrl_width);
+            } else {
+                // Single-byte buffer with byte >= 0x80 (unibyte raw byte).
+                column = column.saturating_add(4);
+            }
+        }
+        Ok(())
+    });
+    column
+}
+
+/// Retract `column` backward across `range` (`point..anchor`) in a simple
+/// single-byte buffer with no display table. Succeeds only when no line-end
+/// byte and no TAB appear inside `range` (every remaining byte has a
+/// position-independent display width); otherwise returns `None` so the caller
+/// falls back to a full line scan from BOL.
+fn retract_simple_column_same_line(
+    buf: &Buffer,
+    range: EmacsByteRange,
+    anchor_column: usize,
+    style: SimpleColumnStyle,
+) -> Option<usize> {
+    let ctrl_width = style.control.width();
+    let mut delta = 0usize;
+    let res = buf.try_for_each_emacs_byte_range_chunk::<()>(range, |chunk| {
+        let mut idx = 0usize;
+        while idx < chunk.len() {
+            let run = printable_ascii_prefix_len(&chunk[idx..]);
+            if run > 0 {
+                delta = delta.saturating_add(run);
+                count_column_scan_characters(run);
+                idx += run;
+                if idx >= chunk.len() {
+                    break;
+                }
+            }
+            let b = chunk[idx];
+            count_column_scan_character();
+            idx += 1;
+            if style.line_end.is_line_end(u32::from(b)) || b == b'\t' {
+                return Err(());
+            } else if b < 0x20 || b == 0x7F {
+                delta = delta.saturating_add(ctrl_width);
+            } else {
+                delta = delta.saturating_add(4);
+            }
+        }
+        Ok(())
+    });
+    res.ok().and_then(|()| anchor_column.checked_sub(delta))
+}
+
+/// Fast exact `current-column` for a simple single-byte buffer with no display
+/// table, using incremental delta reuse from `LAST_KNOWN_COLUMN` when on the
+/// same buffer/tick/restriction/style, else scanning `bol..point` with SWAR.
+///
+/// Work is strictly `O(min(|point - cached_point|, point - bol))`:
+/// - Forward jumps past `NEWLINE_PROBE_THRESHOLD` probe `prev_newline_emacs_byte`
+///   first so multi-line jumps across megabytes scan only `bol..point`.
+/// - Backward jumps compare distance to `begv` (and probe `prev_newline_emacs_byte`
+///   within `delta` bytes of `point`) so jumps toward BOL never retract across
+///   an entire long line.
+fn simple_buffer_current_column(
+    buf: &Buffer,
+    key: ColumnCacheKey,
+    point: EmacsBytePos,
+) -> (usize, SimpleColumnStyle) {
+    const NEWLINE_PROBE_THRESHOLD: usize = 256;
+    let style = SimpleColumnStyle::from_buffer(buf);
+    if point <= key.begv {
+        return (0, style);
+    }
+    if let Some((cached_point, cached_col)) = cached_simple_column_anchor(key, style) {
+        match point.cmp(&cached_point) {
+            std::cmp::Ordering::Equal => return (cached_col, style),
+            std::cmp::Ordering::Greater => {
+                let delta = point.get() - cached_point.get();
+                if delta > NEWLINE_PROBE_THRESHOLD
+                    && let Some(nl) = buf.prev_newline_emacs_byte(point, cached_point)
+                {
+                    let col = if style.line_end == LineEndPolicy::NewlineOrCarriageReturn {
+                        simple_backward_column(
+                            buf,
+                            point,
+                            None,
+                            style.tab_width,
+                            style.line_end,
+                            style.control,
+                        )
+                        .get()
+                    } else {
+                        let bol = nl.add_len(EmacsByteLen::new(1));
+                        advance_simple_column_forward(
+                            buf,
+                            EmacsByteRange::new(bol, point),
+                            0,
+                            style,
+                        )
+                    };
+                    return (col, style);
+                }
+                let col = advance_simple_column_forward(
+                    buf,
+                    EmacsByteRange::new(cached_point, point),
+                    cached_col,
+                    style,
+                );
+                return (col, style);
+            }
+            std::cmp::Ordering::Less => {
+                let delta = cached_point.get() - point.get();
+                let dist_from_begv = point.get() - key.begv.get();
+                if delta < dist_from_begv {
+                    if delta > NEWLINE_PROBE_THRESHOLD
+                        && let Some(nl) = buf
+                            .prev_newline_emacs_byte(point, EmacsBytePos::new(point.get() - delta))
+                    {
+                        let col = if style.line_end == LineEndPolicy::NewlineOrCarriageReturn {
+                            simple_backward_column(
+                                buf,
+                                point,
+                                None,
+                                style.tab_width,
+                                style.line_end,
+                                style.control,
+                            )
+                            .get()
+                        } else {
+                            let bol = nl.add_len(EmacsByteLen::new(1));
+                            advance_simple_column_forward(
+                                buf,
+                                EmacsByteRange::new(bol, point),
+                                0,
+                                style,
+                            )
+                        };
+                        return (col, style);
+                    }
+                    if let Some(col) = retract_simple_column_same_line(
+                        buf,
+                        EmacsByteRange::new(point, cached_point),
+                        cached_col,
+                        style,
+                    ) {
+                        return (col, style);
+                    }
+                }
+            }
+        }
+    }
+    let col = if style.line_end == LineEndPolicy::NewlineOrCarriageReturn {
+        simple_backward_column(
+            buf,
+            point,
+            None,
+            style.tab_width,
+            style.line_end,
+            style.control,
+        )
+        .get()
+    } else {
+        let bol = bol_emacs_byte(buf, point);
+        advance_simple_column_forward(buf, EmacsByteRange::new(bol, point), 0, style)
+    };
+    (col, style)
+}
+
 /// GNU indent.c:395-462 walks the simple buffer backwards, including each
 /// display vector. Its tab accumulator measures the suffix after the last tab.
 /// This call borrows one mutator's buffer and holds no shared or cached state.
@@ -3316,12 +3622,12 @@ fn scan_for_column<H: EditHost>(
     let mut next_composition_probe = if composition_possible { scan } else { end };
 
     while scan < end {
-        count_column_scan_character();
         if scan >= next_invisible_probe {
             if let Some(next_visible) =
                 host.invisible_source_run_end(buffer_id, scan, InvisibleRunContext::ColumnScan)?
                 && next_visible > scan
             {
+                count_column_scan_character();
                 scan = next_visible.min(end);
                 if scan >= end {
                     break;
@@ -3355,6 +3661,7 @@ fn scan_for_column<H: EditHost>(
             if let Some((disp_width, run_end_byte)) = display_run
                 && run_end_byte > scan
             {
+                count_column_scan_character();
                 previous_byte_pos = scan;
                 previous_column = column;
                 previous_code = None;
@@ -3381,6 +3688,7 @@ fn scan_for_column<H: EditHost>(
                 composition_run_at(vars, &edit.buffers, buffer_id, scan)
             } && comp_end > scan
             {
+                count_column_scan_character();
                 previous_byte_pos = scan;
                 previous_column = column;
                 previous_code = None;
@@ -3398,7 +3706,29 @@ fn scan_for_column<H: EditHost>(
             );
         }
 
-        let (code, char_len, width) = {
+        // Single buffer borrow: attempt a fast SWAR burst across printable
+        // ASCII (`0x20..=0x7E`) up to the next property boundary and goal
+        // column whenever no display table is active, and fall back directly
+        // to decoding one character in the same borrow when the first byte is
+        // not printable ASCII (or a display table is active).
+        enum ColumnScanStep {
+            SwarBurst {
+                advanced: usize,
+                last_byte: u8,
+            },
+            SingleChar {
+                code: u32,
+                char_len: EmacsByteLen,
+                width: Option<usize>,
+            },
+            EndOfBuffer,
+        }
+
+        let safe_limit = end
+            .min(next_invisible_probe)
+            .min(next_display_probe)
+            .min(next_composition_probe);
+        let step = {
             let (edit, _vars) = host.edit_and_vars();
             let buf = edit.buffers.get(buffer_id).ok_or_else(|| {
                 signal(
@@ -3406,37 +3736,94 @@ fn scan_for_column<H: EditHost>(
                     vec![Value::string("No current buffer")],
                 )
             })?;
-            let scan_pos = EmacsBytePos::new(scan);
-            let Some(code) = buf.char_code_after_emacs_byte_pos(scan_pos) else {
-                break;
-            };
-            let char_len = buf
-                .char_after_emacs_byte_len(scan_pos)
-                .map(|len| len.max(EmacsByteLen::new(1)))
-                .unwrap_or(EmacsByteLen::new(1));
-            // TAB/newline use their own column rules (GNU indent.c:810-821),
-            // so they do not require a ctl-arrow lookup.
-            // Printable ASCII has width one in both buffer encodings.
-            // Avoid decoding the same unibyte position again for its width.
-            // A multibyte non-ASCII width is None: it needs the session's
-            // char-width table, read through the host just below.
-            let width = if (0o40..0o177).contains(&code) {
-                Some(1)
-            } else if matches!(code, 9 | 10) {
-                Some(0)
-            } else if code < 0x20 || code == 0x7f {
-                Some(
-                    control_rendering
-                        .get_or_init(|| control_rendering_in_state(buf))
-                        .width(),
-                )
-            } else {
-                match encoding {
-                    super::case_encoding::CaseEncoding::Multibyte => None,
-                    super::case_encoding::CaseEncoding::Unibyte => Some(4),
+            let total_bytes = buf.total_emacs_byte_len().get();
+            let mut advanced = 0usize;
+            let mut last_byte = 0u8;
+            if display_table.is_none() && scan < safe_limit && column < goal {
+                let remaining_cols = goal - column;
+                let burst_end = (scan + (safe_limit - scan).min(remaining_cols)).min(total_bytes);
+                if scan < burst_end {
+                    let _ = buf.try_for_each_emacs_byte_range_chunk::<()>(
+                        EmacsByteRange::new(EmacsBytePos::new(scan), EmacsBytePos::new(burst_end)),
+                        |chunk| {
+                            let run = printable_ascii_prefix_len(chunk);
+                            if run > 0 {
+                                advanced += run;
+                                last_byte = chunk[run - 1];
+                            }
+                            if run < chunk.len() { Err(()) } else { Ok(()) }
+                        },
+                    );
                 }
-            };
-            (code, char_len, width)
+            }
+            if advanced > 0 {
+                ColumnScanStep::SwarBurst {
+                    advanced,
+                    last_byte,
+                }
+            } else {
+                let scan_pos = EmacsBytePos::new(scan);
+                match buf.char_code_after_emacs_byte_pos(scan_pos) {
+                    None => ColumnScanStep::EndOfBuffer,
+                    Some(code) => {
+                        let char_len = buf
+                            .char_after_emacs_byte_len(scan_pos)
+                            .map(|len| len.max(EmacsByteLen::new(1)))
+                            .unwrap_or(EmacsByteLen::new(1));
+                        // TAB/newline use their own column rules (GNU indent.c:810-821),
+                        // so they do not require a ctl-arrow lookup.
+                        // Printable ASCII has width one in both buffer encodings.
+                        // Avoid decoding the same unibyte position again for its width.
+                        // A multibyte non-ASCII width is None: it needs the session's
+                        // char-width table, read through the host just below.
+                        let width = if (0o40..0o177).contains(&code) {
+                            Some(1)
+                        } else if matches!(code, 9 | 10) {
+                            Some(0)
+                        } else if code < 0x20 || code == 0x7f {
+                            Some(
+                                control_rendering
+                                    .get_or_init(|| control_rendering_in_state(buf))
+                                    .width(),
+                            )
+                        } else {
+                            match encoding {
+                                super::case_encoding::CaseEncoding::Multibyte => None,
+                                super::case_encoding::CaseEncoding::Unibyte => Some(4),
+                            }
+                        };
+                        ColumnScanStep::SingleChar {
+                            code,
+                            char_len,
+                            width,
+                        }
+                    }
+                }
+            }
+        };
+
+        let (code, char_len, width) = match step {
+            ColumnScanStep::SwarBurst {
+                advanced,
+                last_byte,
+            } => {
+                count_column_scan_characters(advanced);
+                previous_byte_pos = scan + advanced - 1;
+                previous_column = column + advanced - 1;
+                previous_code = Some(u32::from(last_byte));
+                scan += advanced;
+                column += advanced;
+                continue;
+            }
+            ColumnScanStep::EndOfBuffer => break,
+            ColumnScanStep::SingleChar {
+                code,
+                char_len,
+                width,
+            } => {
+                count_column_scan_character();
+                (code, char_len, width)
+            }
         };
         let width = match width {
             Some(width) => width,
@@ -3634,26 +4021,20 @@ pub fn current_column<H: EditHost>(host: &mut H) -> EvalResult {
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::fixnum(0));
     };
-    let (point, modiff, begv, zv) = {
+    let (point, cache_key) = {
         let Some(buf) = host.edit_and_vars().0.buffers.get(current_id) else {
             return Ok(Value::fixnum(0));
         };
         let accessible = buf.accessible_emacs_byte_region();
-        let range = accessible.range();
         (
             accessible.clamp(buf.point_emacs_byte_pos()),
-            buf.modified_tick(),
-            range.start(),
-            range.end(),
+            ColumnCacheKey::from_buffer(buf),
         )
     };
     // GNU `Fcurrent_column`/`current_column' (src/indent.c:298-342) returns the
     // cached `last_known_column' when point and MODIFF are unchanged, so the
     // column reflects the `tab-width' in effect when it was last computed.
-    // Keying on `(begv, zv)` additionally ensures a restriction change made by
-    // another parallel thread on the same buffer self-invalidates this thread's
-    // TLS entry without bumping `modiff`.
-    if let Some(column) = cached_current_column(current_id.0, point, modiff, begv, zv) {
+    if let Some(column) = cached_current_column(cache_key, point) {
         return Ok(Value::fixnum(column as i64));
     }
     // GNU `current_column` (src/indent.c:348-351): on a buffer whose
@@ -3664,6 +4045,34 @@ pub fn current_column<H: EditHost>(host: &mut H) -> EvalResult {
     if let Some(column) = long_line_current_column_approximation(host, current_id, point) {
         return Ok(Value::fixnum(column));
     }
+    // Fast exact path for simple single-byte buffers (no intervals, overlays,
+    // multibyte chars, or display table): reuses `LAST_KNOWN_COLUMN` deltas on
+    // the same line and scans contiguous byte chunks with SWAR.
+    let simple_fast = {
+        let (edit, vars) = host.edit_and_vars();
+        if let Some(buf) = edit.buffers.get(current_id)
+            && !current_column_uses_scan(buf)
+        {
+            let has_display_table = vars
+                .value_in_buffer(Some(buf), buffer_display_table_sym_id())
+                .is_some_and(|v| !v.is_nil())
+                || vars
+                    .value_in_buffer(Some(buf), standard_display_table_sym_id())
+                    .is_some_and(|v| !v.is_nil());
+            if !has_display_table {
+                Some(simple_buffer_current_column(buf, cache_key, point))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some((column, style)) = simple_fast {
+        set_last_known_column(cache_key, point, column, Some(style));
+        return Ok(Value::fixnum(column as i64));
+    }
+
     // GNU `current_column` takes the scan path (current_column_1) only when
     // intervals, overlays or multibyte text are present (src/indent.c:365-370);
     // otherwise the simple backward scan runs and only the approximation above
@@ -3676,7 +4085,7 @@ pub fn current_column<H: EditHost>(host: &mut H) -> EvalResult {
         }
     };
     let scan = scan_for_column(host, current_id, ColumnTarget::Position(point), policy)?;
-    set_last_known_column(current_id.0, point, modiff, begv, zv, scan.column);
+    set_last_known_column(cache_key, point, scan.column, None);
     Ok(Value::fixnum(scan.column as i64))
 }
 
@@ -3982,14 +4391,11 @@ pub fn indent_to<H: EditHost>(host: &mut H, col: Value, minimum_arg: Value) -> E
     // following `current-column' returns it without rescanning (src/indent.c:
     // 831-833).  Record it for the same reason here.
     if let Some(buf) = host.edit_and_vars().0.buffers.get(current_id) {
-        let range = buf.accessible_emacs_byte_region().range();
         set_last_known_column(
-            current_id.0,
+            ColumnCacheKey::from_buffer(buf),
             buf.point_emacs_byte_pos(),
-            buf.modified_tick(),
-            range.start(),
-            range.end(),
             mincol,
+            None,
         );
     }
 
