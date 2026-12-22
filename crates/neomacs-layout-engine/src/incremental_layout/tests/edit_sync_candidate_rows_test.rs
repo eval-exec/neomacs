@@ -499,6 +499,7 @@ fn fixture_key(window_start: i64, point: i64) -> RetainedWindowKey {
         face_change_count: 5,
         display_vars: neovm_core::window::DisplayVarFingerprint::Cached(5),
         window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
+        face_remapping_alist_bits: neovm_core::emacs_core::Value::NIL.bits(),
     }
 }
 

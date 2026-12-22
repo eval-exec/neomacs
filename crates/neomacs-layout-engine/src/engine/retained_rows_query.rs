@@ -50,6 +50,7 @@ struct PublishedGuiMatrixRequirements {
     require_zero_vscroll: bool,
     require_zero_extra_line_spacing: bool,
     require_replayable_cursor_sources: bool,
+    allow_disjoint_overlays_and_remapping: bool,
 }
 
 struct ValidatedPublishedSnapshotBase<'a> {
@@ -247,7 +248,7 @@ impl LayoutEngine {
             SnapshotReuseScope::ExactIgnoringPoint,
             FontificationHookMatch::DeferredToPendingFontificationCheck,
         )?;
-        if !current.overlays_face_only
+        if (!current.overlays_face_only && !requirements.allow_disjoint_overlays_and_remapping)
             || current.window.hscroll != 0
             || (requirements.require_zero_vscroll && current.window.vscroll != 0)
             || buffer.point_lisp_char_pos() != current.window.point
@@ -268,12 +269,31 @@ impl LayoutEngine {
         if (requirements.require_replayable_cursor_sources
             && (!base.sources.can_replay() || !base.sources.unchanged()))
             || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(base.buffer_id))
-            || crate::neovm_bridge::resolve_single_layout_var(
-                buffer,
-                evaluator.variables(),
-                crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
-            )
-            .is_some_and(|value| !value.is_nil())
+            || if requirements.allow_disjoint_overlays_and_remapping {
+                let live_face_remap_bits = crate::neovm_bridge::resolve_single_layout_var(
+                    buffer,
+                    evaluator.variables(),
+                    crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
+                )
+                .unwrap_or(Value::NIL)
+                .bits();
+                let live_display_vars = evaluator.buffer_display_var_fingerprint(base.buffer_id);
+                retained.key.face_remapping_alist_bits != live_face_remap_bits
+                    || !matches!(
+                        (retained.key.display_vars, live_display_vars),
+                        (
+                            neovm_core::window::DisplayVarFingerprint::Cached(a),
+                            neovm_core::window::DisplayVarFingerprint::Cached(b),
+                        ) if a == b
+                    )
+            } else {
+                crate::neovm_bridge::resolve_single_layout_var(
+                    buffer,
+                    evaluator.variables(),
+                    crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
+                )
+                .is_some_and(|value| !value.is_nil())
+            }
             || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
                 visible_display_value(evaluator, base.buffer_id, property.id())
                     .is_some_and(|value| !value.is_nil())
@@ -315,6 +335,7 @@ impl LayoutEngine {
                 require_zero_vscroll: true,
                 require_zero_extra_line_spacing: false,
                 require_replayable_cursor_sources: false,
+                allow_disjoint_overlays_and_remapping: false,
             },
         )?;
 
@@ -392,7 +413,7 @@ impl LayoutEngine {
             buffer,
             retained,
             accepted,
-            ..
+            current,
         } = self.validate_published_gui_matrix(
             evaluator,
             frame,
@@ -403,6 +424,7 @@ impl LayoutEngine {
                 require_zero_vscroll: false,
                 require_zero_extra_line_spacing: true,
                 require_replayable_cursor_sources: true,
+                allow_disjoint_overlays_and_remapping: true,
             },
         )?;
 
@@ -412,6 +434,12 @@ impl LayoutEngine {
         let start = request.start.clamp(begv, zv);
         let end = request.end.clamp(begv, zv);
         if start >= end {
+            return None;
+        }
+        // When non-face overlays exist (e.g. `ghostel--fake-cursor-overlay`
+        // with an EOB `after-string`), prove no overlay overlaps `[start, end]`
+        // inclusive before reusing published rows for `[start, end]`.
+        if !current.overlays_face_only && !no_overlay_overlaps_inclusive(buffer, start, end) {
             return None;
         }
         if start != begv
@@ -650,8 +678,14 @@ impl LayoutEngine {
                         && face_height == default_h,
                 )
             };
-            let boundary_face_is_default_height = buffer.overlays().is_empty()
-                && (boundary_has_no_face_props
+            let face_remapping_inactive = crate::neovm_bridge::resolve_single_layout_var(
+                buffer,
+                evaluator.variables(),
+                crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
+            )
+            .is_none_or(|value| value.is_nil());
+            let boundary_face_is_default_height = no_overlay_overlaps_inclusive(buffer, end, end)
+                && ((face_remapping_inactive && boundary_has_no_face_props)
                     || next_row_proves_default_face_height().unwrap_or(false));
             if !boundary_face_is_default_height {
                 return None;
@@ -1061,10 +1095,13 @@ impl LayoutEngine {
             }
         }
 
-        let mut remap: rustc_hash::FxHashMap<i64, i64> =
-            rustc_hash::FxHashMap::with_capacity_and_hasher(slice.len(), Default::default());
+        let min_old_row = slice.first()?.row;
+        let row_delta = first_row_idx
+            .checked_add(row_offset)?
+            .checked_sub(min_old_row)?;
         let mut shifted_rows = Vec::with_capacity(slice.len());
         let mut shifted_body_rows = Vec::with_capacity(slice.len());
+        let mut max_old_row = min_old_row;
         for (offset, row) in slice.iter().enumerate() {
             let shifted_y = row.y.checked_add(dy)?;
             if shifted_y >= body_bottom {
@@ -1076,7 +1113,7 @@ impl LayoutEngine {
             let new_row = first_row_idx
                 .checked_add(row_offset)?
                 .checked_add(i64::try_from(offset).ok()?)?;
-            remap.insert(row.row, new_row);
+            max_old_row = row.row;
             let mut r = (*row).clone();
             r.row = new_row;
             r.y = shifted_y;
@@ -1090,36 +1127,36 @@ impl LayoutEngine {
         if shifted_rows.is_empty() {
             return None;
         }
-        let shifted_points = published
-            .points
-            .iter()
-            .filter_map(|pt| {
-                let &new_row = remap.get(&pt.row)?;
-                Some((pt, new_row))
-            })
-            .map(|(pt, new_row)| {
-                let mut p = pt.clone();
-                p.row = new_row;
-                p.y = p.y.checked_add(dy)?;
-                Some(p)
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let map_row = |old_row: i64| -> Option<i64> {
+            (old_row >= min_old_row && old_row <= max_old_row)
+                .then(|| old_row.checked_add(row_delta))
+                .flatten()
+        };
+        let mut shifted_points = Vec::with_capacity(published.points.len());
+        for pt in &published.points {
+            let Some(new_row) = map_row(pt.row) else {
+                continue;
+            };
+            let mut p = pt.clone();
+            p.row = new_row;
+            p.y = p.y.checked_add(dy)?;
+            shifted_points.push(p);
+        }
         let shifted_point_rows = match published.point_rows.as_ref() {
             Some(rows) => {
-                let mapped = rows
-                    .rows
-                    .iter()
-                    .filter_map(|row| {
-                        let &new_row = remap.get(&row.row())?;
-                        Some(row.try_replaced_placement(new_row, row.y().checked_add(dy)?, 0))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
+                let mut mapped = Vec::with_capacity(rows.rows.len());
+                for row in &rows.rows {
+                    let Some(new_row) = map_row(row.row()) else {
+                        continue;
+                    };
+                    mapped.push(row.try_replaced_placement(new_row, row.y().checked_add(dy)?, 0)?);
+                }
                 Some(neovm_core::window::DisplayPointRows { rows: mapped })
             }
             None => None,
         };
         let shifted_display_strings = published.display_strings.filter_map_glyphs(|mut glyph| {
-            glyph.row = *remap.get(&glyph.row)?;
+            glyph.row = map_row(glyph.row)?;
             Some(glyph)
         });
         let query_end = shifted_rows
@@ -1127,25 +1164,42 @@ impl LayoutEngine {
             .rev()
             .find_map(|row| row.end_buffer_pos)
             .unwrap_or(window_start);
-        let mut snapshot = (*published).clone();
-        snapshot.rows = shifted_rows;
-        snapshot.body_rows = shifted_body_rows;
-        snapshot.points = shifted_points;
-        snapshot.point_rows = shifted_point_rows;
-        snapshot.display_strings = shifted_display_strings;
-        snapshot.chrome_strings = Default::default();
-        snapshot.logical_cursor = None;
-        snapshot.logical_cursor_dimensions = None;
-        snapshot.phys_cursor = None;
-        snapshot.eob_overlay_motion = Default::default();
-        snapshot.trailing_newline_ascent = None;
-        snapshot
-            .invisible_entry_starts
-            .retain(|&pos| pos >= window_start && pos <= query_end);
-        snapshot.full_points_from_row = None;
-        snapshot.posn_matrix = None;
-        snapshot.window_end_record = None;
-        snapshot.layout_freshness = None;
+        let mut invisible_entry_starts = published.invisible_entry_starts.clone();
+        invisible_entry_starts.retain(|&pos| pos >= window_start && pos <= query_end);
+        let snapshot = neovm_core::window::WindowDisplaySnapshot {
+            window_id: published.window_id,
+            content_kind: published.content_kind,
+            cell_origin: published.cell_origin,
+            rows: shifted_rows,
+            body_rows: shifted_body_rows,
+            points: shifted_points,
+            point_rows: shifted_point_rows,
+            display_strings: shifted_display_strings,
+            chrome_strings: Default::default(),
+            regions: published.regions,
+            regions_materialized: published.regions_materialized,
+            text_area_left_offset: published.text_area_left_offset,
+            mode_line_height: published.mode_line_height,
+            header_line_height: published.header_line_height,
+            tab_line_height: published.tab_line_height,
+            line_number_cols: published.line_number_cols,
+            line_number_pixel_width: published.line_number_pixel_width,
+            line_number_row_capacity: published.line_number_row_capacity,
+            buffer_modiff: published.buffer_modiff,
+            logical_cursor: None,
+            logical_cursor_dimensions: None,
+            phys_cursor: None,
+            eob_overlay_motion: Default::default(),
+            trailing_newline_ascent: None,
+            invisible_entry_starts,
+            full_points_from_row: None,
+            posn_matrix: None,
+            window_end_record: None,
+            layout_freshness: None,
+            display_when_status: published.display_when_status,
+            fontified_span_memo: Default::default(),
+            ..Default::default()
+        };
         Some(WindowLayoutQuery::new(query_end, Some(snapshot)))
     }
 }
@@ -1154,4 +1208,35 @@ enum ShiftedRetainedPositionPlan {
     PureVscroll { dy: i64 },
     ForwardScroll { start_row_idx: usize, dy: i64 },
     BackwardScroll { prefix_rows: usize, dy: i64 },
+}
+
+/// Returns `true` when no buffer overlay overlaps `[start, end]` inclusive of
+/// both endpoints (so `before-string` at `start` and `after-string` at `end`
+/// are excluded). Fails closed if the buffer has more than 32 overlays.
+fn no_overlay_overlaps_inclusive(
+    buffer: &neovm_core::buffer::Buffer,
+    start: neovm_core::buffer::LispCharPos1,
+    end: neovm_core::buffer::LispCharPos1,
+) -> bool {
+    let overlays = buffer.overlays();
+    if overlays.is_empty() {
+        return true;
+    }
+    if overlays.len() > 32 {
+        return false;
+    }
+    let start_byte = buffer.lisp_pos_to_emacs_byte_pos(start);
+    let end_byte = buffer.lisp_pos_to_emacs_byte_pos(end);
+    for overlay in overlays.overlays_in_gnu_lists_order() {
+        let Some(ov_start) = overlays.overlay_start_emacs_byte_pos(overlay) else {
+            return false;
+        };
+        let Some(ov_end) = overlays.overlay_end_emacs_byte_pos(overlay) else {
+            return false;
+        };
+        if ov_start <= end_byte && ov_end >= start_byte {
+            return false;
+        }
+    }
+    true
 }
