@@ -73,6 +73,16 @@ enum OverlayAndRemappingPolicy {
     AllowDisjointOverlaysAndVerifiedRemapping,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PublishedLineNumbersPolicy {
+    /// Require `display-line-numbers` to be off.
+    RequireOff,
+    /// Allow `display-line-numbers` when point has not moved since publication
+    /// and the caller proves the line-number gutter width is invariant for the
+    /// requested starting row.
+    AllowInvariantAbsoluteAtUnchangedPoint,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct PublishedGuiMatrixRequirements {
     window_selection: WindowSelectionRequirement,
@@ -81,6 +91,7 @@ struct PublishedGuiMatrixRequirements {
     extra_line_spacing: ExtraLineSpacingRequirement,
     cursor_sources: CursorSourceReplayRequirement,
     overlays_and_remapping: OverlayAndRemappingPolicy,
+    line_numbers: PublishedLineNumbersPolicy,
 }
 
 struct ValidatedPublishedSnapshotBase<'a> {
@@ -264,8 +275,16 @@ impl LayoutEngine {
                 retained.key.extra_line_spacing.fract() == 0.0
             }
         };
+        let line_numbers_ok = match requirements.line_numbers {
+            PublishedLineNumbersPolicy::RequireOff => !retained.key.display_line_numbers.enabled(),
+            PublishedLineNumbersPolicy::AllowInvariantAbsoluteAtUnchangedPoint => matches!(
+                retained.key.display_line_numbers,
+                crate::types::DisplayLineNumbersMode::Off
+                    | crate::types::DisplayLineNumbersMode::Absolute
+            ),
+        };
         if retained.key.show_trailing_whitespace
-            || retained.key.display_line_numbers.enabled()
+            || !line_numbers_ok
             || retained.key.selective_display != 0
             || !line_spacing_ok
         {
@@ -296,6 +315,8 @@ impl LayoutEngine {
         if !overlays_ok
             || current.window.hscroll != 0
             || !vscroll_ok
+            || (retained.key.display_line_numbers.enabled()
+                && recorded.window.point != current.window.point)
             || buffer.point_lisp_char_pos() != current.window.point
             || point_breaks_static_composition(
                 buffer,
@@ -378,6 +399,7 @@ impl LayoutEngine {
                 extra_line_spacing: ExtraLineSpacingRequirement::IntegerPixels,
                 cursor_sources: CursorSourceReplayRequirement::OrdinaryProofOnly,
                 overlays_and_remapping: OverlayAndRemappingPolicy::FaceOnlyOverlaysAndNoRemapping,
+                line_numbers: PublishedLineNumbersPolicy::RequireOff,
             },
         )?;
 
@@ -388,6 +410,21 @@ impl LayoutEngine {
             .rows
             .iter()
             .position(|row| row.start_buffer_pos == Some(start))?;
+        if retained.key.display_line_numbers.enabled() {
+            let old_window_start = accepted
+                .rows
+                .iter()
+                .find_map(|row| row.start_buffer_pos)?;
+            let same_start = start == old_window_start;
+            if !same_start
+                && !(start > old_window_start
+                    && absolute_line_number_width_invariant_on_forward_shift(
+                        buffer, evaluator, accepted,
+                    ))
+            {
+                return None;
+            }
+        }
         let after = first.checked_add(count.get())?;
         let bracketed = accepted.rows.get(first.checked_sub(1)?..=after)?;
         let previous = bracketed.first()?;
@@ -468,6 +505,7 @@ impl LayoutEngine {
                 cursor_sources: CursorSourceReplayRequirement::ReplayableAndUnchanged,
                 overlays_and_remapping:
                     OverlayAndRemappingPolicy::AllowDisjointOverlaysAndVerifiedRemapping,
+                line_numbers: PublishedLineNumbersPolicy::AllowInvariantAbsoluteAtUnchangedPoint,
             },
         )?;
 
@@ -496,6 +534,21 @@ impl LayoutEngine {
             .rows
             .iter()
             .position(|row| row.start_buffer_pos == Some(start))?;
+        if retained.key.display_line_numbers.enabled() {
+            let old_window_start = accepted
+                .rows
+                .iter()
+                .find_map(|row| row.start_buffer_pos)?;
+            let same_start = start == old_window_start;
+            if !same_start
+                && !(start > old_window_start
+                    && absolute_line_number_width_invariant_on_forward_shift(
+                        buffer, evaluator, accepted,
+                    ))
+            {
+                return None;
+            }
+        }
         if first > 0 {
             let previous = accepted.rows.get(first - 1)?;
             let previous_glyphs = retained
@@ -652,6 +705,17 @@ impl LayoutEngine {
             && y_limit_px.is_none_or(|limit| cum_height < limit);
         let trailing_empty_row = if needs_trailing_empty_row {
             let default_h = retained.key.default_line_pixel_height.max(1);
+            if retained.key.display_line_numbers.enabled() {
+                // With line numbers enabled, verify the published row at `end`
+                // itself has height == `default_h` so a taller `line-number`
+                // face cannot diverge from the synthesized empty row.
+                let Some(next_row) = available.get(count) else {
+                    return None;
+                };
+                if next_row.start_buffer_pos != Some(end) || next_row.height != default_h {
+                    return None;
+                }
+            }
             let boundary_pos = end.to_char_pos();
             let boundary_has_no_face_props = ["face", "font-lock-face", "category"]
                 .into_iter()
@@ -735,15 +799,20 @@ impl LayoutEngine {
             }
             let next_row_idx = last_row.row + dr + 1;
             let next_y = last_row.y + dy + last_row.height;
+            let (empty_x, empty_col) = if retained.key.display_line_numbers.enabled() {
+                (accepted.line_number_pixel_width, accepted.line_number_cols)
+            } else {
+                (0, 0)
+            };
             Some(neovm_core::window::DisplayRowSnapshot {
                 row: next_row_idx,
                 y: next_y,
                 height: default_h,
                 extra_line_spacing: 0,
-                start_x: 0,
-                start_col: 0,
-                end_x: 0,
-                end_col: 0,
+                start_x: empty_x,
+                start_col: empty_col,
+                end_x: empty_x,
+                end_col: empty_col,
                 start_buffer_pos: Some(end),
                 end_buffer_pos: Some(end),
                 end_source: neovm_core::window::DisplayRowEndSource::Buffer,
@@ -762,8 +831,11 @@ impl LayoutEngine {
         if let Some(empty_row) = trailing_empty_row {
             rows.push(empty_row);
         }
-        let snapshot =
+        let mut snapshot =
             neovm_core::window::WindowDisplaySnapshot::gui_row_geometry_only(window, rows);
+        snapshot.line_number_cols = accepted.line_number_cols;
+        snapshot.line_number_pixel_width = accepted.line_number_pixel_width;
+        snapshot.line_number_row_capacity = accepted.line_number_row_capacity;
         Some(WindowLayoutQuery::new(reached_end, Some(snapshot)))
     }
 
@@ -786,8 +858,6 @@ impl LayoutEngine {
     ) -> Option<WindowLayoutQuery> {
         let base = self.validate_published_snapshot_base(evaluator, frame, window)?;
         if base.published.content_kind != SnapshotContentKind::FullPresentation
-            || base.published.line_number_cols != 0
-            || base.retained.key.display_line_numbers.enabled()
             || base.leaf.window_end_valid() != Some(true)
         {
             return None;
@@ -802,8 +872,11 @@ impl LayoutEngine {
             base.buffer_id,
         )?;
         let recorded = base.published.layout_freshness.as_ref()?;
-        if base.retained.key.show_trailing_whitespace
-            && recorded.window.point != current.window.point
+        let point_moved = recorded.window.point != current.window.point;
+        if (base.retained.key.show_trailing_whitespace
+            || base.retained.key.display_line_numbers.enabled()
+            || base.published.line_number_cols != 0)
+            && point_moved
         {
             return None;
         }
@@ -814,7 +887,7 @@ impl LayoutEngine {
                 params,
                 layout,
             } => {
-                if params.display_line_numbers != crate::types::DisplayLineNumbersMode::Off
+                if params.display_line_numbers != base.retained.key.display_line_numbers
                     || params.hscroll != 0
                     || current.window.hscroll != 0
                     || super::WindowChromeMetrics::from_snapshot(&base.published) != layout.chrome()
@@ -857,9 +930,7 @@ impl LayoutEngine {
     ) -> Option<WindowLayoutQuery> {
         use crate::incremental_layout::{VscrollChange, VscrollMode};
 
-        if params.display_line_numbers != crate::types::DisplayLineNumbersMode::Off
-            || params.hscroll != 0
-        {
+        if params.hscroll != 0 {
             return None;
         }
         let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
@@ -871,7 +942,7 @@ impl LayoutEngine {
             || retained.key.chars_modified_tick != buffer.chars_modified_tick()
             || retained.key.props_modified_tick != buffer.props_modified_tick()
             || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
-            || retained.key.display_line_numbers.enabled()
+            || retained.key.display_line_numbers != params.display_line_numbers
         {
             return None;
         }
@@ -887,7 +958,7 @@ impl LayoutEngine {
         if published.window_id != window
             || !published.regions_materialized
             || published.content_kind != SnapshotContentKind::FullPresentation
-            || published.line_number_cols != 0
+            || (!params.display_line_numbers.enabled() && published.line_number_cols != 0)
             || published.display_when_status
                 != neovm_core::window::SnapshotDisplayWhenStatus::NoSites
             || super::WindowChromeMetrics::from_snapshot(published) != layout.chrome()
@@ -935,7 +1006,10 @@ impl LayoutEngine {
         let current =
             evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buf_id)?;
         let point_moved = recorded.window.point != current.window.point;
-        if current.window.hscroll != 0 || (retained.key.show_trailing_whitespace && point_moved) {
+        if current.window.hscroll != 0
+            || (retained.key.show_trailing_whitespace && point_moved)
+            || (params.display_line_numbers.enabled() && point_moved)
+        {
             return None;
         }
         let mut point_aligned = current.clone();
@@ -1008,6 +1082,15 @@ impl LayoutEngine {
                     if s == 0 {
                         return None;
                     }
+                    if params.display_line_numbers.enabled()
+                        && (params.display_line_numbers
+                            != crate::types::DisplayLineNumbersMode::Absolute
+                            || !absolute_line_number_width_invariant_on_forward_shift(
+                                buffer, evaluator, published,
+                            ))
+                    {
+                        return None;
+                    }
                     // Prove `body_rows[s]` is a clean non-continued source-line restart
                     // on an exact integer row origin (no fractional-height phase drift).
                     let previous = body_rows[s - 1];
@@ -1049,7 +1132,10 @@ impl LayoutEngine {
                         start_row_idx: s,
                         dy,
                     }
-                } else if window_start < old_window_start && target >= old_window_start {
+                } else if window_start < old_window_start
+                    && target >= old_window_start
+                    && !params.display_line_numbers.enabled()
+                {
                     // Require a clean literal newline right before `old_window_start`
                     // so `DisplayVectorRewalk` at `target == old_window_start` never
                     // depends on omitted mid-line wrap/bidi context.
@@ -1226,7 +1312,6 @@ enum ShiftedRetainedPositionPlan {
     ForwardScroll { start_row_idx: usize, dy: i64 },
     BackwardScroll { prefix_rows: usize, dy: i64 },
 }
-
 /// Returns `true` when no buffer overlay overlaps `[start, end]` inclusive of
 /// both endpoints (so `before-string` at `start` and `after-string` at `end`
 /// are excluded). Fails closed if the buffer has more than 32 overlays.
@@ -1256,4 +1341,54 @@ fn no_overlay_overlaps_inclusive(
         }
     }
     true
+}
+
+/// Proves in O(1) that scrolling forward (or starting a `TextExtentGeometry`
+/// query at a later visible row) in `DisplayLineNumbersMode::Absolute` cannot
+/// change `lnum_width` (GNU `maybe_produce_line_number`, `src/xdisp.c:25574-25605`).
+///
+/// Since `new_start >= old_start`, `max_lnum_new >= max_lnum_old`, so
+/// `lnum_width` cannot shrink. It can only grow if `max_lnum_new >= 10^w`,
+/// where `w = published.line_number_cols - 2` (excluding the 2 surrounding
+/// spaces, `src/xdisp.c:25608`). Bounding `max_lnum_new <= total_lines +
+/// row_capacity` via the buffer's line index proves `lnum_width` is invariant.
+fn absolute_line_number_width_invariant_on_forward_shift(
+    buffer: &neovm_core::buffer::Buffer,
+    evaluator: &Context,
+    published: &neovm_core::window::WindowDisplaySnapshot,
+) -> bool {
+    let offset_zero = neovm_core::emacs_core::intern::lookup_interned("display-line-numbers-offset")
+        .and_then(|sym| evaluator.variable_value_in_buffer_inline(Some(buffer), sym))
+        .is_none_or(|val| val.is_nil() || val.as_fixnum() == Some(0));
+    if !offset_zero {
+        return false;
+    }
+    let digits = published.line_number_cols.saturating_sub(2);
+    if !(1..=18).contains(&digits) || published.line_number_row_capacity <= 0 {
+        return false;
+    }
+    let Some(upper_exclusive) = 10i64.checked_pow(digits as u32) else {
+        return false;
+    };
+    let widen = neovm_core::emacs_core::intern::lookup_interned("display-line-numbers-widen")
+        .and_then(|sym| evaluator.variable_value_in_buffer_inline(Some(buffer), sym))
+        .is_some_and(|val| !val.is_nil());
+    let accessible = buffer.accessible_emacs_byte_region();
+    let range = if widen {
+        neovm_core::buffer::EmacsByteRange::new(
+            neovm_core::buffer::EmacsBytePos::ZERO,
+            accessible.end(),
+        )
+    } else {
+        neovm_core::buffer::EmacsByteRange::new(accessible.start(), accessible.end())
+    };
+    let Some(newlines) =
+        buffer.indexed_newline_count(range, neovm_core::buffer::LineIndexBuild::ExistingOnly)
+    else {
+        return false;
+    };
+    let max_possible_lnum = (newlines as i64)
+        .saturating_add(1)
+        .saturating_add(published.line_number_row_capacity);
+    max_possible_lnum < upper_exclusive
 }

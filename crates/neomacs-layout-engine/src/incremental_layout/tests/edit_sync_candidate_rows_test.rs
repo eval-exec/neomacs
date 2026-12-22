@@ -400,6 +400,7 @@ fn both_phase_a_face_collectors_admit_deferred_candidates_without_materializing(
         sync: Some(plan(&source, 4, DeferShiftMode::On).into()),
         edit: true,
         face_generation: FrameFaceGeneration::default(),
+        reused_line_number_pixel_width: 0,
     };
     let expected = vec![FaceId::new(3), FaceId::new(7), FaceId::new(11)];
     assert_eq!(replay.retained_face_ids(), expected);

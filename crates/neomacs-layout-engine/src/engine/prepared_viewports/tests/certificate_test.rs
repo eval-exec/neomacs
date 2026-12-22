@@ -237,6 +237,7 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         sync: None,
         edit: false,
         face_generation: arena.generation(),
+        reused_line_number_pixel_width: 0,
     };
     let joined = prepared.complete_forward_scroll(
         frame,

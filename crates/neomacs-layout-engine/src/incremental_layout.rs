@@ -1214,6 +1214,10 @@ pub struct ScrollReplay {
     pub(crate) edit: bool,
     /// Sealed frame-face generation that owns every ID in `reused_rows`.
     pub(crate) face_generation: FrameFaceGeneration,
+    /// Realized line-number prefix pixel width (`WindowDisplaySnapshot::line_number_pixel_width`)
+    /// carried from the retained snapshot so pure-reuse replays preserve it even
+    /// when zero exposed rows are walked.
+    pub(crate) reused_line_number_pixel_width: i64,
 }
 
 /// Exact matrix-row identities reused by one accepted incremental replay.
@@ -2471,14 +2475,27 @@ impl RetainedWindowMatrix {
             // A damage bound is supplied only by the checked face-overlay
             // entry point above; ordinary scrolling keeps its existing
             // eligibility rules. Changing `vscroll` requires a guaranteed GUI
-            // non-minibuffer `VscrollChange::ContentShift`, materialized window
-            // regions so bottom clipping is exact, and no line numbers in
-            // `GlyphArea::Text` (GNU `src/xdisp.c:21830`).
+            // non-minibuffer `VscrollChange::ContentShift` and materialized
+            // window regions so bottom clipping is exact. With
+            // `display-line-numbers` enabled (GNU `src/xdisp.c:21830`,
+            // `25559-25605`), only pure `vscroll` shifts in `Absolute` mode
+            // with unchanged `window_start` and `point` are eligible: the
+            // line-number width, current-line face, and every retained row's
+            // prefix glyphs are invariant, and any newly exposed bottom row
+            // initializes its logical line number from `walk_start`.
+            let vscroll_line_numbers_ok = match curr.display_line_numbers {
+                crate::types::DisplayLineNumbersMode::Off => true,
+                crate::types::DisplayLineNumbersMode::Absolute => {
+                    curr.window_start == self.key.window_start && curr.point == self.key.point
+                }
+                crate::types::DisplayLineNumbersMode::Relative
+                | crate::types::DisplayLineNumbersMode::Visual => false,
+            };
             (face_damage.is_some() || RetainedWindowKey::scroll_eligible(&self.key, curr))
                 && (vscroll_change.is_unchanged()
                     || (vscroll_shift.is_some()
                         && self.display_snapshot.regions_materialized
-                        && !curr.display_line_numbers.enabled()))
+                        && vscroll_line_numbers_ok))
         };
         if !eligible {
             return None;
@@ -2573,6 +2590,7 @@ impl RetainedWindowMatrix {
                 sync: Some(preparation),
                 edit: false,
                 face_generation: self.face_generation,
+                reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
             });
         }
         let s = body.iter().position(|(_, row)| {
@@ -2777,6 +2795,7 @@ impl RetainedWindowMatrix {
             sync: None,
             edit: false,
             face_generation: self.face_generation,
+            reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
         })
     }
 
@@ -3127,6 +3146,7 @@ impl RetainedWindowMatrix {
                 sync: Some(plan.into()),
                 edit: true,
                 face_generation: self.face_generation,
+                reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
             });
         }
 
@@ -3363,6 +3383,7 @@ impl RetainedWindowMatrix {
                     sync: None,
                     edit: true,
                     face_generation: self.face_generation,
+                    reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
                 });
             }
         }
@@ -3393,6 +3414,7 @@ impl RetainedWindowMatrix {
             sync: None,
             edit: true,
             face_generation: self.face_generation,
+            reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
         })
     }
 }

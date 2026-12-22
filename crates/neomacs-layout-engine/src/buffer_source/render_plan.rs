@@ -1866,6 +1866,10 @@ impl BufferSourceOutputSetup {
                 }
             }
             output_emitter.note_window_line_number_cols(i64::from(line_number_field.columns()));
+            if scroll.reused_line_number_pixel_width > 0 {
+                output_emitter
+                    .note_window_line_number_pixels(scroll.reused_line_number_pixel_width as f32);
+            }
             output_emitter
                 .note_window_line_number_row_capacity(line_number_field.row_capacity() as i64);
             output_emitter.push_reused_body(
