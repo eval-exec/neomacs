@@ -7,6 +7,7 @@ pub(crate) mod bytecode;
 pub(crate) mod editor_workload;
 pub(crate) mod elisp_benchmarks;
 pub(crate) mod green_thread;
+pub(crate) mod gui_startup;
 pub(crate) mod image_preview;
 pub(crate) mod mx_tab;
 pub(crate) mod org_journal;

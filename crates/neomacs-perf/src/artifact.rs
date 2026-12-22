@@ -143,6 +143,31 @@ pub enum MetricName {
     VideoSurfacePoolReuses,
     VideoSurfacePoolBackpressuredAcquires,
     VideoSurfacePoolInFlightHighWater,
+    /// GUI startup, measured from the harness's launch instant (stamped just
+    /// before `exec`) to the first frame handed to the platform for
+    /// presentation. For an editor without a renderer timeline (GNU Emacs
+    /// draws synchronously) this is the first forced redisplay.
+    LaunchToFirstFrame,
+    /// Launch to `before-init-time`: loader, runtime and dump.
+    LaunchToBeforeInit,
+    /// Launch to `after-init-time`: init files done (none under `-Q`).
+    LaunchToAfterInit,
+    /// Launch to `window-setup-hook`, the end of `command-line`.
+    LaunchToWindowSetup,
+    /// Launch to the return of the first command-loop `(redisplay t)`.
+    LaunchToFirstRedisplay,
+    /// Launch to Neomacs `main`.
+    LaunchToProcessEntered,
+    /// Launch to the GUI evaluator context existing.
+    LaunchToEvaluatorReady,
+    /// Launch to the primary native window existing.
+    LaunchToNativeWindow,
+    /// Launch to a GPU instance having enumerated its adapters.
+    LaunchToGpuAdapters,
+    /// Launch to the renderer's device and queue existing.
+    LaunchToGpuDevice,
+    /// Launch to a configured surface and a renderer that can draw.
+    LaunchToRendererReady,
 }
 
 impl MetricName {
@@ -177,7 +202,18 @@ impl MetricName {
             | Self::P50VideoPresentationInterval
             | Self::P95VideoPresentationInterval
             | Self::P99VideoPresentationInterval
-            | Self::MaxVideoPresentationInterval => MetricUnit::Microseconds,
+            | Self::MaxVideoPresentationInterval
+            | Self::LaunchToFirstFrame
+            | Self::LaunchToBeforeInit
+            | Self::LaunchToAfterInit
+            | Self::LaunchToWindowSetup
+            | Self::LaunchToFirstRedisplay
+            | Self::LaunchToProcessEntered
+            | Self::LaunchToEvaluatorReady
+            | Self::LaunchToNativeWindow
+            | Self::LaunchToGpuAdapters
+            | Self::LaunchToGpuDevice
+            | Self::LaunchToRendererReady => MetricUnit::Microseconds,
             Self::PerEditCpuTime | Self::PerEditWallTime => MetricUnit::MicrosecondsPerEdit,
             Self::PerCompletionCpuTime => MetricUnit::MicrosecondsPerCompletion,
             Self::PerBytecodeCallCpuTime => MetricUnit::MicrosecondsPerBytecodeCall,

@@ -4141,6 +4141,7 @@ dependencies = [
  "gstreamer-pbutils",
  "linux-perf-data",
  "neomacs-atomic-publish",
+ "neomacs-display-protocol",
  "neomacs-infra",
  "neomacs-melpa-test-support",
  "neomacs-test-env",

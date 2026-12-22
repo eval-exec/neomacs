@@ -590,6 +590,7 @@ pub(crate) enum ScenarioTarget {
     EditorWorkload(EditorWorkloadScenario),
     ElispBenchmarks,
     GreenThread(GreenThreadScenario),
+    GuiStartup,
     ImagePreview,
     MxTab(MxTabMode),
     OrgJournal(OrgJournalScenario),
@@ -660,6 +661,7 @@ impl ScenarioTarget {
                 .copied()
                 .map(Self::GreenThread),
         );
+        all.push(Self::GuiStartup);
         all.push(Self::ImagePreview);
         all.extend(MxTabMode::VARIANTS.iter().copied().map(Self::MxTab));
         all.extend(
@@ -724,6 +726,7 @@ impl ScenarioTarget {
             Self::EditorWorkload(scenario) => scenario.scenario_id(),
             Self::ElispBenchmarks => ScenarioId::ElispBenchmarks,
             Self::GreenThread(scenario) => scenario.scenario_id(),
+            Self::GuiStartup => ScenarioId::GuiStartup,
             Self::ImagePreview => ScenarioId::ImagePreview,
             Self::MxTab(mode) => mode.scenario_id(),
             Self::OrgJournal(scenario) => scenario.scenario_id(),
@@ -852,6 +855,7 @@ impl ScenarioId {
             Self::GreenThreadMutexHandoffPingPong => {
                 ScenarioTarget::GreenThread(GreenThreadScenario::MutexHandoff)
             }
+            Self::GuiStartup => ScenarioTarget::GuiStartup,
             Self::ImagePreview => ScenarioTarget::ImagePreview,
             Self::MxTabCompletion => ScenarioTarget::MxTab(MxTabMode::Cold),
             Self::MxTabCompletionSteady => ScenarioTarget::MxTab(MxTabMode::Steady),

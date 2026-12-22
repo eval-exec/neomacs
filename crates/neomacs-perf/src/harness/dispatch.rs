@@ -72,6 +72,7 @@ pub(super) enum PreparedWorkload {
         external_journal: Option<ExternalJournalInput>,
         packages: Box<PreparedPackageSet>,
     },
+    GuiStartup(scenarios::gui_startup::StartupProbe),
     ImagePreview {
         image_directory: PathBuf,
         manifest: PathBuf,
@@ -230,6 +231,7 @@ impl PreparedScenario {
             | PreparedWorkload::SearchShape
             | PreparedWorkload::BoundedSearch(_)
             | PreparedWorkload::ElispBenchmarks { .. }
+            | PreparedWorkload::GuiStartup(_)
             | PreparedWorkload::NativeVideo { .. } => {}
         }
         artifacts
@@ -256,6 +258,7 @@ impl PreparedScenario {
             | PreparedWorkload::BoundedSearch(_)
             | PreparedWorkload::ElispBenchmarks { .. }
             | PreparedWorkload::ScaleStress { .. }
+            | PreparedWorkload::GuiStartup(_)
             | PreparedWorkload::ImagePreview { .. }
             | PreparedWorkload::NativeVideo { .. } => {}
         }
@@ -328,6 +331,7 @@ impl PreparedScenario {
                     .env("NEOMACS_PERF_JOURNAL_DIR", journal_directory)
                     .env("NEOMACS_PERF_JOURNAL_DATE", journal_date);
             }
+            PreparedWorkload::GuiStartup(probe) => probe.add_environment(command),
             PreparedWorkload::ImagePreview {
                 image_directory,
                 manifest,
@@ -364,6 +368,14 @@ impl PreparedScenario {
             | PreparedWorkload::BuiltinCall
             | PreparedWorkload::SearchShape => {}
         }
+    }
+
+    /// Per-attempt launch preparation, run immediately before each spawn.
+    pub(super) fn prepare_launch(&self, command: &mut Command) -> Result<(), String> {
+        let PreparedWorkload::GuiStartup(probe) = &self.workload else {
+            return Ok(());
+        };
+        probe.prepare_launch(command)
     }
 
     pub(super) const fn uses_native_display(&self) -> bool {
@@ -416,6 +428,9 @@ pub(super) fn prepare_scenario(
         ScenarioTarget::OrgJournal(journal) => {
             scenarios::org_journal::prepare(workspace_root, request, journal, run_directory)
         }
+        ScenarioTarget::GuiStartup => {
+            scenarios::gui_startup::prepare(workspace_root, request, run_directory)
+        }
         ScenarioTarget::ImagePreview => {
             scenarios::image_preview::prepare(workspace_root, request, run_directory)
         }
@@ -459,6 +474,7 @@ pub(super) enum ScenarioResult {
         scenarios::editor_workload::EditorWorkloadResult,
     ),
     OrgJournal(OrgJournalScenario, scenarios::org_journal::OrgJournalResult),
+    GuiStartup(scenarios::gui_startup::GuiStartupResult),
     ImagePreview(scenarios::image_preview::ImagePreviewResult),
     SustainedNativeVideo(scenarios::sustained_native_video::SustainedNativeVideoResult),
 }
@@ -521,6 +537,7 @@ pub(super) fn parse_scenario_result(
         ScenarioTarget::OrgJournal(journal) => {
             serde_json::from_str(raw).map(|result| ScenarioResult::OrgJournal(journal, result))
         }
+        ScenarioTarget::GuiStartup => serde_json::from_str(raw).map(ScenarioResult::GuiStartup),
         ScenarioTarget::ImagePreview => serde_json::from_str(raw).map(ScenarioResult::ImagePreview),
         ScenarioTarget::SustainedNativeVideo => {
             serde_json::from_str(raw).map(ScenarioResult::SustainedNativeVideo)
@@ -579,6 +596,7 @@ pub(super) fn result_verdict(
         ScenarioResult::OrgJournal(journal, result) => {
             scenarios::org_journal::validate_org_journal_result(request, *journal, result)
         }
+        ScenarioResult::GuiStartup(result) => scenarios::gui_startup::validate(request, result),
         ScenarioResult::ImagePreview(result) => {
             scenarios::image_preview::validate_image_preview_result(request, result)
         }
@@ -657,6 +675,9 @@ pub(super) fn valid_measurements(
                 result,
                 wall_elapsed_us,
             )
+        }
+        ScenarioResult::GuiStartup(result) => {
+            scenarios::gui_startup::measurements(result, wall_elapsed_us)
         }
         ScenarioResult::ImagePreview(result) => {
             scenarios::image_preview::valid_image_preview_measurements(result, wall_elapsed_us)
