@@ -22,25 +22,9 @@
 //! after the scanned faces, so the faces the scan found keep their order.
 
 use std::collections::HashSet;
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-/// A font file path compared the way the platform's file system compares
-/// it. NTFS ignores case, and DirectWrite and the directory walk spell
-/// `C:\Windows\Fonts` differently. APFS may be case-sensitive, and CoreText
-/// reports the spelling the directory walk reads, so macOS compares exactly.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct FontFileKey(OsString);
-
-impl FontFileKey {
-    pub(crate) fn of(path: &Path) -> Self {
-        if cfg!(windows) {
-            Self(path.as_os_str().to_ascii_lowercase())
-        } else {
-            Self(path.as_os_str().to_owned())
-        }
-    }
-}
+use neomacs_display_protocol::font::FontFileKey;
 
 /// What [`add_unscanned_font_files`] did with a native file list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,7 +41,7 @@ fn database_files(database: &fontdb::Database) -> HashSet<FontFileKey> {
         .faces()
         .filter_map(|face| match &face.source {
             fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
-                Some(FontFileKey::of(path))
+                Some(FontFileKey::of_path(path))
             }
             fontdb::Source::Binary(_) => None,
         })
@@ -72,7 +56,7 @@ pub(crate) fn add_unscanned_font_files(
     let mut held = database_files(database);
     let mut addition = FontFileAddition::default();
     for path in files {
-        if !held.insert(FontFileKey::of(&path)) {
+        if !held.insert(FontFileKey::of_path(&path)) {
             continue;
         }
         let before = database.len();

@@ -196,6 +196,142 @@ impl FontSynthesis {
     }
 }
 
+/// How the host file system compares two spellings of one path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PathComparison {
+    /// Byte for byte. Linux file systems are case-sensitive, and an APFS
+    /// volume may be; macOS catalogs report the spelling the directory
+    /// walk reads.
+    Exact,
+    /// NTFS: ordinal comparison ignoring case, with `/` and `\` naming the
+    /// same separator and a verbatim `\\?\` prefix naming the path without
+    /// it (`\\?\UNC\server` is `\\server`). Each character folds to its
+    /// single-character uppercase mapping, as Windows' uppercase table does;
+    /// a character whose uppercase form is longer (`ß`) is kept.
+    OrdinalIgnoreCase,
+}
+
+impl PathComparison {
+    /// The comparison of the file system this process runs on.
+    pub const HOST: Self = if cfg!(windows) {
+        Self::OrdinalIgnoreCase
+    } else {
+        Self::Exact
+    };
+
+    fn fold(self, path: &str) -> impl Iterator<Item = char> + '_ {
+        let (prefix, rest) = match self {
+            Self::Exact => ("", path),
+            Self::OrdinalIgnoreCase => without_verbatim_prefix(path),
+        };
+        prefix
+            .chars()
+            .chain(rest.chars())
+            .map(move |ch| match self {
+                Self::Exact => ch,
+                Self::OrdinalIgnoreCase => fold_ordinal(ch),
+            })
+    }
+
+    /// Whether A and B name the same file under this comparison.
+    pub fn same_path(self, a: &str, b: &str) -> bool {
+        match self {
+            Self::Exact => a == b,
+            Self::OrdinalIgnoreCase => self.fold(a).eq(self.fold(b)),
+        }
+    }
+
+    /// Hash PATH so that paths [`Self::same_path`] accepts hash alike.
+    pub fn hash_path<H: Hasher>(self, path: &str, state: &mut H) {
+        match self {
+            Self::Exact => path.hash(state),
+            Self::OrdinalIgnoreCase => {
+                for ch in self.fold(path) {
+                    ch.hash(state);
+                }
+                // Terminate like `str::hash`, so a path never hashes as a
+                // prefix of the value that follows it.
+                state.write_u8(0xff);
+            }
+        }
+    }
+}
+
+/// Split a Windows verbatim path into the plain prefix it stands for and
+/// the rest: `\\?\C:\x` is `C:\x`, `\\?\UNC\server\share` is
+/// `\\server\share`.
+fn without_verbatim_prefix(path: &str) -> (&'static str, &str) {
+    let is_separator = |byte: u8| byte == b'\\' || byte == b'/';
+    let bytes = path.as_bytes();
+    let verbatim = bytes.len() >= 4
+        && is_separator(bytes[0])
+        && is_separator(bytes[1])
+        && bytes[2] == b'?'
+        && is_separator(bytes[3]);
+    if !verbatim {
+        return ("", path);
+    }
+    let rest = &path[4..];
+    let unc = rest.len() >= 4
+        && rest.as_bytes()[..3].eq_ignore_ascii_case(b"UNC")
+        && is_separator(rest.as_bytes()[3]);
+    if unc {
+        ("\\\\", &rest[4..])
+    } else {
+        ("", rest)
+    }
+}
+
+fn fold_ordinal(ch: char) -> char {
+    if ch == '/' {
+        return '\\';
+    }
+    let mut upper = ch.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(upper), None) => upper,
+        _ => ch,
+    }
+}
+
+/// A font file path in the form the host file system compares.
+///
+/// Two catalogs can spell one file differently. On Windows, DirectWrite
+/// reports the registry's `C:\WINDOWS\FONTS\COUR.TTF` and fontdb's
+/// directory walk reads `C:\WINDOWS\Fonts\cour.ttf`. Both have one key, so
+/// identities, assets, and catalog lookups that compare keys agree on the
+/// file. A key is for comparison only; open files by the spelling a catalog
+/// reported.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FontFileKey(String);
+
+impl FontFileKey {
+    /// The key of PATH on this host's file system.
+    pub fn of(path: &str) -> Self {
+        Self::under(path, PathComparison::HOST)
+    }
+
+    /// The key of PATH under COMPARISON.
+    pub fn under(path: &str, comparison: PathComparison) -> Self {
+        Self(comparison.fold(path).collect())
+    }
+
+    /// The key of a file system path on this host. A path that is not
+    /// Unicode is keyed by its lossy spelling, as identities store paths.
+    pub fn of_path(path: &std::path::Path) -> Self {
+        Self::of(&path.to_string_lossy())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for FontFileKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Exact, platform-openable font identity.
 ///
 /// Not "file path only": macOS/Windows may need native descriptors, so
@@ -205,7 +341,9 @@ impl FontSynthesis {
 pub struct ResolvedFontIdentity {
     pub backend: FontBackendKind,
     /// Durable backend-independent key:
-    /// `"{file_path}#{collection_face}@{axis}={value_bits},..."`.
+    /// `"{file_key}#{collection_face}@{axis}={value_bits},..."`, where
+    /// `file_key` is the [`FontFileKey`] of `file_path`, so two catalogs'
+    /// spellings of one file give one identity.
     ///
     /// Platform selector encodings and diagnostic names never enter this key.
     pub stable_key: String,
@@ -264,7 +402,8 @@ impl ResolvedFontIdentity {
         let variation_coords = FontVariationSet::new(variation_coords);
 
         let collection_face = face_index & 0x0000_ffff;
-        let mut stable_key = format!("{file_path}#{collection_face}");
+        let file_key = FontFileKey::of(file_path);
+        let mut stable_key = format!("{file_key}#{collection_face}");
         append_variation_key(&mut stable_key, variation_coords.as_slice());
 
         Self {
@@ -300,7 +439,8 @@ impl ResolvedFontIdentity {
             );
         }
         let variation_coords = FontVariationSet::new(variation_coords);
-        let mut stable_key = format!("{file_path}#{face_selector}");
+        let file_key = FontFileKey::of(file_path);
+        let mut stable_key = format!("{file_key}#{face_selector}");
         append_variation_key(&mut stable_key, variation_coords.as_slice());
 
         Self {
@@ -459,7 +599,104 @@ pub struct FontOtfCapability {
 
 #[cfg(test)]
 mod tests {
-    use super::{FontSynthesis, ResolvedFontIdentity};
+    use super::{FontFileKey, FontSynthesis, PathComparison, ResolvedFontIdentity};
+
+    fn hash_under(comparison: PathComparison, path: &str) -> u64 {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        BuildHasherDefault::<DefaultHasher>::default().hash_one(PathHash(comparison, path))
+    }
+
+    struct PathHash<'a>(PathComparison, &'a str);
+
+    impl std::hash::Hash for PathHash<'_> {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.hash_path(self.1, state);
+        }
+    }
+
+    #[test]
+    fn ntfs_spellings_of_one_file_compare_and_hash_alike() {
+        let ntfs = PathComparison::OrdinalIgnoreCase;
+        let same = [
+            (r"C:\WINDOWS\FONTS\COUR.TTF", r"C:\WINDOWS\Fonts\cour.ttf"),
+            (r"C:\Windows\Fonts\cour.ttf", "C:/Windows/Fonts/COUR.ttf"),
+            (
+                r"\\?\C:\Windows\Fonts\cour.ttf",
+                r"c:\windows\fonts\cour.ttf",
+            ),
+            (r"\\?\UNC\server\share\a.ttf", r"\\SERVER\share\A.TTF"),
+            (r"C:\Users\Jörg\Fonts\a.ttf", r"C:\USERS\JÖRG\FONTS\A.TTF"),
+        ];
+        for (left, right) in same {
+            assert!(ntfs.same_path(left, right), "{left} and {right}");
+            assert_eq!(
+                FontFileKey::under(left, ntfs),
+                FontFileKey::under(right, ntfs)
+            );
+            assert_eq!(hash_under(ntfs, left), hash_under(ntfs, right));
+        }
+        let different = [
+            (r"C:\Windows\Fonts\cour.ttf", r"C:\Windows\Fonts\courbd.ttf"),
+            (r"C:\Fonts\a.ttf", r"D:\Fonts\a.ttf"),
+            // `ß` uppercases to two characters; NTFS keeps it.
+            (r"C:\Fonts\straße.ttf", r"C:\Fonts\STRASSE.TTF"),
+            (r"\\?\UNC\server\a.ttf", r"\\?\server\a.ttf"),
+        ];
+        for (left, right) in different {
+            assert!(!ntfs.same_path(left, right), "{left} and {right}");
+            assert_ne!(
+                FontFileKey::under(left, ntfs),
+                FontFileKey::under(right, ntfs)
+            );
+        }
+    }
+
+    #[test]
+    fn exact_comparison_keeps_every_spelling_distinct() {
+        let exact = PathComparison::Exact;
+        assert!(exact.same_path("/fonts/a.ttf", "/fonts/a.ttf"));
+        assert!(!exact.same_path("/fonts/a.ttf", "/fonts/A.ttf"));
+        assert!(!exact.same_path("/fonts/a.ttf", "\\fonts\\a.ttf"));
+        assert_eq!(
+            FontFileKey::under("/Fonts/A.ttf", exact).as_str(),
+            "/Fonts/A.ttf"
+        );
+        assert_eq!(
+            hash_under(exact, "/fonts/a.ttf"),
+            hash_under(exact, "/fonts/a.ttf")
+        );
+    }
+
+    /// DirectWrite and fontdb's directory walk spell Courier New
+    /// differently on Windows 11; both name one face.
+    #[cfg(windows)]
+    #[test]
+    fn catalog_spellings_of_one_windows_file_are_one_identity() {
+        let directwrite = ResolvedFontIdentity::from_platform_file_with_variations(
+            FontBackendKind::DirectWrite,
+            r"C:\WINDOWS\FONTS\COUR.TTF",
+            0,
+            Some("CourierNewPSMT".to_owned()),
+            Vec::new(),
+        );
+        let fontdb = ResolvedFontIdentity::from_platform_file_with_variations(
+            FontBackendKind::DirectWrite,
+            r"C:\WINDOWS\Fonts\cour.ttf",
+            0,
+            Some("CourierNewPSMT".to_owned()),
+            Vec::new(),
+        );
+        assert_eq!(directwrite, fontdb);
+        // Each identity still opens the spelling its catalog reported.
+        assert_eq!(
+            directwrite.file_path.as_deref(),
+            Some(r"C:\WINDOWS\FONTS\COUR.TTF")
+        );
+        assert_eq!(
+            fontdb.file_path.as_deref(),
+            Some(r"C:\WINDOWS\Fonts\cour.ttf")
+        );
+    }
 
     #[test]
     fn synthesis_is_part_of_the_identity_and_round_trips() {

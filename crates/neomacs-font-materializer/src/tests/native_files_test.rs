@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use super::*;
 
 fn copy_fixture(source: &Path, directory: &Path, name: &str) -> PathBuf {
@@ -82,7 +84,7 @@ fn the_system_catalog_holds_every_registered_font_file() {
     let catalog = database_files(&crate::shared_system_font_database());
     let missing = files
         .iter()
-        .filter(|path| !catalog.contains(&FontFileKey::of(path)))
+        .filter(|path| !catalog.contains(&FontFileKey::of_path(path)))
         .filter(|path| {
             let mut readable = fontdb::Database::new();
             readable.load_font_file(path).is_ok() && !readable.is_empty()
