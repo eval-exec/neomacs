@@ -296,6 +296,62 @@ impl RustLspScale {
     }
 }
 
+/// Closed set of scenarios owned by `harness::scenarios::scale_stress`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(test, derive(VariantArray))]
+pub(crate) enum ScaleStressScenario {
+    FoldMotion,
+    FoldMotionPlain,
+    FoldMotionBackward,
+    OverlayButtons,
+    OverlayButtonsCategory,
+    OverlayPropertyChange,
+    OverlayPropertyChangeFace,
+    EglotRangeRegion,
+    EglotImenu,
+    OrgElementNotes,
+    OrgNewsUpHeading,
+    OrgNewsNavigation,
+    JsonLines,
+    Dired,
+}
+
+impl ScaleStressScenario {
+    pub(crate) const fn scenario_id(self) -> ScenarioId {
+        match self {
+            Self::FoldMotion => ScenarioId::ScaleFoldMotion,
+            Self::FoldMotionPlain => ScenarioId::ScaleFoldMotionPlain,
+            Self::FoldMotionBackward => ScenarioId::ScaleFoldMotionBackward,
+            Self::OverlayButtons => ScenarioId::ScaleOverlayButtons,
+            Self::OverlayButtonsCategory => ScenarioId::ScaleOverlayButtonsCategory,
+            Self::OverlayPropertyChange => ScenarioId::ScaleOverlayPropertyChange,
+            Self::OverlayPropertyChangeFace => ScenarioId::ScaleOverlayPropertyChangeFace,
+            Self::EglotRangeRegion => ScenarioId::ScaleEglotRangeRegion,
+            Self::EglotImenu => ScenarioId::ScaleEglotImenu,
+            Self::OrgElementNotes => ScenarioId::ScaleOrgElementNotes,
+            Self::OrgNewsUpHeading => ScenarioId::ScaleOrgNewsUpHeading,
+            Self::OrgNewsNavigation => ScenarioId::ScaleOrgNewsNavigation,
+            Self::JsonLines => ScenarioId::ScaleJsonLines,
+            Self::Dired => ScenarioId::ScaleDired,
+        }
+    }
+
+    /// How many answers one iteration of this row must return. An Imenu
+    /// index counts every symbol, nested or not.
+    pub(crate) const fn answer_count(self) -> u64 {
+        match self {
+            Self::FoldMotion | Self::FoldMotionPlain | Self::FoldMotionBackward => 48,
+            Self::OverlayButtons | Self::OverlayButtonsCategory | Self::JsonLines => 64,
+            Self::OverlayPropertyChange => 256,
+            Self::OverlayPropertyChangeFace => 16,
+            Self::EglotRangeRegion | Self::EglotImenu => 10,
+            Self::OrgElementNotes | Self::OrgNewsUpHeading => 3,
+            Self::OrgNewsNavigation => 400,
+            Self::Dired => 1,
+        }
+    }
+}
+
 /// Closed set of scenarios owned by `harness::scenarios::scrolling`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(test, derive(VariantArray))]
@@ -537,6 +593,7 @@ pub(crate) enum ScenarioTarget {
     MxTab(MxTabMode),
     OrgJournal(OrgJournalScenario),
     RustLsp(RustLspScale),
+    ScaleStress(ScaleStressScenario),
     Scrolling(ScrollingScenario),
     SearchShape(SearchShapeScenario),
     SustainedNativeVideo,
@@ -612,6 +669,12 @@ impl ScenarioTarget {
         );
         all.extend(RustLspScale::VARIANTS.iter().copied().map(Self::RustLsp));
         all.extend(
+            ScaleStressScenario::VARIANTS
+                .iter()
+                .copied()
+                .map(Self::ScaleStress),
+        );
+        all.extend(
             ScrollingScenario::VARIANTS
                 .iter()
                 .copied()
@@ -664,6 +727,7 @@ impl ScenarioTarget {
             Self::MxTab(mode) => mode.scenario_id(),
             Self::OrgJournal(scenario) => scenario.scenario_id(),
             Self::RustLsp(scale) => scale.scenario_id(),
+            Self::ScaleStress(scenario) => scenario.scenario_id(),
             Self::Scrolling(scenario) => scenario.scenario_id(),
             Self::SearchShape(scenario) => scenario.scenario_id(),
             Self::SustainedNativeVideo => ScenarioId::SustainedNativeVideo,
@@ -797,6 +861,40 @@ impl ScenarioId {
             Self::OrgJournalTyping => ScenarioTarget::OrgJournal(OrgJournalScenario::Typing),
             Self::RustLspTyping => ScenarioTarget::RustLsp(RustLspScale::Standard),
             Self::RustLspTypingHeavy => ScenarioTarget::RustLsp(RustLspScale::Heavy),
+            Self::ScaleFoldMotion => ScenarioTarget::ScaleStress(ScaleStressScenario::FoldMotion),
+            Self::ScaleFoldMotionPlain => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::FoldMotionPlain)
+            }
+            Self::ScaleFoldMotionBackward => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::FoldMotionBackward)
+            }
+            Self::ScaleOverlayButtons => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::OverlayButtons)
+            }
+            Self::ScaleOverlayButtonsCategory => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::OverlayButtonsCategory)
+            }
+            Self::ScaleOverlayPropertyChange => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::OverlayPropertyChange)
+            }
+            Self::ScaleOverlayPropertyChangeFace => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::OverlayPropertyChangeFace)
+            }
+            Self::ScaleEglotRangeRegion => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::EglotRangeRegion)
+            }
+            Self::ScaleEglotImenu => ScenarioTarget::ScaleStress(ScaleStressScenario::EglotImenu),
+            Self::ScaleOrgElementNotes => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::OrgElementNotes)
+            }
+            Self::ScaleOrgNewsUpHeading => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::OrgNewsUpHeading)
+            }
+            Self::ScaleOrgNewsNavigation => {
+                ScenarioTarget::ScaleStress(ScaleStressScenario::OrgNewsNavigation)
+            }
+            Self::ScaleJsonLines => ScenarioTarget::ScaleStress(ScaleStressScenario::JsonLines),
+            Self::ScaleDired => ScenarioTarget::ScaleStress(ScaleStressScenario::Dired),
             Self::Scrolling => ScenarioTarget::Scrolling(ScrollingScenario::Standard),
             Self::ScrollingLongLines => ScenarioTarget::Scrolling(ScrollingScenario::LongLines),
             Self::ScrollingLongLinesJitlock => {
