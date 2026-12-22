@@ -173,6 +173,8 @@ use subr_abi::{SubrFn, SubrObj};
 
 mod callback;
 mod command_error;
+#[doc(hidden)]
+pub use command_error::{CommandErrorQuitPolicy, InhibitQuitBoundToken};
 mod context_api;
 pub(crate) mod derived_counters;
 mod edit_host;
