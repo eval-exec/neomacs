@@ -693,6 +693,11 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "LAST_CLIF_SIZE",
         TlsClass::MustReset,
     ),
+    (
+        "neovm-eval/src/emacs_core/runtime/jit/cache.rs",
+        "LAST_CONSTANTS_MUTATION_EPOCH",
+        TlsClass::MustReset,
+    ),
     (BINARY_CENSUS, "LAST_INSTANT", TlsClass::CarrierIntrinsic),
     (
         "neovm-eval/src/emacs_core/runtime/jit/compile/lowering.rs",

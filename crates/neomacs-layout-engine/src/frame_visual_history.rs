@@ -52,12 +52,20 @@ impl FrameVisualHistory {
         self
     }
 
+    /// Borrow the original certificate for exactly this accepted window.
+    pub(crate) fn cursor_sources_ref(
+        &self,
+        window: DisplayWindowId,
+    ) -> Option<&crate::cursor_source_dependencies::CursorSourceDependencies> {
+        self.cursor_sources.get(&window)
+    }
+
     /// Clone the original certificate for exactly this accepted window.
     pub(crate) fn cursor_sources_for(
         &self,
         window: DisplayWindowId,
     ) -> Option<crate::cursor_source_dependencies::CursorSourceDependencies> {
-        self.cursor_sources.get(&window).cloned()
+        self.cursor_sources_ref(window).cloned()
     }
 
     pub(crate) fn window_infos(&self) -> &FxHashMap<DisplayWindowId, WindowInfo> {

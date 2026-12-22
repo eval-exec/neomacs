@@ -198,13 +198,33 @@ pub fn checkout_sandbox_base() -> PathBuf {
     CheckoutSandboxBase::resolve(&workspace_root(), &melpa_cache_root()).into_path_buf()
 }
 
+#[cfg(any(windows, test))]
+fn strip_windows_verbatim_prefix_str(raw: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        if rest
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
+            && rest.len() > 4
+        {
+            return std::borrow::Cow::Owned(format!(r"\\{}", &rest[4..]));
+        }
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\'
+        {
+            return std::borrow::Cow::Borrowed(rest);
+        }
+    }
+    std::borrow::Cow::Borrowed(raw)
+}
+
 fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
-        if let Some(raw) = path.to_str()
-            && let Some(stripped) = raw.strip_prefix(r"\\?\")
-        {
-            return PathBuf::from(stripped);
+        if let Some(raw) = path.to_str() {
+            return PathBuf::from(strip_windows_verbatim_prefix_str(raw).as_ref());
         }
     }
     path.to_path_buf()
@@ -228,4 +248,44 @@ macro_rules! crate_root {
             Err(_) => compiled.to_path_buf(),
         }
     }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_windows_verbatim_prefix_str;
+
+    #[test]
+    fn strip_windows_verbatim_prefix_preserves_unc_and_volume_paths() {
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"\\?\C:\Users\dev\neomacs"),
+            r"C:\Users\dev\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"\\?\UNC\server\share\neomacs"),
+            r"\\server\share\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"\\?\unc\server\share\neomacs"),
+            r"\\server\share\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"\\?\Unc\server\share\neomacs"),
+            r"\\server\share\neomacs"
+        );
+        assert_eq!(strip_windows_verbatim_prefix_str(r"\\?\UNC\"), r"\\?\UNC\");
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(
+                r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\neomacs"
+            ),
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str(r"C:\Users\dev\neomacs"),
+            r"C:\Users\dev\neomacs"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix_str("/home/dev/neomacs"),
+            "/home/dev/neomacs"
+        );
+    }
 }

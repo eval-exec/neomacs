@@ -2857,6 +2857,11 @@ pub(crate) fn clear(receipt: JitGracePeriod) {
     COMPILED_OBARRAY.with(|g| g.set(None));
     // The pinned functions belong to the heap being replaced.
     REDEFINED_PINS.with(|pins| pins.borrow_mut().clear());
+    // Synchronize the carrier's observed constants-mutation epoch now that
+    // every cached leaf on this carrier has been cleared.
+    LAST_CONSTANTS_MUTATION_EPOCH.with(|cell| {
+        cell.set(neovm_value::tagged::mutate::bytecode_constants_mutation_epoch());
+    });
 }
 
 /// A tier-up probe of `id`'s pending compile (`jit::bg`): the installed leaf

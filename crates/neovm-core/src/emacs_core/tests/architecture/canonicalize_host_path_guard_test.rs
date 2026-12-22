@@ -92,6 +92,11 @@ const ALLOWED_EXCEPTIONS: &[(&str, &str, &[&str])] = &[
         &["fs::canonicalize", "fs::canonicalize"],
     ),
     (
+        "neomacs-infra/src/lib.rs",
+        "Test-fixture sandbox root resolution. Both workspace and cache ancestor are canonicalized to detect symlinked target/ directories before choosing a host scratch directory; neomacs-infra is a fixture crate and does not depend on neovm-value",
+        &["std::fs::canonicalize", "std::fs::canonicalize"],
+    ),
+    (
         "neomacs-renderer-wgpu/src/svg.rs",
         "SVG href confinement. The base directory and the candidate are both canonicalized before starts_with, then the file is read as bytes and the path is not returned to Lisp. neomacs-renderer-wgpu does not depend on neovm-value",
         &[".canonicalize()", ".canonicalize()"],
