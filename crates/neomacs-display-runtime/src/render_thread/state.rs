@@ -1173,6 +1173,9 @@ pub(super) struct RenderApp {
 
     pub(super) gpu: Option<RenderGpuContext>,
     pub(super) gpu_startup: Option<super::gpu_startup::PendingGpuAttempt>,
+    /// The first window's backend stage and speculative device, opened
+    /// before the window existed. Taken by the first startup attempt.
+    pub(super) gpu_prelude: Option<super::gpu_prelude::GpuPrelude>,
     pub(super) startup_input: Option<super::gpu_startup::StartupInputReplay>,
     /// Last usable editor area for recreating a window during GPU startup.
     pub(super) pending_content_size: super::startup::InitialWindowSize,
@@ -1446,6 +1449,7 @@ impl RenderApp {
             wayland_private_primary: Default::default(),
             gpu: None,
             gpu_startup: None,
+            gpu_prelude: None,
             startup_input: None,
             pending_content_size: super::startup::InitialWindowSize { width, height },
             requested_content_size: None,

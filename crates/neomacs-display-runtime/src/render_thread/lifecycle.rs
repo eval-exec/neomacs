@@ -537,13 +537,20 @@ impl RenderApp {
                         neomacs_display_protocol::startup_timeline::StartupMilestone::NativeWindowCreated,
                     );
 
-                    let descriptor = crate::wgpu_instance_descriptor_with_display(
-                        event_loop.owned_display_handle(),
-                    );
+                    // Only the first window can use the prelude; a retry or a
+                    // recreated window opens its stage cold.
+                    let source = match self.gpu_prelude.take() {
+                        Some(prelude) => super::gpu_startup::GpuStartupSource::Prelude(prelude),
+                        None => super::gpu_startup::GpuStartupSource::Cold(Box::new(
+                            crate::wgpu_instance_descriptor_with_display(
+                                event_loop.owned_display_handle(),
+                            ),
+                        )),
+                    };
                     let proxy = event_loop.create_proxy();
                     match super::gpu_startup::PendingGpuAttempt::start(
                         window.clone(),
-                        descriptor,
+                        source,
                         proxy,
                         neomacs_display_protocol::frame_time::observe_platform_now(),
                     ) {

@@ -53,7 +53,9 @@ pub enum StartupMilestone {
     NativeWindowCreated,
     /// The first GPU instance has enumerated its adapters (hardware or not).
     GpuAdaptersEnumerated,
-    /// The renderer's device and queue exist.
+    /// The render thread holds the renderer's device and queue. A device
+    /// requested before the window counts once the window's adapter
+    /// selection adopts it, not when its worker finished.
     GpuDeviceReady,
     /// The surface is configured and the renderer can draw.
     RendererReady,
