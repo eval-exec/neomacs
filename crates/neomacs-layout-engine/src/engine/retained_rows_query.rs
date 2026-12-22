@@ -410,21 +410,6 @@ impl LayoutEngine {
             .rows
             .iter()
             .position(|row| row.start_buffer_pos == Some(start))?;
-        if retained.key.display_line_numbers.enabled() {
-            let old_window_start = accepted
-                .rows
-                .iter()
-                .find_map(|row| row.start_buffer_pos)?;
-            let same_start = start == old_window_start;
-            if !same_start
-                && !(start > old_window_start
-                    && absolute_line_number_width_invariant_on_forward_shift(
-                        buffer, evaluator, accepted,
-                    ))
-            {
-                return None;
-            }
-        }
         let after = first.checked_add(count.get())?;
         let bracketed = accepted.rows.get(first.checked_sub(1)?..=after)?;
         let previous = bracketed.first()?;
@@ -535,6 +520,17 @@ impl LayoutEngine {
             .iter()
             .position(|row| row.start_buffer_pos == Some(start))?;
         if retained.key.display_line_numbers.enabled() {
+            if request
+                .width
+                .is_some_and(|w| (w as f32) != accepted.regions.text_body.width)
+            {
+                // A narrower explicit measurement width can clamp
+                // `display-line-numbers-width` in canonical layout; fail closed.
+                return None;
+            }
+            if accepted.line_number_cols > 0 && accepted.line_number_pixel_width <= 0 {
+                return None;
+            }
             let old_window_start = accepted
                 .rows
                 .iter()
