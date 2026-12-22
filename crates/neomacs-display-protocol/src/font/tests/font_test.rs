@@ -149,10 +149,44 @@ fn font_asset_deserialization_preserves_constructor_invariants() {
 #[test]
 fn identity_from_file_builds_stable_key() {
     let identity = ResolvedFontIdentity::from_file("/fonts/a.ttc", 3, None);
-    assert_eq!(identity.stable_key, "/fonts/a.ttc#3");
+    assert_eq!(
+        identity.stable_key,
+        format!("{}#3", FontFileKey::of("/fonts/a.ttc"))
+    );
     assert_eq!(identity.file_path.as_deref(), Some("/fonts/a.ttc"));
     assert_eq!(identity.backend_selector(), 3);
     assert_eq!(identity.backend, FontBackendKind::Fontconfig);
+}
+
+/// An asset names a file the way the host file system does: on Windows the
+/// DirectWrite and directory-walk spellings of Courier New are one asset,
+/// and they hash alike so caches keyed by assets share one entry.
+#[cfg(windows)]
+#[test]
+fn file_assets_compare_under_the_host_path_rules() {
+    use std::collections::HashSet;
+
+    let directwrite = FontFileAsset::new(r"C:\WINDOWS\FONTS\COUR.TTF", 0).expect("asset");
+    let walked = FontFileAsset::new(r"C:\WINDOWS\Fonts\cour.ttf", 0).expect("asset");
+    assert_eq!(directwrite, walked);
+    assert_eq!(HashSet::from([directwrite.clone(), walked]).len(), 1);
+    assert_ne!(
+        directwrite,
+        FontFileAsset::new(r"C:\WINDOWS\Fonts\cour.ttf", 1).expect("asset")
+    );
+    // The asset still opens the spelling its catalog reported.
+    assert_eq!(directwrite.path(), r"C:\WINDOWS\FONTS\COUR.TTF");
+}
+
+#[test]
+fn file_assets_with_different_spellings_differ_on_exact_hosts() {
+    let lower = FontFileAsset::new("/fonts/a.ttf", 0).expect("asset");
+    let upper = FontFileAsset::new("/fonts/A.ttf", 0).expect("asset");
+    assert_eq!(
+        lower == upper,
+        PathComparison::HOST == PathComparison::OrdinalIgnoreCase
+    );
+    assert_eq!(lower, FontFileAsset::new("/fonts/a.ttf", 0).expect("asset"));
 }
 
 #[test]
@@ -299,13 +333,21 @@ fn native_file_identity_preserves_platform_and_exact_instance() {
     assert_eq!(core_text.backend_selector(), 2);
     assert_eq!(core_text.freetype_selector(), None);
     assert_eq!(core_text.named_instance_index(), None);
-    assert!(core_text.stable_key.starts_with("/System/Library/Fonts/"));
+    assert!(
+        core_text
+            .stable_key
+            .starts_with(FontFileKey::of("/System/Library/Fonts/").as_str())
+    );
     assert!(core_text.stable_key.contains("wght=44228000"));
     assert!(core_text.stable_key.contains("wdth=42b40000"));
 
     assert_eq!(direct_write.backend, FontBackendKind::DirectWrite);
     assert_eq!(direct_write.file_face_index(), 3);
-    assert!(direct_write.stable_key.starts_with("C:\\Windows\\Fonts\\"));
+    assert!(
+        direct_write
+            .stable_key
+            .starts_with(FontFileKey::of("C:\\Windows\\Fonts\\").as_str())
+    );
     assert_ne!(core_text, direct_write);
 }
 
@@ -359,7 +401,10 @@ fn exact_file_identity_is_independent_of_discovery_backend() {
     assert_eq!(hash(&fontconfig), hash(&core_text));
     assert_eq!(
         fontconfig.stable_key,
-        "/fonts/shared-variable.ttf#2@wght=44228000"
+        format!(
+            "{}#2@wght=44228000",
+            FontFileKey::of("/fonts/shared-variable.ttf")
+        )
     );
     assert_eq!(fontconfig.stable_key, core_text.stable_key);
     assert_ne!(fontconfig.backend, core_text.backend);

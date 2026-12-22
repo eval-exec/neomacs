@@ -321,17 +321,16 @@ impl PinnedFontFace {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum ExactFaceKey {
-    File { file_path: String, face_index: u32 },
+    /// Compared under the host's path rules, so two catalogs' spellings of
+    /// one file share one pin.
+    File(FontFileAsset),
     Memory(FontMemoryAsset),
 }
 
 impl ExactFaceKey {
     fn from_asset(asset: &FontOutlineAsset) -> Self {
         match asset {
-            FontOutlineAsset::File(asset) => Self::File {
-                file_path: asset.path().to_owned(),
-                face_index: asset.face_index(),
-            },
+            FontOutlineAsset::File(asset) => Self::File(asset.clone()),
             FontOutlineAsset::Memory(asset) => Self::Memory(asset.clone()),
         }
     }

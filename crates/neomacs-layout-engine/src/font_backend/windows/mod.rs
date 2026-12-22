@@ -25,7 +25,9 @@ use dwrote::{
     TextAnalysisSource, TextAnalysisSourceMethods,
 };
 use gdi_order::GdiFamilyOrder;
-use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{
+    FontBackendKind, FontVariationCoord, PathComparison, ResolvedFontIdentity,
+};
 use neovm_core::face::{FontSlant, FontWidth};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -869,9 +871,9 @@ fn font_matches(font: &Font, identity: &ResolvedFontIdentity) -> bool {
         return false;
     };
     files.len() == 1
-        && files[0]
-            .font_file_path()
-            .is_ok_and(|path| path.as_os_str() == std::ffi::OsStr::new(expected_path))
+        && files[0].font_file_path().is_ok_and(|path| {
+            PathComparison::HOST.same_path(&path.to_string_lossy(), expected_path)
+        })
 }
 
 fn native_identity_from_font(font: &Font) -> Option<ResolvedFontIdentity> {

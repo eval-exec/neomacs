@@ -13,6 +13,7 @@ use super::super::{
     gdi_italic_from_slant, gdi_pitch_from_spacing, gdi_weight_from_gnu_numeric,
 };
 use dwrote::{Font, FontFace};
+use neomacs_display_protocol::font::PathComparison;
 use neovm_core::face::FontWeight;
 use std::mem::{offset_of, size_of};
 use std::path::Path;
@@ -604,23 +605,19 @@ fn same_font_face(original: &FontFace, selected: &FontFace) -> bool {
 }
 
 fn same_font_path(left: &Path, right: &Path) -> bool {
-    fn normalize(path: &Path) -> String {
-        let mut text = path.to_string_lossy().replace('/', "\\");
-        if let Some(stripped) = text.strip_prefix(r"\\?\") {
-            text = stripped.to_owned();
-        }
-        text.to_ascii_lowercase()
+    fn same(left: &Path, right: &Path) -> bool {
+        PathComparison::HOST.same_path(&left.to_string_lossy(), &right.to_string_lossy())
     }
-    if left == right || normalize(left) == normalize(right) {
+    if same(left, right) {
         return true;
     }
     // CreateFontFaceFromHdc and IDWriteFontFile::GetFiles can disagree on
-    // the `\\?\` prefix, the 8.3 short name, and letter case. Canonicalizing
-    // both files through the host-path seam catches those forms when the
-    // files exist.
+    // the `\\?\` prefix, the 8.3 short name, and letter case. The path
+    // comparison covers the prefix and case; canonicalizing both files
+    // through the host-path seam catches short names when the files exist.
     use neovm_value::system_vocab::host_path::canonicalize_host_path;
     match (canonicalize_host_path(left), canonicalize_host_path(right)) {
-        (Ok(left), Ok(right)) => normalize(&left) == normalize(&right),
+        (Ok(left), Ok(right)) => same(&left, &right),
         _ => false,
     }
 }

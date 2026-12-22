@@ -3450,7 +3450,11 @@ fn resolved_font_for_face_yields_an_exact_replayable_identity() {
             );
             assert_eq!(
                 font.identity.stable_key,
-                format!("{}#{}", asset.path(), asset.face_index())
+                format!(
+                    "{}#{}",
+                    neomacs_display_protocol::font::FontFileKey::of(asset.path()),
+                    asset.face_index()
+                )
             );
         }
         FontOutlineAsset::Memory(asset) => {
