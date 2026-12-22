@@ -330,9 +330,14 @@ fn run_cases_with_constant_pool(
             .expect("mutate function cell after compilation");
         let args = list_to_vec(&ctx.eval_str("gnuop--args").expect("rooted operands"))
             .expect("argument list");
+        let func_value = if constant_pool_builtin {
+            Value::NIL
+        } else {
+            value
+        };
         let result = match mode {
             Mode::Vm => Vm::from_context(&mut ctx)
-                .execute_with_func_value(f, args, value)
+                .execute_with_func_value(f, args, func_value)
                 .expect("VM primitive runs"),
             #[cfg(feature = "jit")]
             Mode::Jit => match unsafe {

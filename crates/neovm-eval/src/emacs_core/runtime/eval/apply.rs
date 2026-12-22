@@ -2559,6 +2559,9 @@ impl Context {
         frame: BytecodeBacktraceFrame,
         result: EvalResult,
     ) -> EvalResult {
+        // GNU `Fthrow` (`src/eval.c:1464-1481`) validates the throw target
+        // before unwinding the throwing frame or its dynamic bindings.
+        let result = result.map_err(|flow| self.validate_throw(flow));
         let result = self.dispatch_signal_result_if_needed(result);
         self.pop_bytecode_backtrace_token_fast_or_slow(frame, result)
     }

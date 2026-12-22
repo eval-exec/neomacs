@@ -8303,11 +8303,45 @@ impl crate::emacs_core::eval::Context {
             // GNU starts the idle epoch only for an unbounded read. A timed
             // Lisp `read-char` must not recursively activate idle timers, but
             // the command loop's unbounded read does (`keyboard.c:2869-2875`).
-            // Even without host input, watches, or live processes (e.g. batch
-            // mode with `/dev/null` stdin), GNU enters
-            // `wait_reading_process_output` with no timeout (`keyboard.c:4149`)
-            // and blocks for input/timers rather than returning synthetic EOF.
+            // In `HostInputMode::BatchBlocking` (real CLI `--batch` process),
+            // GNU enters `wait_reading_process_output` with no timeout
+            // (`keyboard.c:4149`) and blocks for input/timers rather than
+            // returning synthetic EOF. In `HostInputMode::DetachedEof`
+            // (embedded/unit `Context` with no host channel, or after terminal
+            // disconnect), service pending timers via the unified QSBR-safe
+            // wait path and return EOF (`Ok(None)`) once no wake source remains.
             idle_policy.start_idle(self);
+
+            let detached_eof_timer_deadline = if deadline.is_none()
+                && self.host_input_mode() == super::host_input::HostInputMode::DetachedEof
+                && !crate::emacs_core::builtins::has_active_file_notify_watches()
+                && !crate::emacs_core::eval::lifecycle::dbusbind_has_active_watches()
+                && self.processes.live_process_ids().is_empty()
+            {
+                let next_timer_timeout = [
+                    crate::emacs_core::eval::hooks_proof::timer::next_ordinary_gnu_timer_timeout_before(self),
+                    crate::emacs_core::eval::hooks_proof::timer::next_idle_gnu_timer_timeout(self),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
+                match next_timer_timeout {
+                    None => {
+                        idle_policy.stop_idle(self);
+                        return Ok(None);
+                    }
+                    Some(timer_timeout) if timer_timeout.is_zero() => {
+                        crate::emacs_core::eval::hooks_proof::wait::service_timers_without_redisplay(
+                            self,
+                        )?;
+                        continue;
+                    }
+                    Some(timer_timeout) => std::time::Instant::now()
+                        .checked_add(timer_timeout.min(std::time::Duration::from_millis(50))),
+                }
+            } else {
+                None
+            };
 
             // `auto-save-timeout` is not a Lisp idle timer. GNU computes it
             // inside `read_char`, then folds the resulting `sit_for` deadline
@@ -8323,6 +8357,7 @@ impl crate::emacs_core::eval::Context {
                 self.display_idle_maintenance_deadline(command_input, timeout.is_some())?;
             let wait_deadline = [
                 deadline,
+                detached_eof_timer_deadline,
                 idle_auto_save_deadline,
                 key_echo_deadline,
                 display_idle_deadline,
