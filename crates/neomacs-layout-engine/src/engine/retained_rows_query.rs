@@ -59,7 +59,7 @@ struct ValidatedPublishedSnapshotBase<'a> {
     buffer: &'a neovm_core::buffer::Buffer,
     retained: &'a RetainedWindowMatrix,
     published: std::sync::Arc<neovm_core::window::WindowDisplaySnapshot>,
-    sources: crate::cursor_source_dependencies::CursorSourceDependencies,
+    sources: &'a crate::cursor_source_dependencies::CursorSourceDependencies,
 }
 
 struct ValidatedPublishedGuiMatrix<'a> {
@@ -185,7 +185,7 @@ impl LayoutEngine {
         if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites {
             return None;
         }
-        let sources = history.cursor_sources_for(window_id)?;
+        let sources = history.cursor_sources_ref(window_id)?;
         sources.ordinary_cursor_source_proof()?;
         Some(ValidatedPublishedSnapshotBase {
             live_frame,
@@ -839,7 +839,7 @@ impl LayoutEngine {
         // Unconditionally require a live `OrdinaryCursorSourceProof`: never
         // bypass an invalidated or absent `CursorSourceDependencies` witness.
         history
-            .cursor_sources_for(window_id)?
+            .cursor_sources_ref(window_id)?
             .ordinary_cursor_source_proof()?;
 
         let recorded = published.layout_freshness.as_ref()?;

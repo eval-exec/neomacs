@@ -1354,13 +1354,23 @@ static BYTECODE_CONSTANTS_MUTATION_EPOCH: std::sync::atomic::AtomicU64 =
 /// Optional process-wide hook installed by the JIT cache so mutating a
 /// byte-code constants vector immediately bumps `leaf_slot_epoch` and retires
 /// inlined/direct-call dependents.
-static BYTECODE_CONSTANTS_MUTATION_HOOK: std::sync::atomic::AtomicPtr<()> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static BYTECODE_CONSTANTS_MUTATION_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
-/// Register the cold JIT invalidation callback invoked whenever a byte-code
-/// constants vector is mutated.
+/// Register the process-wide cold JIT invalidation callback invoked whenever a
+/// byte-code constants vector is mutated.
+///
+/// Registration is one-shot (`OnceLock`): repeated registrations of the same
+/// callback are idempotent, and conflicting callbacks are rejected in debug
+/// builds.
 pub fn register_bytecode_constants_mutation_hook(hook: fn()) {
-    BYTECODE_CONSTANTS_MUTATION_HOOK.store(hook as *mut (), std::sync::atomic::Ordering::Release);
+    if BYTECODE_CONSTANTS_MUTATION_HOOK.set(hook).is_err()
+        && let Some(existing) = BYTECODE_CONSTANTS_MUTATION_HOOK.get()
+    {
+        debug_assert!(
+            std::ptr::fn_addr_eq(*existing, hook),
+            "conflicting bytecode constants mutation hook registration"
+        );
+    }
 }
 
 /// Current byte-code constants mutation epoch.
@@ -1374,10 +1384,7 @@ pub fn bytecode_constants_mutation_epoch() -> u64 {
 fn note_bytecode_constants_vector_mutated(header: &VecLikeHeader) {
     header.mark_mutated_bytecode_constants();
     BYTECODE_CONSTANTS_MUTATION_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
-    let hook = BYTECODE_CONSTANTS_MUTATION_HOOK.load(std::sync::atomic::Ordering::Acquire);
-    if !hook.is_null() {
-        // SAFETY: `hook` was stored by `register_bytecode_constants_mutation_hook` from a `fn()`.
-        let callback: fn() = unsafe { std::mem::transmute(hook) };
+    if let Some(&callback) = BYTECODE_CONSTANTS_MUTATION_HOOK.get() {
         callback();
     }
 }

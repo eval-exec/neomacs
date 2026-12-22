@@ -817,6 +817,16 @@ const ALLOWED_TRANSITIVE_COLLECTION_READS_HOLDERS: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
+        "DependencyAuthority::CanonicalWithFaceDeltas",
+        "base",
+    ),
+    (
+        "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
+        "DependencyAuthority::CanonicalWithFaceDeltas",
+        "face_deltas",
+    ),
+    (
+        "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
         "DependencyAuthority::FrameOnly",
         "fresh",
     ),
