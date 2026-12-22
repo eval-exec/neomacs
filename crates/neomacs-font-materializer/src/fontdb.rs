@@ -57,17 +57,50 @@ fn system_font_database() -> fontdb::Database {
     fontdb::Database::clone(&shared_system_font_database())
 }
 
-/// Preserve cosmic-text's locale discovery while supplying the authoritative
-/// database explicitly, bypassing its implicit Linux directory discovery.
+/// A font system over a copy of the current publication's catalog, with
+/// cosmic-text's locale discovery.
+///
+/// `FontSystem::new` would walk the font directories again on every call;
+/// the shared catalog was discovered once for this publication, so every
+/// owner (layout, renderer, secondary services) sees the same faces.
 fn system_font_system() -> FontSystem {
-    #[cfg(target_os = "linux")]
-    {
-        let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
-        FontSystem::new_with_locale_and_db(locale, system_font_database())
+    let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
+    let mut database = system_font_database();
+    platform_generic_families().apply(&mut database);
+    FontSystem::new_with_locale_and_db(locale, database)
+}
+
+/// Generic family names a font system resolves `Family::Monospace` and its
+/// siblings through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FontSystemGenerics {
+    /// Fontconfig published the generics with the catalog.
+    Catalog,
+    /// The names `FontSystem::new` sets, which these owners have always
+    /// used. The shared catalog keeps fontdb's own names for its read-only
+    /// consumers.
+    CosmicText,
+}
+
+impl FontSystemGenerics {
+    fn apply(self, database: &mut fontdb::Database) {
+        match self {
+            Self::Catalog => {}
+            // cosmic-text `FontSystem::new_with_fonts`.
+            Self::CosmicText => {
+                database.set_monospace_family("Noto Sans Mono");
+                database.set_sans_serif_family("Open Sans");
+                database.set_serif_family("DejaVu Serif");
+            }
+        }
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        FontSystem::new()
+}
+
+const fn platform_generic_families() -> FontSystemGenerics {
+    if cfg!(target_os = "linux") {
+        FontSystemGenerics::Catalog
+    } else {
+        FontSystemGenerics::CosmicText
     }
 }
 
