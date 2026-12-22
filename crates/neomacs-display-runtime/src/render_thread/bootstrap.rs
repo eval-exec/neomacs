@@ -73,14 +73,21 @@ impl RenderApp {
         ) {
             Ok((active, (device, queue), choice)) => {
                 self.startup_adapter_choice = choice;
-                self.install_wgpu(super::gpu_startup::PreparedGpu {
-                    window,
-                    instance: active.instance,
-                    surface: active.surface,
-                    adapter: active.adapter,
-                    device,
-                    queue,
-                });
+                let format = super::gpu_startup::surface_format(
+                    &active.surface.get_capabilities(&active.adapter),
+                );
+                let pipelines = neomacs_renderer_wgpu::RenderPipelineSet::compile(&device, format);
+                self.install_wgpu(
+                    super::gpu_startup::PreparedGpu {
+                        window,
+                        instance: active.instance,
+                        surface: active.surface,
+                        adapter: active.adapter,
+                        device,
+                        queue,
+                    },
+                    pipelines,
+                );
             }
             Err(failure) => {
                 self.startup_adapter_choice = failure.choice;
@@ -95,7 +102,13 @@ impl RenderApp {
         }
     }
 
-    pub(super) fn install_wgpu(&mut self, prepared: super::gpu_startup::PreparedGpu) {
+    /// Install a device and the renderer assembled from PIPELINES, compiled
+    /// for that device and the surface's format.
+    pub(super) fn install_wgpu(
+        &mut self,
+        prepared: super::gpu_startup::PreparedGpu,
+        pipelines: neomacs_renderer_wgpu::RenderPipelineSet,
+    ) {
         let super::gpu_startup::PreparedGpu {
             window,
             instance,
@@ -142,12 +155,7 @@ impl RenderApp {
         let effective_scale = super::state::effective_window_scale_factor(raw_scale_factor);
 
         let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(caps.formats[0]);
+        let format = pipelines.surface_format();
 
         let alpha_mode = if caps
             .alpha_modes
@@ -210,24 +218,24 @@ impl RenderApp {
 
         let image_decoder = self.comms.image_decoder.take().unwrap_or_default();
         #[cfg(feature = "video")]
-        let renderer = WgpuRenderer::with_device_and_video_runtime_and_image_decoder(
+        let renderer = WgpuRenderer::with_pipelines_and_video_runtime_and_image_decoder(
             device.clone(),
             queue.clone(),
+            pipelines,
             pending_width,
             pending_height,
-            format,
             pending_scale_factor as f32,
             self.video_gpu_generation,
             self.video_wake.clone(),
             image_decoder,
         );
         #[cfg(not(feature = "video"))]
-        let renderer = WgpuRenderer::with_device_and_image_decoder(
+        let renderer = WgpuRenderer::with_pipelines_and_image_decoder(
             device.clone(),
             queue.clone(),
+            pipelines,
             pending_width,
             pending_height,
-            format,
             pending_scale_factor as f32,
             image_decoder,
         );
