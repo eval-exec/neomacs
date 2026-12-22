@@ -27,10 +27,13 @@ fn discover_system_font_database() -> Result<fontdb::Database, crate::fontconfig
         .and_then(|context| context.font_database())
 }
 
+/// fontdb's directory scan, then the files the native font system serves
+/// from elsewhere (see [`crate::native_files`]).
 #[cfg(not(target_os = "linux"))]
 fn discover_system_font_database() -> Result<fontdb::Database, std::convert::Infallible> {
     let mut database = fontdb::Database::new();
     database.load_system_fonts();
+    crate::native_files::add_registered_font_files(&mut database);
     Ok(database)
 }
 

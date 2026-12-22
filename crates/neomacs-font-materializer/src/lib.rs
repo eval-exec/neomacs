@@ -10,6 +10,9 @@ pub mod color_glyph;
 pub mod fontconfig;
 mod fontdb;
 pub mod native_catalog;
+/// Linux sources its whole catalog from Fontconfig.
+#[cfg(not(target_os = "linux"))]
+mod native_files;
 pub mod raster_sources;
 
 pub use color_glyph::{
