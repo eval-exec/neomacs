@@ -5,13 +5,12 @@
 //! but rate-limits that filesystem work off the redisplay hot path.
 
 use crate::font::catalog::{
-    FontCatalogChange, FontCatalogChangeCounter, FontCatalogPollAction,
-    RateLimitedFontCatalogPoller,
+    FontCatalogChange, FontCatalogPollAction, RateLimitedFontCatalogPoller,
 };
+use neomacs_font_materializer::native_catalog::NATIVE_CATALOG_CHANGES as CATALOG_CHANGES;
 use std::time::Duration;
 
 const CATALOG_POLL_INTERVAL: Duration = Duration::from_secs(1);
-static CATALOG_CHANGES: FontCatalogChangeCounter = FontCatalogChangeCounter::new();
 
 #[derive(Debug)]
 pub(super) struct FontconfigCatalogMonitor {

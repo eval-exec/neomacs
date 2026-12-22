@@ -5,7 +5,8 @@
 //! font registration. The callbacks only advance one atomic counter; all
 //! cache and object ownership changes stay on the evaluator thread.
 
-use crate::font::catalog::{FontCatalogChange, FontCatalogChangeCounter, FontCatalogChangeCursor};
+use crate::font::catalog::{FontCatalogChange, FontCatalogChangeCursor};
+use neomacs_font_materializer::native_catalog::NATIVE_CATALOG_CHANGES as CATALOG_CHANGES;
 use objc2_core_foundation::{
     CFDictionary, CFNotificationCenter, CFNotificationName, CFNotificationSuspensionBehavior,
 };
@@ -13,7 +14,6 @@ use objc2_core_text::kCTFontManagerRegisteredFontsChangedNotification;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-static CATALOG_CHANGES: FontCatalogChangeCounter = FontCatalogChangeCounter::new();
 static OBSERVER_TOKEN: u8 = 0;
 static INSTALLED: OnceLock<()> = OnceLock::new();
 

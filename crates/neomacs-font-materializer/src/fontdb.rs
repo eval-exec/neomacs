@@ -19,19 +19,33 @@ use crate::raster_sources::{SfntFaceRasterSources, classify_sfnt_face, classify_
 
 /// Discover one configured system catalog. Linux Fontconfig is authoritative:
 /// its empty result or failure never falls through to fontdb directory walks.
+#[cfg(target_os = "linux")]
+fn discover_system_font_database() -> Result<fontdb::Database, crate::fontconfig::FontCatalogError>
+{
+    crate::fontconfig::FontconfigContext::system()
+        .ok_or(crate::fontconfig::FontCatalogError::Unavailable)
+        .and_then(|context| context.font_database())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn discover_system_font_database() -> Result<fontdb::Database, std::convert::Infallible> {
+    let mut database = fontdb::Database::new();
+    database.load_system_fonts();
+    Ok(database)
+}
+
+/// The current publication's system catalog, discovered at most once per
+/// native change for the whole process (see [`crate::native_catalog`]).
 fn system_font_database() -> fontdb::Database {
+    let shared = crate::native_catalog::SYSTEM_CATALOG.database(discover_system_font_database);
     #[cfg(target_os = "linux")]
     {
-        let result = crate::fontconfig::FontconfigContext::system()
-            .ok_or(crate::fontconfig::FontCatalogError::Unavailable)
-            .and_then(|context| context.font_database());
-        font_database_from_native_result(result)
+        font_database_from_native_result(shared.map(|database| fontdb::Database::clone(&database)))
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let mut database = fontdb::Database::new();
-        database.load_system_fonts();
-        database
+        let Ok(database) = shared;
+        fontdb::Database::clone(&database)
     }
 }
 
@@ -49,8 +63,9 @@ fn system_font_system() -> FontSystem {
     }
 }
 
-/// Replace an owner's catalog, including clearing its old faces when the
-/// configured native catalog is empty or unavailable. No raw backing escapes.
+/// Replace an owner's catalog with the current publication's, including
+/// clearing its old faces when the configured native catalog is empty or
+/// unavailable. No raw backing escapes.
 pub fn reset_system_font_database(database: &mut fontdb::Database) {
     *database = system_font_database();
 }

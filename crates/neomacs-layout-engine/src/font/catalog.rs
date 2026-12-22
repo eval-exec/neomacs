@@ -5,66 +5,11 @@
 //! generation, and owns every resulting cache invalidation.
 
 use neomacs_display_protocol::font::FontCatalogGeneration;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-#[must_use]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FontCatalogChange {
-    Unchanged,
-    Changed,
-}
-
-/// Process-wide publication point for native catalog-change events.
-///
-/// The counter never carries cache-owning pointers across an OS callback. Each
-/// font service keeps its own [`FontCatalogChangeCursor`], so one service
-/// observing an event cannot consume it before another service sees it. Any
-/// number of notifications between two polls still becomes one typed change.
-#[derive(Debug, Default)]
-pub struct FontCatalogChangeCounter(AtomicU64);
-
-impl FontCatalogChangeCounter {
-    pub const fn new() -> Self {
-        Self(AtomicU64::new(0))
-    }
-
-    pub fn mark_changed(&self) {
-        self.0.fetch_add(1, Ordering::Release);
-    }
-
-    /// Publication id every service observes. `0` is the counter's initial
-    /// value, before any native change has been published.
-    #[must_use]
-    pub fn current(&self) -> u64 {
-        self.0.load(Ordering::Acquire)
-    }
-
-    #[must_use]
-    pub fn cursor(&self) -> FontCatalogChangeCursor {
-        FontCatalogChangeCursor {
-            observed: self.0.load(Ordering::Acquire),
-        }
-    }
-}
-
-/// Per-consumer position in a process-wide native change counter.
-#[derive(Clone, Copy, Debug)]
-pub struct FontCatalogChangeCursor {
-    observed: u64,
-}
-
-impl FontCatalogChangeCursor {
-    pub fn poll(&mut self, counter: &FontCatalogChangeCounter) -> FontCatalogChange {
-        let current = counter.0.load(Ordering::Acquire);
-        if current != self.observed {
-            self.observed = current;
-            FontCatalogChange::Changed
-        } else {
-            FontCatalogChange::Unchanged
-        }
-    }
-}
+pub use neomacs_font_materializer::native_catalog::{
+    FontCatalogChange, FontCatalogChangeCounter, FontCatalogChangeCursor,
+};
 
 /// Result of the cheap first half of a rate-limited native catalog poll.
 #[must_use]
