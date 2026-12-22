@@ -1197,6 +1197,11 @@ impl BufferText {
         );
     }
 
+    pub(crate) fn note_virtual_gap_identity_replace(&self, replacement: TextReplacement) {
+        let mut storage = self.storage.borrow_mut();
+        Self::note_virtual_gap_replace(&mut storage, replacement);
+    }
+
     fn note_virtual_gap_replace(storage: &mut BufferTextStorage, replacement: TextReplacement) {
         if !storage.uses_virtual_gap_compat_state() {
             return;
@@ -2720,6 +2725,24 @@ impl BufferText {
         let object_len = self.storage.borrow().metrics.char_len();
         self.mutate_text_props(range.start(), |props| {
             props.put_property_for_object_char_len(range, object_len, name, value)
+        })
+    }
+
+    pub fn text_props_apply_property_plist_in_emacs_byte_range(
+        &self,
+        byte_range: EmacsByteRange,
+        properties: &[(Value, Value)],
+        application: crate::buffer::text_props::PropertyPlistApplication,
+    ) -> bool {
+        let range = self.byte_range_to_char_range(byte_range);
+        let object_len = self.storage.borrow().metrics.char_len();
+        self.mutate_text_props(range.start(), |props| {
+            props.apply_property_plist_for_object_char_len(
+                range,
+                object_len,
+                properties,
+                application,
+            )
         })
     }
 

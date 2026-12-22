@@ -238,6 +238,123 @@ impl ResolvedReadStream {
     }
 }
 
+/// Closed outcome of the zero-allocation buffer ASCII fixnum reader fast path.
+///
+/// Any non-trivial token (comments, signs, floats, bignums, symbols, strings,
+/// lists, EOF-only whitespace, or non-ASCII bytes) falls back cleanly to the
+/// general live buffer reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BufferReadFastOutcome {
+    Fixnum { value: i64, next_pos: EmacsBytePos },
+    Fallback,
+}
+
+#[inline]
+const fn is_lisp_ascii_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
+}
+
+/// ASCII bytes that unambiguously terminate a decimal integer token in GNU
+/// `read1` (`src/lread.c`) without being consumed into the token (i.e. GNU
+/// `UNREAD`s the delimiter so point stays AT it).
+///
+/// Deliberately excludes `.` (trailing dot integer or float), `e`/`E`
+/// (exponent), `\` (symbol escape), `#`, and all symbol constituents so any
+/// ambiguous form falls back to the general reader.
+#[inline]
+const fn is_unambiguous_fixnum_delimiter(byte: u8) -> bool {
+    matches!(
+        byte,
+        b' ' | b'\t' | b'\n' | b'\r' | 0x0C | b'(' | b')' | b'[' | b']' | b'"' | b';'
+    )
+}
+
+/// Fast path for `(read BUFFER)` when point sits at optional ASCII whitespace
+/// followed by an unsigned 1..=18-digit decimal integer terminated by EOF or an
+/// unambiguous Lisp delimiter.
+///
+/// 18 decimal digits (`<= 999_999_999_999_999_999`) are strictly below
+/// `MOST_POSITIVE_FIXNUM` (`(1 << 61) - 1 = 2_305_843_009_213_693_951`), so
+/// the result is guaranteed to fit in a tagged fixnum without overflow and can
+/// never be a symbol (hence `read-symbol-shorthands` and `locate_syms` cannot
+/// affect it).
+fn try_read_ascii_fixnum_from_buffer(
+    buf: &crate::buffer::Buffer,
+    start: EmacsBytePos,
+    end: EmacsBytePos,
+) -> BufferReadFastOutcome {
+    #[derive(Clone, Copy)]
+    enum State {
+        LeadingWhitespace,
+        Digits { value: i64, digits: u8 },
+    }
+
+    let mut state = State::LeadingWhitespace;
+    let mut cursor = start.get();
+    let mut terminated: Option<(i64, usize)> = None;
+    let mut failed = false;
+
+    let _ =
+        buf.try_for_each_emacs_byte_range_chunk::<()>(EmacsByteRange::new(start, end), |chunk| {
+            for &byte in chunk {
+                match state {
+                    State::LeadingWhitespace => {
+                        if is_lisp_ascii_whitespace(byte) {
+                            cursor += 1;
+                        } else if byte.is_ascii_digit() {
+                            state = State::Digits {
+                                value: i64::from(byte - b'0'),
+                                digits: 1,
+                            };
+                            cursor += 1;
+                        } else {
+                            failed = true;
+                            return Err(());
+                        }
+                    }
+                    State::Digits { value, digits } => {
+                        if byte.is_ascii_digit() {
+                            if digits >= 18 {
+                                failed = true;
+                                return Err(());
+                            }
+                            state = State::Digits {
+                                value: value * 10 + i64::from(byte - b'0'),
+                                digits: digits + 1,
+                            };
+                            cursor += 1;
+                        } else if is_unambiguous_fixnum_delimiter(byte) {
+                            // Leave point AT the delimiter byte, matching GNU `UNREAD(c)`.
+                            terminated = Some((value, cursor));
+                            return Err(());
+                        } else {
+                            failed = true;
+                            return Err(());
+                        }
+                    }
+                }
+            }
+            Ok(())
+        });
+
+    if failed {
+        return BufferReadFastOutcome::Fallback;
+    }
+    if let Some((value, next_pos)) = terminated {
+        return BufferReadFastOutcome::Fixnum {
+            value,
+            next_pos: EmacsBytePos::new(next_pos),
+        };
+    }
+    match state {
+        State::Digits { value, .. } => BufferReadFastOutcome::Fixnum {
+            value,
+            next_pos: EmacsBytePos::new(cursor),
+        },
+        State::LeadingWhitespace => BufferReadFastOutcome::Fallback,
+    }
+}
+
 /// Shared implementation for `read` and `read-positioning-symbols`.
 /// In positioned mode, every interned symbol (except nil) is
 /// wrapped in a `symbol-with-pos` object carrying GNU's read-character offset.
@@ -256,7 +373,6 @@ pub fn builtin_read_impl(
         args[0]
     };
 
-    let shorthands = current_read_symbol_shorthands(ctx);
     match ResolvedReadStream::classify(stream, ctx.load_read_stream_token) {
         ResolvedReadStream::Empty => {
             // In batch/non-interactive runs, stdin-backed read signals EOF.
@@ -267,6 +383,7 @@ pub fn builtin_read_impl(
         }
         ResolvedReadStream::String(stream) => {
             // Read from string
+            let shorthands = current_read_symbol_shorthands(ctx);
             let result = read_from_string_impl_inner(
                 ctx,
                 &vec![stream],
@@ -353,7 +470,7 @@ pub fn builtin_read_impl(
             // over a buffer that is routinely incomplete mid-edit, and makes
             // progress only because the failed read still moved point.
             // Restoring point on error spun that loop forever (issue #375).
-            let (start, end) =
+            let (start, end, fast_fixnum) =
                 {
                     let buf = ctx.edit.buffers.get(buf_id).ok_or_else(|| {
                         signal("error", vec![Value::string("Buffer does not exist")])
@@ -365,8 +482,17 @@ pub fn builtin_read_impl(
                         return Err(ReadSourceObject::Buffer(Value::make_buffer(buf_id))
                             .end_of_file_error());
                     }
-                    (start, end)
+                    let fast_fixnum = try_read_ascii_fixnum_from_buffer(buf, start, end);
+                    (start, end, fast_fixnum)
                 };
+
+            if let BufferReadFastOutcome::Fixnum { value, next_pos } = fast_fixnum {
+                let _ = ctx
+                    .edit
+                    .buffers
+                    .goto_buffer_emacs_byte_pos(buf_id, next_pos);
+                return Ok(Value::fixnum(value));
+            }
 
             let (maybe_value, new_pt) =
                 match crate::emacs_core::value_reader::read_one_from_buffer_live(
@@ -421,6 +547,7 @@ pub fn builtin_read_impl(
             // all) and parse it as a single Lisp expression. neomacs previously
             // signaled `end-of-file` outright, so a piped `echo '(+ 1 2)' |
             // neomacs --batch --eval '(print (read))'` couldn't read its input.
+            let shorthands = current_read_symbol_shorthands(ctx);
             let prompt = Value::string("Lisp expression: ");
             let input = builtin_read_from_minibuffer(ctx, &[prompt])?;
             let result = read_from_string_impl_inner(
@@ -1554,4 +1681,96 @@ fn read_coding_system_via_completing_read(
     Ok(Value::from_sym_id(intern(
         (crate::emacs_core::emacs_char::to_utf8_lossy(name.as_bytes())).as_ref(),
     )))
+}
+
+#[cfg(test)]
+mod ascii_fixnum_fast_path_tests {
+    use super::*;
+    use crate::buffer::{BufferId, BufferManager};
+
+    fn make_buffer(content: &str) -> (BufferManager, BufferId) {
+        crate::test_utils::init_test_tracing();
+        let mut mgr = BufferManager::new();
+        let id = mgr.create_buffer(" *read-test*");
+        let buf = mgr.get_mut(id).expect("buffer created");
+        buf.insert(content);
+        buf.goto_emacs_byte_pos(EmacsBytePos::ZERO);
+        (mgr, id)
+    }
+
+    #[test]
+    fn reads_unsigned_ascii_fixnums_and_stops_at_delimiter() {
+        for (input, expected_val, expected_next) in [
+            ("42 rest", 42, 2),
+            ("   \t\n0)", 0, 6),
+            ("999999999999999999;", 999_999_999_999_999_999, 18),
+            ("  00123", 123, 7),
+            ("7[x]", 7, 1),
+            ("8\"s\"", 8, 1),
+        ] {
+            let (mgr, id) = make_buffer(input);
+            let buf = mgr.get(id).expect("buffer exists");
+            let got = try_read_ascii_fixnum_from_buffer(
+                buf,
+                EmacsBytePos::ZERO,
+                buf.accessible_emacs_byte_region().end(),
+            );
+            assert_eq!(
+                got,
+                BufferReadFastOutcome::Fixnum {
+                    value: expected_val,
+                    next_pos: EmacsBytePos::new(expected_next),
+                },
+                "input={input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn falls_back_on_ambiguous_or_overflow_tokens() {
+        for input in [
+            "",
+            "   \t\n",
+            "-42 ",
+            "+42 ",
+            "42. ",
+            "42.5 ",
+            "1e5 ",
+            "123foo ",
+            "123\\ ",
+            "1000000000000000000 ", // 19 digits -> fallback
+            "; 42\n42 ",
+            "#x10 ",
+        ] {
+            let (mgr, id) = make_buffer(input);
+            let buf = mgr.get(id).expect("buffer exists");
+            let got = try_read_ascii_fixnum_from_buffer(
+                buf,
+                EmacsBytePos::ZERO,
+                buf.accessible_emacs_byte_region().end(),
+            );
+            assert_eq!(got, BufferReadFastOutcome::Fallback, "input={input:?}");
+        }
+    }
+
+    #[test]
+    fn handles_digits_crossing_buffer_gap() {
+        let (mut mgr, id) = make_buffer("  123789 next");
+        let buf = mgr.get_mut(id).expect("buffer exists");
+        // Insert in the middle of the digits so the buffer gap splits the token.
+        buf.goto_emacs_byte_pos(EmacsBytePos::new(5));
+        buf.insert("456");
+        let got = try_read_ascii_fixnum_from_buffer(
+            buf,
+            EmacsBytePos::ZERO,
+            buf.accessible_emacs_byte_region().end(),
+        );
+        assert_eq!(
+            got,
+            BufferReadFastOutcome::Fixnum {
+                value: 123_456_789,
+                next_pos: EmacsBytePos::new(11),
+            }
+        );
+    }
 }

@@ -1431,14 +1431,69 @@ impl ProducedChars {
     }
 }
 
-/// In-place replacement text plus the logical character count.
+/// Unforgeable proof token minted only by
+/// [`ModificationLease::replace_coding_region`] on the `InPlaceWrite::Replace`
+/// path (where the target buffer still holds the source bytes intact).
 ///
-/// `text` is what the buffer stores. `produced` is `coding->produced_char`
-/// before post-read. Point in a unibyte buffer follows the stored byte
-/// length (coding.c:8232-8233), not `produced`.
+/// Requiring this token to construct [`CodingReplacement::in_place_identity`]
+/// makes requesting an in-place identity replacement after
+/// `InPlaceWrite::PreWriteDelete` unrepresentable at compile time.
+#[derive(Clone, Copy, Debug)]
+pub struct InPlaceIdentityToken(());
+
+/// Source input passed to the `produce` callback of
+/// [`ModificationLease::replace_coding_region`].
+#[derive(Clone, Copy, Debug)]
+pub enum CodingRegionSource {
+    /// Pre-copied rooted Lisp string (used by `InPlaceWrite::PreWriteDelete`,
+    /// where the source region was deleted before running pre-write hooks).
+    RootedString(Value),
+    /// Live post-prepare range in the target buffer (used by
+    /// `InPlaceWrite::Replace`, allowing zero-copy ASCII identity checks
+    /// without eagerly allocating a copy of the region).
+    PreparedRange {
+        range: crate::buffer::TextEditRange,
+        identity_token: InPlaceIdentityToken,
+    },
+}
+
+/// Replacement payload returned by the `produce` callback of
+/// [`ModificationLease::replace_coding_region`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CodingReplacementPayload {
+    /// Converted heap string to replace the prepared region.
+    Text(Value),
+    /// The buffer's existing bytes in the prepared range are already the exact
+    /// converted output; apply all replacement side effects and clear text
+    /// properties without copying or rewriting the gap buffer.
+    InPlaceIdentity(InPlaceIdentityToken),
+}
+
+/// In-place replacement payload plus the logical character count.
+///
+/// `text` (or the intact buffer span for [`CodingReplacement::in_place_identity`])
+/// is what the buffer stores. `produced` is `coding->produced_char` before
+/// post-read. Point in a unibyte buffer follows the stored byte length
+/// (coding.c:8232-8233), not `produced`.
 pub struct CodingReplacement {
-    pub text: Value,
+    pub(crate) payload: CodingReplacementPayload,
     pub produced: ProducedChars,
+}
+
+impl CodingReplacement {
+    pub fn text(text: Value, produced: ProducedChars) -> Self {
+        Self {
+            payload: CodingReplacementPayload::Text(text),
+            produced,
+        }
+    }
+
+    pub fn in_place_identity(token: InPlaceIdentityToken, produced: ProducedChars) -> Self {
+        Self {
+            payload: CodingReplacementPayload::InPlaceIdentity(token),
+            produced,
+        }
+    }
 }
 
 /// How an in-place coding object writes the destination.
@@ -1836,7 +1891,7 @@ impl ModificationLease {
     ) -> Result<i64, Flow>
     where
         H: crate::emacs_core::edit_host::EditHost,
-        Produce: FnOnce(&mut H, Value) -> Result<CodingReplacement, Flow>,
+        Produce: FnOnce(&mut H, CodingRegionSource) -> Result<CodingReplacement, Flow>,
         After: FnOnce(&mut H, crate::buffer::TextPositionAnchor, i64) -> Result<i64, Flow>,
     {
         let edit = CodingObjectEdit::new(CodingSeat::InPlace, role);
@@ -1940,10 +1995,21 @@ impl ModificationLease {
                     CharLen::ZERO,
                 )?;
                 host.set_current_buffer_unrecorded(buffer_id)?;
-                let replacement = produce(host, host.specpdl_root_value(copied.slot()))?;
+                let replacement = produce(
+                    host,
+                    CodingRegionSource::RootedString(host.specpdl_root_value(copied.slot())),
+                )?;
                 let produced_chars = replacement.produced;
+                let replacement_text = match replacement.payload {
+                    CodingReplacementPayload::Text(text) => text,
+                    CodingReplacementPayload::InPlaceIdentity(_) => {
+                        unreachable!(
+                            "InPlaceIdentityToken is never minted on InPlaceWrite::PreWriteDelete"
+                        )
+                    }
+                };
                 let replacement_carried =
-                    HookCarried::pin(host.push_specpdl_root_slot(replacement.text));
+                    HookCarried::pin(host.push_specpdl_root_slot(replacement_text));
                 let stored_units = {
                     let rooted = host.specpdl_root_value(replacement_carried.slot());
                     let text = rooted.as_lisp_string().ok_or_else(|| {
@@ -1980,51 +2046,52 @@ impl ModificationLease {
                 )?;
                 (produced_chars, stored_units)
             } else {
-                // The substring's buffer borrow cannot overlap the root push,
-                // and `?` would keep that borrow live across the call. This
-                // word is copied into the specpdl slot before `produce` runs
-                // Lisp and is not read again: a later collection updates the
-                // slot.
-                let source = {
-                    let text = host
-                        .edit_and_vars()
-                        .0
-                        .buffers
-                        .get(buffer_id)
-                        .ok_or_else(|| {
-                            signal("error", vec![Value::string("Selecting deleted buffer")])
-                        })?
-                        .buffer_substring_lisp_string_range(EmacsByteRange::new(
-                            prepared.byte_start(),
-                            prepared.byte_end(),
-                        ));
-                    Value::heap_string(text)
-                };
-                let source_carried = HookCarried::pin(host.push_specpdl_root_slot(source));
-                let replacement = produce(host, host.specpdl_root_value(source_carried.slot()))?;
+                let replacement = produce(
+                    host,
+                    CodingRegionSource::PreparedRange {
+                        range: prepared,
+                        identity_token: InPlaceIdentityToken(()),
+                    },
+                )?;
                 let produced_chars = replacement.produced;
-                let replacement_carried =
-                    HookCarried::pin(host.push_specpdl_root_slot(replacement.text));
-                let stored_units = {
-                    let rooted = host.specpdl_root_value(replacement_carried.slot());
-                    let text = rooted.as_lisp_string().ok_or_else(|| {
-                        signal(
-                            LispCondition::WrongTypeArgument,
-                            vec![Value::symbol("stringp"), rooted],
-                        )
-                    })?;
-                    let stored_units = text.schars() as i64;
-                    let (edit, _vars) = host.edit_and_vars();
-                    session
-                        .lease(&mut edit.buffers)
-                        .ok_or_else(|| {
-                            signal("error", vec![Value::string("Selecting deleted buffer")])
-                        })?
-                        .replace(text)
-                        .ok_or_else(|| {
-                            signal("error", vec![Value::string("Selecting deleted buffer")])
+                let stored_units = match replacement.payload {
+                    CodingReplacementPayload::InPlaceIdentity(_) => {
+                        let stored_units = prepared.char_len().get() as i64;
+                        let (edit, _vars) = host.edit_and_vars();
+                        session
+                            .lease(&mut edit.buffers)
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?
+                            .replace_identity()
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?;
+                        stored_units
+                    }
+                    CodingReplacementPayload::Text(replacement_text) => {
+                        let replacement_carried =
+                            HookCarried::pin(host.push_specpdl_root_slot(replacement_text));
+                        let rooted = host.specpdl_root_value(replacement_carried.slot());
+                        let text = rooted.as_lisp_string().ok_or_else(|| {
+                            signal(
+                                LispCondition::WrongTypeArgument,
+                                vec![Value::symbol("stringp"), rooted],
+                            )
                         })?;
-                    stored_units
+                        let stored_units = text.schars() as i64;
+                        let (edit, _vars) = host.edit_and_vars();
+                        session
+                            .lease(&mut edit.buffers)
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?
+                            .replace(text)
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?;
+                        stored_units
+                    }
                 };
                 host.set_current_buffer_unrecorded(buffer_id)?;
                 // `insert_from_gap` leaves PT at the insertion position
