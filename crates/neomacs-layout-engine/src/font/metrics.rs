@@ -6771,11 +6771,10 @@ impl FontMetricsService {
         self.font_resolver.clear_caches();
     }
 
-    /// Explicit Lisp `(clear-font-cache)` invalidation: force an immediate
-    /// native catalog freshness check (bypassing the 1s poll rate limit and
-    /// publishing a generation edge to secondary `FontMetricsService`
-    /// instances), reload system fontdb state, and drop all measurement,
-    /// resolver, and fallback caches.
+    /// Explicit Lisp `(clear-font-cache)` invalidation: rebuild the native
+    /// catalog now (publishing one change, which secondary
+    /// `FontMetricsService` instances also observe), reload system fontdb
+    /// state, and drop all measurement, resolver, and fallback caches.
     pub fn clear_font_cache_and_refresh_catalog(&mut self) {
         self.clear_face_cache_count = 0;
         let change = self.font_resolver.force_refresh_catalog();

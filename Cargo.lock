@@ -3986,6 +3986,8 @@ dependencies = [
  "freetype-rs",
  "neomacs-display-protocol",
  "neomacs-test-fonts",
+ "objc2-core-foundation",
+ "objc2-core-text",
  "resvg",
  "sys-locale",
  "tempfile",
@@ -3993,6 +3995,7 @@ dependencies = [
  "tiny-skia",
  "tracing",
  "ttf-parser",
+ "windows 0.62.2",
  "yeslogic-fontconfig-sys",
 ]
 

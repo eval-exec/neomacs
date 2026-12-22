@@ -1362,13 +1362,14 @@ pub trait FontBackend: Send {
     }
 
     /// Observe whether the native catalog changed since the previous safe
-    /// point. Implementations must coalesce OS callbacks or rate-limit native
-    /// polling; this method is called from the evaluator redisplay path.
+    /// point. This runs on the evaluator redisplay path, so implementations
+    /// only read a publication; native freshness work belongs to the
+    /// process's catalog monitor.
     fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange;
 
-    /// Force an immediate native catalog freshness check and invalidate
-    /// backend caches, bypassing steady-state rate limits and publishing an
-    /// invalidation edge to peer services. Used by Lisp `(clear-font-cache)`.
+    /// Rebuild the native catalog now and invalidate backend caches,
+    /// publishing one change that peer services also observe. Used by Lisp
+    /// `(clear-font-cache)`.
     fn force_refresh_catalog(&mut self) -> crate::font::catalog::FontCatalogChange {
         self.advance_catalog_generation();
         crate::font::catalog::FontCatalogChange::Changed

@@ -3,7 +3,6 @@
 //! DirectWrite owns installed-font visibility and range fallback. Shared GNU
 //! fontset ordering and style scoring remain in the parent module.
 
-mod catalog;
 mod cell_metrics;
 mod family_list;
 pub use family_list::frame_family_list_for as w32_frame_family_list;
@@ -47,7 +46,7 @@ type DirectWriteCoverageKey = (Option<String>, u32, Option<String>);
 /// DirectWrite adapter for native Windows matching and system fallback.
 #[derive(Debug, Default)]
 pub struct DirectWriteBackend {
-    catalog: catalog::DirectWriteCatalogMonitor,
+    catalog: crate::font::catalog::CatalogObserver,
     native_assets: NativeFontAssetCache,
     /// Per-backend bounded coverage bitmaps (`FontCoveragePages`) populated
     /// once per opened font via `IDWriteFontFace1::GetUnicodeRanges`, cleared
@@ -334,13 +333,13 @@ impl FontBackend for DirectWriteBackend {
     }
 
     fn force_refresh_catalog(&mut self) -> crate::font::catalog::FontCatalogChange {
-        let change = self.catalog.force_refresh();
+        let change = self.catalog.refresh();
         self.advance_catalog_generation();
         change
     }
 
     fn published_catalog_generation(&self) -> u64 {
-        self.catalog.published_generation()
+        self.catalog.publication().get()
     }
 }
 

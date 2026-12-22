@@ -30,6 +30,16 @@ yeslogic-fontconfig-sys.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 freetype-rs = { version = "0.38.0", features = ["bundled"] }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation.workspace = true
+objc2-core-text.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

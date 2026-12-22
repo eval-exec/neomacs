@@ -4,7 +4,6 @@
 //! ownership contracts are isolated in `core_text_calls`; this module sees only
 //! owned Rust data and exposes no Apple framework type.
 
-mod catalog;
 mod core_text_calls;
 pub(crate) use core_text_calls::CoreTextFaceCache;
 #[cfg(test)]
@@ -152,7 +151,7 @@ fn synthetic_candidate(candidate: &FontCandidate, synthesis: FontSynthesis) -> F
 /// CoreText adapter for native macOS family matching and cascade fallback.
 #[derive(Debug, Default)]
 pub struct CoreTextBackend {
-    catalog: catalog::CoreTextCatalogMonitor,
+    catalog: crate::font::catalog::CatalogObserver,
     native_assets: NativeFontAssetCache,
     file_faces: Mutex<HashMap<PathBuf, CachedFileFaces>>,
     /// Per-backend `CFCharacterSet` bitmap snapshots for opened fonts, keyed by
@@ -344,13 +343,13 @@ impl FontBackend for CoreTextBackend {
     }
 
     fn force_refresh_catalog(&mut self) -> crate::font::catalog::FontCatalogChange {
-        let change = self.catalog.force_refresh();
+        let change = self.catalog.refresh();
         self.advance_catalog_generation();
         change
     }
 
     fn published_catalog_generation(&self) -> u64 {
-        self.catalog.published_generation()
+        self.catalog.publication().get()
     }
 }
 

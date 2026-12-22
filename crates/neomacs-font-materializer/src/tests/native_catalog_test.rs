@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use super::{CatalogSnapshots, FontCatalogChangeCounter};
+use super::{CatalogSnapshots, FontCatalogChange, FontCatalogChangeCounter};
 
 /// A distinguishable catalog: discovery `n` names its serif family `n`.
 fn discovered(n: u32) -> fontdb::Database {
@@ -30,6 +30,20 @@ impl Discovery {
     fn count(&self) -> u32 {
         self.0.get()
     }
+}
+
+#[test]
+fn a_burst_of_changes_is_one_change_for_every_observer() {
+    let counter = FontCatalogChangeCounter::new();
+    let mut layout = counter.cursor();
+    let mut display_host = counter.cursor();
+    counter.mark_changed();
+    counter.mark_changed();
+
+    assert_eq!(layout.poll(&counter), FontCatalogChange::Changed);
+    assert_eq!(layout.poll(&counter), FontCatalogChange::Unchanged);
+    assert_eq!(display_host.poll(&counter), FontCatalogChange::Changed);
+    assert_eq!(display_host.poll(&counter), FontCatalogChange::Unchanged);
 }
 
 #[test]

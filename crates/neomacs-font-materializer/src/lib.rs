@@ -18,7 +18,7 @@ pub use color_glyph::{
 };
 pub use fontdb::{
     FontDbLoadOutcome, FontDbSourceError, FontFileCache, LegacyBitmapFormat, PinnedFontFace,
-    reset_system_font_database, reset_system_font_system,
+    reset_system_font_database, reset_system_font_system, shared_system_font_database,
 };
 pub use raster_sources::{
     ColorGlyphSource, SfntFaceRasterSources, classify_sfnt_face, classify_table_directory,

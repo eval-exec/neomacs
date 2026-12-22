@@ -1,70 +1,14 @@
 //! Typed lifecycle for the native system-font catalog.
 //!
-//! Platform callbacks and pollers only report a change. The evaluator/layout
-//! thread consumes that report at a redisplay safe point, advances the
-//! generation, and owns every resulting cache invalidation.
+//! The process's native catalog monitor (`neomacs_font_materializer::
+//! native_catalog`) publishes changes off the redisplay path. Each font
+//! service holds a [`CatalogObserver`] and consumes those publications at a
+//! redisplay safe point, advances its generation, and owns every resulting
+//! cache invalidation.
 
 use neomacs_display_protocol::font::FontCatalogGeneration;
-use std::time::{Duration, Instant};
 
-pub use neomacs_font_materializer::native_catalog::{
-    FontCatalogChange, FontCatalogChangeCounter, FontCatalogChangeCursor,
-};
-
-/// Result of the cheap first half of a rate-limited native catalog poll.
-#[must_use]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FontCatalogPollAction {
-    /// Another service already detected and published a native change.
-    PublishedChange,
-    /// This service owns the next rate-limited native freshness probe.
-    ProbeNativeCatalog,
-    /// Neither a published event nor a due native probe exists.
-    Wait,
-}
-
-/// Shared, correctness-sensitive scheduling around an OS freshness probe.
-///
-/// Platform adapters retain ownership of the actual native snapshot/query.
-/// This type makes fan-out, burst coalescing, and rate limiting identical for
-/// every polling backend.
-#[derive(Debug)]
-pub(crate) struct RateLimitedFontCatalogPoller {
-    changes: FontCatalogChangeCursor,
-    next_poll: Instant,
-    interval: Duration,
-}
-
-impl RateLimitedFontCatalogPoller {
-    pub(crate) fn new(counter: &FontCatalogChangeCounter, interval: Duration) -> Self {
-        Self {
-            changes: counter.cursor(),
-            next_poll: Instant::now(),
-            interval,
-        }
-    }
-
-    pub(crate) fn begin(&mut self, counter: &FontCatalogChangeCounter) -> FontCatalogPollAction {
-        let now = Instant::now();
-        if let FontCatalogChange::Changed = self.changes.poll(counter) {
-            self.next_poll = now + self.interval;
-            return FontCatalogPollAction::PublishedChange;
-        }
-        if now < self.next_poll {
-            return FontCatalogPollAction::Wait;
-        }
-        self.next_poll = now + self.interval;
-        FontCatalogPollAction::ProbeNativeCatalog
-    }
-
-    pub(crate) fn publish_detected(
-        &mut self,
-        counter: &FontCatalogChangeCounter,
-    ) -> FontCatalogChange {
-        counter.mark_changed();
-        self.changes.poll(counter)
-    }
-}
+pub use neomacs_font_materializer::native_catalog::{CatalogObserver, FontCatalogChange};
 
 #[must_use]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

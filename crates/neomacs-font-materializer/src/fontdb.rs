@@ -34,19 +34,27 @@ fn discover_system_font_database() -> Result<fontdb::Database, std::convert::Inf
     Ok(database)
 }
 
-/// The current publication's system catalog, discovered at most once per
-/// native change for the whole process (see [`crate::native_catalog`]).
-fn system_font_database() -> fontdb::Database {
-    let shared = crate::native_catalog::SYSTEM_CATALOG.database(discover_system_font_database);
+/// The current publication's system catalog, shared rather than copied, for
+/// read-only consumers such as SVG rendering. It is discovered at most once
+/// per native change for the whole process (see [`crate::native_catalog`]),
+/// so a consumer that asks again after a change receives the new catalog.
+pub fn shared_system_font_database() -> Arc<fontdb::Database> {
+    let shared = crate::native_catalog::native_catalog().database(discover_system_font_database);
     #[cfg(target_os = "linux")]
     {
-        font_database_from_native_result(shared.map(|database| fontdb::Database::clone(&database)))
+        font_database_from_native_result(shared)
     }
     #[cfg(not(target_os = "linux"))]
     {
         let Ok(database) = shared;
-        fontdb::Database::clone(&database)
+        database
     }
+}
+
+/// An owned copy of [`shared_system_font_database`] for owners that add
+/// faces of their own. The copy shares the mapped font sources.
+fn system_font_database() -> fontdb::Database {
+    fontdb::Database::clone(&shared_system_font_database())
 }
 
 /// Preserve cosmic-text's locale discovery while supplying the authoritative
@@ -77,11 +85,11 @@ pub fn reset_system_font_system(system: &mut FontSystem) {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn font_database_from_native_result(
-    result: Result<fontdb::Database, crate::fontconfig::FontCatalogError>,
-) -> fontdb::Database {
+    result: Result<Arc<fontdb::Database>, crate::fontconfig::FontCatalogError>,
+) -> Arc<fontdb::Database> {
     result.unwrap_or_else(|error| {
         tracing::warn!(%error, "native font catalog unavailable; retaining an empty database");
-        fontdb::Database::new()
+        Arc::new(fontdb::Database::new())
     })
 }
 

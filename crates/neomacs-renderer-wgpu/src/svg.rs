@@ -12,7 +12,7 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::image_cache::constrain_raster_extent;
 use neomacs_display_protocol::{
@@ -757,13 +757,11 @@ fn svg_options(
     }
 }
 
+/// The current native catalog publication's database. A font installed
+/// while Neomacs runs reaches SVG text on the next render after the monitor
+/// publishes it.
 fn shared_font_database() -> Arc<usvg::fontdb::Database> {
-    static FONT_DATABASE: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    Arc::clone(FONT_DATABASE.get_or_init(|| {
-        let mut database = usvg::fontdb::Database::new();
-        neomacs_font_materializer::reset_system_font_database(&mut database);
-        Arc::new(database)
-    }))
+    neomacs_font_materializer::shared_system_font_database()
 }
 
 fn restricted_image_href_resolver(
