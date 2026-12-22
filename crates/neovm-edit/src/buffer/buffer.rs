@@ -1423,9 +1423,10 @@ fn buffer_slot_info_by_offset(offset: BufferSlot) -> Option<&'static BufferSlotI
 /// [`SharedUndoState`], not the plain slot array (see `buffer_local_value`).
 pub(crate) const BUFFER_UNDO_LIST_NAME: &str = "buffer-undo-list";
 
+static BUFFER_UNDO_LIST_SYM: OnceLock<SymId> = OnceLock::new();
+
 fn buffer_undo_list_sym() -> SymId {
-    static SYM: OnceLock<SymId> = OnceLock::new();
-    *SYM.get_or_init(|| intern(BUFFER_UNDO_LIST_NAME))
+    *BUFFER_UNDO_LIST_SYM.get_or_init(|| intern(BUFFER_UNDO_LIST_NAME))
 }
 
 /// A Lisp-visible buffer local whose backing store is neither a generic
@@ -1448,6 +1449,19 @@ impl DedicatedBufferLocal {
     #[doc(hidden)]
     pub fn from_sym_id(sym_id: SymId) -> Option<Self> {
         (sym_id == buffer_undo_list_sym()).then_some(Self::UndoList)
+    }
+
+    /// Call-free fast predicate: returns `true` only when `buffer-undo-list`
+    /// has already been interned AND `sym_id` is proven not to be it. Callers
+    /// that receive `false` fall back to [`Self::from_sym_id`]. Keeping the
+    /// `OnceLock` initialization out of the caller lets leaf readers such as
+    /// `Vm::fast_path_var_ref` stay push-free and frame-free.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn is_not_dedicated_fast(sym_id: SymId) -> bool {
+        BUFFER_UNDO_LIST_SYM
+            .get()
+            .is_some_and(|&undo_id| sym_id != undo_id)
     }
 
     #[inline]
@@ -4120,6 +4134,54 @@ impl Buffer {
         FastPointMoveResult::Moved
     }
 
+    /// Move point to 1-based `lisp_pos` (clamped to `[BEGV, ZV]`) when the
+    /// caller has already proven no point-motion hooks or intangible properties
+    /// can fire (even when unrelated text properties or overlays exist).
+    #[inline]
+    pub(crate) fn goto_lisp_char_without_motion_hooks(
+        &mut self,
+        lisp_pos: LispCharPos1,
+    ) -> FastPointMoveResult {
+        if self.state_markers.is_some() {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let clamped_char = lisp_pos
+            .to_char_pos()
+            .clamp(self.point_min_char_pos(), self.point_max_char_pos());
+        let new_anchor = self.text.anchor_for_char_pos(clamped_char);
+        self.set_point_anchor_unchecked(new_anchor);
+        FastPointMoveResult::Moved
+    }
+
+    /// Advance point by `displacement` characters when the caller has already
+    /// proven no point-motion hooks or intangible properties can fire and
+    /// `self.state_markers.is_none()`.
+    #[inline]
+    pub(crate) fn step_point_by_chars_without_motion_hooks(
+        &mut self,
+        displacement: i64,
+    ) -> FastPointMoveResult {
+        if self.state_markers.is_some() {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let cur_char = self.point.char_pos().get() as i64;
+        let Some(desired) = cur_char.checked_add(displacement) else {
+            return FastPointMoveResult::NeedsSlowPath;
+        };
+        if desired < self.accessible_start.char_pos().get() as i64
+            || desired > self.accessible_end.char_pos().get() as i64
+        {
+            return FastPointMoveResult::NeedsSlowPath;
+        }
+        let new_anchor = self.text.step_anchor_without_motion_hooks(
+            self.point,
+            displacement,
+            self.get_multibyte(),
+        );
+        self.set_point_anchor_unchecked(new_anchor);
+        FastPointMoveResult::Moved
+    }
+
     // -- Undo helpers --------------------------------------------------------
 
     /// Get the current `buffer-undo-list` value from buffer-local properties.
@@ -4271,6 +4333,36 @@ impl Buffer {
         f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>, CharPos0, CharPos0) -> R,
     ) -> R {
         self.text.with_interval_plist_run_at_char_pos(pos, f)
+    }
+
+    /// Single-descent display-stop probe at `pos` on the buffer's text-property
+    /// interval tree.
+    #[inline]
+    pub fn display_stop_probe_at_char_pos(
+        &self,
+        pos: CharPos0,
+    ) -> neovm_value::value::text_props::DirectDisplayStop {
+        self.text.display_stop_probe_at_char_pos(pos)
+    }
+
+    /// See [`BufferText::run_end_while_property_char_pos`].
+    pub fn run_end_while_property_char_pos(
+        &self,
+        start: CharPos0,
+        limit: CharPos0,
+        name: Value,
+        category_sym: Value,
+        resolve_category: impl FnMut(Value) -> Option<Value>,
+        predicate: impl FnMut(Value) -> bool,
+    ) -> Option<CharPos0> {
+        self.text.run_end_while_property_char_pos(
+            start,
+            limit,
+            name,
+            category_sym,
+            resolve_category,
+            predicate,
+        )
     }
 
     /// Next char position in `(pos, cap)` where any of `keys` changes value.
@@ -10867,6 +10959,11 @@ impl Buffer {
     #[inline]
     pub fn slots(&self) -> &[neovm_value::value::Value; BUFFER_SLOT_COUNT] {
         &self.slots
+    }
+    /// Direct O(1) read of `buffer-invisibility-spec` (always-local slot 17).
+    #[inline]
+    pub fn invisibility_spec_slot_value(&self) -> Value {
+        self.slots[BUFFER_SLOT_INVISIBILITY_SPEC.index()]
     }
     #[inline]
     pub fn slots_mut(&mut self) -> &mut [neovm_value::value::Value; BUFFER_SLOT_COUNT] {

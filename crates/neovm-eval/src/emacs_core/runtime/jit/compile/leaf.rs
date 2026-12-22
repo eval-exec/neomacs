@@ -678,6 +678,461 @@ impl LeafTotals {
     }
 }
 
+/// Bitmask of argument counts (`0..=7`) for which a frameless, non-`&rest`,
+/// lexical [`CompiledLeaf`] is proven observation-free along every reachable
+/// bytecode path: strictly forward control flow (no back-edges or quit/GC
+/// polls), no calls, no allocations, no dynamic bindings or handlers, no
+/// variable reads/writes, and no native signals (`car`/`cdr` deopt on
+/// non-cons).
+///
+/// For any `nargs` in this mask, `neovm_jit_call_spec` and `neovm_jit_call`
+/// can invoke the raw leaf without pushing/popping a backtrace frame, bumping
+/// `ctx.depth`, or writing/restoring `ctx.bytecode_stack_position` (after
+/// verifying the single budget inequality), falling back to the full slow path
+/// on any non-OK status (sound because zero side effects can precede it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PureNargsMask(u8);
+
+impl PureNargsMask {
+    pub(crate) const EMPTY: Self = Self(0);
+
+    #[inline(always)]
+    pub(crate) fn contains(self, nargs: usize) -> bool {
+        nargs < 8 && (self.0 & (1u8 << nargs)) != 0
+    }
+
+    pub(crate) fn compute(
+        f: &crate::emacs_core::bytecode::ByteCodeFunction,
+        leaf: &CompiledLeaf,
+    ) -> Self {
+        use crate::emacs_core::bytecode::ByteCodeFunctionExt;
+        use crate::emacs_core::bytecode::opcode::Op;
+        use crate::emacs_core::jit::RuntimeStateTieringExt;
+
+        if !matches!(
+            leaf.entry_shape,
+            EntryShape::RawMemory | EntryShape::RawRegister
+        ) || leaf.has_binds
+            || leaf.has_handlers
+            || leaf.has_rest
+            || leaf.has_side_effects
+            || leaf.frame_bytes == 0
+            || !f.lexical()
+            || f.env().is_some()
+            || leaf.arity > super::FAST_PATH_MAX_ARITY
+            || leaf.arity > 7
+        {
+            return Self::EMPTY;
+        }
+        let ops = f.executable_ops();
+        if ops.is_empty() || ops.len() > 64 {
+            return Self::EMPTY;
+        }
+        let constants = f.constants();
+        let patched_prefix = f.jit_runtime().patched_prefix();
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum SlotVal {
+            Unknown,
+            KnownNil,
+        }
+
+        #[deny(clippy::wildcard_enum_match_arm)]
+        fn op_is_pure(op: &Op) -> bool {
+            match op {
+                Op::Constant(_)
+                | Op::Nil
+                | Op::True
+                | Op::Pop
+                | Op::Dup
+                | Op::StackRef(_)
+                | Op::StackSet(_)
+                | Op::DiscardN(_)
+                | Op::Goto(_)
+                | Op::GotoIfNil(_)
+                | Op::GotoIfNotNil(_)
+                | Op::GotoIfNilElsePop(_)
+                | Op::GotoIfNotNilElsePop(_)
+                | Op::Return
+                | Op::Null
+                | Op::Not
+                | Op::Consp
+                | Op::Listp
+                | Op::Symbolp
+                | Op::Stringp
+                | Op::Integerp
+                | Op::Numberp
+                | Op::Eq
+                | Op::Car
+                | Op::Cdr
+                | Op::CarSafe
+                | Op::CdrSafe => true,
+                Op::Add
+                | Op::Sub
+                | Op::Mul
+                | Op::Div
+                | Op::Rem
+                | Op::Add1
+                | Op::Sub1
+                | Op::Negate
+                | Op::Eqlsign
+                | Op::Lss
+                | Op::Gtr
+                | Op::Leq
+                | Op::Geq
+                | Op::Max
+                | Op::Min
+                | Op::VarRef(..)
+                | Op::VarSet(..)
+                | Op::VarBind(..)
+                | Op::Unbind(..)
+                | Op::Call(..)
+                | Op::Apply(..)
+                | Op::Switch
+                | Op::Cons
+                | Op::List(..)
+                | Op::Length
+                | Op::Nth
+                | Op::Nthcdr
+                | Op::Setcar
+                | Op::Setcdr
+                | Op::Elt
+                | Op::Nconc
+                | Op::Nreverse
+                | Op::Member
+                | Op::Memq
+                | Op::Assq
+                | Op::Equal
+                | Op::Concat(..)
+                | Op::Substring
+                | Op::StringEqual
+                | Op::StringLessp
+                | Op::Aref
+                | Op::Aset
+                | Op::SymbolValue
+                | Op::SymbolFunction
+                | Op::Set
+                | Op::Fset
+                | Op::Get
+                | Op::Put
+                | Op::PushConditionCase(..)
+                | Op::PushConditionCaseRaw(..)
+                | Op::PushCatch(..)
+                | Op::PopHandler
+                | Op::UnwindProtectPop
+                | Op::Throw
+                | Op::SaveCurrentBuffer
+                | Op::SaveExcursion
+                | Op::SaveRestriction
+                | Op::SaveWindowExcursion
+                | Op::MakeClosure(..)
+                | Op::CallBuiltin(..)
+                | Op::CallBuiltinSym(..)
+                | Op::TrapOutOfRangeConstant(..) => false,
+            }
+        }
+
+        let mut mask = 0u8;
+        for nargs in leaf.required..=leaf.arity {
+            let mut states: Vec<Option<Vec<SlotVal>>> = vec![None; ops.len()];
+            let mut init = Vec::with_capacity(leaf.arity);
+            init.resize(nargs, SlotVal::Unknown);
+            init.resize(leaf.arity, SlotVal::KnownNil);
+            states[0] = Some(init);
+            let mut work = vec![0usize];
+            let mut pure = true;
+
+            let flow = |target: usize,
+                        incoming: &[SlotVal],
+                        states: &mut [Option<Vec<SlotVal>>],
+                        work: &mut Vec<usize>|
+             -> bool {
+                if target >= states.len() {
+                    return false;
+                }
+                match &mut states[target] {
+                    None => {
+                        states[target] = Some(incoming.to_vec());
+                        work.push(target);
+                        true
+                    }
+                    Some(existing) => {
+                        if existing.len() != incoming.len() {
+                            return false;
+                        }
+                        let mut changed = false;
+                        for (e, &inc) in existing.iter_mut().zip(incoming.iter()) {
+                            if *e == SlotVal::KnownNil && inc != SlotVal::KnownNil {
+                                *e = SlotVal::Unknown;
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            work.push(target);
+                        }
+                        true
+                    }
+                }
+            };
+
+            while let Some(pc) = work.pop() {
+                let op = &ops[pc];
+                if !op_is_pure(op) {
+                    pure = false;
+                    break;
+                }
+                let mut stack = states[pc].clone().expect("queued pc has state");
+                let check_forward = |t: u32| -> Option<usize> {
+                    let t = t as usize;
+                    (t > pc && t < ops.len()).then_some(t)
+                };
+                match *op {
+                    Op::Constant(idx) => {
+                        let slot = if (idx as usize) >= patched_prefix
+                            && constants.get(idx as usize).is_some_and(|v| v.is_nil())
+                        {
+                            SlotVal::KnownNil
+                        } else {
+                            SlotVal::Unknown
+                        };
+                        stack.push(slot);
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::Nil => {
+                        stack.push(SlotVal::KnownNil);
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::True => {
+                        stack.push(SlotVal::Unknown);
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::Pop => {
+                        if stack.pop().is_none() || !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::Dup => {
+                        let Some(&top) = stack.last() else {
+                            pure = false;
+                            break;
+                        };
+                        stack.push(top);
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::StackRef(n) => {
+                        let Some(idx) = stack.len().checked_sub(n as usize + 1) else {
+                            pure = false;
+                            break;
+                        };
+                        let val = stack[idx];
+                        stack.push(val);
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::StackSet(n) => {
+                        let Some(top) = stack.pop() else {
+                            pure = false;
+                            break;
+                        };
+                        if n > 0 {
+                            let Some(idx) = stack.len().checked_sub(n as usize) else {
+                                pure = false;
+                                break;
+                            };
+                            stack[idx] = top;
+                        }
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::DiscardN(raw) => {
+                        let n = (raw & 0x7f) as usize;
+                        let keep_top = (raw & 0x80) != 0;
+                        if keep_top {
+                            let Some(top) = stack.pop() else {
+                                pure = false;
+                                break;
+                            };
+                            if stack.len() < n {
+                                pure = false;
+                                break;
+                            }
+                            stack.truncate(stack.len() - n);
+                            stack.push(top);
+                        } else {
+                            if stack.len() < n {
+                                pure = false;
+                                break;
+                            }
+                            stack.truncate(stack.len() - n);
+                        }
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::Null
+                    | Op::Not
+                    | Op::Consp
+                    | Op::Listp
+                    | Op::Symbolp
+                    | Op::Stringp
+                    | Op::Integerp
+                    | Op::Numberp
+                    | Op::Car
+                    | Op::Cdr
+                    | Op::CarSafe
+                    | Op::CdrSafe => {
+                        if stack.pop().is_none() {
+                            pure = false;
+                            break;
+                        }
+                        stack.push(SlotVal::Unknown);
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::Eq => {
+                        if stack.len() < 2 {
+                            pure = false;
+                            break;
+                        }
+                        stack.truncate(stack.len() - 2);
+                        stack.push(SlotVal::Unknown);
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::Goto(t) => {
+                        let Some(target) = check_forward(t) else {
+                            pure = false;
+                            break;
+                        };
+                        if !flow(target, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::GotoIfNil(t) => {
+                        let Some(target) = check_forward(t) else {
+                            pure = false;
+                            break;
+                        };
+                        let Some(cond) = stack.pop() else {
+                            pure = false;
+                            break;
+                        };
+                        if !flow(target, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                        if cond != SlotVal::KnownNil
+                            && !flow(pc + 1, &stack, &mut states, &mut work)
+                        {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::GotoIfNotNil(t) => {
+                        let Some(target) = check_forward(t) else {
+                            pure = false;
+                            break;
+                        };
+                        let Some(cond) = stack.pop() else {
+                            pure = false;
+                            break;
+                        };
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                        if cond != SlotVal::KnownNil
+                            && !flow(target, &stack, &mut states, &mut work)
+                        {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::GotoIfNilElsePop(t) => {
+                        let Some(target) = check_forward(t) else {
+                            pure = false;
+                            break;
+                        };
+                        let Some(&cond) = stack.last() else {
+                            pure = false;
+                            break;
+                        };
+                        if !flow(target, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                        if cond != SlotVal::KnownNil {
+                            stack.pop();
+                            if !flow(pc + 1, &stack, &mut states, &mut work) {
+                                pure = false;
+                                break;
+                            }
+                        }
+                    }
+                    Op::GotoIfNotNilElsePop(t) => {
+                        let Some(target) = check_forward(t) else {
+                            pure = false;
+                            break;
+                        };
+                        let Some(&cond) = stack.last() else {
+                            pure = false;
+                            break;
+                        };
+                        if cond != SlotVal::KnownNil
+                            && !flow(target, &stack, &mut states, &mut work)
+                        {
+                            pure = false;
+                            break;
+                        }
+                        stack.pop();
+                        if !flow(pc + 1, &stack, &mut states, &mut work) {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    Op::Return => {
+                        if stack.is_empty() {
+                            pure = false;
+                            break;
+                        }
+                    }
+                    _ => {
+                        pure = false;
+                        break;
+                    }
+                }
+            }
+            if pure {
+                mask |= 1u8 << nargs;
+            }
+        }
+        Self(mask)
+    }
+}
+
 /// Compiled code together with one mutator's relocation and deopt storage.
 ///
 /// The owning cache and its Rc leases remain on that mutator thread. Sharing
@@ -719,6 +1174,9 @@ pub struct CompiledLeaf {
     pub(crate) required: usize,
     /// Whether the last native slot is a `&rest` list.
     pub(crate) has_rest: bool,
+    /// Bitmask of `nargs` (`0..=7`) for which this frameless leaf is proven
+    /// observation-free (pure, forward-only, allocation-free, call-free).
+    pub(crate) pure_nargs_mask: PureNargsMask,
     /// Whether the body needs its own specpdl and bind-stack entry floor:
     /// dynamic bindings/saved state, or a v2 inline activation that can
     /// materialize an eager mapping frame. Set before ABI/shape selection.
@@ -1179,6 +1637,7 @@ impl CompiledLeaf {
             frame_bytes: 0,
             required: meta.required,
             has_rest: meta.has_rest,
+            pure_nargs_mask: PureNargsMask::EMPTY,
             has_binds: meta.has_binds,
             has_handlers: meta.has_handlers,
             // AOT code never inlines heap sites (their offsets are JIT-only).

@@ -708,7 +708,10 @@ fn trace_invalid_bytecode_site(
 ///   asserts it via `debug_assert_no_live_stack_cursor`.
 pub(crate) struct StackCursor {
     base: *mut Value,
-    len: usize,
+    /// One-past-the-top pointer (`base.add(len)`), mirroring GNU `bytecode.c`'s
+    /// `top` register so hot operand-stack ops address slots relative to `top`
+    /// without keeping `base` in a register.
+    top: *mut Value,
 }
 
 /// Sole-owner interpreter phase, coupled to the existing operand cursor.
@@ -743,7 +746,7 @@ impl std::fmt::Debug for RunLoopCursor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RunLoopCursor")
             .field("operand_base", &self.operands.base)
-            .field("operand_len", &self.operands.len)
+            .field("operand_len", &self.operands.len_slots())
             .field("phase", &self.phase)
             .finish()
     }
@@ -851,10 +854,40 @@ impl StackCursor {
             assert!(!flag.get(), "acquired a StackCursor while another is live");
             flag.set(true);
         });
-        Self {
-            base: ctx.bc_buf.as_mut_ptr(),
-            len: ctx.bc_buf.len(),
-        }
+        let base = ctx.bc_buf.as_mut_ptr();
+        // SAFETY: `ctx.bc_buf.len() <= ctx.bc_buf.capacity()`, so `base.add(len)`
+        // stays within (or one-past-the-end of) the live `bc_buf` allocation.
+        let top = unsafe { base.add(ctx.bc_buf.len()) };
+        Self { base, top }
+    }
+
+    /// Number of initialized operand slots currently on the stack.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn len_slots(&self) -> usize {
+        // SAFETY: `self.top >= self.base` within the same `bc_buf` allocation.
+        unsafe { self.top.offset_from_unsigned(self.base) }
+    }
+
+    /// Rebind both `base` and `top` atomically after `bc_buf` reallocates.
+    ///
+    /// # Safety
+    /// `new_base` must be the new `bc_buf.as_mut_ptr()` and `len <= bc_buf.capacity()`.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn rebind_base(&mut self, new_base: *mut Value, len: usize) {
+        self.base = new_base;
+        self.top = unsafe { new_base.add(len) };
+    }
+
+    /// Set the cursor length directly without checking against the previous length.
+    ///
+    /// # Safety
+    /// `new_len <= bc_buf.capacity()`, and all slots below `new_len` are initialized.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn set_len_unchecked(&mut self, new_len: usize) {
+        self.top = unsafe { self.base.add(new_len) };
     }
 
     /// Write the cursor's live length back into `ctx.bc_buf`.
@@ -862,29 +895,30 @@ impl StackCursor {
     /// # Safety
     /// `ctx` must be the same [`Context`] passed to [`Self::acquire`], its
     /// `bc_buf` backing allocation must not have moved (`self.base == ctx.bc_buf.as_mut_ptr()`),
-    /// `self.len <= ctx.bc_buf.capacity()`, and every slot below `self.len`
+    /// `self.len_slots() <= ctx.bc_buf.capacity()`, and every slot below `self.len_slots()`
     /// must be initialized.
     #[inline(always)]
     #[doc(hidden)]
     pub unsafe fn publish(self, ctx: &mut crate::emacs_core::eval::Context) {
         #[cfg(debug_assertions)]
         STACK_CURSOR_LIVE.with(|flag| flag.set(false));
+        let len = self.len_slots();
         debug_assert_eq!(
             self.base,
             ctx.bc_buf.as_mut_ptr(),
             "StackCursor::publish called with a different or reallocated bc_buf"
         );
         debug_assert!(
-            self.len <= ctx.bc_buf.capacity(),
+            len <= ctx.bc_buf.capacity(),
             "StackCursor::publish len {} exceeds bc_buf capacity {}",
-            self.len,
+            len,
             ctx.bc_buf.capacity()
         );
         // SAFETY: caller guarantees `self.base == ctx.bc_buf.as_mut_ptr()`,
-        // `self.len <= ctx.bc_buf.capacity()`, and every slot below `self.len`
+        // `len <= ctx.bc_buf.capacity()`, and every slot below `len`
         // was already initialized in `bc_buf` or written through the cursor;
         // `Value` is `Copy` with no `Drop`.
-        unsafe { ctx.bc_buf.set_len(self.len) }
+        unsafe { ctx.bc_buf.set_len(len) }
     }
 
     /// Debug-only: mirror the live length into the context so
@@ -895,37 +929,113 @@ impl StackCursor {
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn debug_sync_len(&self, ctx: &mut crate::emacs_core::eval::Context) {
-        debug_assert!(self.len <= ctx.bc_buf.capacity());
+        let len = self.len_slots();
+        debug_assert!(len <= ctx.bc_buf.capacity());
         // SAFETY: same initialization argument as `publish`.
-        unsafe { ctx.bc_buf.set_len(self.len) }
+        unsafe { ctx.bc_buf.set_len(len) }
     }
 
     #[inline(always)]
     #[doc(hidden)]
     pub fn pop(&mut self) -> Option<Value> {
-        if self.len == 0 {
+        if self.top == self.base {
             return None;
         }
-        self.len -= 1;
-        // SAFETY: len was > 0, so slot len-1 is initialized.
-        Some(unsafe { self.base.add(self.len).read() })
+        // SAFETY: `self.top > self.base`, so `self.top.sub(1)` points to an
+        // initialized slot inside `bc_buf`.
+        unsafe {
+            self.top = self.top.sub(1);
+            Some(self.top.read())
+        }
+    }
+
+    /// Pop the top operand without checking for empty stack.
+    ///
+    /// # Safety
+    /// Caller must have proven `self.len_slots() >= 1`.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn pop_unchecked(&mut self) -> Value {
+        debug_assert!(self.top > self.base);
+        unsafe {
+            self.top = self.top.sub(1);
+            self.top.read()
+        }
+    }
+
+    /// Drop `n` operands from the top of the stack.
+    ///
+    /// # Safety
+    /// Caller must have proven `self.len_slots() >= n`.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn shrink_by(&mut self, n: usize) {
+        debug_assert!(self.len_slots() >= n);
+        self.top = unsafe { self.top.sub(n) };
+    }
+
+    /// Read the operand `offset` slots below the top (`1` = TOS, `2` = below TOS).
+    ///
+    /// # Safety
+    /// Caller must have proven `offset >= 1 && offset <= self.len_slots()`.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn peek_back(&self, offset: usize) -> Value {
+        debug_assert!(offset >= 1 && offset <= self.len_slots());
+        unsafe { self.top.sub(offset).read() }
+    }
+
+    /// Borrow the operand `offset` slots below the top mutably (`1` = TOS).
+    ///
+    /// # Safety
+    /// Caller must have proven `offset >= 1 && offset <= self.len_slots()`.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn peek_back_mut(&mut self, offset: usize) -> &mut Value {
+        debug_assert!(offset >= 1 && offset <= self.len_slots());
+        unsafe { &mut *self.top.sub(offset) }
+    }
+
+    /// Borrow the top operand (`offset = 1`).
+    ///
+    /// # Safety
+    /// Caller must have proven `self.len_slots() >= 1`.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn top_ref(&self) -> &Value {
+        debug_assert!(self.top > self.base);
+        unsafe { &*self.top.sub(1) }
+    }
+
+    /// Borrow the top operand mutably (`offset = 1`).
+    ///
+    /// # Safety
+    /// Caller must have proven `self.len_slots() >= 1`.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn top_mut(&mut self) -> &mut Value {
+        debug_assert!(self.top > self.base);
+        unsafe { &mut *self.top.sub(1) }
     }
 
     #[inline(always)]
     #[doc(hidden)]
     pub fn truncate(&mut self, new_len: usize) {
-        if new_len < self.len {
-            self.len = new_len;
+        if new_len < self.len_slots() {
+            // SAFETY: `new_len < self.len_slots() <= capacity`.
+            self.top = unsafe { self.base.add(new_len) };
         }
     }
 
-    /// SAFETY: caller must have checked `self.len < frame_limit`, and
+    /// SAFETY: caller must have checked `self.len_slots() < frame_limit`, and
     /// `frame_limit <= bc_buf.capacity()` (reserved by run_frame).
     #[inline(always)]
     #[doc(hidden)]
     pub unsafe fn push_unchecked(&mut self, value: Value) {
-        unsafe { self.base.add(self.len).write(value) };
-        self.len += 1;
+        unsafe {
+            self.top.write(value);
+            self.top = self.top.add(1);
+        }
     }
 }
 
@@ -933,9 +1043,9 @@ impl std::ops::Deref for StackCursor {
     type Target = [Value];
     #[inline(always)]
     fn deref(&self) -> &[Value] {
-        // SAFETY: base/len describe the initialized prefix of bc_buf, which
+        // SAFETY: base..top describes the initialized prefix of bc_buf, which
         // cannot move while the cursor is live (no Vec growth unpublished).
-        unsafe { std::slice::from_raw_parts(self.base, self.len) }
+        unsafe { std::slice::from_raw_parts(self.base, self.len_slots()) }
     }
 }
 
@@ -943,7 +1053,7 @@ impl std::ops::DerefMut for StackCursor {
     #[inline(always)]
     fn deref_mut(&mut self) -> &mut [Value] {
         // SAFETY: as Deref, and the cursor has exclusive access to the frame.
-        unsafe { std::slice::from_raw_parts_mut(self.base, self.len) }
+        unsafe { std::slice::from_raw_parts_mut(self.base, self.len_slots()) }
     }
 }
 
@@ -1490,6 +1600,32 @@ impl InterpreterFrame {
 
     #[inline(always)]
     #[doc(hidden)]
+    pub fn osr_tried(&self) -> bool {
+        #[cfg(feature = "jit")]
+        {
+            self.resume.osr_tried()
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            false
+        }
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn set_osr_tried(&mut self, osr_tried: bool) {
+        #[cfg(feature = "jit")]
+        {
+            self.resume = InterpreterResumePoint::new(self.resume.pc(), osr_tried);
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            let _ = osr_tried;
+        }
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
     pub fn save_execution_state(&mut self, pc: usize, osr_tried: bool) {
         #[cfg(feature = "jit")]
         {
@@ -1788,6 +1924,7 @@ struct PreparedInterpreterCallee {
 }
 
 impl PreparedInterpreterCallee {
+    #[inline(always)]
     #[doc(hidden)]
     pub fn new(value: Value, code: &ByteCodeFunction, view: ActiveCodeView) -> Self {
         Self {
@@ -2118,12 +2255,23 @@ enum InterpreterFrameCompletion {
 /// live in one out-of-line body while the loop keeps only the three-way jump.
 enum ResumeFlowOutcome {
     /// A VM handler in this frame caught it; reacquire the cursor and resume
-    /// opcode dispatch.
-    ResumeOp,
+    /// opcode dispatch at the handler's `pc`.
+    ResumeOp(usize),
     /// The frame chain unwound to a suspended caller; restart the frame loop.
     ResumeFrame,
     /// Nothing in this driver handles it.
     Exit(EvalResult),
+}
+
+/// Outcome of the cold 1-in-256 backward-branch safepoint + OSR handler
+/// ([`Vm::handle_backward_branch_wrap`]).
+enum BackwardBranchWrapOutcome {
+    /// Resume interpreting this frame at the returned instruction index.
+    Continue(usize),
+    /// OSR ran the remainder of this frame to a normal return value.
+    Returned(Value),
+    /// Quit, GC hook, or OSR raised a nonlocal control flow.
+    Flow(Flow),
 }
 
 /// Result of GNU's ordinary `Breturn` transition.
@@ -4280,7 +4428,7 @@ impl<'a> Vm<'a> {
         if self.ctx.bc_buf.capacity() < frame_base {
             return;
         }
-        while cursor.len < frame_base {
+        while cursor.len_slots() < frame_base {
             // SAFETY: capacity >= frame_base > len, and every index below
             // frame_base was initialized before the underflow. Value is Copy.
             unsafe { cursor.push_unchecked(Value::NIL) };
@@ -5270,7 +5418,10 @@ impl<'a> Vm<'a> {
         };
         let required = shape.required();
         let nonrest = shape.nonrest();
-        let has_named_params = nonrest > 0;
+        let Ok(entry_depth) = shape.entry_depth() else {
+            return false;
+        };
+        let has_named_params = entry_depth > 0;
         let params_on_stack = match func.params() {
             super::FunctionParams::Stack(_) => true,
             super::FunctionParams::Dynamic(_) => false,
@@ -5280,11 +5431,10 @@ impl<'a> Vm<'a> {
         };
 
         func.env().is_none()
-            && !shape.rest().is_present()
             && (!has_named_params || params_on_stack)
             && required <= nargs
             && nargs <= nonrest
-            && nonrest <= func.max_stack().get()
+            && entry_depth <= func.max_stack().get()
             // The in-place installer grows the operand stack infallibly, as
             // it always has; deeper frames take `run_frame`, whose fallible
             // reservation reports failure as a Lisp error.
@@ -5340,10 +5490,11 @@ impl<'a> Vm<'a> {
         // setup_frame works on its register `top` the same way); the context
         // is only consulted for capacity and, on the cold growth branch,
         // synchronized around the reallocation.
+        let frame_base = cursor.len_slots();
         // SAFETY: the root slot indexes a consumed caller operand strictly
         // below the live length.
         root_slot.install_exact_callee(
-            unsafe { std::slice::from_raw_parts_mut(cursor.base, cursor.len) },
+            unsafe { std::slice::from_raw_parts_mut(cursor.base, frame_base) },
             callee.value,
         );
         let args_start = root_slot.args_start();
@@ -5351,7 +5502,6 @@ impl<'a> Vm<'a> {
         debug_assert!(self.can_enter_interpreter_frame_iteratively(func, nargs));
         let condition_stack_base = self.ctx.condition_stack_len();
         let specpdl_base = self.ctx.specpdl.len();
-        let frame_base = cursor.len;
         debug_assert!(args_start + nargs <= frame_base);
         let frame_limit = frame_base
             .checked_add(func.max_stack().get())
@@ -5361,24 +5511,26 @@ impl<'a> Vm<'a> {
         observe_iterative_context_bc_frames_len(self.ctx.bc_frames.len());
         if self.ctx.bc_buf.capacity() < frame_limit {
             // Cold growth: sync the live length, let the Vec reallocate,
-            // rearm the base pointer. The admission gate bounds the depth by
-            // `StackDepth::ITERATIVE_FRAME_LIMIT`, so this reservation is an
-            // ordinary allocation, not a Lisp-controlled size.
+            // rearm the base/top pointers atomically. The admission gate bounds
+            // the depth by `StackDepth::ITERATIVE_FRAME_LIMIT`, so this
+            // reservation is an ordinary allocation, not a Lisp-controlled size.
             // SAFETY: same initialization argument as `StackCursor::publish`.
-            unsafe { self.ctx.bc_buf.set_len(cursor.len) };
-            self.ctx.bc_buf.reserve_exact(frame_limit - cursor.len);
-            cursor.base = self.ctx.bc_buf.as_mut_ptr();
+            unsafe { self.ctx.bc_buf.set_len(frame_base) };
+            self.ctx.bc_buf.reserve_exact(frame_limit - frame_base);
+            unsafe { cursor.rebind_base(self.ctx.bc_buf.as_mut_ptr(), frame_base) };
         }
 
-        let nonrest = func
+        let entry_slots = func
             .params()
             .stack_shape()
             .expect("iterative parameter shape prevalidated")
-            .nonrest();
+            .entry_depth()
+            .expect("iterative entry depth prevalidated");
         // GNU setup_frame's PUSH loop on the live cursor: copy the incoming
-        // arguments into the fresh frame, then nil-fill missing optionals.
-        // SAFETY: capacity >= frame_limit >= frame_base + nonrest
-        // (`can_enter` proved `nonrest <= max_stack`), the source span
+        // arguments into the fresh frame, then nil-fill missing optionals (and
+        // the empty `&rest` slot when `rest` is present with `nargs <= nonrest`).
+        // SAFETY: capacity >= frame_limit >= frame_base + entry_slots
+        // (`can_enter` proved `entry_slots <= max_stack`), the source span
         // [args_start, args_start + nargs) sits at or below frame_base so the
         // regions are disjoint, and every written slot lands below the new
         // length.
@@ -5387,30 +5539,44 @@ impl<'a> Vm<'a> {
             // loop): a libc memcpy dispatch costs more than a handful of
             // already-capacity-checked stores. Bulk path only for unusually
             // wide generated functions, mirroring FrameArgumentCopy.
+            let src = cursor.base.add(args_start);
             match FrameArgumentCopy::for_count(nargs) {
                 FrameArgumentCopy::None => {}
                 FrameArgumentCopy::One => {
-                    *cursor.base.add(cursor.len) = *cursor.base.add(args_start);
-                    cursor.len += 1;
+                    cursor.top.write(*src);
+                    cursor.top = cursor.top.add(1);
                 }
                 FrameArgumentCopy::Scalar => {
                     for offset in 0..nargs {
-                        *cursor.base.add(cursor.len) = *cursor.base.add(args_start + offset);
-                        cursor.len += 1;
+                        cursor.top.write(*src.add(offset));
+                        cursor.top = cursor.top.add(1);
                     }
                 }
                 FrameArgumentCopy::Bulk => {
-                    std::ptr::copy_nonoverlapping(
-                        cursor.base.add(args_start),
-                        cursor.base.add(cursor.len),
-                        nargs,
-                    );
-                    cursor.len += nargs;
+                    std::ptr::copy_nonoverlapping(src, cursor.top, nargs);
+                    cursor.top = cursor.top.add(nargs);
                 }
             }
-            for _ in nargs..nonrest {
-                *cursor.base.add(cursor.len) = Value::NIL;
-                cursor.len += 1;
+            // Explicitly unroll 0/1/2 missing optional slots so LLVM does not
+            // turn the 1-slot nil fill (e.g. `org-element-type` called with 1
+            // arg) into a PLT `memset` call that clobbers caller-saved registers.
+            match entry_slots - nargs {
+                0 => {}
+                1 => {
+                    cursor.top.write(Value::NIL);
+                    cursor.top = cursor.top.add(1);
+                }
+                2 => {
+                    cursor.top.write(Value::NIL);
+                    cursor.top.add(1).write(Value::NIL);
+                    cursor.top = cursor.top.add(2);
+                }
+                missing => {
+                    for offset in 0..missing {
+                        cursor.top.add(offset).write(Value::NIL);
+                    }
+                    cursor.top = cursor.top.add(missing);
+                }
             }
         }
 
@@ -5658,8 +5824,6 @@ impl<'a> Vm<'a> {
             return InterpreterValueCompletion::NeedsSlowCleanup(value);
         }
 
-        cursor.truncate(frame_base);
-
         // SAFETY: the empty caller stack returned `Exit` above, and no code
         // between that proof and this pop can mutate `callers`.  GNU's
         // `Breturn` likewise restores its already-proven saved frame directly.
@@ -5688,15 +5852,18 @@ impl<'a> Vm<'a> {
         ));
         // GNU Breturn value delivery on the live cursor: the result lands in
         // the consumed function-operand slot, everything above is discarded.
-        // SAFETY: `stack_after_call = args_start - 1 < frame_base`, and the
-        // truncate above set the cursor exactly to that frame_base.
+        // SAFETY: `stack_after_call = args_start - 1 < frame_base <= current len`,
+        // so `base.add(after)` is in-bounds and setting `top = dst.add(1)`
+        // discards the callee frame and its arguments in one pointer store.
         let after = continuation.stack_after_call;
-        debug_assert!(after < cursor.len);
+        debug_assert!(after < frame_base);
+        debug_assert!(after < cursor.len_slots());
         unsafe {
-            *cursor.base.add(after) = value;
+            let dst = cursor.base.add(after);
+            dst.write(value);
+            cursor.top = dst.add(1);
         }
-        cursor.len = after + 1;
-        debug_assert!(cursor.len <= callers.active().frame_limit());
+        debug_assert!(cursor.len_slots() <= callers.active().frame_limit());
         InterpreterValueCompletion::Resume
     }
 
@@ -6653,13 +6820,14 @@ impl<'a> Vm<'a> {
             // immutably borrowed for the whole loop body, and the cold
             // nonlocal-flow path needs `&mut callers`. The handle is a
             // `NonNull` and is `Copy`, so `func` below borrows this local.
-            let (function, frame_base, code, bc_position) = {
+            let (function, frame_base, code, bc_position, frame_pc) = {
                 let current = callers.active();
                 (
                     current.function,
                     current.frame_base,
                     current.code,
                     current.bytecode_position,
+                    current.pc(),
                 )
             };
             // The frame's position is the GNU `bc->fp` of this frame. The
@@ -6673,19 +6841,46 @@ impl<'a> Vm<'a> {
             // `Breturn` rather than re-deriving them; the frame carries the
             // same pair, resolved when it was built.
             let ops = code.ops();
-            // The live constant pool: `slot_objects.constants` when installed,
-            // else `func.constants()`. Re-derived on every `rejoin_phase_checked!`
-            // and `Op::Aset` so mutations and concurrent-GC COW swaps are
-            // always observed safely.
-            let mut constants: &[Value] = function.constants_slice();
+            // The live constant pool: when `bytecode_constants_mutation_epoch() == 0`,
+            // no bytecode constants vector has ever been mutated and no reader
+            // `slot_objects.slots` vector has ever been installed anywhere in the
+            // process, so `func.constants()` is bit-for-bit identical to
+            // `slot_objects.constants`. Checking this single static epoch avoids
+            // both the 70-instruction inline `slot_objects` walk and an out-of-line
+            // `reload_frame_constants_parts` call on every `Op::Call`/`Op::Return`.
+            let mut constants: &[Value] =
+                if neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() == 0 {
+                    func.constants()
+                } else {
+                    let (ptr, len) = reload_frame_constants_parts(function);
+                    // SAFETY: `ptr..ptr+len` is the active frame's live constants slice.
+                    unsafe { std::slice::from_raw_parts(ptr, len) }
+                };
             // Do not keep `frame_base + max_stack` live across the opcode
             // loop. The verified proof already rejects a push past max_stack,
             // and the checked driver recomputes the limit only on the cold
             // invalid path. A loop-carried limit was a live value at every
             // dispatch, beside the ops pointer and the jump table.
-            let ops_len = ops.len();
             let ops_ptr = ops.as_ptr();
-            let mut pc_local = callers.active().pc();
+            // Pointer-based instruction cursor (GNU's `pc` register): sequential
+            // fetch is a single pointer load + increment with no `ops_ptr` reload
+            // or index-scaling shift. Instruction indices are derived on demand
+            // only at cold/frame boundaries via `pc_index!()`.
+            let mut pc_ptr: *const Op = unsafe { ops_ptr.add(frame_pc) };
+            macro_rules! pc_index {
+                () => {
+                    // SAFETY: `pc_ptr` always points within `[ops_ptr, ops_ptr.add(ops.len())]`.
+                    unsafe { pc_ptr.offset_from_unsigned(ops_ptr) }
+                };
+            }
+            macro_rules! set_pc_index {
+                ($idx:expr) => {{
+                    let idx: usize = $idx;
+                    debug_assert!(idx <= ops.len());
+                    // SAFETY: every target is sealed/validated `<= ops.len()`.
+                    pc_ptr = unsafe { ops_ptr.add(idx) };
+                }};
+            }
             // `ITU_ACTIVE` is const. The false monomorph must not keep a
             // runtime Option test on the opcode or frame path.
             let itu_source_depth = if ITU_ACTIVE {
@@ -6712,20 +6907,6 @@ impl<'a> Vm<'a> {
             } else {
                 allow_skip_ops
             };
-            let mut quitcounter = *driver_quitcounter;
-            // OSR (on-stack replacement): once a hot loop is detected at a backward
-            // branch, transfer the rest of this interpreted call into native code at
-            // the loop header. `osr_tried` latches so a loop that can't/didn't OSR is
-            // probed only once per frame. The opt-in/kill-switch gates are evaluated
-            // at the USE site (inside the 1-in-256 back-edge wrap), NOT here: this
-            // runs on every interpreted call, and hoisting two `OnceLock` reads onto
-            // that path cost +1.8% on byte-compile even with the JIT disabled
-            // (measured; the tax persisted under `NEOVM_JIT=0`, which is what pinned
-            // it to the interpreter path rather than to compile-time analysis).
-            #[cfg(feature = "jit")]
-            let mut osr_tried = callers.active().resume.osr_tried();
-            #[cfg(not(feature = "jit"))]
-            let osr_tried = false;
 
             macro_rules! stk {
                 () => {
@@ -6741,7 +6922,7 @@ impl<'a> Vm<'a> {
             // argument because the cursor outlives iterative frame changes.
             macro_rules! depth {
                 ($frame_base:expr) => {
-                    cursor.len - $frame_base
+                    cursor.len_slots() - $frame_base
                 };
             }
 
@@ -6791,20 +6972,24 @@ impl<'a> Vm<'a> {
                     }
                     let flow: Flow = $flow;
                     match self.resume_flow_out_of_line(
-                        &mut pc_local,
-                        osr_tried,
-                        quitcounter,
-                        driver_quitcounter,
+                        pc_index!(),
                         aux_stack,
                         callers,
                         flow,
                     ) {
-                        ResumeFlowOutcome::ResumeOp => {
+                        ResumeFlowOutcome::ResumeOp(next_pc) => {
+                            set_pc_index!(next_pc);
                             if OWNER {
                                 self.owner_ticket_end_or_abort();
                             }
                             rejoin_phase_raw!();
-                            constants = function.constants_slice();
+                            #[allow(unused_assignments)]
+                            if neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() != 0
+                            {
+                                let (ptr, len) = reload_frame_constants_parts(function);
+                                // SAFETY: `ptr..ptr+len` is the active frame's live constants slice.
+                                constants = unsafe { std::slice::from_raw_parts(ptr, len) };
+                            }
                             continue;
                         }
                         ResumeFlowOutcome::ResumeFrame => {
@@ -6826,7 +7011,6 @@ impl<'a> Vm<'a> {
             macro_rules! complete_value {
                 ($value:expr) => {{
                     let value = $value;
-                    *driver_quitcounter = quitcounter;
                     // The fast Breturn keeps the cursor live; only leaving the
                     // driver (Exit) or entering the generic unwind machinery
                     // (chain) publishes, and a chain Resume reacquires.
@@ -6846,18 +7030,14 @@ impl<'a> Vm<'a> {
                         InterpreterValueCompletion::Resume => continue 'frame,
                         InterpreterValueCompletion::Exit(value) => {
                             // The entry frame: `run_loop` hands its pc back.
-                            callers
-                                .active_mut()
-                                .save_execution_state(pc_local, osr_tried);
+                            callers.active_mut().set_pc(pc_index!());
                             publish_phase!();
                             published.finish();
                             flush_owner_dispatches!();
                             return Ok(value);
                         }
                         InterpreterValueCompletion::NeedsSlowCleanup(value) => {
-                            callers
-                                .active_mut()
-                                .save_execution_state(pc_local, osr_tried);
+                            callers.active_mut().set_pc(pc_index!());
                             publish_phase!();
                             // Owner mode: `Return` popped VALUE off the
                             // published prefix; the request carries it.
@@ -6897,12 +7077,12 @@ impl<'a> Vm<'a> {
             macro_rules! ensure_stack_push_capacity {
                 () => {{
                     debug_assert!(
-                        !VERIFIED || cursor.len < frame_base + func.max_stack().get(),
+                        !VERIFIED || cursor.len_slots() < frame_base + func.max_stack().get(),
                         "verified bytecode exceeded its proven max_stack"
                     );
-                    if !VERIFIED && cursor.len >= frame_base + func.max_stack().get() {
-                        let invalid_pc = pc_local.saturating_sub(1);
-                        let stack_len = cursor.len;
+                    if !VERIFIED && cursor.len_slots() >= frame_base + func.max_stack().get() {
+                        let invalid_pc = pc_index!().saturating_sub(1);
+                        let stack_len = cursor.len_slots();
                         let frame_limit = frame_base + func.max_stack().get();
                         publish_phase!();
                         trace_invalid_bytecode_site(
@@ -6934,9 +7114,9 @@ impl<'a> Vm<'a> {
                             v.bits(),
                             ptr,
                             hdr.kind,
-                            pc_local.saturating_sub(1),
-                            ops.get(pc_local.saturating_sub(1)),
-                            cursor.len,
+                            pc_index!().saturating_sub(1),
+                            ops.get(pc_index!().saturating_sub(1)),
+                            cursor.len_slots(),
                             frame_base,
                         );
                     }
@@ -6956,7 +7136,7 @@ impl<'a> Vm<'a> {
                     if OWNER {
                         self.owner_ticket_begin_for_op(
                             &(),
-                            ops.get(pc_local.saturating_sub(1)),
+                            ops.get(pc_index!().saturating_sub(1)),
                             constants,
                             owner_dispatches,
                         );
@@ -7003,9 +7183,7 @@ impl<'a> Vm<'a> {
                         periodic && self.ctx.quit_requested.has_global_quit_or_throw_flag();
                     if pending || closing || global_quit || !self.ctx.maybe_quit_hot_ok() {
                         release_bytecode_frame(self.ctx, $position);
-                        callers
-                            .active_mut()
-                            .save_execution_state(pc_local, osr_tried);
+                        callers.active_mut().set_pc(pc_index!());
                         publish_phase!();
                         let cause = if closing {
                             super::owner_mode::OwnerPollCause::Closing
@@ -7057,84 +7235,58 @@ impl<'a> Vm<'a> {
                 }};
             }
 
+            // For non-GC, non-Lisp-reentrant primitive ops that still need the
+            // owner ticket bracket in `OWNER` mode (e.g. `Memq`, `Assq`,
+            // `Aref`, `Setcar`, `Get`, `Put`): keeps `StackCursor` live on the
+            // serial Main monomorph (`!OWNER`) without publish/rejoin traffic,
+            // while preserving exact `OWNER` ticket framing.
+            macro_rules! vm_try_no_gc {
+                ($expr:expr) => {{
+                    if OWNER {
+                        vm_try!($expr)
+                    } else {
+                        vm_try_pure!($expr)
+                    }
+                }};
+            }
+
             macro_rules! branch_to {
                 ($target:expr) => {{
-                    let target = $target;
-                    let backward = target < pc_local;
+                    let target: usize = $target;
+                    let target_ptr = unsafe { ops_ptr.add(target) };
+                    let backward = target_ptr < pc_ptr;
                     // Set first: an OSR attempt below may move it again (a
                     // precise deopt resumes at the deopt pc).
-                    pc_local = target;
+                    pc_ptr = target_ptr;
                     if OWNER && backward {
                         // Owner mode: every back edge is a poll edge (one
                         // load); no JIT heat, no OSR, no serial GC safepoint.
                         owner_poll!(bc_position);
                     } else if backward {
-                        quitcounter = quitcounter.wrapping_add(1);
-                        if quitcounter == 0 {
-                            quitcounter = 1;
-                            // Loop-work heat (jit): 256 backward branches ≈ one call
-                            // toward tier-up, so a hot INNER LOOP in a rarely-called
-                            // body still goes native on its next entry. Piggybacks on
-                            // the existing per-wrap cold path; no per-iteration cost.
-                            #[cfg(feature = "jit")]
-                            func.jit_runtime().note_loop_work();
-                            // A GC/quit safepoint can run Lisp (and thus
-                            // re-enter bytecode through the mirror): publish
-                            // the active frame's position first.
-                            release_bytecode_frame(self.ctx, bc_position);
-                            vm_try!(self.ctx.bytecode_branch_maybe_gc_and_quit());
-                            // OSR: the loop is hot and this is a backward branch (its
-                            // target is the loop header). If the function is OSR-eligible
-                            // and the live operand stack matches the header's entry depth,
-                            // transfer into native code and finish there. `Ok` = the
-                            // function completed (its result); `Signal` propagates; a
-                            // precise deopt resumes the rest of the function from the
-                            // native frame's captured state; a plain deopt (no side
-                            // effect before its guard) or a non-transfer falls back to
-                            // interpreting from here.
-                            // Gates ordered cheapest-first: a local bool, then the
-                            // knob (`NEOVM_JIT_OSR`, default on), then the kill
-                            // switch, then the heat load.
-                            #[cfg(feature = "jit")]
-                            if !osr_tried
-                                && !function.has_mutated_constants()
-                                && (!ITU_ACTIVE || itu_source_depth.is_none())
-                                && crate::emacs_core::jit::jit_osr_on()
-                                && func.jit_runtime().is_hot()
-                            {
-                                let legacy_ok = !self.ctx.legacy_jit_withdrawn()
-                                    && crate::emacs_core::jit::jit_runtime_enabled();
-                                let nmjit_ok = !OWNER
-                                    && !legacy_ok
-                                    && self.ctx.legacy_jit_withdrawn()
-                                    && self.ctx.cached_nmjit_era.is_some()
-                                    && self.bytecode_tier_policy
-                                        != BytecodeTierPolicy::InterpreterOnly
-                                    && super::super::eval::parallel_entry::owner_local::nmjit_enabled();
-                                if legacy_ok || nmjit_ok {
-                                    publish_phase!();
-                                    let outcome = if legacy_ok {
-                                        self.osr_transfer::<VERIFIED>(
-                                            func, frame_base, target, aux_stack,
-                                        )
-                                    } else {
-                                        self.nmjit_osr_transfer::<VERIFIED>(
-                                            func, frame_base, target, aux_stack, callers,
-                                        )
-                                    };
-                                    match outcome {
-                                        OsrOutcome::Interpret { pc, retry } => {
-                                            osr_tried = retry == OsrRetry::Latch;
-                                            rejoin_phase_checked!();
-                                            pc_local = pc;
-                                        }
-                                        OsrOutcome::Returned(value) => {
-                                            rejoin_phase!();
-                                            complete_value!(value);
-                                        }
-                                        OsrOutcome::Flow(flow) => resume_flow!(flow),
-                                    }
+                        let next_qc = driver_quitcounter.wrapping_add(1);
+                        *driver_quitcounter = next_qc;
+                        if next_qc == 0 {
+                            *driver_quitcounter = 1;
+                            publish_phase!();
+                            match self.handle_backward_branch_wrap::<VERIFIED, ITU_ACTIVE>(
+                                func,
+                                function,
+                                frame_base,
+                                target,
+                                bc_position,
+                                itu_source_depth.is_some(),
+                                callers,
+                                aux_stack,
+                            ) {
+                                BackwardBranchWrapOutcome::Continue(pc) => {
+                                    rejoin_phase_checked!();
+                                    set_pc_index!(pc);
                                 }
+                                BackwardBranchWrapOutcome::Returned(value) => {
+                                    rejoin_phase!();
+                                    complete_value!(value);
+                                }
+                                BackwardBranchWrapOutcome::Flow(flow) => resume_flow!(flow),
                             }
                         }
                     }
@@ -7143,8 +7295,8 @@ impl<'a> Vm<'a> {
 
             macro_rules! invalid_bytecode {
                 ($reason:expr) => {{
-                    let invalid_pc = pc_local.saturating_sub(1);
-                    let stack_len = cursor.len;
+                    let invalid_pc = pc_index!().saturating_sub(1);
+                    let stack_len = cursor.len_slots();
                     // Recomputed here so the hot dispatch does not carry it.
                     let frame_limit = frame_base + func.max_stack().get();
                     publish_phase!();
@@ -7168,7 +7320,7 @@ impl<'a> Vm<'a> {
             macro_rules! unverified_frame_operands {
                 ($need:expr, $reason:expr) => {{
                     let need = $need;
-                    if !VERIFIED && (cursor.len < frame_base || depth!(frame_base) < need) {
+                    if !VERIFIED && (cursor.len_slots() < frame_base || depth!(frame_base) < need) {
                         invalid_bytecode!($reason);
                     }
                 }};
@@ -7184,12 +7336,14 @@ impl<'a> Vm<'a> {
                 () => {{
                     rejoin_phase!();
                     #[allow(unused_assignments)]
-                    {
-                        constants = function.constants_slice();
+                    if neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() != 0 {
+                        let (ptr, len) = reload_frame_constants_parts(function);
+                        // SAFETY: `ptr..ptr+len` is the active frame's live constants slice.
+                        constants = unsafe { std::slice::from_raw_parts(ptr, len) };
                     }
                     // Verified bodies never truncate below the frame. Gating
                     // the compare keeps that monomorph from paying for it.
-                    if !VERIFIED && cursor.len < frame_base {
+                    if !VERIFIED && cursor.len_slots() < frame_base {
                         self.pad_bytecode_frame_base(&mut cursor, frame_base);
                         self.drop_underflowed_frame_handlers(aux_stack);
                         invalid_bytecode!("frame-base-rejoin");
@@ -7205,11 +7359,11 @@ impl<'a> Vm<'a> {
             // short rejoin lands here with the new frame's base. The verified
             // monomorph does not pay for the compare: a proven body cannot
             // arrive here below `frame_base`.
-            if !VERIFIED && cursor.len < frame_base {
+            if !VERIFIED && cursor.len_slots() < frame_base {
                 self.pad_bytecode_frame_base(&mut cursor, frame_base);
                 self.drop_underflowed_frame_handlers(aux_stack);
-                let invalid_pc = pc_local.saturating_sub(1);
-                let stack_len = cursor.len;
+                let invalid_pc = pc_index!().saturating_sub(1);
+                let stack_len = cursor.len_slots();
                 let frame_limit = frame_base + func.max_stack().get();
                 publish_phase!();
                 trace_invalid_bytecode_site(
@@ -7222,17 +7376,14 @@ impl<'a> Vm<'a> {
                     ops.get(invalid_pc),
                 );
                 match self.resume_flow_out_of_line(
-                    &mut pc_local,
-                    osr_tried,
-                    quitcounter,
-                    driver_quitcounter,
+                    pc_index!(),
                     aux_stack,
                     callers,
                     invalid_bytecode_flow(),
                 ) {
                     // Handlers in this frame were dropped. A same-frame
                     // resume would run on the nil prefix.
-                    ResumeFlowOutcome::ResumeOp | ResumeFlowOutcome::ResumeFrame => {
+                    ResumeFlowOutcome::ResumeOp(_) | ResumeFlowOutcome::ResumeFrame => {
                         rejoin_phase_raw!();
                         continue 'frame;
                     }
@@ -7255,11 +7406,11 @@ impl<'a> Vm<'a> {
                 );
                 // SAFETY: GNU's FETCH is `*pc++` with no bound check; the
                 // decode-time `seal_ops` invariant makes the same fetch sound
-                // here. `pc_local` starts and resumes at a saved value
-                // `< ops.len()`, every branch target is `< ops.len()`, and the
-                // final instruction is a `Return` that never falls through, so
-                // `pc_local` can never reach `ops.len()`. The entry gate in
-                // `run_loop` and the iterative-callee gate in
+                // here. `pc_ptr` starts and resumes at a saved pointer
+                // `< ops_ptr.add(ops.len())`, every branch target is `< ops.len()`,
+                // and the final instruction is a `Return` that never falls through,
+                // so `pc_ptr` can never reach `ops_ptr.add(ops.len())`. The entry
+                // gate in `run_loop` and the iterative-callee gate in
                 // `can_enter_interpreter_frame_iteratively` reject unsealed
                 // hand-assembled chunks before dispatch.
                 // Test builds only: the chain-resume falsifier's per-op probe
@@ -7268,17 +7419,20 @@ impl<'a> Vm<'a> {
                 #[cfg(any(test, feature = "test-support"))]
                 if resumed_chain_probe::armed() {
                     publish_phase!();
-                    callers
-                        .active_mut()
-                        .save_execution_state(pc_local, osr_tried);
+                    callers.active_mut().set_pc(pc_index!());
                     if let Some(result) = self.resumed_chain_probe(callers, aux_stack) {
                         flush_owner_dispatches!();
                         return result;
                     }
                     rejoin_phase_checked!();
                 }
-                let op = unsafe { &*ops_ptr.add(pc_local) };
-                pc_local += 1;
+                // Advance `pc_ptr` first and match `pc_ptr.sub(1)` by reference:
+                // on x86-64 this addresses the discriminant via `-8(%reg)` and
+                // loads payload bytes ONLY inside arms that use them, avoiding
+                // both a second `cur_pc` register and eager 4-field unpacking
+                // that starved callee-saved registers and spilled `pc_ptr`.
+                pc_ptr = unsafe { pc_ptr.add(1) };
+                let op = unsafe { &*pc_ptr.sub(1) };
                 if OWNER {
                     owner_dispatches += 1;
                 }
@@ -7287,7 +7441,7 @@ impl<'a> Vm<'a> {
                 // monomorph. The count is decode's `(min, net)` table.
                 if !VERIFIED {
                     let need = super::decode::opcode_min_operands(op);
-                    if cursor.len < frame_base || depth!(frame_base) < need {
+                    if cursor.len_slots() < frame_base || depth!(frame_base) < need {
                         invalid_bytecode!("frame-depth");
                     }
                 }
@@ -7298,18 +7452,18 @@ impl<'a> Vm<'a> {
 
                 match op {
                     // -- Constants and stack --
-                    Op::Constant(idx) => {
+                    &Op::Constant(idx) => {
                         // SAFETY: seal_ops proved every surviving `Constant`
                         // index in range at decode time (out-of-range ones
                         // became `TrapOutOfRangeConstant`); the published
                         // constant pool never shrinks. GNU's Bconstant is the
                         // same unchecked vector read.
-                        let value = unsafe { *constants.get_unchecked(*idx as usize) };
+                        let value = unsafe { *constants.get_unchecked(idx as usize) };
                         if ITU_ACTIVE
                             && let Some((_, frame)) = &itu_source_depth
-                            && let Some(source) = frame.source_constant_at(pc_local - 1)
+                            && let Some(source) = frame.source_constant_at(pc_index!() - 1)
                         {
-                            self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
+                            self.ctx.itu.vm_note_call_pc(frame_base, pc_index!() - 1);
                             release_bytecode_frame(self.ctx, bc_position);
                             let result = vm_try!(source.evaluate(self.ctx, value));
                             stk_push!(result);
@@ -7328,24 +7482,24 @@ impl<'a> Vm<'a> {
                         // below.  Advance pc before validation, matching GNU's
                         // FETCH-before-handler error position.
                         // SAFETY: seal_ops — a non-Return op is never last,
-                        // so `pc_local` is in bounds after the increment.
-                        let next = unsafe { &*ops_ptr.add(pc_local) };
-                        if allow_skip_ops && let Op::StackRef(n) = next {
-                            pc_local += 1;
+                        // so `pc_ptr` is in bounds after the increment.
+                        let next = unsafe { &*pc_ptr };
+                        if allow_skip_ops && let &Op::StackRef(n) = next {
+                            pc_ptr = unsafe { pc_ptr.add(1) };
                             if OWNER {
                                 owner_dispatches += 1;
                             }
                             #[cfg(feature = "vm-profile")]
                             vm_profile::bump(next);
 
-                            let offset = 1 + *n as usize;
-                            let len = stk!().len();
+                            let offset = 1 + n as usize;
                             // Same predicate as `Op::StackRef`: a proved body
                             // already has `offset <= depth` at this pc.
                             if VERIFIED
-                                || (cursor.len >= frame_base && offset <= depth!(frame_base))
+                                || (cursor.len_slots() >= frame_base
+                                    && offset <= depth!(frame_base))
                             {
-                                let value = unsafe { *stk!().get_unchecked(len - offset) };
+                                let value = unsafe { cursor.peek_back(offset) };
                                 stk_push!(value);
                             } else {
                                 invalid_bytecode!("stack-ref-out-of-range");
@@ -7361,7 +7515,7 @@ impl<'a> Vm<'a> {
                         if ITU_ACTIVE
                             && self.ctx.itu_request_statement_resume(
                                 frame_base,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 constants,
                             )
                         {
@@ -7371,95 +7525,98 @@ impl<'a> Vm<'a> {
                             !VERIFIED || depth!(frame_base) > 0,
                             "verified bytecode underflowed its proven stack depth"
                         );
-                        if !VERIFIED && cursor.len <= frame_base {
+                        if VERIFIED {
+                            unsafe { cursor.shrink_by(1) };
+                        } else if cursor.len_slots() <= frame_base {
                             invalid_bytecode!("pop-empty-stack");
+                        } else {
+                            unsafe { cursor.shrink_by(1) };
                         }
-                        stk!().pop();
                     }
                     Op::Dup => {
-                        if allow_skip_ops && pc_local + 2 < ops_len {
-                            let next0 = unsafe { &*ops_ptr.add(pc_local) };
-                            let next1 = unsafe { &*ops_ptr.add(pc_local + 1) };
-                            let next2 = unsafe { &*ops_ptr.add(pc_local + 2) };
-                            if let (Op::StackRef(stack_ref), Op::Lss, Op::GotoIfNil(target)) =
-                                (next0, next1, next2)
-                            {
-                                let len = cursor.len;
-                                if !VERIFIED && cursor.len <= frame_base {
-                                    invalid_bytecode!("dup-lss-gotoifnil-empty-stack");
-                                }
-                                debug_assert!(
-                                    !VERIFIED || len < frame_base + func.max_stack().get(),
-                                    "verified bytecode exceeded its proven max_stack"
-                                );
-                                if !VERIFIED && len >= frame_base + func.max_stack().get() {
-                                    invalid_bytecode!("dup-lss-gotoifnil-stack-at-frame-limit");
-                                }
-
-                                let top = unsafe { *cursor.get_unchecked(len - 1) };
-                                let after_dup_len = len + 1;
-                                let offset = 1 + *stack_ref as usize;
-
-                                debug_assert!(
-                                    !VERIFIED
-                                        || after_dup_len < frame_base + func.max_stack().get(),
-                                    "verified bytecode exceeded its proven max_stack"
-                                );
-                                // The proof covers this StackRef's depth. The
-                                // checked driver keeps the range test. The
-                                // bound is the frame, not the absolute
-                                // `bc_buf` length: `after_dup_len` still
-                                // counts the caller's prefix. `len > frame_base`
-                                // above, so the subtraction cannot wrap.
-                                if !VERIFIED
-                                    && (offset > after_dup_len - frame_base
-                                        || after_dup_len >= frame_base + func.max_stack().get())
-                                {
-                                    // SAFETY: len < frame_base + max_stack checked above.
-                                    unsafe { cursor.push_unchecked(top) };
-                                    pc_local += 1;
-                                    invalid_bytecode!("dup-lss-gotoifnil-stackref-out-of-range");
-                                }
-
-                                let ref_index = after_dup_len - offset;
-                                let ref_value = if ref_index == len {
-                                    top
-                                } else {
-                                    unsafe { *cursor.get_unchecked(ref_index) }
-                                };
-
-                                if top.is_fixnum() && ref_value.is_fixnum() {
-                                    pc_local += 3;
-                                    if OWNER {
-                                        owner_dispatches += 3;
+                        if allow_skip_ops {
+                            // SAFETY: `seal_ops` guarantees `ops` ends with
+                            // `Op::Return`. `Dup`, `StackRef`, and `Lss` are
+                            // not `Return`, so each chained peek is in bounds
+                            // once the preceding op matches.
+                            let next0 = unsafe { pc_ptr.read() };
+                            if let Op::StackRef(stack_ref) = next0 {
+                                let next1 = unsafe { pc_ptr.add(1).read() };
+                                if matches!(next1, Op::Lss) {
+                                    let next2 = unsafe { pc_ptr.add(2).read() };
+                                    if let Op::GotoIfNil(target) = next2 {
+                                        if !VERIFIED {
+                                            let len = cursor.len_slots();
+                                            if len <= frame_base {
+                                                invalid_bytecode!("dup-lss-gotoifnil-empty-stack");
+                                            }
+                                            let frame_limit = frame_base + func.max_stack().get();
+                                            if len >= frame_limit {
+                                                invalid_bytecode!(
+                                                    "dup-lss-gotoifnil-stack-at-frame-limit"
+                                                );
+                                            }
+                                            let after_dup_len = len + 1;
+                                            let offset = 1 + stack_ref as usize;
+                                            if offset > after_dup_len - frame_base
+                                                || after_dup_len >= frame_limit
+                                            {
+                                                let top = unsafe { *cursor.top_ref() };
+                                                // SAFETY: len < frame_limit checked above.
+                                                unsafe { cursor.push_unchecked(top) };
+                                                pc_ptr = unsafe { pc_ptr.add(1) };
+                                                invalid_bytecode!(
+                                                    "dup-lss-gotoifnil-stackref-out-of-range"
+                                                );
+                                            }
+                                        }
+                                        debug_assert!(
+                                            !VERIFIED
+                                                || cursor.len_slots() + 1
+                                                    < frame_base + func.max_stack().get(),
+                                            "verified bytecode exceeded its proven max_stack"
+                                        );
+                                        let top = unsafe { *cursor.top_ref() };
+                                        let ref_value = if stack_ref == 0 {
+                                            top
+                                        } else {
+                                            unsafe { cursor.peek_back(stack_ref as usize) }
+                                        };
+                                        if top.is_fixnum() && ref_value.is_fixnum() {
+                                            pc_ptr = unsafe { pc_ptr.add(3) };
+                                            if OWNER {
+                                                owner_dispatches += 3;
+                                            }
+                                            if !fixnum_lt(top, ref_value) {
+                                                branch_to!(target as usize);
+                                            }
+                                            continue;
+                                        }
                                     }
-                                    if !fixnum_lt(top, ref_value) {
-                                        branch_to!(*target as usize);
-                                    }
-                                    continue;
                                 }
                             }
                         }
 
-                        if VERIFIED || cursor.len > frame_base {
-                            let top = unsafe { *stk!().get_unchecked(stk!().len() - 1) };
+                        if VERIFIED || cursor.len_slots() > frame_base {
+                            let top = unsafe { *cursor.top_ref() };
                             stk_push!(top);
                         } else {
                             invalid_bytecode!("dup-empty-stack");
                         }
                     }
-                    Op::StackRef(n) => {
-                        let offset = 1 + *n as usize;
-                        let len = stk!().len();
+                    &Op::StackRef(n) => {
+                        let offset = 1 + n as usize;
                         debug_assert!(
                             !VERIFIED || offset <= depth!(frame_base),
                             "verified bytecode underflowed its proven stack depth"
                         );
-                        if VERIFIED || (cursor.len >= frame_base && offset <= depth!(frame_base)) {
+                        if VERIFIED
+                            || (cursor.len_slots() >= frame_base && offset <= depth!(frame_base))
+                        {
                             // Valid bytecode references an existing stack slot.
                             // Keep the hot path to one explicit check and avoid
                             // the slice indexer's second bounds check.
-                            let val = unsafe { *stk!().get_unchecked(len - offset) };
+                            let val = unsafe { cursor.peek_back(offset) };
 
                             // GNU's Bstack_ref handlers perform PUSH + NEXT,
                             // and an adjacent Breturn immediately reads TOP;
@@ -7471,16 +7628,16 @@ impl<'a> Vm<'a> {
                             // first so malformed max-stack metadata retains
                             // Neomacs's existing error behavior and site.
                             // SAFETY: seal_ops — a non-Return op is never
-                            // last, so `pc_local` is in bounds here.
-                            let next = unsafe { &*ops_ptr.add(pc_local) };
+                            // last, so `pc_ptr` is in bounds here.
+                            let next = unsafe { pc_ptr.read() };
                             if allow_skip_ops && matches!(next, Op::Return) {
                                 ensure_stack_push_capacity!();
-                                pc_local += 1;
+                                pc_ptr = unsafe { pc_ptr.add(1) };
                                 if OWNER {
                                     owner_dispatches += 1;
                                 }
                                 #[cfg(feature = "vm-profile")]
-                                vm_profile::bump(next);
+                                vm_profile::bump(&next);
                                 return_value!(val);
                             }
                             stk_push!(val);
@@ -7488,55 +7645,54 @@ impl<'a> Vm<'a> {
                             invalid_bytecode!("stack-ref-out-of-range");
                         }
                     }
-                    Op::StackSet(n) => {
-                        let len = stk!().len();
+                    &Op::StackSet(n) => {
                         debug_assert!(
-                            !VERIFIED || depth!(frame_base) > *n as usize,
+                            !VERIFIED || depth!(frame_base) > n as usize,
                             "verified bytecode underflowed its proven stack depth"
                         );
-                        if !VERIFIED && cursor.len <= frame_base {
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
                             invalid_bytecode!("stack-set-empty-stack");
                         }
-                        let n = *n as usize;
+                        let n = n as usize;
                         if n == 0 {
-                            stk!().pop();
+                            unsafe { cursor.shrink_by(1) };
                             continue;
                         }
-                        if VERIFIED || (cursor.len >= frame_base && n < depth!(frame_base)) {
-                            let val = unsafe { *cursor.get_unchecked(len - 1) };
-                            let idx = len - 1 - n;
-                            unsafe { *cursor.get_unchecked_mut(idx) = val };
-                            cursor.len = len - 1;
+                        if VERIFIED || (cursor.len_slots() >= frame_base && n < depth!(frame_base))
+                        {
+                            let val = unsafe { cursor.pop_unchecked() };
+                            unsafe { *cursor.peek_back_mut(n) = val };
                         } else {
                             invalid_bytecode!("stack-set-out-of-range");
                         }
                     }
-                    Op::DiscardN(raw) => {
+                    &Op::DiscardN(raw) => {
                         let preserve_tos = (raw & 0x80) != 0;
                         let n = (raw & 0x7F) as usize;
                         if n == 0 {
                             continue;
                         }
-                        let len = stk!().len();
                         // Proved bodies already have `n` (and `n + 1` when
                         // preserving TOS) operands in this frame.
-                        if !VERIFIED && (cursor.len < frame_base || n > depth!(frame_base)) {
+                        if !VERIFIED && (cursor.len_slots() < frame_base || n > depth!(frame_base))
+                        {
                             invalid_bytecode!("discard-n-out-of-range");
                         }
                         if preserve_tos {
-                            if !VERIFIED && (cursor.len < frame_base || n >= depth!(frame_base)) {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || n >= depth!(frame_base))
+                            {
                                 invalid_bytecode!("discard-n-preserve-tos-out-of-range");
                             }
-                            let top = unsafe { *cursor.get_unchecked(len - 1) };
-                            let target = len - 1 - n;
-                            unsafe { *cursor.get_unchecked_mut(target) = top };
+                            let top = unsafe { *cursor.top_ref() };
+                            unsafe { *cursor.peek_back_mut(n + 1) = top };
                         }
-                        cursor.len = len - n;
+                        unsafe { cursor.shrink_by(n) };
                     }
 
                     // -- Variable access --
-                    Op::VarRef(idx) => {
-                        let name_id = sym_id_at(constants, *idx);
+                    &Op::VarRef(idx) => {
+                        let name_id = sym_id_at(constants, idx);
                         // Task-4 profiling: class + per-symbol VarRef breakdown
                         // (the BLV-fraction counter the T1 report flagged missing).
                         #[cfg(feature = "vm-profile")]
@@ -7544,12 +7700,12 @@ impl<'a> Vm<'a> {
                             let (class, via_alias) = self.vm_profile_classify_varref(name_id);
                             vm_profile::bump_varref(name_id, class, via_alias);
                         }
-                        let val = vm_try!(self.fast_path_var_ref(name_id));
+                        let val = vm_try_no_gc!(self.fast_path_var_ref(name_id));
                         stk_push!(val);
                     }
-                    Op::VarSet(idx) => {
-                        let name_id = sym_id_at(constants, *idx);
-                        let val = stk!().pop().unwrap_or(Value::NIL);
+                    &Op::VarSet(idx) => {
+                        let name_id = sym_id_at(constants, idx);
+                        let val = unsafe { cursor.pop_unchecked() };
                         // A plain cell is one store that cannot reach a safe
                         // point, so it needs none of the frame rooting below;
                         // nor does a cached buffer-local or forwarded store.
@@ -7567,7 +7723,7 @@ impl<'a> Vm<'a> {
                             },));
                         }
                     }
-                    Op::VarBind(idx) => {
+                    &Op::VarBind(idx) => {
                         // GNU bytecode.c Bvarbind: `specbind (vectorp[arg], POP);`
                         // — always a dynamic binding, no lexical fallback. The
                         // byte-compiler (bytecomp.el byte-compile-bind) emits
@@ -7586,7 +7742,7 @@ impl<'a> Vm<'a> {
                         // cconv.el — declared special locally but not globally) to
                         // the lexenv, where they are invisible to other functions
                         // called from the let body and surface as `void-variable`.
-                        let name_id = sym_id_at(constants, *idx);
+                        let name_id = sym_id_at(constants, idx);
                         let val = stk!().pop().unwrap_or(Value::NIL);
                         let bind_depth = self.ctx.specpdl.len();
                         // vm_try publishes the stack because specbind can run
@@ -7597,11 +7753,11 @@ impl<'a> Vm<'a> {
                         vm_try!(self.ctx.try_specbind(name_id, val));
                         aux_stack.current_mut().bind_stack.push(bind_depth);
                     }
-                    Op::Unbind(n) => {
+                    &Op::Unbind(n) => {
                         let target = aux_stack
                             .current_mut()
                             .bind_stack
-                            .consume(*n as usize, self.ctx.specpdl.len());
+                            .consume(n as usize, self.ctx.specpdl.len());
                         // Cleanup watcher/unwind-protect exits, and a count the
                         // frame does not own, supersede normal bytecode
                         // execution and re-enter the VM's nonlocal dispatcher
@@ -7615,9 +7771,9 @@ impl<'a> Vm<'a> {
                     }
 
                     // -- Function calls --
-                    Op::Call(n) => {
-                        let n = *n as usize;
-                        let len = stk!().len();
+                    &Op::Call(n) => {
+                        let n = n as usize;
+                        let len = cursor.len_slots();
                         debug_assert!(
                             !VERIFIED || depth!(frame_base) > n,
                             "verified bytecode called with no function operand"
@@ -7630,9 +7786,9 @@ impl<'a> Vm<'a> {
                         // (`src/bytecode.c`: DISCARD then `call_fun = TOP`).
                         let (args_start, stack_after_call, func_val) = if VERIFIED {
                             let args_start = len - n;
-                            // SAFETY: the proof above gives args_start >= 1 and
-                            // args_start - 1 < len.
-                            let func_val = unsafe { *stk!().get_unchecked(args_start - 1) };
+                            // SAFETY: the proof above gives `n + 1 <= depth`,
+                            // so `peek_back(n + 1)` reads the callee slot.
+                            let func_val = unsafe { cursor.peek_back(n + 1) };
                             (args_start, args_start - 1, func_val)
                         } else {
                             // Call consumes the function plus n arguments.
@@ -7649,7 +7805,7 @@ impl<'a> Vm<'a> {
                         // non-constant site, the function of an `apply`, the
                         // callback of a mapping builtin -- into the source's
                         // call-site table (`jit::feedback`). The call-site index
-                        // is `pc_local - 1` (pc was advanced past Call above).
+                        // is `pc_index!() - 1` (pc was advanced past Call above).
                         // GC-safe: the table holds symbol ids and source
                         // identities, never a Value. Off unless
                         // `NEOVM_JIT_FEEDBACK` records (one field compare).
@@ -7664,7 +7820,7 @@ impl<'a> Vm<'a> {
                                 Value::NIL
                             };
                             func.jit_runtime().record_call_target(
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 func,
                                 func_val,
                                 arg0,
@@ -7688,7 +7844,7 @@ impl<'a> Vm<'a> {
                             let (site_key, kind) = self.vm_profile_classify_call(func_val);
                             vm_profile::bump_call_site(
                                 func as *const ByteCodeFunction as usize,
-                                (pc_local - 1) as u32,
+                                (pc_index!() - 1) as u32,
                                 site_key,
                                 kind,
                             );
@@ -7699,7 +7855,7 @@ impl<'a> Vm<'a> {
                         // must not run.
                         poll_quit!(bc_position);
                         if ITU_ACTIVE {
-                            self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
+                            self.ctx.itu.vm_note_call_pc(frame_base, pc_index!() - 1);
                         }
                         // GNU `bytecode.c:795-799`: Bcall records its frame and
                         // then tests `debug_on_next_call`.  Only `Bcall` does --
@@ -7818,7 +7974,9 @@ impl<'a> Vm<'a> {
                                         .as_ref()
                                         .is_some_and(super::owner_mode::OwnerPollWords::pending)
                                     {
-                                        pc_local -= 1;
+                                        // SAFETY: `pc_ptr` was just incremented past `Op::Call`,
+                                        // so `pc_ptr.sub(1)` points back to that `Op::Call`.
+                                        pc_ptr = unsafe { pc_ptr.sub(1) };
                                         owner_dispatches -= 1;
                                         continue;
                                     }
@@ -7932,10 +8090,7 @@ impl<'a> Vm<'a> {
                                 publish_phase!();
                                 resume_flow!(flow)
                             };
-                            callers
-                                .active_mut()
-                                .save_execution_state(pc_local, osr_tried);
-                            *driver_quitcounter = quitcounter;
+                            callers.active_mut().set_pc(pc_index!());
                             let caller_depth = InterpreterDriverDepth::from_suspended_callers(
                                 callers.suspended_len(),
                             );
@@ -8139,10 +8294,7 @@ impl<'a> Vm<'a> {
                                     // it and take the same live-cursor
                                     // installation as the cached fast path.
                                     rejoin_phase_checked!();
-                                    callers
-                                        .active_mut()
-                                        .save_execution_state(pc_local, osr_tried);
-                                    *driver_quitcounter = quitcounter;
+                                    callers.active_mut().set_pc(pc_index!());
                                     let caller_depth =
                                         InterpreterDriverDepth::from_suspended_callers(
                                             callers.suspended_len(),
@@ -8175,8 +8327,8 @@ impl<'a> Vm<'a> {
                         stk!().truncate(stack_after_call);
                         stk_push!(result);
                     }
-                    Op::Apply(n) => {
-                        let n = *n as usize;
+                    &Op::Apply(n) => {
+                        let n = n as usize;
                         poll_quit!(bc_position);
                         // funcall/apply re-enter bytecode through the mirror;
                         // publish the active frame's position first (the quit
@@ -8209,10 +8361,10 @@ impl<'a> Vm<'a> {
                     // Backward branches mirror GNU `bytecode.c:op_branch`: an
                     // unsigned byte `quitcounter` is incremented only for backward
                     // jumps, and `maybe_gc(); maybe_quit();` runs when it wraps.
-                    Op::Goto(addr) => {
+                    &Op::Goto(addr) => {
                         if ITU_ACTIVE
                             && let Some((entry_depth, frame)) = &itu_source_depth
-                            && let Some(event) = frame.source_depth_at(pc_local - 1)
+                            && let Some(event) = frame.source_depth_at(pc_index!() - 1)
                         {
                             use crate::emacs_core::eval::ItuSourceDepth;
                             match event {
@@ -8223,7 +8375,7 @@ impl<'a> Vm<'a> {
                                     {
                                         self.ctx.depth += 1;
                                     } else {
-                                        self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
+                                        self.ctx.itu.vm_note_call_pc(frame_base, pc_index!() - 1);
                                         release_bytecode_frame(self.ctx, bc_position);
                                         vm_try!(self.ctx.enter_interpreted_eval_depth());
                                     }
@@ -8233,71 +8385,65 @@ impl<'a> Vm<'a> {
                                 }
                             }
                         }
-                        branch_to!(*addr as usize);
+                        branch_to!(addr as usize);
                     }
-                    Op::GotoIfNil(addr) => {
-                        let len = cursor.len;
+                    &Op::GotoIfNil(addr) => {
                         debug_assert!(
                             !VERIFIED || depth!(frame_base) > 0,
                             "verified bytecode underflowed its proven stack depth"
                         );
-                        if !VERIFIED && cursor.len <= frame_base {
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
                             invalid_bytecode!("goto-if-nil-empty-stack");
                         }
-                        let val = unsafe { *cursor.get_unchecked(len - 1) };
-                        cursor.len = len - 1;
+                        let val = unsafe { cursor.pop_unchecked() };
                         if val.is_nil() {
-                            branch_to!(*addr as usize);
+                            branch_to!(addr as usize);
                         }
                     }
-                    Op::GotoIfNotNil(addr) => {
-                        let len = cursor.len;
+                    &Op::GotoIfNotNil(addr) => {
                         debug_assert!(
                             !VERIFIED || depth!(frame_base) > 0,
                             "verified bytecode underflowed its proven stack depth"
                         );
-                        if !VERIFIED && cursor.len <= frame_base {
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
                             invalid_bytecode!("goto-if-not-nil-empty-stack");
                         }
-                        let val = unsafe { *cursor.get_unchecked(len - 1) };
-                        cursor.len = len - 1;
+                        let val = unsafe { cursor.pop_unchecked() };
                         if val.is_truthy() {
-                            branch_to!(*addr as usize);
+                            branch_to!(addr as usize);
                         }
                     }
-                    Op::GotoIfNilElsePop(addr) => {
-                        let len = cursor.len;
+                    &Op::GotoIfNilElsePop(addr) => {
                         debug_assert!(
                             !VERIFIED || depth!(frame_base) > 0,
                             "verified bytecode underflowed its proven stack depth"
                         );
-                        if !VERIFIED && cursor.len <= frame_base {
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
                             invalid_bytecode!("goto-if-nil-else-pop-empty-stack");
                         }
-                        if unsafe { cursor.get_unchecked(len - 1) }.is_nil() {
-                            branch_to!(*addr as usize);
+                        if unsafe { cursor.top_ref() }.is_nil() {
+                            branch_to!(addr as usize);
                         } else {
-                            cursor.len = len - 1;
+                            unsafe { cursor.shrink_by(1) };
                         }
                     }
-                    Op::GotoIfNotNilElsePop(addr) => {
-                        let len = cursor.len;
+                    &Op::GotoIfNotNilElsePop(addr) => {
                         debug_assert!(
                             !VERIFIED || depth!(frame_base) > 0,
                             "verified bytecode underflowed its proven stack depth"
                         );
-                        if !VERIFIED && cursor.len <= frame_base {
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
                             invalid_bytecode!("goto-if-not-nil-else-pop-empty-stack");
                         }
-                        if unsafe { cursor.get_unchecked(len - 1) }.is_truthy() {
-                            branch_to!(*addr as usize);
+                        if unsafe { cursor.top_ref() }.is_truthy() {
+                            branch_to!(addr as usize);
                         } else {
-                            cursor.len = len - 1;
+                            unsafe { cursor.shrink_by(1) };
                         }
                     }
                     Op::Switch => {
-                        let jump_table = stk!().pop().unwrap_or(Value::NIL);
-                        let dispatch = stk!().pop().unwrap_or(Value::NIL);
+                        let jump_table = unsafe { cursor.pop_unchecked() };
+                        let dispatch = unsafe { cursor.pop_unchecked() };
 
                         if !matches!(
                             jump_table.kind(),
@@ -8317,7 +8463,12 @@ impl<'a> Vm<'a> {
                         if let Some(target_val) = target {
                             match target_val.kind() {
                                 ValueKind::Fixnum(addr) => {
-                                    pc_local = vm_try!(resolve_switch_target(func, pc_local, addr));
+                                    let next_pc = vm_try_no_gc!(resolve_switch_target(
+                                        func,
+                                        pc_index!(),
+                                        addr
+                                    ));
+                                    set_pc_index!(next_pc);
                                 }
                                 _ => {
                                     vm_try!(Err::<(), Flow>(signal(
@@ -8331,8 +8482,8 @@ impl<'a> Vm<'a> {
                     Op::Return => {
                         // An empty frame returns nil. `pop` counts from the
                         // buffer base, so it must not run at `frame_base`.
-                        let result = if cursor.len > frame_base {
-                            stk!().pop().unwrap_or(Value::NIL)
+                        let result = if cursor.len_slots() > frame_base {
+                            unsafe { cursor.pop_unchecked() }
                         } else {
                             Value::NIL
                         };
@@ -8372,53 +8523,31 @@ impl<'a> Vm<'a> {
                     }
 
                     Op::SaveWindowExcursion => {
-                        // GNU bytecode.c Bsave_window_excursion (opcode 139):
-                        // Pop body form list, evaluate with Fprogn inside
-                        // a real window-configuration save/restore.
-                        //
-                        // GNU `src/bytecode.c:945-952`:
-                        //
-                        //   record_unwind_protect (restore_window_configuration,
-                        //                          Fcurrent_window_configuration (Qnil));
-                        //   TOP = Fprogn (TOP);
-                        //   unbind_to (count1, TOP);
-                        //
-                        // `save-some-buffers`, `map-y-or-n-p`, and other
-                        // byte-compiled Lisp still rely on this obsolete opcode.
-                        // Evaluating the body without restoring the window
-                        // configuration leaves minibuffer/window state corrupted.
                         let body = stk!().pop().unwrap_or(Value::NIL);
+                        publish_phase!();
                         let progn_form = Value::cons(Value::symbol("progn"), body);
-                        let saved = vm_try!(
-                            crate::emacs_core::builtins::SavedWindowConfiguration::capture(
+                        let saved =
+                            match crate::emacs_core::builtins::SavedWindowConfiguration::capture(
                                 self.ctx,
                                 Value::NIL,
-                            )
-                        );
-                        // GNU records the restore on the specpdl before evaluating
-                        // the body.  Use the same typed native-unwind action as the
-                        // minibuffer lifecycle, so a new Rust `?`/flow path cannot
-                        // bypass restoration.
-                        publish_phase!();
-                        // The body is evaluated here (`Fprogn`), a Lisp
-                        // re-entry that charges from the mirror: publish the
-                        // active frame's position first, as GNU's bc->fp
-                        // still names this frame during the body.
+                            ) {
+                                Ok(saved) => saved,
+                                Err(flow) => resume_flow!(flow),
+                            };
                         release_bytecode_frame(self.ctx, bc_position);
                         let root_scope = self.ctx.save_vm_roots();
                         self.push_dynamic_vm_root(progn_form);
                         let body_result = self.ctx.with_unwind_scope(|ctx| {
-                        ctx.record_native_unwind(
-                            crate::emacs_core::eval::NativeUnwindAction::RestoreWindowConfiguration {
-                                configuration: saved,
-                                options: crate::emacs_core::builtins::WindowConfigurationRestoreOptions::default(),
-                            },
-                        );
-                        ctx.eval_sub(progn_form)
-                    });
+                            ctx.record_native_unwind(
+                                crate::emacs_core::eval::NativeUnwindAction::RestoreWindowConfiguration {
+                                    configuration: saved,
+                                    options: crate::emacs_core::builtins::WindowConfigurationRestoreOptions::default(),
+                                },
+                            );
+                            ctx.eval_sub(progn_form)
+                        });
                         self.ctx.restore_vm_roots(root_scope);
                         rejoin_phase_checked!();
-
                         match body_result {
                             Ok(result) => {
                                 stk_push!(result);
@@ -8434,13 +8563,14 @@ impl<'a> Vm<'a> {
                     // Inline fixnum fast paths match GNU Emacs bytecode.c design:
                     // the bytecode opcode IS the contract — no override check needed.
                     Op::Add => {
-                        let fallback = {
-                            let len = cursor.len;
-                            if !VERIFIED && (cursor.len < frame_base || depth!(frame_base) < 2) {
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
                                 invalid_bytecode!("add-stack-underflow");
                             }
-                            let b = unsafe { *cursor.get_unchecked(len - 1) };
-                            let a = unsafe { *cursor.get_unchecked(len - 2) };
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
                             if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
                                 & FIXNUM_CHECK_MASK)
                                 == 0
@@ -8452,300 +8582,265 @@ impl<'a> Vm<'a> {
                                 if let Some(encoded) = fixnum_tagged_i64(a).checked_add(rhs_payload)
                                 {
                                     unsafe {
-                                        *cursor.get_unchecked_mut(len - 2) = {
+                                        *cursor.peek_back_mut(2) = {
                                             /* SAFETY: bytecode word */
                                             Value::from_bits(encoded as usize)
                                         };
+                                        cursor.shrink_by(1);
                                     }
-                                    cursor.len = len - 1;
-                                    None
+                                    false
                                 } else {
-                                    // LEAVE both operands on the stack. `vm_try!`
-                                    // publishes the cursor before the call, so
-                                    // they stay rooted on `bc_buf` for its whole
-                                    // duration -- no copy into a `LispArgVec`, no
-                                    // root frame, no per-argument root push. This
-                                    // is GNU's `Bplus` slow arm, which is
-                                    // `Fplus (2, &TOP)`: a pointer INTO the live
-                                    // stack. Popping first (as this did) put the
-                                    // operands above the published length, which
-                                    // is precisely what forced the copy and the
-                                    // explicit rooting.
-                                    Some(len - 2)
+                                    // LEAVE both operands on the stack; see comment below.
+                                    true
                                 }
                             } else {
-                                Some(len - 2)
+                                true
                             }
                         };
-                        if let Some(args_start) = fallback {
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Add,
                                 args_start,
                                 2
                             ));
-                            cursor.len = args_start;
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Sub => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
-                        if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
-                            & FIXNUM_CHECK_MASK)
-                            == 0
-                        {
-                            // T(n) = 4*n+2. T(b)-2 is representable for every
-                            // fixnum; the checked final tagged result fits i64 iff
-                            // the Lisp sum/difference fits the fixnum payload.
-                            let rhs_payload = fixnum_tagged_i64(b) - FIXNUM_CHECK_VALUE as i64;
-                            if let Some(encoded) = fixnum_tagged_i64(a).checked_sub(rhs_payload) {
-                                stk!()[len - 2] = unsafe {
-                                    /* SAFETY: bytecode word */
-                                    Value::from_bits(encoded as usize)
-                                };
-                                stk!().pop();
-                            } else {
-                                let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                    func,
-                                    pc_local - 1,
-                                    ArithGenericKind::Sub,
-                                    len - 2,
-                                    2
-                                ));
-                                stk!().truncate(len - 2);
-                                stk_push!(result);
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
+                                invalid_bytecode!("sub-stack-underflow");
                             }
-                        } else {
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
+                            if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
+                                & FIXNUM_CHECK_MASK)
+                                == 0
+                            {
+                                let rhs_payload = fixnum_tagged_i64(b) - FIXNUM_CHECK_VALUE as i64;
+                                if let Some(encoded) = fixnum_tagged_i64(a).checked_sub(rhs_payload)
+                                {
+                                    unsafe {
+                                        *cursor.peek_back_mut(2) = {
+                                            /* SAFETY: bytecode word */
+                                            Value::from_bits(encoded as usize)
+                                        };
+                                        cursor.shrink_by(1);
+                                    }
+                                    false
+                                } else {
+                                    true
+                                }
+                            } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Sub,
-                                len - 2,
+                                args_start,
                                 2
                             ));
-                            stk!().truncate(len - 2);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Mul => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
-                        if a.is_fixnum() && b.is_fixnum() {
-                            let av = a.xfixnum();
-                            let bv = b.xfixnum();
-                            if let Some(res) = av.checked_mul(bv) {
-                                if (Value::MOST_NEGATIVE_FIXNUM..=Value::MOST_POSITIVE_FIXNUM)
-                                    .contains(&res)
-                                {
-                                    stk!()[len - 2] = Value::fixnum(res);
-                                    stk!().pop();
-                                } else {
-                                    let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                        func,
-                                        pc_local - 1,
-                                        ArithGenericKind::Mul,
-                                        len - 2,
-                                        2
-                                    ));
-                                    stk!().truncate(len - 2);
-                                    stk_push!(result);
-                                }
-                            } else {
-                                let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                    func,
-                                    pc_local - 1,
-                                    ArithGenericKind::Mul,
-                                    len - 2,
-                                    2
-                                ));
-                                stk!().truncate(len - 2);
-                                stk_push!(result);
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
+                                invalid_bytecode!("mul-stack-underflow");
                             }
-                        } else {
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
+                            if a.is_fixnum()
+                                && b.is_fixnum()
+                                && let Some(res) = a.xfixnum().checked_mul(b.xfixnum())
+                                && (Value::MOST_NEGATIVE_FIXNUM..=Value::MOST_POSITIVE_FIXNUM)
+                                    .contains(&res)
+                            {
+                                unsafe {
+                                    *cursor.peek_back_mut(2) = Value::fixnum(res);
+                                    cursor.shrink_by(1);
+                                }
+                                false
+                            } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Mul,
-                                len - 2,
+                                args_start,
                                 2
                             ));
-                            stk!().truncate(len - 2);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Div => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
-                        if let (Some(av), Some(bv)) = (a.as_fixnum_value(), b.as_fixnum_value()) {
-                            if let Some(res) = av.checked_div(bv) {
-                                stk!()[len - 2] = Value::from_fixnum(res);
-                                stk!().pop();
-                            } else {
-                                let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                    func,
-                                    pc_local - 1,
-                                    ArithGenericKind::Div,
-                                    len - 2,
-                                    2
-                                ));
-                                stk!().truncate(len - 2);
-                                stk_push!(result);
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
+                                invalid_bytecode!("div-stack-underflow");
                             }
-                        } else {
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
+                            if let (Some(av), Some(bv)) = (a.as_fixnum_value(), b.as_fixnum_value())
+                                && let Some(res) = av.checked_div(bv)
+                            {
+                                unsafe {
+                                    *cursor.peek_back_mut(2) = Value::from_fixnum(res);
+                                    cursor.shrink_by(1);
+                                }
+                                false
+                            } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Div,
-                                len - 2,
+                                args_start,
                                 2
                             ));
-                            stk!().truncate(len - 2);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Rem => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
-                        if a.is_fixnum() && b.is_fixnum() {
-                            let av = a.xfixnum();
-                            let bv = b.xfixnum();
-                            if bv != 0 {
-                                stk!()[len - 2] = Value::fixnum(av % bv);
-                                stk!().pop();
-                            } else {
-                                let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                    func,
-                                    pc_local - 1,
-                                    ArithGenericKind::Rem,
-                                    len - 2,
-                                    2
-                                ));
-                                stk!().truncate(len - 2);
-                                stk_push!(result);
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
+                                invalid_bytecode!("rem-stack-underflow");
                             }
-                        } else {
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
+                            if a.is_fixnum() && b.is_fixnum() && b.xfixnum() != 0 {
+                                unsafe {
+                                    *cursor.peek_back_mut(2) =
+                                        Value::fixnum(a.xfixnum() % b.xfixnum());
+                                    cursor.shrink_by(1);
+                                }
+                                false
+                            } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Rem,
-                                len - 2,
+                                args_start,
                                 2
                             ));
-                            stk!().truncate(len - 2);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Add1 => {
-                        let fallback = {
-                            let len = cursor.len;
-                            if !VERIFIED && cursor.len <= frame_base {
+                        let needs_fallback = {
+                            if !VERIFIED && cursor.len_slots() <= frame_base {
                                 invalid_bytecode!("add1-empty-stack");
                             }
-                            let top = unsafe { *cursor.get_unchecked(len - 1) };
-                            if top.is_fixnum() {
-                                // A unit payload step changes the tagged word by four; signed
-                                // overflow is exactly the Lisp fixnum boundary.
-                                if let Some(encoded) =
-                                    fixnum_tagged_i64(top).checked_add(1_i64 << FIXNUM_SHIFT)
-                                {
-                                    unsafe {
-                                        *cursor.get_unchecked_mut(len - 1) = {
-                                            /* SAFETY: bytecode word */
-                                            Value::from_bits(encoded as usize)
-                                        };
-                                    }
-                                    None
-                                } else {
-                                    // Operand stays on the stack; see Op::Add.
-                                    Some(len - 1)
-                                }
+                            let top = unsafe { cursor.top_mut() };
+                            if top.is_fixnum()
+                                && let Some(encoded) =
+                                    fixnum_tagged_i64(*top).checked_add(1_i64 << FIXNUM_SHIFT)
+                            {
+                                // SAFETY: `encoded` preserves fixnum tag bits without overflow.
+                                *top = unsafe { Value::from_bits(encoded as usize) };
+                                false
                             } else {
-                                Some(len - 1)
+                                true
                             }
                         };
-                        if let Some(args_start) = fallback {
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 1;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Add1,
                                 args_start,
                                 1
                             ));
-                            cursor.len = args_start;
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Sub1 => {
-                        let top = *stk!().last().unwrap();
-                        if top.is_fixnum() {
-                            // A unit payload step changes the tagged word by four; signed
-                            // overflow is exactly the Lisp fixnum boundary.
-                            if let Some(encoded) =
-                                fixnum_tagged_i64(top).checked_sub(1_i64 << FIXNUM_SHIFT)
-                            {
-                                *stk!().last_mut().unwrap() = unsafe {
-                                    /* SAFETY: bytecode word */
-                                    Value::from_bits(encoded as usize)
-                                };
-                            } else {
-                                let args_start = stk!().len() - 1;
-                                let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                    func,
-                                    pc_local - 1,
-                                    ArithGenericKind::Sub1,
-                                    args_start,
-                                    1
-                                ));
-                                stk!().truncate(args_start);
-                                stk_push!(result);
+                        let needs_fallback = {
+                            if !VERIFIED && cursor.len_slots() <= frame_base {
+                                invalid_bytecode!("sub1-empty-stack");
                             }
-                        } else {
-                            let args_start = stk!().len() - 1;
+                            let top = unsafe { cursor.top_mut() };
+                            if top.is_fixnum()
+                                && let Some(encoded) =
+                                    fixnum_tagged_i64(*top).checked_sub(1_i64 << FIXNUM_SHIFT)
+                            {
+                                // SAFETY: `encoded` preserves fixnum tag bits without overflow.
+                                *top = unsafe { Value::from_bits(encoded as usize) };
+                                false
+                            } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 1;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Sub1,
                                 args_start,
                                 1
                             ));
-                            stk!().truncate(args_start);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Negate => {
-                        let top = *stk!().last().unwrap();
-                        if top.is_fixnum() {
-                            let n = top.xfixnum();
-                            if n != Value::MOST_NEGATIVE_FIXNUM {
-                                *stk!().last_mut().unwrap() = Value::fixnum(-n);
-                            } else {
-                                let args_start = stk!().len() - 1;
-                                let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                    func,
-                                    pc_local - 1,
-                                    ArithGenericKind::Negate,
-                                    args_start,
-                                    1
-                                ));
-                                stk!().truncate(args_start);
-                                stk_push!(result);
+                        let needs_fallback = {
+                            if !VERIFIED && cursor.len_slots() <= frame_base {
+                                invalid_bytecode!("negate-empty-stack");
                             }
-                        } else {
-                            let args_start = stk!().len() - 1;
+                            let top = unsafe { cursor.top_mut() };
+                            if top.is_fixnum() && top.xfixnum() != Value::MOST_NEGATIVE_FIXNUM {
+                                *top = Value::fixnum(-top.xfixnum());
+                                false
+                            } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 1;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Negate,
                                 args_start,
                                 1
                             ));
-                            stk!().truncate(args_start);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
@@ -8753,182 +8848,239 @@ impl<'a> Vm<'a> {
                     // -- Comparison --
                     // Inline fixnum fast paths match GNU Emacs bytecode.c.
                     Op::Eqlsign => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
-                        if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
-                            & FIXNUM_CHECK_MASK)
-                            == 0
-                        {
-                            stk!()[len - 2] = if a.bits() == b.bits() {
-                                Value::T
-                            } else {
-                                Value::NIL
-                            };
-                            stk!().pop();
-                        } else {
-                            let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
-                                pc_local - 1,
-                                ArithGenericKind::NumEq,
-                                len - 2,
-                                2
-                            ));
-                            stk!().truncate(len - 2);
-                            stk_push!(result);
-                        }
-                    }
-                    Op::Gtr => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
-                        if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
-                            & FIXNUM_CHECK_MASK)
-                            == 0
-                        {
-                            stk!()[len - 2] = if fixnum_gt(a, b) {
-                                Value::T
-                            } else {
-                                Value::NIL
-                            };
-                            stk!().pop();
-                        } else {
-                            let result = vm_try!(self.call_arith_builtin_from_stack_args(
-                                func,
-                                pc_local - 1,
-                                ArithGenericKind::Gt,
-                                len - 2,
-                                2
-                            ));
-                            stk!().truncate(len - 2);
-                            stk_push!(result);
-                        }
-                    }
-                    Op::Lss => {
-                        let fallback = {
-                            let len = cursor.len;
-                            if !VERIFIED && (cursor.len < frame_base || depth!(frame_base) < 2) {
-                                invalid_bytecode!("lss-stack-underflow");
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
+                                invalid_bytecode!("eqlsign-stack-underflow");
                             }
-                            let b = unsafe { *cursor.get_unchecked(len - 1) };
-                            let a = unsafe { *cursor.get_unchecked(len - 2) };
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
                             if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
                                 & FIXNUM_CHECK_MASK)
                                 == 0
                             {
                                 unsafe {
-                                    *cursor.get_unchecked_mut(len - 2) = if fixnum_lt(a, b) {
+                                    *cursor.peek_back_mut(2) = if a.bits() == b.bits() {
                                         Value::T
                                     } else {
                                         Value::NIL
                                     };
+                                    cursor.shrink_by(1);
                                 }
-                                cursor.len = len - 1;
-                                None
+                                false
                             } else {
-                                // Operands stay on the stack; see Op::Add.
-                                Some(len - 2)
+                                true
                             }
                         };
-                        if let Some(args_start) = fallback {
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
+                                ArithGenericKind::NumEq,
+                                args_start,
+                                2
+                            ));
+                            unsafe { cursor.set_len_unchecked(args_start) };
+                            stk_push!(result);
+                        }
+                    }
+                    Op::Gtr => {
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
+                                invalid_bytecode!("gtr-stack-underflow");
+                            }
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
+                            if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
+                                & FIXNUM_CHECK_MASK)
+                                == 0
+                            {
+                                unsafe {
+                                    *cursor.peek_back_mut(2) = if fixnum_gt(a, b) {
+                                        Value::T
+                                    } else {
+                                        Value::NIL
+                                    };
+                                    cursor.shrink_by(1);
+                                }
+                                false
+                            } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
+                            let result = vm_try!(self.call_arith_builtin_from_stack_args(
+                                func,
+                                pc_index!() - 1,
+                                ArithGenericKind::Gt,
+                                args_start,
+                                2
+                            ));
+                            unsafe { cursor.set_len_unchecked(args_start) };
+                            stk_push!(result);
+                        }
+                    }
+                    Op::Lss => {
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
+                                invalid_bytecode!("lss-stack-underflow");
+                            }
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
+                            if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
+                                & FIXNUM_CHECK_MASK)
+                                == 0
+                            {
+                                unsafe {
+                                    *cursor.peek_back_mut(2) = if fixnum_lt(a, b) {
+                                        Value::T
+                                    } else {
+                                        Value::NIL
+                                    };
+                                    cursor.shrink_by(1);
+                                }
+                                false
+                            } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
+                            let result = vm_try!(self.call_arith_builtin_from_stack_args(
+                                func,
+                                pc_index!() - 1,
                                 ArithGenericKind::Lt,
                                 args_start,
                                 2
                             ));
-                            cursor.len = args_start;
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Leq => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
-                        if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
-                            & FIXNUM_CHECK_MASK)
-                            == 0
-                        {
-                            stk!()[len - 2] = if fixnum_le(a, b) {
-                                Value::T
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
+                                invalid_bytecode!("leq-stack-underflow");
+                            }
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
+                            if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
+                                & FIXNUM_CHECK_MASK)
+                                == 0
+                            {
+                                unsafe {
+                                    *cursor.peek_back_mut(2) = if fixnum_le(a, b) {
+                                        Value::T
+                                    } else {
+                                        Value::NIL
+                                    };
+                                    cursor.shrink_by(1);
+                                }
+                                false
                             } else {
-                                Value::NIL
-                            };
-                            stk!().pop();
-                        } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Le,
-                                len - 2,
+                                args_start,
                                 2
                             ));
-                            stk!().truncate(len - 2);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Geq => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
-                        if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
-                            & FIXNUM_CHECK_MASK)
-                            == 0
-                        {
-                            stk!()[len - 2] = if fixnum_ge(a, b) {
-                                Value::T
+                        let needs_fallback = {
+                            if !VERIFIED
+                                && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                            {
+                                invalid_bytecode!("geq-stack-underflow");
+                            }
+                            let b = unsafe { cursor.peek_back(1) };
+                            let a = unsafe { cursor.peek_back(2) };
+                            if (((a.bits() ^ FIXNUM_CHECK_VALUE) | (b.bits() ^ FIXNUM_CHECK_VALUE))
+                                & FIXNUM_CHECK_MASK)
+                                == 0
+                            {
+                                unsafe {
+                                    *cursor.peek_back_mut(2) = if fixnum_ge(a, b) {
+                                        Value::T
+                                    } else {
+                                        Value::NIL
+                                    };
+                                    cursor.shrink_by(1);
+                                }
+                                false
                             } else {
-                                Value::NIL
-                            };
-                            stk!().pop();
-                        } else {
+                                true
+                            }
+                        };
+                        if needs_fallback {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Ge,
-                                len - 2,
+                                args_start,
                                 2
                             ));
-                            stk!().truncate(len - 2);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Max => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
+                        let b = unsafe { cursor.peek_back(1) };
+                        let a = unsafe { cursor.peek_back(2) };
                         if a.is_fixnum() && b.is_fixnum() {
-                            stk!()[len - 2] = if fixnum_ge(a, b) { a } else { b };
-                            stk!().pop();
+                            unsafe {
+                                *cursor.peek_back_mut(2) = if fixnum_ge(a, b) { a } else { b };
+                                cursor.shrink_by(1);
+                            }
                         } else {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Max,
-                                len - 2,
+                                args_start,
                                 2
                             ));
-                            stk!().truncate(len - 2);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
                     Op::Min => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
+                        let b = unsafe { cursor.peek_back(1) };
+                        let a = unsafe { cursor.peek_back(2) };
                         if a.is_fixnum() && b.is_fixnum() {
-                            stk!()[len - 2] = if fixnum_le(a, b) { a } else { b };
-                            stk!().pop();
+                            unsafe {
+                                *cursor.peek_back_mut(2) = if fixnum_le(a, b) { a } else { b };
+                                cursor.shrink_by(1);
+                            }
                         } else {
+                            let args_start = cursor.len_slots() - 2;
                             let result = vm_try!(self.call_arith_builtin_from_stack_args(
                                 func,
-                                pc_local - 1,
+                                pc_index!() - 1,
                                 ArithGenericKind::Min,
-                                len - 2,
+                                args_start,
                                 2
                             ));
-                            stk!().truncate(len - 2);
+                            unsafe { cursor.set_len_unchecked(args_start) };
                             stk_push!(result);
                         }
                     }
@@ -8937,30 +9089,19 @@ impl<'a> Vm<'a> {
                     // Inline car/cdr/car-safe/cdr-safe match GNU Emacs exactly:
                     // direct cons field access, nil passthrough, error on wrong type.
                     Op::Car => {
-                        let top = if VERIFIED {
-                            debug_assert!(depth!(frame_base) > 0);
-                            let index = cursor.len - 1;
-                            // SAFETY: decode.rs:455-474 unary rule (1, 0) and
-                            // its :544 depth gate prove this frame owns index.
-                            unsafe { cursor.get_unchecked_mut(index) }
-                        } else {
-                            stk!().last_mut().unwrap()
-                        };
-                        if !observe_collections && top.is_cons() {
-                            *top = if OWNER {
-                                top.cons_car_atomic()
-                            } else {
-                                top.cons_car_unobserved()
-                            };
-                            continue;
-                        }
+                        // SAFETY: both `VERIFIED` (decode.rs unary rule) and
+                        // `!VERIFIED` (opcode_min_operands gate at loop head)
+                        // prove at least 1 operand in this frame.
+                        let top = unsafe { cursor.top_mut() };
                         if top.is_cons() {
-                            *top = if observe_collections {
-                                Self::cons_car_observed::<OWNER>(*top)
-                            } else if OWNER {
-                                top.cons_car_atomic()
+                            *top = if !observe_collections {
+                                if OWNER {
+                                    top.cons_car_atomic()
+                                } else {
+                                    top.cons_car_unobserved()
+                                }
                             } else {
-                                top.cons_car_unobserved()
+                                Self::cons_car_observed::<OWNER>(*top)
                             };
                         } else if !top.is_nil() {
                             // GNU `Bcar`/`Bcdr` signal with the argument still
@@ -8976,36 +9117,19 @@ impl<'a> Vm<'a> {
                         // nil → nil: no change needed
                     }
                     Op::Cdr => {
-                        let top = if VERIFIED {
-                            debug_assert!(depth!(frame_base) > 0);
-                            let index = cursor.len - 1;
-                            // SAFETY: decode.rs:455-474 unary rule (1, 0) and
-                            // its :544 depth gate prove this frame owns index.
-                            unsafe { cursor.get_unchecked_mut(index) }
-                        } else {
-                            stk!().last_mut().unwrap()
-                        };
-                        if !observe_collections && top.is_cons() {
-                            *top = if OWNER {
-                                top.cons_cdr_atomic()
-                            } else {
-                                top.cons_cdr_unobserved()
-                            };
-                            continue;
-                        }
+                        // SAFETY: both `VERIFIED` and `!VERIFIED` prove >= 1 operand.
+                        let top = unsafe { cursor.top_mut() };
                         if top.is_cons() {
-                            *top = if observe_collections {
-                                Self::cons_cdr_observed::<OWNER>(*top)
-                            } else if OWNER {
-                                top.cons_cdr_atomic()
+                            *top = if !observe_collections {
+                                if OWNER {
+                                    top.cons_cdr_atomic()
+                                } else {
+                                    top.cons_cdr_unobserved()
+                                }
                             } else {
-                                top.cons_cdr_unobserved()
+                                Self::cons_cdr_observed::<OWNER>(*top)
                             };
                         } else if !top.is_nil() {
-                            // GNU `Bcar`/`Bcdr` signal with the argument still
-                            // TOP (`TOP = Fcar (TOP)`). Owner mode: it must
-                            // stay on the published stack so the ticket's
-                            // request roots it while the datum is built.
                             let val = *top;
                             vm_try!(Err::<(), Flow>(signal(
                                 LispCondition::WrongTypeArgument,
@@ -9014,37 +9138,40 @@ impl<'a> Vm<'a> {
                         }
                     }
                     Op::CarSafe => {
-                        let top = stk!().last_mut().unwrap();
+                        let top = unsafe { cursor.top_mut() };
                         *top = if top.is_cons() {
-                            if observe_collections {
-                                Self::cons_car_observed::<OWNER>(*top)
-                            } else if OWNER {
-                                top.cons_car_atomic()
+                            if !observe_collections {
+                                if OWNER {
+                                    top.cons_car_atomic()
+                                } else {
+                                    top.cons_car_unobserved()
+                                }
                             } else {
-                                top.cons_car_unobserved()
+                                Self::cons_car_observed::<OWNER>(*top)
                             }
                         } else {
                             Value::NIL
                         };
                     }
                     Op::CdrSafe => {
-                        let top = stk!().last_mut().unwrap();
+                        let top = unsafe { cursor.top_mut() };
                         *top = if top.is_cons() {
-                            if observe_collections {
-                                Self::cons_cdr_observed::<OWNER>(*top)
-                            } else if OWNER {
-                                top.cons_cdr_atomic()
+                            if !observe_collections {
+                                if OWNER {
+                                    top.cons_cdr_atomic()
+                                } else {
+                                    top.cons_cdr_unobserved()
+                                }
                             } else {
-                                top.cons_cdr_unobserved()
+                                Self::cons_cdr_observed::<OWNER>(*top)
                             }
                         } else {
                             Value::NIL
                         };
                     }
                     Op::Cons => {
-                        let len = stk!().len();
-                        let cdr_val = stk!()[len - 1];
-                        let car_val = stk!()[len - 2];
+                        let cdr_val = unsafe { cursor.peek_back(1) };
+                        let car_val = unsafe { cursor.peek_back(2) };
                         // The Context owns the heap: allocate through it
                         // directly instead of Value::cons's thread-local
                         // heap lookup (a TLS access per cons on the hottest
@@ -9062,12 +9189,13 @@ impl<'a> Vm<'a> {
                         } else {
                             self.ctx.tagged_heap.alloc_cons(car_val, cdr_val)
                         };
-                        let len = stk!().len();
-                        stk!()[len - 2] = cons;
-                        stk!().pop();
+                        unsafe {
+                            *cursor.peek_back_mut(2) = cons;
+                            cursor.shrink_by(1);
+                        }
                     }
-                    Op::List(n) => {
-                        let n = *n as usize;
+                    &Op::List(n) => {
+                        let n = n as usize;
                         unverified_frame_operands!(n, "list-underflow");
                         let start = stk!().len().saturating_sub(n);
                         // GNU bytecode.c:BlistN keeps operands on the bytecode
@@ -9112,52 +9240,58 @@ impl<'a> Vm<'a> {
                         stk_push!(result);
                     }
                     Op::Length => {
-                        let len = stk!().len();
-                        let val = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_length_1(&mut *self.ctx, val));
-                        stk!()[len - 1] = result;
+                        let val = unsafe { *cursor.top_ref() };
+                        let result = vm_try_no_gc!(builtins::builtin_length_1(&mut *self.ctx, val));
+                        unsafe { *cursor.top_mut() = result };
                     }
                     Op::Nth => {
-                        let len = stk!().len();
-                        let n = stk!()[len - 2];
-                        let list = stk!()[len - 1];
+                        let n = unsafe { cursor.peek_back(2) };
+                        let list = unsafe { cursor.peek_back(1) };
                         let result = vm_try_pure!(builtins::bytecode_nth_values(n, list));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Nthcdr => {
-                        let len = stk!().len();
-                        let n = stk!()[len - 2];
-                        let list = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_nthcdr_2(&mut *self.ctx, n, list));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                        let n = unsafe { cursor.peek_back(2) };
+                        let list = unsafe { cursor.peek_back(1) };
+                        let result =
+                            vm_try_no_gc!(builtins::builtin_nthcdr_2(&mut *self.ctx, n, list));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Elt => {
-                        let len = stk!().len();
-                        let seq = stk!()[len - 2];
-                        let idx = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_elt_2(&mut *self.ctx, seq, idx));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                        let seq = unsafe { cursor.peek_back(2) };
+                        let idx = unsafe { cursor.peek_back(1) };
+                        let result =
+                            vm_try_no_gc!(builtins::builtin_elt_2(&mut *self.ctx, seq, idx));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Setcar => {
-                        let len = stk!().len();
-                        let cell = stk!()[len - 2];
-                        let newcar = stk!()[len - 1];
+                        let cell = unsafe { cursor.peek_back(2) };
+                        let newcar = unsafe { cursor.peek_back(1) };
                         let result =
-                            vm_try!(builtins::builtin_setcar_2(&mut *self.ctx, cell, newcar));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                            vm_try_no_gc!(builtins::builtin_setcar_2(&mut *self.ctx, cell, newcar));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Setcdr => {
-                        let len = stk!().len();
-                        let cell = stk!()[len - 2];
-                        let newcdr = stk!()[len - 1];
+                        let cell = unsafe { cursor.peek_back(2) };
+                        let newcdr = unsafe { cursor.peek_back(1) };
                         let result =
-                            vm_try!(builtins::builtin_setcdr_2(&mut *self.ctx, cell, newcdr));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                            vm_try_no_gc!(builtins::builtin_setcdr_2(&mut *self.ctx, cell, newcdr));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Nconc => {
                         unverified_frame_operands!(2, "nconc-underflow");
@@ -9168,50 +9302,64 @@ impl<'a> Vm<'a> {
                         stk_push!(result);
                     }
                     Op::Nreverse => {
-                        let len = stk!().len();
-                        let value = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_nreverse_1(&mut *self.ctx, value));
-                        stk!()[len - 1] = result;
+                        let value = unsafe { *cursor.top_ref() };
+                        let result =
+                            vm_try_no_gc!(builtins::builtin_nreverse_1(&mut *self.ctx, value));
+                        unsafe { *cursor.top_mut() = result };
                     }
                     Op::Member => {
-                        let len = stk!().len();
-                        let elt = stk!()[len - 2];
-                        let list = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_member_2(&mut *self.ctx, elt, list));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                        let elt = unsafe { cursor.peek_back(2) };
+                        let list = unsafe { cursor.peek_back(1) };
+                        let result =
+                            vm_try_no_gc!(builtins::builtin_member_2(&mut *self.ctx, elt, list));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Memq => {
-                        let len = stk!().len();
-                        let elt = stk!()[len - 2];
-                        let list = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_memq_2(&mut *self.ctx, elt, list));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                        let elt = unsafe { cursor.peek_back(2) };
+                        let list = unsafe { cursor.peek_back(1) };
+                        let result =
+                            vm_try_no_gc!(builtins::builtin_memq_2(&mut *self.ctx, elt, list));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Assq => {
-                        let len = stk!().len();
-                        let key = stk!()[len - 2];
-                        let alist = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_assq_2(&mut *self.ctx, key, alist));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                        let key = unsafe { cursor.peek_back(2) };
+                        let alist = unsafe { cursor.peek_back(1) };
+                        let result =
+                            vm_try_no_gc!(builtins::builtin_assq_2(&mut *self.ctx, key, alist));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
 
                     // -- Type predicates --
-                    // -- Type predicates --
                     // Pure inline tag checks, zero function calls. Matches GNU exactly.
                     Op::Symbolp => {
-                        let top = stk!().last_mut().unwrap();
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
+                            invalid_bytecode!("symbolp-empty-stack");
+                        }
+                        let top = unsafe { cursor.top_mut() };
                         let is_sym = top.is_symbol(self.ctx.symbol_mode());
                         *top = if is_sym { Value::T } else { Value::NIL };
                     }
                     Op::Consp => {
-                        let top = stk!().last_mut().unwrap();
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
+                            invalid_bytecode!("consp-empty-stack");
+                        }
+                        let top = unsafe { cursor.top_mut() };
                         *top = if top.is_cons() { Value::T } else { Value::NIL };
                     }
                     Op::Stringp => {
-                        let top = stk!().last_mut().unwrap();
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
+                            invalid_bytecode!("stringp-empty-stack");
+                        }
+                        let top = unsafe { cursor.top_mut() };
                         *top = if top.is_string() {
                             Value::T
                         } else {
@@ -9219,7 +9367,10 @@ impl<'a> Vm<'a> {
                         };
                     }
                     Op::Listp => {
-                        let top = stk!().last_mut().unwrap();
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
+                            invalid_bytecode!("listp-empty-stack");
+                        }
+                        let top = unsafe { cursor.top_mut() };
                         *top = if top.is_cons() || top.is_nil() {
                             Value::T
                         } else {
@@ -9227,7 +9378,10 @@ impl<'a> Vm<'a> {
                         };
                     }
                     Op::Integerp => {
-                        let top = stk!().last_mut().unwrap();
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
+                            invalid_bytecode!("integerp-empty-stack");
+                        }
+                        let top = unsafe { cursor.top_mut() };
                         *top = if top.is_integer() {
                             Value::T
                         } else {
@@ -9235,7 +9389,10 @@ impl<'a> Vm<'a> {
                         };
                     }
                     Op::Numberp => {
-                        let top = stk!().last_mut().unwrap();
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
+                            invalid_bytecode!("numberp-empty-stack");
+                        }
+                        let top = unsafe { cursor.top_mut() };
                         *top = if top.is_number() {
                             Value::T
                         } else {
@@ -9243,13 +9400,19 @@ impl<'a> Vm<'a> {
                         };
                     }
                     Op::Null | Op::Not => {
-                        let top = stk!().last_mut().unwrap();
+                        if !VERIFIED && cursor.len_slots() <= frame_base {
+                            invalid_bytecode!("not-empty-stack");
+                        }
+                        let top = unsafe { cursor.top_mut() };
                         *top = if top.is_nil() { Value::T } else { Value::NIL };
                     }
                     Op::Eq => {
-                        let len = stk!().len();
-                        let b = stk!()[len - 1];
-                        let a = stk!()[len - 2];
+                        if !VERIFIED && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                        {
+                            invalid_bytecode!("eq-stack-underflow");
+                        }
+                        let b = unsafe { cursor.peek_back(1) };
+                        let a = unsafe { cursor.peek_back(2) };
                         let result = if a.bits() == b.bits() {
                             true
                         } else if self.ctx.symbols_with_pos_enabled {
@@ -9257,21 +9420,24 @@ impl<'a> Vm<'a> {
                         } else {
                             false
                         };
-                        stk!()[len - 2] = if result { Value::T } else { Value::NIL };
-                        stk!().pop();
+                        unsafe {
+                            *cursor.peek_back_mut(2) = if result { Value::T } else { Value::NIL };
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Equal => {
-                        let len = stk!().len();
-                        let a = stk!()[len - 2];
-                        let b = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_equal_2(&mut *self.ctx, a, b));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                        let a = unsafe { cursor.peek_back(2) };
+                        let b = unsafe { cursor.peek_back(1) };
+                        let result = vm_try_no_gc!(builtins::builtin_equal_2(&mut *self.ctx, a, b));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
 
                     // -- String operations --
-                    Op::Concat(n) => {
-                        let n = *n as usize;
+                    &Op::Concat(n) => {
+                        let n = n as usize;
                         unverified_frame_operands!(n, "concat-underflow");
                         let start = stk!().len().saturating_sub(n);
                         // GNU bytecode.c:BconcatN passes the stack slice directly
@@ -9288,34 +9454,47 @@ impl<'a> Vm<'a> {
                         stk_push!(result);
                     }
                     Op::StringEqual => {
-                        let len = stk!().len();
-                        let a = stk!()[len - 2];
-                        let b = stk!()[len - 1];
+                        let a = unsafe { cursor.peek_back(2) };
+                        let b = unsafe { cursor.peek_back(1) };
                         let result =
-                            vm_try!(builtins::builtin_string_equal_2(&mut *self.ctx, a, b));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                            vm_try_no_gc!(builtins::builtin_string_equal_2(&mut *self.ctx, a, b));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::StringLessp => {
-                        let len = stk!().len();
-                        let a = stk!()[len - 2];
-                        let b = stk!()[len - 1];
+                        let a = unsafe { cursor.peek_back(2) };
+                        let b = unsafe { cursor.peek_back(1) };
                         let result =
-                            vm_try!(builtins::builtin_string_lessp_2(&mut *self.ctx, a, b));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                            vm_try_no_gc!(builtins::builtin_string_lessp_2(&mut *self.ctx, a, b));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
 
                     // -- Vector operations --
                     Op::Aref => {
-                        let len = stk!().len();
-                        let array = stk!()[len - 2];
-                        let index = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_aref_values_in_vm_context_slot(
-                            &self.ctx, array, index
-                        ));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                        if !VERIFIED && (cursor.len_slots() < frame_base || depth!(frame_base) < 2)
+                        {
+                            invalid_bytecode!("aref-stack-underflow");
+                        }
+                        let array = unsafe { cursor.peek_back(2) };
+                        let index = unsafe { cursor.peek_back(1) };
+                        let result = if !observe_collections
+                            && let Some(fast) = builtins::aref_fast(array, index)
+                        {
+                            fast
+                        } else {
+                            vm_try_no_gc!(builtins::builtin_aref_values_in_vm_context_slot(
+                                &self.ctx, array, index
+                            ))
+                        };
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Aset => {
                         // GNU bytecode.c:Baset runs Faset directly, regardless
@@ -9329,9 +9508,13 @@ impl<'a> Vm<'a> {
                         ));
                         stk!().truncate(start);
                         stk_push!(result);
-                        // Re-derive live constants in case `aset` mutated this
-                        // frame's own constants vector (or triggered COW).
-                        constants = function.constants_slice();
+                        // Re-derive live constants if any bytecode constants
+                        // vector has been mutated in this process.
+                        if neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() != 0 {
+                            let (ptr, len) = reload_frame_constants_parts(function);
+                            // SAFETY: `ptr..ptr+len` is the active frame's live constants slice.
+                            constants = unsafe { std::slice::from_raw_parts(ptr, len) };
+                        }
                     }
 
                     // -- Symbol operations --
@@ -9342,11 +9525,10 @@ impl<'a> Vm<'a> {
                         stk!()[len - 1] = result;
                     }
                     Op::SymbolFunction => {
-                        let len = stk!().len();
-                        let sym = stk!()[len - 1];
+                        let sym = unsafe { *cursor.top_ref() };
                         let result =
-                            vm_try!(builtins::builtin_symbol_function_1(&mut *self.ctx, sym));
-                        stk!()[len - 1] = result;
+                            vm_try_no_gc!(builtins::builtin_symbol_function_1(&mut *self.ctx, sym));
+                        unsafe { *cursor.top_mut() = result };
                     }
                     Op::Set => {
                         let len = stk!().len();
@@ -9370,26 +9552,29 @@ impl<'a> Vm<'a> {
                         stk!().pop();
                     }
                     Op::Get => {
-                        let len = stk!().len();
-                        let sym = stk!()[len - 2];
-                        let prop = stk!()[len - 1];
-                        let result = vm_try!(builtins::builtin_get_2(&mut *self.ctx, sym, prop));
-                        stk!()[len - 2] = result;
-                        stk!().pop();
+                        let sym = unsafe { cursor.peek_back(2) };
+                        let prop = unsafe { cursor.peek_back(1) };
+                        let result =
+                            vm_try_no_gc!(builtins::builtin_get_2(&mut *self.ctx, sym, prop));
+                        unsafe {
+                            *cursor.peek_back_mut(2) = result;
+                            cursor.shrink_by(1);
+                        }
                     }
                     Op::Put => {
-                        let len = stk!().len();
-                        let sym = stk!()[len - 3];
-                        let prop = stk!()[len - 2];
-                        let val = stk!()[len - 1];
+                        let sym = unsafe { cursor.peek_back(3) };
+                        let prop = unsafe { cursor.peek_back(2) };
+                        let val = unsafe { cursor.peek_back(1) };
                         let result =
-                            vm_try!(builtins::builtin_put_3(&mut *self.ctx, sym, prop, val));
-                        stk!().truncate(len - 3);
-                        stk_push!(result);
+                            vm_try_no_gc!(builtins::builtin_put_3(&mut *self.ctx, sym, prop, val));
+                        unsafe {
+                            *cursor.peek_back_mut(3) = result;
+                            cursor.shrink_by(2);
+                        }
                     }
 
                     // -- Error handling --
-                    Op::PushConditionCase(target) => {
+                    &Op::PushConditionCase(target) => {
                         let stack_len = stk!().len();
                         let spec_depth = self.ctx.specpdl.len();
                         let bsl = aux_stack.current_mut().bind_stack.len();
@@ -9400,14 +9585,14 @@ impl<'a> Vm<'a> {
                                 conditions: Value::symbol("error"),
                                 resume: ResumeTarget::VmConditionCase {
                                     resume_id,
-                                    target: *target,
+                                    target,
                                     stack_len,
                                     spec_depth,
                                     bind_stack_len: bsl,
                                 },
                             });
                     }
-                    Op::PushConditionCaseRaw(target) => {
+                    &Op::PushConditionCaseRaw(target) => {
                         // GNU bytecode consumes the handler pattern operand from TOS.
                         let conditions = stk!().pop().unwrap_or(Value::NIL);
                         let stack_len = stk!().len();
@@ -9420,14 +9605,14 @@ impl<'a> Vm<'a> {
                                 conditions,
                                 resume: ResumeTarget::VmConditionCase {
                                     resume_id,
-                                    target: *target,
+                                    target,
                                     stack_len,
                                     spec_depth,
                                     bind_stack_len: bsl,
                                 },
                             });
                     }
-                    Op::PushCatch(target) => {
+                    &Op::PushCatch(target) => {
                         let tag = stk!().pop().unwrap_or(Value::NIL);
                         let stack_len = stk!().len();
                         let spec_depth = self.ctx.specpdl.len();
@@ -9438,7 +9623,7 @@ impl<'a> Vm<'a> {
                             tag,
                             resume: ResumeTarget::VmCatch {
                                 resume_id,
-                                target: *target,
+                                target,
                                 stack_len,
                                 spec_depth,
                                 bind_stack_len: bsl,
@@ -9476,8 +9661,8 @@ impl<'a> Vm<'a> {
                     }
 
                     // -- Closure --
-                    Op::MakeClosure(idx) => {
-                        let val = constants[*idx as usize];
+                    &Op::MakeClosure(idx) => {
+                        let val = constants[idx as usize];
                         if let Some(bc_data) = val.get_bytecode_data() {
                             let mut closure = bc_data.clone();
                             // The ops bytes are unchanged. set_env drops the
@@ -9497,11 +9682,11 @@ impl<'a> Vm<'a> {
                     }
 
                     // -- Builtin escape hatch --
-                    Op::CallBuiltin(name_idx, n) => {
-                        let name_id = sym_id_at(constants, *name_idx);
+                    &Op::CallBuiltin(name_idx, n) => {
+                        let name_id = sym_id_at(constants, name_idx);
                         #[cfg(feature = "vm-profile")]
                         vm_profile::bump_entry(name_id, vm_profile::ENTRY_CALLBUILTIN);
-                        let n = *n as usize;
+                        let n = n as usize;
                         unverified_frame_operands!(n, "call-builtin-underflow");
                         let args_start = stk!().len().saturating_sub(n);
                         // This is the internal representation of a primitive
@@ -9534,10 +9719,10 @@ impl<'a> Vm<'a> {
                     // Mirrors GNU bytecode.c inline dispatch of opcodes
                     // 0140-0177 etc. — the symbol name is encoded in the
                     // op, no constants-pool lookup.
-                    Op::CallBuiltinSym(sym, n) => {
+                    &Op::CallBuiltinSym(sym, n) => {
                         #[cfg(feature = "vm-profile")]
-                        vm_profile::bump_entry(*sym, vm_profile::ENTRY_CALLBUILTINSYM);
-                        let n = *n as usize;
+                        vm_profile::bump_entry(sym, vm_profile::ENTRY_CALLBUILTINSYM);
+                        let n = n as usize;
                         unverified_frame_operands!(n, "call-builtin-underflow");
                         let args_start = stk!().len().saturating_sub(n);
                         // GNU runs the inline opcodes as dedicated cases; the
@@ -9547,15 +9732,17 @@ impl<'a> Vm<'a> {
                         // generic by-symbol dispatch.
                         use crate::emacs_core::eval::InlineSubrKind;
                         if ITU_ACTIVE {
-                            self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
+                            self.ctx.itu.vm_note_call_pc(frame_base, pc_index!() - 1);
                         }
-                        let inline = crate::emacs_core::eval::inline_subr(*sym);
+                        let inline = crate::emacs_core::eval::inline_subr(sym);
                         let result = match inline.kind {
-                            // The four read-only fast paths cannot run Lisp.
-                            InlineSubrKind::Point => vm_try!(self.op_point()),
-                            InlineSubrKind::PointMin => vm_try!(self.op_point_min()),
-                            InlineSubrKind::PointMax => vm_try!(self.op_point_max()),
-                            InlineSubrKind::CurrentBuffer => vm_try!(self.op_current_buffer()),
+                            // The four read-only fast paths cannot run Lisp or collect.
+                            InlineSubrKind::Point => vm_try_no_gc!(self.op_point()),
+                            InlineSubrKind::PointMin => vm_try_no_gc!(self.op_point_min()),
+                            InlineSubrKind::PointMax => vm_try_no_gc!(self.op_point_max()),
+                            InlineSubrKind::CurrentBuffer => {
+                                vm_try_no_gc!(self.op_current_buffer())
+                            }
                             // A registered primitive can run Lisp (insert runs
                             // the change hooks, forward-word runs its boundary
                             // function, ...): publish the active frame's
@@ -9570,7 +9757,7 @@ impl<'a> Vm<'a> {
                                 vm_try!(Self::call_fixed_builtin_direct(
                                     self.ctx,
                                     inline.function,
-                                    *sym,
+                                    sym,
                                     args_start,
                                     n,
                                 ))
@@ -9584,7 +9771,7 @@ impl<'a> Vm<'a> {
                                 vm_try!(
                                     /* SAFETY: bc_buf[args_start..args_start + n] is the staged span this call passes on. */
                                     unsafe {
-                                        self.dispatch_call_builtin_sym(func, *sym, args_start, n)
+                                        self.dispatch_call_builtin_sym(func, sym, args_start, n)
                                     }
                                 )
                             }
@@ -9619,12 +9806,34 @@ impl<'a> Vm<'a> {
     /// GNU `src/bytecode.c` reads bytecode variables with `Fsymbol_value`;
     /// it does not consult the interpreter lexical environment.  Lexical
     /// bytecode variables are compiled as stack/closure accesses instead.
-    /// Fast path for variable reads matching GNU bytecode.c:626-647
-    /// Bvarref: if the symbol is a plain global with a bound value,
-    /// read the value cell directly without full symbolic resolution.
+    ///
+    /// Leaf fast path for `Plainval` reads (zero callee-saved pushes, zero
+    /// stack frame, direct tail-call to [`Self::fast_path_var_ref_slow`] for
+    /// `Localized`, `Forwarded`, `Varalias`, `DedicatedBufferLocal`, and
+    /// `VoidVariable`).
     #[inline(never)]
     #[doc(hidden)]
     pub fn fast_path_var_ref(&mut self, name_id: SymId) -> EvalResult {
+        use neovm_value::symbol::SymbolRedirect;
+        if let Some(sym) = self.ctx.obarray.get_by_id(name_id)
+            && matches!(sym.redirect(), SymbolRedirect::Plainval)
+            && let Some(val) = sym.plain_value()
+            && !val.is_unbound()
+            && (!val.is_nil()
+                || neovm_edit::buffer::buffer::DedicatedBufferLocal::is_not_dedicated_fast(name_id))
+        {
+            return Ok(val);
+        }
+        self.fast_path_var_ref_slow(name_id)
+    }
+
+    /// Outlined slow path of [`Self::fast_path_var_ref`]: resolves `Localized`
+    /// (buffer-local), `Forwarded`, simple plain `Varalias`, and
+    /// `DedicatedBufferLocal` in a single `ob.get_by_id` lookup before falling
+    /// back to [`Self::lookup_var_id`].
+    #[inline(never)]
+    fn fast_path_var_ref_slow(&mut self, name_id: SymId) -> EvalResult {
+        use neovm_value::symbol::SymbolRedirect;
         let ob = &self.ctx.obarray;
         let sym = ob.get_by_id(name_id).ok_or_else(|| {
             signal(
@@ -9632,52 +9841,67 @@ impl<'a> Vm<'a> {
                 vec![Value::from_sym_id(name_id)],
             )
         })?;
-        if let Some(val) = sym.plain_value() {
-            if !val.is_unbound() {
-                // GNU installs `buffer-undo-list` as a DEFVAR_PER_BUFFER
-                // forwarder. Neomacs keeps its value in SharedUndoState so
-                // indirect buffers share one history, but classifies that
-                // one dedicated local by symbol identity. Ordinary nil-valued
-                // globals stay on this direct PLAINVAL path instead of all
-                // paying a generic buffer-local probe.
-                if !val.is_nil() {
+        match sym.redirect() {
+            SymbolRedirect::Plainval => {
+                if let Some(val) = sym.plain_value()
+                    && !val.is_unbound()
+                {
+                    if let Some(dedicated) =
+                        neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(name_id)
+                        && let Some(buf) = self.ctx.edit.buffers.current_buffer()
+                    {
+                        return Ok(dedicated.read(buf));
+                    }
                     return Ok(val);
                 }
-                if let Some(dedicated) =
-                    neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(name_id)
-                    && let Some(buf) = self.ctx.edit.buffers.current_buffer()
+            }
+            SymbolRedirect::Localized => {
+                if let Some(buf) = self.ctx.edit.buffers.current_buffer()
+                    && let Some(value) = ob.read_localized_symbol_for_buffer(
+                        name_id,
+                        sym,
+                        buf.id(),
+                        buf.local_var_alist_value(),
+                    )
                 {
-                    return Ok(dedicated.read(buf));
+                    return if value.is_unbound() {
+                        Err(signal(
+                            LispCondition::VoidVariable,
+                            vec![Value::from_sym_id(name_id)],
+                        ))
+                    } else {
+                        Ok(self.ctx.project_quit_flag_read(name_id, value))
+                    };
                 }
-                return Ok(val);
             }
-        }
-        // A forwarder whose storage IS the descriptor needs no buffer context,
-        // so the read is one indirection instead of `lookup_var_id`'s
-        // resolve-alias + gather-buffer-slots-and-defaults path.  This is the
-        // hot half of GNU's `Bvarref` for every `DEFVAR_INT`, `DEFVAR_BOOL`,
-        // `DEFVAR_LISP` and `DEFVAR_KBOARD` variable.  `LispFwd::load` answers
-        // `None` for exactly the one variant that does need the context
-        // (`BufferObj`), and the slow path's own non-`BufferObj` arm ends at
-        // the same call, so the two cannot drift.
-        if let Some(fwd) = sym.forwarded_descriptor() {
-            if let Some(value) = fwd.load() {
-                return Ok(value);
+            SymbolRedirect::Forwarded => {
+                if let Some(fwd) = sym.forwarded_descriptor() {
+                    if let Some(value) = fwd.load() {
+                        return Ok(value);
+                    }
+                    if let Some(projection) = fwd.thread_projection() {
+                        return match self.ctx.read_projected_value_fast(name_id, projection) {
+                            crate::emacs_core::eval::SymbolValueLookup::Bound(value) => Ok(value),
+                            crate::emacs_core::eval::SymbolValueLookup::Unbound => Err(signal(
+                                LispCondition::VoidVariable,
+                                vec![Value::from_sym_id(name_id)],
+                            )),
+                        };
+                    }
+                }
             }
-            // Thread-projected variables carry a sentinel `LispBufferObjFwd`
-            // (`fwd.load() == None`). Resolve them directly here instead of
-            // falling through `lookup_var_id` -> `find_symbol_value_in_buffer`
-            // -> `projected_value_or_void` -> `projected_value`. Dormant
-            // worlds never hold projections, so plain and non-BufferObj
-            // forwarders never reach this check.
-            if let Some(projection) = fwd.thread_projection() {
-                return match self.ctx.read_projected_value_fast(name_id, projection) {
-                    crate::emacs_core::eval::SymbolValueLookup::Bound(value) => Ok(value),
-                    crate::emacs_core::eval::SymbolValueLookup::Unbound => Err(signal(
-                        LispCondition::VoidVariable,
-                        vec![Value::from_sym_id(name_id)],
-                    )),
-                };
+            SymbolRedirect::Varalias => {
+                if neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(name_id).is_none()
+                    && neovm_edit::buffer::buffer::lookup_buffer_slot_by_sym_id(name_id).is_none()
+                    && let Some(target) = sym.alias_target()
+                    && neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(target)
+                        .is_none()
+                    && let Some(value) =
+                        ob.get_by_id(target).and_then(|target| target.plain_value())
+                    && !value.is_unbound()
+                {
+                    return Ok(value);
+                }
             }
         }
         self.lookup_var_id(name_id)
@@ -12378,7 +12602,7 @@ impl<'a> Vm<'a> {
         function_epoch: u64,
     ) -> ResolvedStackCallTarget {
         if let Some(sym_id) = func_val.as_bare_symbol_id()
-            && let Some(entry) = self
+            && let Some(&entry) = self
                 .ctx
                 .symbol_bytecode_call_cache
                 .get_slot(sym_id, function_epoch)
@@ -12398,20 +12622,143 @@ impl<'a> Vm<'a> {
                 }
                 CachedCalleeMeta::ByteCode | CachedCalleeMeta::PreparedByteCode { .. } => {
                     if self.is_pre_era_adaptive_fast() {
-                        return ResolvedStackCallTarget::ByteCode {
-                            callee: ResolvedByteCodeCallee(callee_val),
-                        };
+                        return self.resolve_interpreter_stack_call_target_bytecode_adaptive(
+                            func_val,
+                            sym_id,
+                            entry,
+                            nargs,
+                            function_epoch,
+                        );
                     }
                     return self.resolve_interpreter_stack_call_target_bytecode_non_adaptive(
                         func_val,
                         sym_id,
+                        entry,
                         nargs,
                         function_epoch,
                     );
                 }
             }
+        } else if func_val.is_bytecode() && !self.ctx.compiler_function_overrides_active() {
+            let callee = ResolvedByteCodeCallee(func_val);
+            if let Some(code) = func_val.bytecode_data_if_materialized()
+                && self.can_enter_interpreter_frame_iteratively(code, nargs)
+            {
+                let ops: &[Op] = if let Some(lazy) = code.lazy_gnu_code().as_deref() {
+                    if let Some(decoded) = lazy.decoded_ready() {
+                        decoded.ops()
+                    } else {
+                        code.executable_ops()
+                    }
+                } else {
+                    code.executable_ops()
+                };
+                let code_view = ActiveCodeView {
+                    ops: std::ptr::NonNull::from(ops),
+                };
+                if self.is_pre_era_adaptive_fast() {
+                    let interpret_direct = {
+                        #[cfg(feature = "jit")]
+                        {
+                            func_val.bytecode_constants_mutated()
+                                || code.jit_runtime().try_consume_adaptive_interpret_call(
+                                    ops.len(),
+                                    crate::emacs_core::jit::cache::leaf_slot_epoch(),
+                                )
+                        }
+                        #[cfg(not(feature = "jit"))]
+                        {
+                            true
+                        }
+                    };
+                    if interpret_direct {
+                        return ResolvedStackCallTarget::Interpreter {
+                            call: PreparedInterpreterCall {
+                                callee,
+                                code: code_view,
+                            },
+                        };
+                    }
+                    return ResolvedStackCallTarget::ByteCode { callee };
+                }
+                if !self.is_open_era_nmjit_fast() {
+                    let call = PreparedInterpreterCall {
+                        callee,
+                        code: code_view,
+                    };
+                    self.recent_interpreter_call
+                        .replace(func_val, nargs, function_epoch, call);
+                    return ResolvedStackCallTarget::Interpreter { call };
+                }
+            }
         }
         self.resolve_interpreter_stack_call_target_slow(func_val, nargs, function_epoch)
+    }
+
+    /// Outlined pre-era `Adaptive` bytecode hit half of
+    /// [`Self::resolve_interpreter_stack_call_target_miss`].
+    ///
+    /// Cold, profit-deferred, and native-rejected callees whose arity fits the
+    /// prepared iterative range advance heat via
+    /// [`RuntimeStateTieringExt::try_consume_adaptive_interpret_call`] and enter
+    /// `ResolvedStackCallTarget::Interpreter` directly with zero `bc_buf`
+    /// publish/rejoin and zero `dispatch_bytecode_call_from_stack` round-trip.
+    /// Armed leaves and tier-up crossings leave heat untouched and return
+    /// `ResolvedStackCallTarget::ByteCode` so `dispatch_bytecode_tier` runs as
+    /// before.
+    #[inline(always)]
+    fn resolve_interpreter_stack_call_target_bytecode_adaptive(
+        &mut self,
+        func_val: Value,
+        sym_id: SymId,
+        entry: SymbolByteCodeCallCacheEntry,
+        nargs: usize,
+        function_epoch: u64,
+    ) -> ResolvedStackCallTarget {
+        let callee = ResolvedByteCodeCallee(entry.callee);
+        match entry.meta {
+            CachedCalleeMeta::PreparedByteCode {
+                required, nonrest, ..
+            } => {
+                if usize::from(required) <= nargs && nargs <= usize::from(nonrest) {
+                    let ops = entry.ops;
+                    let interpret_direct = {
+                        #[cfg(feature = "jit")]
+                        {
+                            if let Some(code) = callee.value().bytecode_data_if_materialized() {
+                                callee.value().bytecode_constants_mutated()
+                                    || code.jit_runtime().try_consume_adaptive_interpret_call(
+                                        ops.ops().len(),
+                                        crate::emacs_core::jit::cache::leaf_slot_epoch(),
+                                    )
+                            } else {
+                                false
+                            }
+                        }
+                        #[cfg(not(feature = "jit"))]
+                        {
+                            true
+                        }
+                    };
+                    if interpret_direct {
+                        return ResolvedStackCallTarget::Interpreter {
+                            call: PreparedInterpreterCall { callee, code: ops },
+                        };
+                    }
+                }
+                ResolvedStackCallTarget::ByteCode { callee }
+            }
+            CachedCalleeMeta::ByteCode => self
+                .resolve_interpreter_stack_call_target_prepare_bytecode(
+                    func_val,
+                    Some(sym_id),
+                    callee,
+                    nargs,
+                    function_epoch,
+                    false,
+                ),
+            _ => self.resolve_interpreter_stack_call_target_slow(func_val, nargs, function_epoch),
+        }
     }
 
     /// Outlined non-adaptive (`InterpreterOnly` / `OpenEraNmjit`) bytecode
@@ -12423,16 +12770,15 @@ impl<'a> Vm<'a> {
     /// with zero calls, zero callee-saved pushes, zero stack frame, and zero
     /// indirect jump table, while preserving every `InterpreterOnly` and
     /// `OpenEraNmjit` tier/arity invariant.
-    #[inline(never)]
+    #[inline(always)]
     fn resolve_interpreter_stack_call_target_bytecode_non_adaptive(
         &mut self,
         func_val: Value,
         sym_id: SymId,
+        entry: SymbolByteCodeCallCacheEntry,
         nargs: usize,
         function_epoch: u64,
     ) -> ResolvedStackCallTarget {
-        let entry =
-            &self.ctx.symbol_bytecode_call_cache.entries[SymbolByteCodeCallCache::index(sym_id)];
         let callee = ResolvedByteCodeCallee(entry.callee);
         match entry.meta {
             CachedCalleeMeta::PreparedByteCode {
@@ -12511,18 +12857,12 @@ impl<'a> Vm<'a> {
                 let ResolvedStackCallTarget::ByteCode { callee } = target else {
                     return target;
                 };
-                if self.is_pre_era_adaptive_fast() {
-                    return target;
-                }
                 (Some(sym_id), callee, overrides)
             } else {
                 let target = self.resolve_stack_call_target(func_val);
                 let ResolvedStackCallTarget::ByteCode { callee } = target else {
                     return target;
                 };
-                if self.is_pre_era_adaptive_fast() {
-                    return target;
-                }
                 (None, callee, self.ctx.compiler_function_overrides_active())
             };
         self.resolve_interpreter_stack_call_target_prepare_bytecode(
@@ -12616,6 +12956,7 @@ impl<'a> Vm<'a> {
             },
         };
 
+        let adaptive = self.is_pre_era_adaptive_fast();
         if cacheable
             && !compiler_overrides_active
             && let Some(sym_id) = sym_id_opt
@@ -12641,8 +12982,29 @@ impl<'a> Vm<'a> {
                         nmjit_ineligible,
                     );
             }
-            self.recent_interpreter_call
-                .replace(func_val, nargs, function_epoch, call);
+            if !adaptive {
+                self.recent_interpreter_call
+                    .replace(func_val, nargs, function_epoch, call);
+            }
+        }
+        if adaptive {
+            let interpret_direct = {
+                #[cfg(feature = "jit")]
+                {
+                    callee.value().bytecode_constants_mutated()
+                        || code.jit_runtime().try_consume_adaptive_interpret_call(
+                            ops.len(),
+                            crate::emacs_core::jit::cache::leaf_slot_epoch(),
+                        )
+                }
+                #[cfg(not(feature = "jit"))]
+                {
+                    true
+                }
+            };
+            if !interpret_direct {
+                return target;
+            }
         }
         ResolvedStackCallTarget::Interpreter { call }
     }
@@ -12963,16 +13325,84 @@ impl<'a> Vm<'a> {
     /// `resume_nonlocal` ignores its `_func` argument, so the frame's code is
     /// re-derived from `callers` rather than threaded in -- passing it would
     /// hold `callers` borrowed across the `&mut` uses below.
+    /// Cold outlined 1-in-256 backward-branch safepoint + OSR transfer shared by
+    /// all six branching opcodes (`Goto`, `GotoIfNil`, `GotoIfNotNil`,
+    /// `GotoIfNilElsePop`, `GotoIfNotNilElsePop`, `Switch`). Keeping this out of
+    /// `branch_to!` removes 6× duplicated `osr_transfer`/`nmjit_osr_transfer`/
+    /// `OnceLock` code from `run_loop_tracked`.
     #[cold]
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)] // one per loop local the cold path touches
+    #[allow(clippy::too_many_arguments)]
+    fn handle_backward_branch_wrap<const VERIFIED: bool, const ITU_ACTIVE: bool>(
+        &mut self,
+        func: &ByteCodeFunction,
+        #[cfg_attr(not(feature = "jit"), allow(unused_variables))] function: InterpreterFunction,
+        #[cfg_attr(not(feature = "jit"), allow(unused_variables))] frame_base: usize,
+        target: usize,
+        bc_position: usize,
+        #[cfg_attr(not(feature = "jit"), allow(unused_variables))] itu_has_source_depth: bool,
+        #[cfg_attr(not(feature = "jit"), allow(unused_variables))]
+        callers: &mut InterpreterCallerStack,
+        #[cfg_attr(not(feature = "jit"), allow(unused_variables))]
+        aux_stack: &mut InterpreterFrameAuxStack,
+    ) -> BackwardBranchWrapOutcome {
+        // Loop-work heat (jit): 256 backward branches ≈ one call toward tier-up,
+        // so a hot INNER LOOP in a rarely-called body still goes native on its
+        // next entry. Piggybacks on the existing per-wrap cold path.
+        #[cfg(feature = "jit")]
+        func.jit_runtime().note_loop_work();
+        // A GC/quit safepoint can run Lisp (and thus re-enter bytecode through
+        // the mirror): publish the active frame's position first.
+        release_bytecode_frame(self.ctx, bc_position);
+        if let Err(flow) = self.ctx.bytecode_branch_maybe_gc_and_quit() {
+            return BackwardBranchWrapOutcome::Flow(flow);
+        }
+        // Unverified body whose safepoint truncated `bc_buf` below `frame_base`:
+        // let `rejoin_phase_checked!` run its frame-base-rejoin path.
+        if !VERIFIED && self.ctx.bc_buf.len() < frame_base {
+            return BackwardBranchWrapOutcome::Continue(target);
+        }
+        #[cfg(feature = "jit")]
+        if !callers.active().osr_tried()
+            && !function.has_mutated_constants()
+            && (!ITU_ACTIVE || !itu_has_source_depth)
+            && crate::emacs_core::jit::jit_osr_on()
+            && func.jit_runtime().is_hot()
+        {
+            let legacy_ok =
+                !self.ctx.legacy_jit_withdrawn() && crate::emacs_core::jit::jit_runtime_enabled();
+            let nmjit_ok = !legacy_ok
+                && self.ctx.legacy_jit_withdrawn()
+                && self.ctx.cached_nmjit_era.is_some()
+                && self.bytecode_tier_policy != BytecodeTierPolicy::InterpreterOnly
+                && super::super::eval::parallel_entry::owner_local::nmjit_enabled();
+            if legacy_ok || nmjit_ok {
+                let outcome = if legacy_ok {
+                    self.osr_transfer::<VERIFIED>(func, frame_base, target, aux_stack)
+                } else {
+                    self.nmjit_osr_transfer::<VERIFIED>(
+                        func, frame_base, target, aux_stack, callers,
+                    )
+                };
+                return match outcome {
+                    OsrOutcome::Interpret { pc, retry } => {
+                        callers.active_mut().set_osr_tried(retry == OsrRetry::Latch);
+                        BackwardBranchWrapOutcome::Continue(pc)
+                    }
+                    OsrOutcome::Returned(value) => BackwardBranchWrapOutcome::Returned(value),
+                    OsrOutcome::Flow(flow) => BackwardBranchWrapOutcome::Flow(flow),
+                };
+            }
+        }
+        BackwardBranchWrapOutcome::Continue(target)
+    }
+
+    #[cold]
+    #[inline(never)]
     #[doc(hidden)]
     fn resume_flow_out_of_line(
         &mut self,
-        pc_local: &mut usize,
-        osr_tried: bool,
-        quitcounter: u8,
-        driver_quitcounter: &mut u8,
+        mut pc_local: usize,
         aux_stack: &mut InterpreterFrameAuxStack,
         callers: &mut InterpreterCallerStack,
         flow: Flow,
@@ -13035,20 +13465,23 @@ impl<'a> Vm<'a> {
         let resume = {
             let func = callers.active().function.code();
             let aux = aux_stack.current_mut();
-            self.resume_nonlocal(func, pc_local, &mut aux.handlers, &mut aux.bind_stack, flow)
+            self.resume_nonlocal(
+                func,
+                &mut pc_local,
+                &mut aux.handlers,
+                &mut aux.bind_stack,
+                flow,
+            )
         };
         match resume {
             Ok(()) => {
                 if !self.ctx.itu.active_frames_is_empty() {
                     self.ctx.itu.vm_clear_inlined_fault(itu_frame_base);
                 }
-                ResumeFlowOutcome::ResumeOp
+                ResumeFlowOutcome::ResumeOp(pc_local)
             }
             Err(flow) => {
-                callers
-                    .active_mut()
-                    .save_execution_state(*pc_local, osr_tried);
-                *driver_quitcounter = quitcounter;
+                callers.active_mut().set_pc(pc_local);
                 match self.complete_interpreter_frame_chain(callers, aux_stack, Err(flow)) {
                     InterpreterFrameCompletion::Resume => ResumeFlowOutcome::ResumeFrame,
                     InterpreterFrameCompletion::Exit(result) => ResumeFlowOutcome::Exit(result),
@@ -13819,6 +14252,18 @@ fn resolve_switch_target(
 ///
 /// When `read-positioning-symbols` wraps constants as symbol-with-pos,
 /// we transparently unwrap to the bare symbol SymId.
+/// Cold outlined constants-slice reload used in `'frame: loop`,
+/// `rejoin_phase_checked!`, `resume_flow!`, and `Op::Aset` only when
+/// `bytecode_constants_mutation_epoch() != 0`. Takes `InterpreterFunction` by
+/// value (no stack spill of `&function`) and is `#[cold]` so LLVM keeps hot
+/// registers (`pc_ptr`, `cursor.top`) unspilled across the normal zero-epoch path.
+#[cold]
+#[inline(never)]
+fn reload_frame_constants_parts(function: InterpreterFunction) -> (*const Value, usize) {
+    let slice = function.constants_slice();
+    (slice.as_ptr(), slice.len())
+}
+
 fn sym_id_at(constants: &[Value], idx: u16) -> SymId {
     constants
         .get(idx as usize)

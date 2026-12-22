@@ -41,7 +41,9 @@ pub(super) const PREFIX_SIZE: usize =
 /// Keep the issuer's sole next-thread word at the old direct-load address.
 pub(super) const ISSUER_OFFSET: usize = OLD_NEXT - ThreadIds::NEXT_THREAD_OFFSET;
 pub(super) const BEFORE_ISSUER_BYTES: usize = ISSUER_OFFSET - PREFIX_SIZE;
-pub(super) const TAIL_BYTES: usize = OLD_SIZE - OLD_CURRENT - size_of::<u64>();
+/// Remainder of the original slot after `current_thread` and the cached
+/// `main_thread_value` word (`size_of::<Value>()`).
+pub(super) const TAIL_BYTES: usize = OLD_SIZE - OLD_CURRENT - size_of::<u64>() - size_of::<Value>();
 
 const BEFORE_ISSUER_WORDS: usize = BEFORE_ISSUER_BYTES / size_of::<usize>();
 const TAIL_WORDS: usize = TAIL_BYTES / size_of::<usize>();

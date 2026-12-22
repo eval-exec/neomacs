@@ -5112,7 +5112,6 @@ impl Context {
             }
             let func_value = *func_value;
             use crate::emacs_core::jit::{Plan, cache};
-            let ctx_ptr = self as *mut Context;
             // Direct entry first (slice C1): an armed slot means this function
             // already tiered up, so the heat dispatcher's threshold/deferral/cap
             // math is redundant — the slot check advances the heat itself. The
@@ -5122,46 +5121,115 @@ impl Context {
             if let Some((leaf, nonrest, has_rest)) =
                 cache::armed_leaf_for_stack_call(bc_data, nargs)
             {
+                // Pure, forward-only, allocation-free, call-free leaf for this
+                // `nargs`: cannot trigger GC, unwind, or observe
+                // `bytecode_stack_position` or scratch roots. Execute directly
+                // with zero root-stack traffic and zero arg copy on exact arity,
+                // falling through to `run_armed_leaf` on any non-OK status.
+                // SAFETY: `leaf` is pinned for the current leaf-slot epoch by
+                // `armed_leaf_for_stack_call`.
+                let leaf_ref = unsafe { &*leaf };
+                if leaf_ref.pure_nargs_mask.contains(nargs)
+                    && leaf_ref.entry_shape
+                        == crate::emacs_core::jit::compile::EntryShape::RawMemory
+                    && neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() == 0
+                    && leaf_ref.frame_bytes != 0
+                    && self
+                        .bytecode_stack_position
+                        .checked_add(leaf_ref.frame_bytes)
+                        .is_some_and(|pos| {
+                            pos <= crate::emacs_core::bytecode::vm::BC_STACK_POSITION_LIMIT
+                        })
+                {
+                    let mut padded = [Value::NIL.bits() as i64; 8];
+                    let args_ptr: *const i64 = if nargs == nonrest {
+                        // SAFETY: `Value` is `#[repr(transparent)]` over `usize`
+                        // (`i64` width on 64-bit) and `bc_buf` is not mutated
+                        // before or during a pure leaf call.
+                        unsafe { self.bc_buf.as_ptr().add(args_start) as *const i64 }
+                    } else {
+                        for (slot, value) in padded[..nargs]
+                            .iter_mut()
+                            .zip(&self.bc_buf[args_start..args_start + nargs])
+                        {
+                            *slot = value.bits() as i64;
+                        }
+                        padded.as_ptr()
+                    };
+                    let mut out: i64 = 0;
+                    let ctx_ptr = std::ptr::from_mut(self);
+                    // SAFETY: `args_ptr` holds `leaf_ref.arity` live words and
+                    // `ctx_ptr` is derived after all `self` reads complete.
+                    let status = unsafe {
+                        leaf_ref.entry_call_raw_memory(
+                            ctx_ptr.cast::<u8>(),
+                            bc_data.jit_constant_base(),
+                            args_ptr,
+                            &mut out,
+                        )
+                    };
+                    if status == crate::emacs_core::jit::compile::STATUS_OK {
+                        crate::emacs_core::jit::stats::record_dispatch(true);
+                        crate::emacs_core::jit::stats::record_native_entry();
+                        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                        cache::NATIVE_OK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        return BytecodeStackCallDispatch::Complete(Ok(unsafe {
+                            /* SAFETY: JIT return value is a valid tagged Value word */
+                            neovm_value::value::Value::from_bits(out as usize)
+                        }));
+                    }
+                }
                 crate::emacs_core::jit::stats::record_dispatch(true);
                 let saved_roots = save_scratch_gc_roots();
                 push_scratch_gc_root(func_value);
-                let nil = Value::NIL.bits() as i64;
-                let fixed = nargs.min(nonrest);
-                // Fill the leaf ABI slots directly: the common arities need
-                // no growable vector, and the fallback keeps larger formal
-                // lists working.
-                let slot_count = nonrest + usize::from(has_rest);
                 let mut stack_bits = [0i64; 9];
                 let mut heap_bits: smallvec::SmallVec<[i64; 8]>;
-                let bits: &mut [i64] = if slot_count <= stack_bits.len() {
-                    &mut stack_bits[..slot_count]
+                let args_ptr: *const i64 = if nargs == nonrest && !has_rest {
+                    // Exact-arity passthrough: leaf prologue reads all argument
+                    // words before any Lisp call or allocation can mutate `bc_buf`.
+                    // SAFETY: `bc_buf[args_start..args_start + nargs]` is live.
+                    unsafe { self.bc_buf.as_ptr().add(args_start) as *const i64 }
                 } else {
-                    heap_bits = std::iter::repeat_n(0i64, slot_count).collect();
-                    &mut heap_bits[..]
-                };
-                for (slot, value) in bits[..fixed]
-                    .iter_mut()
-                    .zip(&self.bc_buf[args_start..args_start + fixed])
-                {
-                    *slot = value.bits() as i64;
-                }
-                bits[fixed..nonrest].fill(nil);
-                if has_rest {
-                    // Consed after the fixed slots are read; nothing allocates
-                    // between here and the leaf's prologue, which roots it (the
-                    // operand-stack args stay rooted on bc_buf meanwhile).
-                    let rest = if nargs > nonrest {
-                        self.tagged_heap
-                            .list_from_slice(&self.bc_buf[args_start + nonrest..args_start + nargs])
+                    let nil = Value::NIL.bits() as i64;
+                    let fixed = nargs.min(nonrest);
+                    // Fill the leaf ABI slots directly: the common arities need
+                    // no growable vector, and the fallback keeps larger formal
+                    // lists working.
+                    let slot_count = nonrest + usize::from(has_rest);
+                    let bits: &mut [i64] = if slot_count <= stack_bits.len() {
+                        &mut stack_bits[..slot_count]
                     } else {
-                        Value::NIL
+                        heap_bits = std::iter::repeat_n(0i64, slot_count).collect();
+                        &mut heap_bits[..]
                     };
-                    bits[nonrest] = rest.bits() as i64;
-                }
-                // SAFETY: `ctx_ptr` is the live `Context`, `leaf` is pinned by the cache/slot, and `bits` holds rooted argument words matching the leaf arity.
-                let native = unsafe {
-                    cache::run_armed_leaf(ctx_ptr, bc_data, func_value, leaf, bits.as_ptr())
+                    for (slot, value) in bits[..fixed]
+                        .iter_mut()
+                        .zip(&self.bc_buf[args_start..args_start + fixed])
+                    {
+                        *slot = value.bits() as i64;
+                    }
+                    bits[fixed..nonrest].fill(nil);
+                    if has_rest {
+                        // Consed after the fixed slots are read; nothing allocates
+                        // between here and the leaf's prologue, which roots it (the
+                        // operand-stack args stay rooted on bc_buf meanwhile).
+                        let rest = if nargs > nonrest {
+                            self.tagged_heap.list_from_slice(
+                                &self.bc_buf[args_start + nonrest..args_start + nargs],
+                            )
+                        } else {
+                            Value::NIL
+                        };
+                        bits[nonrest] = rest.bits() as i64;
+                    }
+                    bits.as_ptr()
                 };
+                let ctx_ptr = std::ptr::from_mut(self);
+                // SAFETY: `ctx_ptr` is derived after all `self` accesses
+                // complete, `leaf` is pinned by the cache/slot, and `args_ptr`
+                // holds rooted argument words matching the leaf arity.
+                let native =
+                    unsafe { cache::run_armed_leaf(ctx_ptr, bc_data, func_value, leaf, args_ptr) };
                 restore_scratch_gc_roots(saved_roots);
                 return Self::stack_call_dispatch_from_native(native);
             }
@@ -5176,8 +5244,10 @@ impl Context {
                     let saved_roots = save_scratch_gc_roots();
                     push_scratch_gc_root(func_value);
                     let args = LispArgVec::from_slice(&self.bc_buf[args_start..args_start + nargs]);
-                    // SAFETY: `ctx_ptr` is this live `Context`; the call runs
-                    // in this thread under the dormant-Context contract.
+                    let ctx_ptr = std::ptr::from_mut(self);
+                    // SAFETY: `ctx_ptr` is derived after all `self` reads
+                    // complete; the call runs in this thread under the
+                    // dormant-Context contract.
                     let native = unsafe {
                         crate::emacs_core::jit::try_run_compiled(
                             ctx_ptr, bc_data, func_value, &args,

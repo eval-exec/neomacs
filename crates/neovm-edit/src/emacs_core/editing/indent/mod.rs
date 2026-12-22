@@ -649,14 +649,41 @@ fn current_screen_line_start_with_truncation<H: EditHost>(
     // (`src/indent.c:2009-2017, 2059-2067`; `src/xdisp.c:7819-7831`). A folded
     // group of logical lines can therefore share one visual row with the text
     // on either side of it.
+    let mut direct_display_stops: Option<bool> = None;
     while current > accessible.start() {
-        let hidden_by_selective = host
-            .edit_and_vars()
-            .0
-            .buffers
-            .get(buffer_id)
-            .is_some_and(|buf| SelectiveDisplayMode::buffer_hides_line_at(buf, current));
+        let (hidden_by_selective, preceding_clear) = {
+            let (edit, vars) = host.edit_and_vars();
+            match edit.buffers.get(buffer_id) {
+                Some(buf) => {
+                    let hidden = SelectiveDisplayMode::buffer_hides_line_at(buf, current);
+                    let clear = if hidden {
+                        false
+                    } else {
+                        let direct = *direct_display_stops.get_or_insert_with(|| {
+                            crate::emacs_core::textprop::buffer_has_direct_display_stop_path(
+                                vars, buf,
+                            )
+                        });
+                        if direct {
+                            let preceding = current.saturating_sub_len(EmacsByteLen::new(1));
+                            let preceding_char = buf.emacs_byte_pos_to_char_pos_clamped(preceding);
+                            matches!(
+                                buf.display_stop_probe_at_char_pos(preceding_char),
+                                neovm_value::value::text_props::DirectDisplayStop::Clear { .. }
+                            )
+                        } else {
+                            false
+                        }
+                    };
+                    (hidden, clear)
+                }
+                None => (false, true),
+            }
+        };
         if !hidden_by_selective {
+            if preceding_clear {
+                break;
+            }
             let preceding = current.saturating_sub_len(EmacsByteLen::new(1));
             if host
                 .invisible_source_run_end(
@@ -1026,28 +1053,96 @@ fn next_screen_line_scan<H: EditHost, P: ScreenLineScanPolicy<H>>(
     start: EmacsBytePos,
     screen_width: usize,
 ) -> Result<Option<ScreenLineStep>, Flow> {
-    let mut headers = {
+    let (mut headers, stop_cache, mut direct_stops) = {
         let (edit, vars) = host.edit_and_vars();
         let Some(buf) = edit.buffers.get(buffer_id) else {
             return Ok(None);
         };
-        DisplayCharacterHeaders::read(vars, buf)
+        let headers = DisplayCharacterHeaders::read(vars, buf);
+        let stop_cache = DisplayStopCache::for_buffer(vars, buf, headers.end);
+        let direct_stops = !stop_cache.is_clear_through(headers.end)
+            && crate::emacs_core::textprop::buffer_has_direct_display_stop_path(vars, buf);
+        (headers, stop_cache, direct_stops)
     };
     let point_max = headers.end;
     let mut scan = start;
     let mut column = 0usize;
     let mut word_wrap = P::initial();
-    // One stop cache for this forward screen-line scan: display/invisible/
-    // composition/overlay probes run only at a stop, not per char (GNU
-    // it->stop_charpos). Fresh per call, so it never observes a mid-scan edit.
-    let stop_cache = DisplayStopCache::new();
 
     while scan < point_max {
-        let probes_can_run = stop_cache.probes_at(scan.get());
+        let mut probes_can_run = stop_cache.probes_at(scan.get());
+        // Single-descent direct text-property stop path when overlays,
+        // `char-property-alias-alist`, and `default-text-properties` are absent:
+        // one interval-tree lookup either advances `stop_cache` past a clear
+        // interval (skipping all three `DisplayStopProp` probes and
+        // `next_display_stop`) or skips a direct `invisible` run under `t` spec.
+        let mut direct_invisible_advance: Option<DisplayAdvance> = None;
+        #[cfg(not(feature = "display-stop-validate"))]
+        if probes_can_run && direct_stops {
+            let (edit, vars) = host.edit_and_vars();
+            if let Some(buf) = edit.buffers.get(buffer_id) {
+                let char_pos = buf.emacs_byte_pos_to_char_pos_clamped(scan);
+                match buf.display_stop_probe_at_char_pos(char_pos) {
+                    neovm_value::value::text_props::DirectDisplayStop::Clear { until_char } => {
+                        let next_stop = match until_char {
+                            Some(end_char) => buf
+                                .char_pos_to_emacs_byte_pos_clamped(end_char)
+                                .get()
+                                .min(point_max.get())
+                                .max(scan.get().saturating_add(1)),
+                            None => point_max.get(),
+                        };
+                        stop_cache.recompute_at.set(next_stop);
+                        probes_can_run = false;
+                    }
+                    neovm_value::value::text_props::DirectDisplayStop::HasRelevantProp {
+                        invisible: Some(inv_val),
+                        has_category: false,
+                        ..
+                    } if inv_val.is_truthy() && buf.invisibility_spec_slot_value() == Value::T => {
+                        let end_char = buf.emacs_byte_pos_to_char_pos_clamped(point_max);
+                        let inv_sym = invisible_prop_symbol();
+                        let inv_sym_id = inv_sym.as_bare_symbol_id();
+                        let obarray = vars.obarray();
+                        if let Some(run_end_char) = buf.run_end_while_property_char_pos(
+                            char_pos,
+                            end_char,
+                            inv_sym,
+                            Value::symbol("category"),
+                            |cat| {
+                                let inv_id = inv_sym_id?;
+                                cat.as_bare_symbol_id()
+                                    .and_then(|cat_id| obarray.get_property_id(cat_id, inv_id))
+                            },
+                            |v| v.is_truthy(),
+                        ) {
+                            let run_end = buf
+                                .char_pos_to_emacs_byte_pos_clamped(run_end_char)
+                                .get()
+                                .min(point_max.get());
+                            if run_end > scan.get() {
+                                stop_cache.recompute_at.set(run_end);
+                                direct_invisible_advance = Some(DisplayAdvance {
+                                    next_byte: run_end,
+                                    width: 0,
+                                    hard_newline: false,
+                                    unbreakable_wide: false,
+                                });
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         // Below the cached stop (and when display-stop validation is off), no
         // property probe can enter Lisp: reuse hoisted `headers` and batch
         // printable ASCII runs for policies that do not observe per character.
-        let advance = {
+        let advance = if let Some(advance) = direct_invisible_advance {
+            #[cfg(any(test, feature = "test-support"))]
+            SCREEN_LINE_SCAN_STEPS.with(|steps| steps.set(steps.get().saturating_add(1)));
+            advance
+        } else {
             #[cfg(not(feature = "display-stop-validate"))]
             let fast_path = !probes_can_run;
             #[cfg(feature = "display-stop-validate")]
@@ -1140,6 +1235,10 @@ fn next_screen_line_scan<H: EditHost, P: ScreenLineScanPolicy<H>>(
                     let (edit, vars) = host.edit_and_vars();
                     if let Some(buf) = edit.buffers.get(buffer_id) {
                         headers = DisplayCharacterHeaders::read(vars, buf);
+                        direct_stops =
+                            crate::emacs_core::textprop::buffer_has_direct_display_stop_path(
+                                vars, buf,
+                            );
                     }
                 }
                 advance
@@ -1359,7 +1458,39 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         ));
     }
 
+    let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
+        return Ok(Value::fixnum(0));
+    };
     let engine = host.motion_engine();
+    if !engine.honors_goal_column()
+        || (goal_cols.is_none() && args.get(2).is_none_or(|value| value.is_nil()))
+    {
+        let Some(pt) = host.edit_and_vars().0.buffers.get(current_id).map(|buf| {
+            buf.accessible_emacs_byte_region()
+                .clamp(buf.point_emacs_byte_pos())
+        }) else {
+            return Ok(Value::fixnum(0));
+        };
+        let (target, moved) = if engine == MotionEngine::ComputeMotion {
+            let scan = scan_screen_line_motion_target_with_engine(
+                host,
+                current_id,
+                pt,
+                args.get(1).copied(),
+                lines,
+                engine,
+            )?;
+            (scan.target, scan.moved)
+        } else {
+            screen_line_motion_target(host, current_id, pt, args.get(1).copied(), lines)?
+        };
+        let _ = host
+            .edit_and_vars()
+            .0
+            .buffers
+            .goto_buffer_emacs_byte_pos(current_id, target);
+        return Ok(Value::fixnum(moved));
+    }
     // GNU computes the goal in the frame's canonical pixel space with
     // `window_column_x` (src/indent.c:2176-2186), and only inside the
     // interactive (display iterator) arm; `--batch` ignores COLS entirely
@@ -1394,9 +1525,6 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         _ => None,
     };
 
-    let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
-        return Ok(Value::fixnum(0));
-    };
     let (pt, pt_lisp, begv) = {
         let Some(buf) = host.edit_and_vars().0.buffers.get(current_id) else {
             return Ok(Value::fixnum(0));
@@ -1722,6 +1850,19 @@ pub fn screen_line_motion_target<H: EditHost>(
     window: Option<Value>,
     lines: i64,
 ) -> Result<(EmacsBytePos, i64), Flow> {
+    let engine = host.motion_engine();
+    if engine == MotionEngine::ComputeMotion {
+        return scan_screen_line_motion_target_with_engine(
+            host,
+            current_buffer,
+            point,
+            window,
+            lines,
+            engine,
+        )
+        .map(|motion| (motion.target, motion.moved));
+    }
+
     let point_lisp = {
         let Some(buf) = host.edit_and_vars().0.buffers.get(current_buffer) else {
             return Ok((point, 0));
@@ -2345,6 +2486,30 @@ impl DisplayStopCache {
     fn probes_at(&self, byte: usize) -> bool {
         cfg!(feature = "display-stop-validate") || byte >= self.recompute_at.get()
     }
+
+    /// True when the cache already proves no display/invisible/composition
+    /// probe can trigger anywhere before `end`, so callers need not query
+    /// `buffer_has_direct_display_stop_path`.
+    fn is_clear_through(&self, end: EmacsBytePos) -> bool {
+        !cfg!(feature = "display-stop-validate") && self.recompute_at.get() >= end.get()
+    }
+    #[cfg_attr(feature = "display-stop-validate", allow(unused_variables))]
+    fn for_buffer<'a, Vars: EditVariableRead<'a>>(
+        vars: Vars,
+        buf: &Buffer,
+        end: EmacsBytePos,
+    ) -> Self {
+        #[cfg(not(feature = "display-stop-validate"))]
+        if buf.text_props_is_empty()
+            && buf.overlays().is_empty()
+            && crate::emacs_core::textprop::buffer_default_text_properties_is_nil(vars, buf)
+        {
+            return Self {
+                recompute_at: std::cell::Cell::new(end.get()),
+            };
+        }
+        Self::new()
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -2452,6 +2617,9 @@ fn next_display_stop(
     let Some(buf) = buffers.get(buffer_id) else {
         return end;
     };
+    if buf.text_props_is_empty() && buf.overlays().is_empty() {
+        return end.max(byte.saturating_add(1));
+    }
     let char_pos = buf.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(byte));
     let cap_char = CharPos0::new(char_pos.get().saturating_add(DISPLAY_STOP_CHAR_CAP));
     // Watched keys derive from the SAME source as the probes (DisplayStopProp),
@@ -2605,20 +2773,30 @@ impl DisplayCharacterHeaders {
     #[inline(never)]
     #[doc(hidden)]
     pub fn read<'a, Vars: EditVariableRead<'a>>(vars: Vars, buf: &Buffer) -> Self {
-        // Read both tables by cached identity, preserving canonical aliases,
-        // forwarders and the nil-override policy. One view serves all three
-        // reads, and ends before the caller enters a mutable stop probe.
-        let display_table = vars
-            .value_in_buffer(Some(buf), buffer_display_table_sym_id())
-            .filter(|v| !v.is_nil())
-            .or_else(|| vars.value_in_buffer(Some(buf), standard_display_table_sym_id()))
-            .filter(|v| !v.is_nil());
+        // `buffer-display-table` and `tab-width` are always-present buffer
+        // slots (GNU `BVAR(buf, display_table)` / `BVAR(buf, tab_width)`),
+        // matching `Obarray::value_in_buffer_with`'s slot-first read without
+        // repeating the `SLOT_META_TABLE` lookup. `standard-display-table` is
+        // almost always a plain global, so read its plain cell directly before
+        // falling back to the general buffer-aware reader.
+        let buf_table = buf.slots[crate::buffer::buffer::BUFFER_SLOT_BUFFER_DISPLAY_TABLE.index()];
+        let display_table = if !buf_table.is_nil() {
+            Some(buf_table)
+        } else {
+            let std_id = standard_display_table_sym_id();
+            match vars.obarray().get_by_id(std_id).map(|sym| sym.value_cell()) {
+                Some(neovm_value::symbol::ValueCell::Plain(v)) if !v.is_unbound() => {
+                    (!v.is_nil()).then_some(v)
+                }
+                _ => vars
+                    .value_in_buffer(Some(buf), std_id)
+                    .filter(|v| !v.is_nil()),
+            }
+        };
         Self {
             end: buf.accessible_emacs_byte_region().end(),
-            // `tab_width_in_state`'s read, inline.
             tab_width: TabWidth::from(
-                vars.value_in_buffer(Some(buf), tab_width_sym_id())
-                    .unwrap_or(Value::NIL),
+                buf.slots[crate::buffer::buffer::BUFFER_SLOT_TAB_WIDTH.index()],
             ),
             display_table,
             selective: SelectiveDisplayMode::from_buffer(buf),
@@ -3642,11 +3820,36 @@ fn long_truncated_column_scan<H: EditHost>(
     buffer_id: crate::buffer::BufferId,
     target: ColumnTarget,
 ) -> Result<Option<ColumnScan>, Flow> {
+    let truncate_lines = {
+        let (edit, _vars) = host.edit_and_vars();
+        let buf = edit.buffers.get(buffer_id).ok_or_else(|| {
+            signal(
+                LispCondition::Error,
+                vec![Value::string("No current buffer")],
+            )
+        })?;
+        if !buf.long_line_optimizations_p() {
+            return Ok(None);
+        }
+        buf.truncate_lines_p()
+    };
     let large_hscroll_threshold = host
         .forwarded_variable_value(large_hscroll_threshold_sym_id())
         .and_then(|value| value.as_fixnum())
         .unwrap_or(10_000);
-    let partial_width_truncation = host.long_line_partial_width_truncation(buffer_id);
+    // A column target at or below `large-hscroll-threshold` can never reach the
+    // long-line truncation shortcut; bail before querying partial-width window
+    // state or scanning for BOL/EOL.
+    if let ColumnTarget::Column(goal) = target
+        && i64::try_from(goal.get()).is_ok_and(|g| g <= large_hscroll_threshold)
+    {
+        return Ok(None);
+    }
+    // GNU `:635-643`: truncate-lines, else the partial-width rule (only query
+    // window state when `truncate-lines` is nil).
+    if !truncate_lines && !host.long_line_partial_width_truncation(buffer_id) {
+        return Ok(None);
+    }
     let (edit, _vars) = host.edit_and_vars();
     let buf = edit.buffers.get(buffer_id).ok_or_else(|| {
         signal(
@@ -3654,16 +3857,6 @@ fn long_truncated_column_scan<H: EditHost>(
             vec![Value::string("No current buffer")],
         )
     })?;
-    if !buf.long_line_optimizations_p() {
-        return Ok(None);
-    }
-    // GNU `:635-643`: truncate-lines, else the partial-width rule (which the
-    // host answers; a host with no window information returns false and GNU
-    // then also applies only truncate-lines).
-    let truncate_lines = buf.truncate_lines_p();
-    if !(truncate_lines || partial_width_truncation) {
-        return Ok(None);
-    }
     let point_byte = buf
         .accessible_emacs_byte_region()
         .clamp(buf.point_emacs_byte_pos());

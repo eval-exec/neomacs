@@ -3,7 +3,10 @@
 //! Functions here take borrowed `&[Value]` slices or direct typed `Value`
 //! arguments and are registered through `SubrSpec::fixed*` / `SubrSpec::variadic`.
 
-use super::textprop::{buffer_overlay_property_at_byte_pos, lookup_buffer_text_property};
+use super::textprop::{
+    buffer_overlay_property_at_byte_pos, buffer_point_motion_hooks_skipped,
+    lookup_buffer_text_property, point_motion_property_symbols,
+};
 use crate::buffer::syntax_class::{SyntaxClass, SyntaxTableView};
 use crate::buffer::{
     AccessibleEmacsByteRange, BufferLispPos, BufferManager, CharPos0, EmacsByteLen, EmacsBytePos,
@@ -16,15 +19,6 @@ use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_fixnum, expect_max_args, expect_min_args};
 use neovm_value::value::{Value, ValueKind, VecLikeType};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
-
-/// `inhibit-point-motion-hooks` id, interned once — this check runs per
-/// point-motion primitive and the by-name lookup re-hashed the string
-/// every time.
-#[inline(always)]
-fn inhibit_point_motion_hooks_sym() -> neovm_value::intern::SymId {
-    static SYMBOL: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
-    *SYMBOL.get_or_init(|| neovm_value::intern::intern("inhibit-point-motion-hooks"))
-}
 
 // ---------------------------------------------------------------------------
 // Argument helpers (duplicated from builtins.rs — they are not `pub`)
@@ -233,6 +227,17 @@ fn line_end_byte_narrowed(buf: &crate::buffer::Buffer, byte_pos: usize, zv: usiz
 // Point motion hooks and intangible support
 // ===========================================================================
 
+/// Fast check shared by `goto-char`, `forward-line`, `beginning-of-line`,
+/// `end-of-line`, and `forward-char`: returns `true` when neither `intangible`
+/// adjustment nor `point-left`/`point-entered` hooks can run.
+#[inline]
+pub(crate) fn point_motion_hooks_skipped<'a, Vars: EditVariableRead<'a>>(
+    vars: Vars,
+    buf: &crate::buffer::Buffer,
+) -> bool {
+    buffer_point_motion_hooks_skipped(vars, buf)
+}
+
 pub(crate) fn check_point_motion_hooks<H: EditHost>(
     host: &mut H,
     old_byte: EmacsBytePos,
@@ -241,24 +246,18 @@ pub(crate) fn check_point_motion_hooks<H: EditHost>(
     if old_byte == new_byte {
         return Ok(());
     }
-    // GNU `src/intervals.c:1879-1883`: when neither text properties nor
-    // overlays exist on the current buffer, no `point-left` / `point-entered`
-    // hooks can fire; skip the obarray lookup of `inhibit-point-motion-hooks`.
+    // GNU `src/intervals.c:1879-1883`: skip hook dispatch when neither
+    // motion properties nor uninhibited motion hooks can fire in `buf`.
     {
-        let (edit, _vars) = host.edit_and_vars();
+        let (edit, vars) = host.edit_and_vars();
         let Some(buf) = edit.buffers.current_buffer() else {
             return Ok(());
         };
-        if !buf.text_props_tree_present() && buf.overlays.is_empty() {
+        if point_motion_hooks_skipped(vars, buf) {
             return Ok(());
         }
     }
-    let inhibit = host
-        .forwarded_variable_value(inhibit_point_motion_hooks_sym())
-        .unwrap_or(Value::NIL);
-    if inhibit.is_truthy() {
-        return Ok(());
-    }
+    let syms = point_motion_property_symbols();
     let (old_lisp, new_lisp, leave_before, leave_after, enter_before, enter_after) = {
         let (edit, vars) = host.edit_and_vars();
         let current_id = match edit.buffers.current_buffer_id() {
@@ -272,13 +271,25 @@ pub(crate) fn check_point_motion_hooks<H: EditHost>(
         let ol = byte_to_char_pos(buf, old_byte);
         let nl = byte_to_char_pos(buf, new_byte);
         let leave_before =
-            point_motion_property(vars, &edit.buffers, buf, old_byte, false, "point-left");
+            point_motion_property(vars, &edit.buffers, buf, old_byte, false, syms.point_left());
         let leave_after =
-            point_motion_property(vars, &edit.buffers, buf, old_byte, true, "point-left");
-        let enter_before =
-            point_motion_property(vars, &edit.buffers, buf, new_byte, false, "point-entered");
-        let enter_after =
-            point_motion_property(vars, &edit.buffers, buf, new_byte, true, "point-entered");
+            point_motion_property(vars, &edit.buffers, buf, old_byte, true, syms.point_left());
+        let enter_before = point_motion_property(
+            vars,
+            &edit.buffers,
+            buf,
+            new_byte,
+            false,
+            syms.point_entered(),
+        );
+        let enter_after = point_motion_property(
+            vars,
+            &edit.buffers,
+            buf,
+            new_byte,
+            true,
+            syms.point_entered(),
+        );
         (ol, nl, leave_before, leave_after, enter_before, enter_after)
     };
 
@@ -315,20 +326,14 @@ fn point_motion_property<'a, Vars: EditVariableRead<'a>>(
     buf: &crate::buffer::Buffer,
     point_byte: EmacsBytePos,
     after_point: bool,
-    property: &'static str,
+    property: Value,
 ) -> Value {
     let accessible = buf.accessible_emacs_byte_region();
     if after_point {
         if point_byte >= accessible.end() {
             return Value::NIL;
         }
-        lookup_buffer_text_property(
-            vars,
-            buffers,
-            buf,
-            point_byte.get(),
-            Value::symbol(property),
-        )
+        lookup_buffer_text_property(vars, buffers, buf, point_byte.get(), property)
     } else {
         if point_byte <= accessible.start() {
             return Value::NIL;
@@ -338,7 +343,7 @@ fn point_motion_property<'a, Vars: EditVariableRead<'a>>(
             buffers,
             buf,
             point_byte.saturating_sub_len(EmacsByteLen::new(1)).get(),
-            Value::symbol(property),
+            property,
         )
     }
 }
@@ -408,18 +413,12 @@ pub(crate) fn adjust_for_intangible<'a, Vars: EditVariableRead<'a>>(
     let Some(buf) = buffers.current_buffer() else {
         return pos;
     };
-    if !buf.text_props_tree_present() && buf.overlays.is_empty() {
+    if point_motion_hooks_skipped(vars, buf) {
         return pos;
     }
-    let inhibit = vars
-        .value_in_buffer(Some(buf), inhibit_point_motion_hooks_sym())
-        .unwrap_or(Value::NIL);
-    if inhibit.is_truthy() {
-        return pos;
-    }
+    let intangible_sym = point_motion_property_symbols().intangible();
     let accessible = buf.accessible_emacs_byte_region();
-    let intangible =
-        lookup_buffer_char_property(vars, buffers, buf, pos.get(), Value::symbol("intangible"));
+    let intangible = lookup_buffer_char_property(vars, buffers, buf, pos.get(), intangible_sym);
     if !intangible.is_truthy() {
         return pos;
     }
@@ -428,13 +427,8 @@ pub(crate) fn adjust_for_intangible<'a, Vars: EditVariableRead<'a>>(
         loop {
             match next_char_property_change(buf, cursor) {
                 Some(next) => {
-                    let prop = lookup_buffer_char_property(
-                        vars,
-                        buffers,
-                        buf,
-                        next.get(),
-                        Value::symbol("intangible"),
-                    );
+                    let prop =
+                        lookup_buffer_char_property(vars, buffers, buf, next.get(), intangible_sym);
                     cursor = next;
                     if prop != intangible {
                         break;
@@ -456,7 +450,7 @@ pub(crate) fn adjust_for_intangible<'a, Vars: EditVariableRead<'a>>(
                         buffers,
                         buf,
                         check.get(),
-                        Value::symbol("intangible"),
+                        intangible_sym,
                     );
                     cursor = prev;
                     if prop != intangible {
@@ -806,9 +800,18 @@ pub fn builtin_forward_line_1<H: EditHost>(host: &mut H, n: Value) -> EvalResult
     let old_byte = pt;
     let new_pos = EmacsBytePos::new(new_pos);
     let direction = if n >= 0 { 1 } else { -1 };
-    let adjusted = {
+    let (adjusted, skip_motion_hooks) = {
         let (edit, vars) = host.edit_and_vars();
-        adjust_for_intangible(vars, &edit.buffers, new_pos, direction)
+        let skip = edit
+            .buffers
+            .get(current_id)
+            .is_some_and(|buf| point_motion_hooks_skipped(vars, buf));
+        let adjusted = if skip {
+            new_pos
+        } else {
+            adjust_for_intangible(vars, &edit.buffers, new_pos, direction)
+        };
+        (adjusted, skip)
     };
     {
         let (edit, _vars) = host.edit_and_vars();
@@ -834,7 +837,9 @@ pub fn builtin_forward_line_1<H: EditHost>(host: &mut H, n: Value) -> EvalResult
             shortage -= 1;
         }
     }
-    check_point_motion_hooks(host, old_byte, adjusted)?;
+    if !skip_motion_hooks {
+        check_point_motion_hooks(host, old_byte, adjusted)?;
+    }
     Ok(line_count_result(line_arg, shortage))
 }
 
@@ -859,20 +864,19 @@ pub fn builtin_beginning_of_line_1<H: EditHost>(host: &mut H, n: Value) -> EvalR
         ValueKind::Fixnum(v) => v,
         _ => return Ok(Value::NIL),
     };
-    let (current_id, target_byte, old_byte) = {
-        let (edit, _vars) = host.edit_and_vars();
+    let (current_id, target_byte, old_byte, skip_motion_hooks) = {
+        let (edit, vars) = host.edit_and_vars();
         let current_id = edit.buffers.current_buffer_id().ok_or_else(no_buffer)?;
-        let target_byte = {
-            let buf = edit.buffers.get(current_id).ok_or_else(no_buffer)?;
-            buf.char_pos_to_emacs_byte_pos_clamped(LispCharPos1::new(target_char).to_char_pos())
-        };
-        let old_byte = {
-            let buf = edit.buffers.get(current_id).ok_or_else(no_buffer)?;
-            buf.point_emacs_byte_pos()
-        };
-        (current_id, target_byte, old_byte)
+        let buf = edit.buffers.get(current_id).ok_or_else(no_buffer)?;
+        let target_byte =
+            buf.char_pos_to_emacs_byte_pos_clamped(LispCharPos1::new(target_char).to_char_pos());
+        let old_byte = buf.point_emacs_byte_pos();
+        let skip = point_motion_hooks_skipped(vars, buf);
+        (current_id, target_byte, old_byte, skip)
     };
-    let adjusted = {
+    let adjusted = if skip_motion_hooks {
+        target_byte
+    } else {
         let (edit, vars) = host.edit_and_vars();
         adjust_for_intangible(vars, &edit.buffers, target_byte, -1)
     };
@@ -882,7 +886,9 @@ pub fn builtin_beginning_of_line_1<H: EditHost>(host: &mut H, n: Value) -> EvalR
             .buffers
             .goto_buffer_emacs_byte_pos(current_id, adjusted);
     }
-    check_point_motion_hooks(host, old_byte, adjusted)?;
+    if !skip_motion_hooks {
+        check_point_motion_hooks(host, old_byte, adjusted)?;
+    }
     Ok(Value::NIL)
 }
 
@@ -915,12 +921,17 @@ pub fn builtin_end_of_line_1<H: EditHost>(host: &mut H, n: Value) -> EvalResult 
         ValueKind::Fixnum(v) => v,
         _ => return Ok(Value::NIL),
     };
-    let target_byte = {
-        let (edit, _vars) = host.edit_and_vars();
+    let (target_byte, skip_motion_hooks) = {
+        let (edit, vars) = host.edit_and_vars();
         let buf = edit.buffers.get(current_id).ok_or_else(no_buffer)?;
-        buf.char_pos_to_emacs_byte_pos_clamped(LispCharPos1::new(target_char).to_char_pos())
+        let target_byte =
+            buf.char_pos_to_emacs_byte_pos_clamped(LispCharPos1::new(target_char).to_char_pos());
+        let skip = point_motion_hooks_skipped(vars, buf);
+        (target_byte, skip)
     };
-    let adjusted = {
+    let adjusted = if skip_motion_hooks {
+        target_byte
+    } else {
         let (edit, vars) = host.edit_and_vars();
         adjust_for_intangible(vars, &edit.buffers, target_byte, 1)
     };
@@ -930,7 +941,9 @@ pub fn builtin_end_of_line_1<H: EditHost>(host: &mut H, n: Value) -> EvalResult 
             .buffers
             .goto_buffer_emacs_byte_pos(current_id, adjusted);
     }
-    check_point_motion_hooks(host, old_byte, adjusted)?;
+    if !skip_motion_hooks {
+        check_point_motion_hooks(host, old_byte, adjusted)?;
+    }
     Ok(Value::NIL)
 }
 
@@ -980,14 +993,20 @@ fn move_characters<H: EditHost>(host: &mut H, count: Value, motion: CharacterMot
         CharacterMotion::Backward => -i64::from(count),
     };
     {
-        let (edit, _vars) = host.edit_and_vars();
+        let (edit, vars) = host.edit_and_vars();
         let buf = edit.buffers.current_buffer_mut().ok_or_else(no_buffer)?;
         if buf.step_point_by_chars_fast(displacement) == crate::buffer::FastPointMoveResult::Moved {
             return Ok(Value::NIL);
         }
+        if point_motion_hooks_skipped(vars, buf)
+            && buf.step_point_by_chars_without_motion_hooks(displacement)
+                == crate::buffer::FastPointMoveResult::Moved
+        {
+            return Ok(Value::NIL);
+        }
     }
-    let (current_id, old_byte, cur_char, begv_char, zv_char, new_byte) = {
-        let (edit, _vars) = host.edit_and_vars();
+    let (current_id, old_byte, cur_char, begv_char, zv_char, new_byte, skip_motion_hooks) = {
+        let (edit, vars) = host.edit_and_vars();
         let current_id = edit.buffers.current_buffer_id().ok_or_else(no_buffer)?;
         let buf = edit.buffers.get(current_id).ok_or_else(no_buffer)?;
         let old_byte = buf.point_emacs_byte_pos();
@@ -996,6 +1015,7 @@ fn move_characters<H: EditHost>(host: &mut H, count: Value, motion: CharacterMot
         let zv_char = buf.point_max_char_pos().get();
         let desired = cur_char as i64 + displacement;
         let clamped_char = desired.clamp(begv_char as i64, zv_char as i64) as usize;
+        let skip = point_motion_hooks_skipped(vars, buf);
         (
             current_id,
             old_byte,
@@ -1003,10 +1023,13 @@ fn move_characters<H: EditHost>(host: &mut H, count: Value, motion: CharacterMot
             begv_char,
             zv_char,
             buf.char_pos_to_emacs_byte_pos_clamped(CharPos0::new(clamped_char)),
+            skip,
         )
     };
-    let direction = if displacement >= 0 { 1 } else { -1 };
-    let adjusted = {
+    let adjusted = if skip_motion_hooks {
+        new_byte
+    } else {
+        let direction = if displacement >= 0 { 1 } else { -1 };
         let (edit, vars) = host.edit_and_vars();
         adjust_for_intangible(vars, &edit.buffers, new_byte, direction)
     };
@@ -1025,7 +1048,9 @@ fn move_characters<H: EditHost>(host: &mut H, count: Value, motion: CharacterMot
     if desired > zv_char as i64 {
         return Err(signal(LispCondition::EndOfBuffer, vec![]));
     }
-    check_point_motion_hooks(host, old_byte, adjusted)?;
+    if !skip_motion_hooks {
+        check_point_motion_hooks(host, old_byte, adjusted)?;
+    }
     Ok(Value::NIL)
 }
 
@@ -1333,6 +1358,9 @@ fn skip_chars_set(buffers: &BufferManager, string: Value) -> Result<SkipCharsSet
 /// - `AsciiTable` covers all other pure-ASCII sets in `O(1)` per byte.
 /// - `General` handles non-ASCII ranges and ISO C `[:class:]` specifications.
 enum SkipCharsMatcher {
+    SingleAscii(u8),
+    TwoAscii(u8, u8),
+    ThreeAscii(u8, u8, u8),
     UntilAsciiByte(u8),
     AsciiTable { table: [bool; 128], non_ascii: bool },
     General(SkipCharsSet),
@@ -1358,6 +1386,34 @@ impl SkipCharsMatcher {
     /// `[:...:]` token appears (which delegates to `parse_skip_chars_set` for
     /// exact class validation and matching).
     fn try_compile_ascii(bytes: &[u8]) -> Option<Self> {
+        // Common 1-, 2-, and 3-byte literal specs (`" "`, `" \t"`, `" \t\n"`,
+        // `"^\n"`, `"^ "`) compile without zeroing the 128-byte ASCII table.
+        let is_plain_ascii = |b: u8| b < 0x80 && b != b'\\' && b != b'-' && b != b'[';
+        match bytes {
+            [b] if *b < 0x80 && *b != b'^' && *b != b'\\' => return Some(Self::SingleAscii(*b)),
+            [b'^', b] if *b < 0x80 && *b != b'\\' => return Some(Self::UntilAsciiByte(*b)),
+            [a, b] if *a != b'^' && is_plain_ascii(*a) && is_plain_ascii(*b) => {
+                return Some(if a == b {
+                    Self::SingleAscii(*a)
+                } else {
+                    Self::TwoAscii(*a, *b)
+                });
+            }
+            [a, b, c]
+                if *a != b'^' && is_plain_ascii(*a) && is_plain_ascii(*b) && is_plain_ascii(*c) =>
+            {
+                return Some(if a == b && b == c {
+                    Self::SingleAscii(*a)
+                } else if a == b {
+                    Self::TwoAscii(*a, *c)
+                } else if a == c || b == c {
+                    Self::TwoAscii(*a, *b)
+                } else {
+                    Self::ThreeAscii(*a, *b, *c)
+                });
+            }
+            _ => {}
+        }
         if bytes.iter().any(|&b| b >= 0x80) {
             return None;
         }
@@ -1434,6 +1490,11 @@ impl SkipCharsMatcher {
     #[inline]
     fn matches_code(&self, code: u32, syntax_table: Option<SyntaxTableView>) -> bool {
         match self {
+            Self::SingleAscii(target) => code == u32::from(*target),
+            Self::TwoAscii(a, b) => code == u32::from(*a) || code == u32::from(*b),
+            Self::ThreeAscii(a, b, c) => {
+                code == u32::from(*a) || code == u32::from(*b) || code == u32::from(*c)
+            }
             Self::UntilAsciiByte(stop) => code != u32::from(*stop),
             Self::AsciiTable { table, non_ascii } => {
                 if code < 0x80 {
@@ -1501,6 +1562,43 @@ pub fn builtin_skip_chars_forward_2(
             let mut off = pos.get() - win_start;
             let mut stopped = false;
             match &matcher {
+                SkipCharsMatcher::SingleAscii(target) => {
+                    let target = *target;
+                    let start_off = off;
+                    while off < end && window[off] == target {
+                        off += 1;
+                    }
+                    moved_chars += (off - start_off) as i64;
+                    if off < end {
+                        stopped = true;
+                    }
+                }
+                SkipCharsMatcher::TwoAscii(a, b) => {
+                    let (a, b) = (*a, *b);
+                    let start_off = off;
+                    while off < end {
+                        let c = window[off];
+                        if c != a && c != b {
+                            stopped = true;
+                            break;
+                        }
+                        off += 1;
+                    }
+                    moved_chars += (off - start_off) as i64;
+                }
+                SkipCharsMatcher::ThreeAscii(a, b, c) => {
+                    let (a, b, c) = (*a, *b, *c);
+                    let start_off = off;
+                    while off < end {
+                        let ch = window[off];
+                        if ch != a && ch != b && ch != c {
+                            stopped = true;
+                            break;
+                        }
+                        off += 1;
+                    }
+                    moved_chars += (off - start_off) as i64;
+                }
                 SkipCharsMatcher::UntilAsciiByte(stop) => {
                     let slice = &window[off..end];
                     let advance = match memchr::memchr(*stop, slice) {
@@ -1626,6 +1724,43 @@ pub fn builtin_skip_chars_backward_2(
             let mut off = pos.get() - win_start;
             let mut stopped = false;
             match &matcher {
+                SkipCharsMatcher::SingleAscii(target) => {
+                    let target = *target;
+                    let start_off = off;
+                    while off > floor && window[off - 1] == target {
+                        off -= 1;
+                    }
+                    moved_chars -= (start_off - off) as i64;
+                    if off > floor {
+                        stopped = true;
+                    }
+                }
+                SkipCharsMatcher::TwoAscii(a, b) => {
+                    let (a, b) = (*a, *b);
+                    let start_off = off;
+                    while off > floor {
+                        let c = window[off - 1];
+                        if c != a && c != b {
+                            stopped = true;
+                            break;
+                        }
+                        off -= 1;
+                    }
+                    moved_chars -= (start_off - off) as i64;
+                }
+                SkipCharsMatcher::ThreeAscii(a, b, c) => {
+                    let (a, b, c) = (*a, *b, *c);
+                    let start_off = off;
+                    while off > floor {
+                        let ch = window[off - 1];
+                        if ch != a && ch != b && ch != c {
+                            stopped = true;
+                            break;
+                        }
+                        off -= 1;
+                    }
+                    moved_chars -= (start_off - off) as i64;
+                }
                 SkipCharsMatcher::UntilAsciiByte(stop) => {
                     let slice = &window[floor..off];
                     let retreat = match memchr::memrchr(*stop, slice) {
@@ -1813,5 +1948,52 @@ mod skip_chars_matcher_tests {
             }
             _ => panic!("expected AsciiTable for negated reverse range ^z-a"),
         }
+        // TwoAscii and ThreeAscii fast paths; escaped literals fall through to AsciiTable.
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b" \t"),
+            Some(SkipCharsMatcher::TwoAscii(b' ', b'\t'))
+        ));
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"\r\n"),
+            Some(SkipCharsMatcher::TwoAscii(b'\r', b'\n'))
+        ));
+        match SkipCharsMatcher::try_compile_ascii(b"a\\-") {
+            Some(SkipCharsMatcher::AsciiTable { table, non_ascii }) => {
+                assert!(!non_ascii);
+                assert!(table[b'a' as usize]);
+                assert!(table[b'-' as usize]);
+                assert!(!table[b'\\' as usize]);
+            }
+            _ => panic!("expected AsciiTable for escaped dash pattern a\\-"),
+        }
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b" \t\n"),
+            Some(SkipCharsMatcher::ThreeAscii(b' ', b'\t', b'\n'))
+        ));
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"abc"),
+            Some(SkipCharsMatcher::ThreeAscii(b'a', b'b', b'c'))
+        ));
+        // Duplicate bytes collapse into the smaller specialized variant.
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"aa"),
+            Some(SkipCharsMatcher::SingleAscii(b'a'))
+        ));
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"aaa"),
+            Some(SkipCharsMatcher::SingleAscii(b'a'))
+        ));
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"aba"),
+            Some(SkipCharsMatcher::TwoAscii(b'a', b'b'))
+        ));
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"aab"),
+            Some(SkipCharsMatcher::TwoAscii(b'a', b'b'))
+        ));
+        assert!(matches!(
+            SkipCharsMatcher::try_compile_ascii(b"abb"),
+            Some(SkipCharsMatcher::TwoAscii(b'a', b'b'))
+        ));
     }
 }

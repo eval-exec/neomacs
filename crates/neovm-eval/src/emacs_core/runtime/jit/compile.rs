@@ -820,6 +820,53 @@ fn body_is_jit_profitable(ops: &[Op], constants: &[Value]) -> bool {
     !body_is_call_heavy(ops, constants)
 }
 
+/// Size-scaled amortization heat target for a profitability-deferred body.
+/// Small call-heavy helpers (`<= 48` ops, e.g. `org-element-type` at 36 ops)
+/// keep the base deferral while medium (`49..=96` ops) and large (`> 96` ops)
+/// bodies wait for proportionally more heat before spending compilation CPU.
+#[inline]
+pub(crate) fn profit_defer_target_heat(ops_len: usize, current_heat: u32) -> u32 {
+    let size_scale = if ops_len <= 48 {
+        1
+    } else if ops_len <= 96 {
+        2
+    } else {
+        3
+    };
+    super::hot_threshold()
+        .saturating_mul(super::profit_defer_factor())
+        .saturating_mul(size_scale)
+        .max(current_heat.saturating_add(1))
+}
+
+/// Whether `osr_lookup` should defer starting a new OSR compile for `func`:
+/// returns true when `func` already has an active profitability deferral, OR
+/// when it is a large (`> 96` op) call-heavy body whose heat crossed
+/// `hot_threshold` via `note_loop_work()` before entry compilation ever ran
+/// the profitability gate (e.g., `org-element-create`, 2014 CLIF ops for 7
+/// entries). Small bodies (`<= 96` ops) and bodies whose deferral already
+/// expired remain immediately eligible for OSR.
+pub(crate) fn should_defer_osr_body(func: &ByteCodeFunction) -> bool {
+    let rt = func.jit_runtime();
+    if rt.is_profit_deferred() {
+        return true;
+    }
+    if rt.profit_deferral_expired() {
+        return false;
+    }
+    let ops = func.executable_ops();
+    if ops.len() <= 96 {
+        return false;
+    }
+    if !body_is_jit_profitable(ops, func.constants()) {
+        if super::profit_defer_factor() != 0 {
+            rt.defer_tier_up(profit_defer_target_heat(ops.len(), rt.heat()));
+        }
+        return true;
+    }
+    false
+}
+
 /// The profitability gate's shape test: more (non-intrinsified) calls than
 /// arithmetic ops. Such a body's runtime is its shim calls, so it gains
 /// little from register-allocation quality (`lowering::choose_regalloc`) and
@@ -1078,6 +1125,7 @@ pub(crate) fn compile_bytecode_function_requested(
         // stamp is the size the next call charges.
         leaf.frame_bytes =
             crate::emacs_core::bytecode::vm::bytecode_frame_bytes(f.max_stack().get());
+        leaf.pure_nargs_mask = leaf::PureNargsMask::compute(f, leaf);
     }
     if jit_profile_path().is_some() {
         let _phase = super::stats::enter_phase(super::stats::CompilePhase::Other);
@@ -3966,6 +4014,31 @@ fn lower_leaf_body_with_plan(
             }
         }
     }
+    // Root every speculated bytecode callee eligible for `pure_inline` in
+    // `reloc_data` so its heap object stays marked for the lifetime of this
+    // leaf and `slot.epoch` re-arming is ABA-proof across GC cycles.
+    for (&pc, site) in &spec_sites {
+        if site.kind == SpecCalleeKind::Bytecode
+            && let Some(Op::Call(n)) = ops.get(pc)
+            // SAFETY: `site.expected_bits` was captured from the live obarray binding.
+            && unsafe {
+                lowering::pure_inline::PureBytecodeInlinePlan::try_build(
+                    site.expected_bits,
+                    *n as usize,
+                )
+            }
+            .is_some()
+        {
+            let v = unsafe {
+                /* SAFETY: JIT constant-pool word */
+                Value::from_bits(site.expected_bits as usize)
+            };
+            if !reloc_index.contains_key(&v.bits()) {
+                reloc_index.insert(v.bits(), reloc_vals.len() as u32);
+                reloc_vals.push(v);
+            }
+        }
+    }
     let reloc_data: Box<[Value]> = reloc_vals.into_boxed_slice();
 
     // has_backedge + needs_rt via the shared single-source helpers (R2-E) — same
@@ -4164,6 +4237,7 @@ fn lower_leaf_body_with_plan(
         // &optional/&rest lambda lists.
         required: arity,
         has_rest: false,
+        pure_nargs_mask: leaf::PureNargsMask::EMPTY,
         // The baseline never inlines; only the MIR tier sets this.
         inline_epoch: None,
         // The baseline is all-precise (every guard is STATUS_DEOPT_AT, never a

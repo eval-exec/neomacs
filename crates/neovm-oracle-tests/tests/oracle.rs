@@ -249,3 +249,6 @@ mod oracle_nmjit_slice_3_1;
 
 #[path = "oracle_phase2_p1.rs"]
 mod oracle_phase2_p1;
+
+#[path = "oracle_scale_perf_parity.rs"]
+mod oracle_scale_perf_parity;

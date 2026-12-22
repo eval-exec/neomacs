@@ -2346,13 +2346,18 @@ pub fn builtin_goto_char_1<H: EditHost>(host: &mut H, arg: Value) -> EvalResult 
         ));
     }
     if let Some(pos) = arg.as_fixnum() {
-        let (edit, _) = host.edit_and_vars();
+        let (edit, vars) = host.edit_and_vars();
         let buf = edit
             .buffers
             .current_buffer_mut()
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        if buf.goto_lisp_char_fast(LispCharPos1::new(pos))
-            == crate::buffer::FastPointMoveResult::Moved
+        let target = LispCharPos1::new(pos);
+        if buf.goto_lisp_char_fast(target) == crate::buffer::FastPointMoveResult::Moved {
+            return Ok(arg);
+        }
+        if super::navigation::point_motion_hooks_skipped(vars, buf)
+            && buf.goto_lisp_char_without_motion_hooks(target)
+                == crate::buffer::FastPointMoveResult::Moved
         {
             return Ok(arg);
         }
@@ -2363,8 +2368,8 @@ pub fn builtin_goto_char_1<H: EditHost>(host: &mut H, arg: Value) -> EvalResult 
         let (edit, _) = host.edit_and_vars();
         expect_integer_or_marker_in_buffers(&edit.buffers, &arg).map(LispCharPos1::new)?
     };
-    let (current_id, old_byte, byte_pos) = {
-        let (edit, _) = host.edit_and_vars();
+    let (current_id, old_byte, byte_pos, skip_motion_hooks) = {
+        let (edit, vars) = host.edit_and_vars();
         let current_id = edit
             .buffers
             .current_buffer_id()
@@ -2373,12 +2378,18 @@ pub fn builtin_goto_char_1<H: EditHost>(host: &mut H, arg: Value) -> EvalResult 
             .buffers
             .get(current_id)
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        (
-            current_id,
-            buf.point_emacs_byte_pos(),
-            buf.lisp_pos_to_accessible_emacs_byte_pos(pos),
-        )
+        let old_byte = buf.point_emacs_byte_pos();
+        let byte_pos = buf.lisp_pos_to_accessible_emacs_byte_pos(pos);
+        let skip_motion_hooks = super::navigation::point_motion_hooks_skipped(vars, buf);
+        (current_id, old_byte, byte_pos, skip_motion_hooks)
     };
+    if skip_motion_hooks {
+        let (edit, _) = host.edit_and_vars();
+        let _ = edit
+            .buffers
+            .goto_buffer_emacs_byte_pos(current_id, byte_pos);
+        return Ok(arg);
+    }
     // Adjust for intangible text property
     let direction = if byte_pos >= old_byte { 1 } else { -1 };
     let adjusted = {

@@ -44,6 +44,8 @@ mod raw_plist_lookup;
 pub(crate) enum TextPropertyControlVariable {
     CharPropertyAliasAlist,
     DefaultTextProperties,
+    InhibitPointMotionHooks,
+    SymbolsWithPosEnabled,
     TextPropertyDefaultNonsticky,
 }
 
@@ -58,6 +60,8 @@ impl TextPropertyControlVariable {
 
         static CHAR_PROPERTY_ALIAS_ALIST: OnceLock<SymId> = OnceLock::new();
         static DEFAULT_TEXT_PROPERTIES: OnceLock<SymId> = OnceLock::new();
+        static INHIBIT_POINT_MOTION_HOOKS: OnceLock<SymId> = OnceLock::new();
+        static SYMBOLS_WITH_POS_ENABLED: OnceLock<SymId> = OnceLock::new();
         static TEXT_PROPERTY_DEFAULT_NONSTICKY: OnceLock<SymId> = OnceLock::new();
 
         match self {
@@ -66,6 +70,12 @@ impl TextPropertyControlVariable {
             }
             Self::DefaultTextProperties => {
                 *DEFAULT_TEXT_PROPERTIES.get_or_init(|| neovm_value::intern::intern(self.into()))
+            }
+            Self::InhibitPointMotionHooks => {
+                *INHIBIT_POINT_MOTION_HOOKS.get_or_init(|| neovm_value::intern::intern(self.into()))
+            }
+            Self::SymbolsWithPosEnabled => {
+                *SYMBOLS_WITH_POS_ENABLED.get_or_init(|| neovm_value::intern::intern(self.into()))
             }
             Self::TextPropertyDefaultNonsticky => *TEXT_PROPERTY_DEFAULT_NONSTICKY
                 .get_or_init(|| neovm_value::intern::intern(self.into())),
@@ -130,7 +140,10 @@ pub fn init_textprop_vars(obarray: &mut neovm_value::symbol::Obarray) {
     obarray.seed_value(alias_alist.name(), Value::NIL);
     obarray.make_special(alias_alist.name());
 
-    obarray.seed_value("inhibit-point-motion-hooks", Value::T);
+    obarray.seed_value(
+        TextPropertyControlVariable::InhibitPointMotionHooks.name(),
+        Value::T,
+    );
     obarray.make_special("inhibit-point-motion-hooks");
 
     let default_nonsticky = TextPropertyControlVariable::TextPropertyDefaultNonsticky;
@@ -231,7 +244,10 @@ pub fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
         TextPropertyControlVariable::CharPropertyAliasAlist.name(),
         Value::NIL,
     );
-    obarray.seed_value("inhibit-point-motion-hooks", Value::T);
+    obarray.seed_value(
+        TextPropertyControlVariable::InhibitPointMotionHooks.name(),
+        Value::T,
+    );
     obarray.seed_value(
         TextPropertyControlVariable::TextPropertyDefaultNonsticky.name(),
         default_text_property_nonsticky_alist(),
@@ -264,6 +280,224 @@ fn current_textprop_variable_value<'a, Vars: EditVariableRead<'a>>(
     textprop_variable_value_for_buffer(vars, buffers.current_buffer(), variable)
 }
 
+/// Cached interned symbols for point-motion property checks (`intangible`,
+/// `point-left`, `point-entered`, `category`). Storing `SymId` keeps the static
+/// `Sync` while avoiding string hashing on every motion primitive.
+pub(crate) struct PointMotionPropertySymbols {
+    intangible: SymId,
+    point_left: SymId,
+    point_entered: SymId,
+    category: SymId,
+}
+
+impl PointMotionPropertySymbols {
+    #[inline(always)]
+    pub(crate) fn intangible(&self) -> Value {
+        Value::from_sym_id(self.intangible)
+    }
+
+    #[inline(always)]
+    pub(crate) fn point_left(&self) -> Value {
+        Value::from_sym_id(self.point_left)
+    }
+
+    #[inline(always)]
+    pub(crate) fn point_entered(&self) -> Value {
+        Value::from_sym_id(self.point_entered)
+    }
+
+    #[inline(always)]
+    pub(crate) fn category(&self) -> Value {
+        Value::from_sym_id(self.category)
+    }
+
+    #[inline(always)]
+    pub(crate) fn text_props(&self) -> [Value; 4] {
+        [
+            self.intangible(),
+            self.point_left(),
+            self.point_entered(),
+            self.category(),
+        ]
+    }
+}
+
+#[inline(always)]
+pub(crate) fn point_motion_property_symbols() -> &'static PointMotionPropertySymbols {
+    static SYMS: std::sync::OnceLock<PointMotionPropertySymbols> = std::sync::OnceLock::new();
+    SYMS.get_or_init(|| PointMotionPropertySymbols {
+        intangible: neovm_value::intern::intern("intangible"),
+        point_left: neovm_value::intern::intern("point-left"),
+        point_entered: neovm_value::intern::intern("point-entered"),
+        category: neovm_value::intern::intern("category"),
+    })
+}
+
+/// Returns `true` when neither `intangible` adjustment nor
+/// `point-left`/`point-entered` hooks can fire in `buf`:
+///
+/// 1. The buffer has neither a text-property tree nor any overlays; or
+/// 2. `inhibit-point-motion-hooks` is truthy in `buf` (single obarray lookup
+///    for the common plain global); or
+/// 3. Neither `buf`'s text-property table nor its overlay summary can contain
+///    `intangible`, `point-left`, `point-entered`, or `category`, and both
+///    `char-property-alias-alist` and `default-text-properties` are nil.
+#[inline]
+pub(crate) fn buffer_point_motion_hooks_skipped<'a, Vars: EditVariableRead<'a>>(
+    vars: Vars,
+    buf: &Buffer,
+) -> bool {
+    if !buf.text_props_tree_present() && buf.overlays().is_empty() {
+        return true;
+    }
+    if textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::InhibitPointMotionHooks,
+    )
+    .is_some_and(Value::is_truthy)
+    {
+        return true;
+    }
+    let syms = point_motion_property_symbols();
+    let text_props = syms.text_props();
+    if !buf.text_props_property_names_are_absent(&text_props) {
+        return false;
+    }
+    let overlays = buf.overlays();
+    if !overlays.is_empty()
+        && (overlays.may_contain_property(syms.intangible())
+            || overlays.may_contain_property(syms.category()))
+    {
+        return false;
+    }
+    if textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::CharPropertyAliasAlist,
+    )
+    .is_some_and(|v| v.is_cons())
+    {
+        return false;
+    }
+    if textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::DefaultTextProperties,
+    )
+    .is_some_and(|v| v.is_cons())
+    {
+        return false;
+    }
+    true
+}
+
+/// Whether `buf` has no overlays, no `char-property-alias-alist`, and no
+/// `default-text-properties`, so all display-stop properties (`invisible`,
+/// `display`, `composition`) can be answered by a single text-property interval
+/// descent without consulting overlays or global property defaults.
+#[doc(hidden)]
+pub fn buffer_has_direct_display_stop_path<'a, Vars: EditVariableRead<'a>>(
+    vars: Vars,
+    buf: &Buffer,
+) -> bool {
+    if !buf.overlays().is_empty() {
+        return false;
+    }
+    if textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::SymbolsWithPosEnabled,
+    )
+    .is_some_and(Value::is_truthy)
+    {
+        return false;
+    }
+    if textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::CharPropertyAliasAlist,
+    )
+    .is_some_and(|v| v.is_cons())
+    {
+        return false;
+    }
+    if textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::DefaultTextProperties,
+    )
+    .is_some_and(|v| v.is_cons())
+    {
+        return false;
+    }
+    true
+}
+
+/// Whether `default-text-properties` is nil (or unbound) in `buf`.
+///
+/// Used by display/motion fast paths to prove that an overlay-free buffer with
+/// an empty text-property table cannot produce any `invisible`, `display`, or
+/// `composition` properties at any position.
+#[doc(hidden)]
+pub fn buffer_default_text_properties_is_nil<'a, Vars: EditVariableRead<'a>>(
+    vars: Vars,
+    buf: &Buffer,
+) -> bool {
+    textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::DefaultTextProperties,
+    )
+    .is_none_or(|defaults| !defaults.is_cons())
+}
+
+/// Whether `buf` can resolve `prop` directly from its text-property intervals
+/// without consulting overlays, `char-property-alias-alist`, or
+/// `default-text-properties`.
+///
+/// Mirrors the preconditions under which GNU `Fget_char_property` /
+/// `TEXT_PROP_MEANS_INVISIBLE` reduce to a pure interval-tree read (still
+/// resolving a per-interval `category` symbol when present).
+#[doc(hidden)]
+pub fn buffer_has_direct_char_property_path<'a, Vars: EditVariableRead<'a>>(
+    vars: Vars,
+    buf: &Buffer,
+    _prop: Value,
+) -> bool {
+    if !buf.overlays().is_empty() {
+        return false;
+    }
+    if textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::SymbolsWithPosEnabled,
+    )
+    .is_some_and(Value::is_truthy)
+    {
+        return false;
+    }
+    if textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::CharPropertyAliasAlist,
+    )
+    .is_some_and(|v| v.is_cons())
+    {
+        return false;
+    }
+    if textprop_variable_value_for_buffer(
+        vars,
+        Some(buf),
+        TextPropertyControlVariable::DefaultTextProperties,
+    )
+    .is_some_and(|defaults| defaults.is_cons())
+    {
+        return false;
+    }
+    true
+}
+
 fn textprop_variable_value_for_buffer<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     target_buf: Option<&crate::buffer::buffer::Buffer>,
@@ -290,9 +524,10 @@ fn textprop_variable_value_for_buffer<'a, Vars: EditVariableRead<'a>>(
         return None;
     };
     match sym.value_cell() {
-        neovm_value::symbol::ValueCell::Plain(value) => {
-            return (!value.is_unbound()).then_some(value);
+        neovm_value::symbol::ValueCell::Plain(value) if !value.is_unbound() => {
+            return Some(value);
         }
+        neovm_value::symbol::ValueCell::Plain(_) => {}
         neovm_value::symbol::ValueCell::Localized(_) => {
             if let Some(buf) = target_buf
                 && let Some(value) = obarray.read_localized_symbol_for_buffer(
@@ -975,11 +1210,31 @@ fn lookup_buffer_text_property_at_char_pos<'a, Vars: EditVariableRead<'a>>(
     // The widened get_local_map lookup (intervals.c:2191-2200) uses FullBuffer.
     let no_accessible_text = domain == BufferPropertyLookupDomain::Accessible
         && buf.accessible_emacs_byte_region().range().is_empty();
+    let default_only = || {
+        current_textprop_variable_value(
+            vars,
+            buffers,
+            TextPropertyControlVariable::DefaultTextProperties,
+        )
+        .filter(|value| value.is_cons())
+        .and_then(|defaults| plist_get_value(defaults, prop))
+        .unwrap_or(Value::NIL)
+    };
+    if no_accessible_text {
+        return default_only();
+    }
     buf.with_point_text_property_read(char_pos, |point| {
+        // When the interval at `char_pos` has an empty plist (including any
+        // buffer without a text-property tree), neither `prop`, `category`,
+        // nor any alias in `char-property-alias-alist` can match it; only
+        // `default-text-properties` can supply a value.
+        if point.is_empty() {
+            return default_only();
+        }
         lookup_char_property_from_direct(
             vars,
             buffers,
-            |name| (!no_accessible_text).then(|| point.get(name)).flatten(),
+            |name| point.get(name),
             prop,
             CharPropertyCarrier::Text,
         )

@@ -546,6 +546,7 @@ pub fn builtin_set_char_table_extra_slot(args: &[Value]) -> EvalResult {
         ));
     }
     let _ = table.with_char_table_mut(|obj| obj.set_extra(n as usize, *value));
+    super::casetab::invalidate_standard_case_table_cache_if_eq(*table);
     crate::emacs_core::substrate_hooks::note_char_table_layout_mutation();
     Ok(*value)
 }

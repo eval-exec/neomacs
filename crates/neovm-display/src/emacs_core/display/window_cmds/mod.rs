@@ -1774,16 +1774,21 @@ pub(crate) fn window_line_wrap(
             &symbol,
         )
     };
-    // GNU's wrapping method when the window does not truncate.  The buffer
-    // asks for word wrapping; the engine decides whether that request can be
-    // honoured at all.
-    let wrapped = engine.continuation_wrap(
-        read(neovm_value::intern::WellKnown::WordWrap).is_some_and(|value| !value.is_nil()),
-    );
-
+    // Check `truncate-lines` first (direct buffer slot): when non-nil, we
+    // immediately know the row truncates without reading `word-wrap` or
+    // checking hscroll/partial-width windows. Under `MotionEngine::ComputeMotion`
+    // (`--batch`), `continuation_wrap` always returns `WindowWrap`, so skip the
+    // `word-wrap` lookup there too.
     if read(neovm_value::intern::WellKnown::TruncateLines).is_some_and(|value| !value.is_nil()) {
         return LineWrap::Truncate;
     }
+    let wrapped = if engine == MotionEngine::ComputeMotion {
+        LineWrap::WindowWrap
+    } else {
+        engine.continuation_wrap(
+            read(neovm_value::intern::WellKnown::WordWrap).is_some_and(|value| !value.is_nil()),
+        )
+    };
     let hscroll_nonzero = eval
         .frame_manager()
         .get(fid)

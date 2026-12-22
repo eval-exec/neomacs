@@ -424,6 +424,37 @@ pub(crate) fn build_mir_from_source(
         value_types: Vec::new(),
     };
 
+    // Fail fast before allocating block maps / SSA parameter vectors when any
+    // reachable block contains an unmodelled control opcode (e.g. `Op::Switch`,
+    // `PushCatch`, `PushConditionCase*`). Preserve `mir-unreachable-block`
+    // precedence when `!reach.dead` sees an unreachable leader first.
+    if !reach.dead {
+        for &leader in &cfg.leaders {
+            if !cfg.entry_depth.contains_key(&leader) {
+                return Err(CompileError::UnsupportedOp("mir-unreachable-block"));
+            }
+        }
+    }
+    for (idx, &leader) in cfg.leaders.iter().enumerate() {
+        if !cfg.entry_depth.contains_key(&leader) {
+            continue;
+        }
+        let end = cfg.leaders.get(idx + 1).copied().unwrap_or(n);
+        for op in &ops[leader..end] {
+            if matches!(
+                op,
+                Op::Switch
+                    | Op::Throw
+                    | Op::PushConditionCase(_)
+                    | Op::PushConditionCaseRaw(_)
+                    | Op::PushCatch(_)
+                    | Op::PopHandler
+            ) {
+                return Err(CompileError::UnsupportedOp(unmodelled_control_key(op)));
+            }
+        }
+    }
+
     // Assign a block id per reachable leader, and create its parameters.
     // Block 0's params are the function arguments; every other block's
     // params are phis (typed Unknown until inference).
