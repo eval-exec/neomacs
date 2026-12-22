@@ -3895,6 +3895,7 @@ version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
  "neomacs-infra",
+ "neomacs-test-env",
  "neovm-display-identity",
  "num_enum",
  "nutype",

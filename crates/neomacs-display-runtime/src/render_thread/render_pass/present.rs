@@ -221,6 +221,9 @@ impl RenderApp {
             }
         }
         renderer.queue().present(output);
+        neomacs_display_protocol::startup_timeline::record(
+            neomacs_display_protocol::startup_timeline::StartupMilestone::FirstFramePresented,
+        );
         // This projection describes the frame just handed to the compositor.
         // Keep input publication at submission; native confirmation is separate.
         if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {

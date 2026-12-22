@@ -680,6 +680,9 @@ impl PendingGpu {
                     }
                 };
                 let (device, queue) = ready;
+                neomacs_display_protocol::startup_timeline::record(
+                    neomacs_display_protocol::startup_timeline::StartupMilestone::GpuDeviceReady,
+                );
                 let (active, choice) = match machine.finish_active() {
                     Ok(active) => active,
                     Err((choice, _)) => {
@@ -2035,6 +2038,9 @@ where
         }));
         match probed {
             Ok((instance, adapters)) => {
+                neomacs_display_protocol::startup_timeline::record(
+                    neomacs_display_protocol::startup_timeline::StartupMilestone::GpuAdaptersEnumerated,
+                );
                 let tier = classify(&adapters);
                 match tier {
                     StartupAttemptTier::Hardware => {
