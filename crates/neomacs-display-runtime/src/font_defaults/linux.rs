@@ -268,6 +268,7 @@ pub(super) fn observe() -> io::Result<super::FontDefaultsObserver> {
                 _subscription: super::NativeSubscription::Linux {
                     _guard: subscription,
                 },
+                _xsettings: None,
             })
         }
         None => {
