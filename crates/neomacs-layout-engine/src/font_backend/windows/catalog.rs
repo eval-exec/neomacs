@@ -7,14 +7,13 @@
 //! this adapter leaf.
 
 use crate::font::catalog::{
-    FontCatalogChange, FontCatalogChangeCounter, FontCatalogPollAction,
-    RateLimitedFontCatalogPoller,
+    FontCatalogChange, FontCatalogPollAction, RateLimitedFontCatalogPoller,
 };
 use dwrote::FontCollection;
+use neomacs_font_materializer::native_catalog::NATIVE_CATALOG_CHANGES as CATALOG_CHANGES;
 use std::time::Duration;
 
 const CATALOG_POLL_INTERVAL: Duration = Duration::from_secs(1);
-static CATALOG_CHANGES: FontCatalogChangeCounter = FontCatalogChangeCounter::new();
 
 #[derive(Debug)]
 pub(super) struct DirectWriteCatalogMonitor {

@@ -9,6 +9,7 @@ pub mod color_glyph;
 #[cfg(target_os = "linux")]
 pub mod fontconfig;
 mod fontdb;
+pub mod native_catalog;
 pub mod raster_sources;
 
 pub use color_glyph::{
