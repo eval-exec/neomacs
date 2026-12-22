@@ -717,7 +717,7 @@ fn infinite_line_x(
         .ok()?;
     match outcome {
         WindowLayoutQueryOutcome::Ready(query) => query
-            .into_geometry()?
+            .geometry()?
             .rows
             .first()
             .map(|row| LineX::new(row.end_x)),

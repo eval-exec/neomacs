@@ -67,7 +67,7 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
         face_change_count: 5,
         display_vars: neovm_core::window::DisplayVarFingerprint::Cached(5),
         window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
-        face_remapping_alist_bits: neovm_core::emacs_core::Value::NIL.bits(),
+        face_remapping_alist: neovm_core::window::DisplayVarFingerprint::Cached(0),
     }
 }
 
@@ -1221,4 +1221,26 @@ fn changed_cursor_follow_glyph_rejects_unchanged_window_reuse() {
     assert!(!RetainedWindowKey::gnu_no_redisplay_eligible(
         &previous, &current
     ));
+
+    let remapped = RetainedWindowKey {
+        face_remapping_alist: neovm_core::window::DisplayVarFingerprint::Cached(99),
+        ..previous.clone()
+    };
+    assert!(!RetainedWindowKey::gnu_no_redisplay_eligible(
+        &previous, &remapped
+    ));
+
+    let uncacheable_remap = RetainedWindowKey {
+        face_remapping_alist: neovm_core::window::DisplayVarFingerprint::Uncacheable,
+        ..previous.clone()
+    };
+    assert!(!RetainedWindowKey::gnu_no_redisplay_eligible(
+        &uncacheable_remap,
+        &uncacheable_remap,
+    ));
+    #[cfg(debug_assertions)]
+    assert!(
+        uncacheable_remap.same_inputs_for_debug_assert(&uncacheable_remap),
+        "same_inputs_for_debug_assert must treat Uncacheable face_remapping_alist as matching"
+    );
 }

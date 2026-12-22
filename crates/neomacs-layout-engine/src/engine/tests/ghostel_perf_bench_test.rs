@@ -2972,7 +2972,10 @@ fn published_gui_text_extent_reuses_with_face_remapping_and_disjoint_eob_overlay
         .iter()
         .map(|r| (r.row, r.y, r.height, r.end_x, r.start_buffer_pos))
         .collect();
-    assert_eq!(f_rows, c_rows, "reused TextExtentGeometry must match canonical row geometry");
+    assert_eq!(
+        f_rows, c_rows,
+        "reused TextExtentGeometry must match canonical row geometry"
+    );
 
     // Negative check 1: changing face-remapping-alist without redisplay must fail closed.
     eval.eval_str("(setq face-remapping-alist '((default (:height 1.5))))")
@@ -2982,6 +2985,31 @@ fn published_gui_text_extent_reuses_with_face_remapping_and_disjoint_eob_overlay
             .query_published_gui_rows(&eval, frame_id, win_id, scope)
             .is_none(),
         "TextExtentGeometry must fail closed when face-remapping-alist changed after publication"
+    );
+
+    // Negative check 1b: direct Buffer::set_buffer_local on non-localized face-remapping-alist
+    // must also invalidate published TextExtentGeometry reuse.
+    eval.eval_str("(kill-local-variable 'face-remapping-alist)")
+        .expect("clear local remap");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_some(),
+        "baseline after clearing local remap should reuse"
+    );
+    let direct_remap = eval
+        .eval_str("'((default (:height 1.5)))")
+        .expect("build remap alist");
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .expect("buf")
+        .set_buffer_local("face-remapping-alist", direct_remap);
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_none(),
+        "TextExtentGeometry must fail closed after direct Buffer::set_buffer_local on face-remapping-alist"
     );
 
     // Negative check 2: overlay overlapping [start, end] must fail closed.
@@ -3000,4 +3028,44 @@ fn published_gui_text_extent_reuses_with_face_remapping_and_disjoint_eob_overlay
             .is_none(),
         "TextExtentGeometry must fail closed when a non-face overlay overlaps [start, end]"
     );
+}
+
+#[test]
+fn project_shifted_body_preserves_window_metadata_and_test_policy() {
+    let base = neovm_core::window::WindowDisplaySnapshot {
+        window_id: neovm_core::window::WindowId(42),
+        content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
+        regions_materialized: true,
+        text_area_left_offset: 12,
+        line_number_cols: 4,
+        line_number_pixel_width: 32,
+        line_number_row_capacity: 50,
+        buffer_modiff: Some(7),
+        display_when_status: neovm_core::window::SnapshotDisplayWhenStatus::NoSites,
+        test_posn_object_extent_mode: Some(neovm_core::window::PosnObjectExtentMode::On),
+        ..Default::default()
+    };
+    let projected = base.project_shifted_body(neovm_core::window::ShiftedBodyProjection {
+        rows: Vec::new(),
+        body_rows: Vec::new(),
+        points: Vec::new(),
+        point_rows: None,
+        display_strings: Default::default(),
+        invisible_entry_starts: Vec::new(),
+    });
+    assert_eq!(projected.window_id, base.window_id);
+    assert_eq!(projected.content_kind, base.content_kind);
+    assert_eq!(projected.text_area_left_offset, 12);
+    assert_eq!(projected.line_number_cols, 4);
+    assert_eq!(projected.line_number_pixel_width, 32);
+    assert_eq!(projected.line_number_row_capacity, 50);
+    assert_eq!(projected.buffer_modiff, Some(7));
+    assert_eq!(projected.display_when_status, base.display_when_status);
+    assert_eq!(
+        projected.test_posn_object_extent_mode,
+        Some(neovm_core::window::PosnObjectExtentMode::On),
+        "project_shifted_body must preserve test_posn_object_extent_mode instead of zeroing via ..Default::default()"
+    );
+    assert!(projected.logical_cursor.is_none());
+    assert!(projected.layout_freshness.is_none());
 }

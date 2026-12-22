@@ -463,15 +463,18 @@ impl TextMeasurement {
                     return false;
                 }
                 let from_byte = buf.lisp_pos_to_emacs_byte_pos(from);
-                overlays.overlays_in_gnu_lists_order().into_iter().all(|ov| {
-                    let Some(ov_start) = overlays.overlay_start_emacs_byte_pos(ov) else {
-                        return false;
-                    };
-                    let Some(ov_end) = overlays.overlay_end_emacs_byte_pos(ov) else {
-                        return false;
-                    };
-                    ov_end < from_byte || ov_start > from_byte
-                })
+                overlays
+                    .overlays_in_gnu_lists_order()
+                    .into_iter()
+                    .all(|ov| {
+                        let Some(ov_start) = overlays.overlay_start_emacs_byte_pos(ov) else {
+                            return false;
+                        };
+                        let Some(ov_end) = overlays.overlay_end_emacs_byte_pos(ov) else {
+                            return false;
+                        };
+                        ov_end < from_byte || ov_start > from_byte
+                    })
             });
         let query_scope = if rows_only_extent {
             WindowLayoutQueryScope::TextExtentGeometry {
@@ -619,14 +622,14 @@ fn origin_has_replacing_display(
 
 fn query_geometry(
     outcome: WindowLayoutQueryOutcome,
-) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+) -> Result<Option<std::sync::Arc<WindowDisplaySnapshot>>, Flow> {
     match outcome {
         WindowLayoutQueryOutcome::Unavailable | WindowLayoutQueryOutcome::LayoutBusy => Ok(None),
         WindowLayoutQueryOutcome::Failed(error) => {
             Err(signal("error", vec![Value::string(error.message())]))
         }
         WindowLayoutQueryOutcome::Ready(query) => {
-            query.into_geometry().map(Some).ok_or_else(|| {
+            query.into_geometry_shared().map(Some).ok_or_else(|| {
                 signal(
                     "error",
                     vec![Value::string("Text measurement produced no geometry")],
