@@ -286,7 +286,7 @@ fn the_knob_turns_the_fast_path_off() {
     crate::test_utils::init_test_tracing();
     let mut eval = runtime_startup_context();
     let form = r#"(with-temp-buffer (insert "abc abc") (goto-char 1)
-                    (list (re-search-forward "b" nil t) (re-search-backward "a" nil t)))"#;
+                    (list (re-search-forward "[b]" nil t) (re-search-backward "[a]" nil t)))"#;
     for (frontend, expected_calls) in [(false, 0), (true, 2)] {
         set_builtin_frontend_for_test(Some(frontend));
         let before = frontend_fast_calls_for_test();

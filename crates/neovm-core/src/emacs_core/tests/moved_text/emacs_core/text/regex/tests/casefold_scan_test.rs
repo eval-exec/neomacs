@@ -480,9 +480,9 @@ fn lisp_case_folded_search_engages_the_fast_scans() {
                       (list (re-search-forward "(defun \\([a-z]+\\)" nil t)
                             (match-beginning 1)
                             (progn (goto-char (point-max))
-                                   (re-search-backward "(defun" nil t))
+                                   (re-search-backward "(defun\\(?:\\)" nil t))
                             (progn (goto-char (point-min))
-                                   (re-search-forward "(key" nil t))
+                                   (re-search-forward "(key\\(?:\\)" nil t))
                             (string-match "σ" "ς")
                             (string-match "k" (string #x212A)))))"#;
     let eval = |form: &str| {

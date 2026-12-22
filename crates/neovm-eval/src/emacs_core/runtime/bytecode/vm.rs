@@ -1228,9 +1228,18 @@ impl InterpreterFunction {
         if func_value.veclike_type() == Some(neovm_value::tagged::header::VecLikeType::ByteCode)
             && let Some(header) = func_value.as_veclike_ptr()
         {
-            let addr = header as usize;
-            debug_assert_eq!(addr & Self::HEAP_OBJ_BIT, 0);
-            return Self(addr | Self::HEAP_OBJ_BIT);
+            let obj = header.cast::<neovm_value::tagged::header::ByteCodeObj>();
+            // Only bind the heap object when `code` actually points at its
+            // owned `ByteCodeFunction`; callers executing a standalone adapted
+            // `ByteCodeFunction` alongside an unrelated `func_value` must keep
+            // `frame.code` and `frame.function.constants_slice()` unified.
+            // SAFETY: `veclike_type() == Some(VecLikeType::ByteCode)` guarantees
+            // `header` points to a live `ByteCodeObj` header.
+            if std::ptr::eq(unsafe { std::ptr::addr_of!((*obj).data) }, code) {
+                let addr = header as usize;
+                debug_assert_eq!(addr & Self::HEAP_OBJ_BIT, 0);
+                return Self(addr | Self::HEAP_OBJ_BIT);
+            }
         }
         let addr = std::ptr::from_ref(code) as usize;
         debug_assert_eq!(addr & Self::HEAP_OBJ_BIT, 0);
@@ -4562,7 +4571,7 @@ impl<'a> Vm<'a> {
     ) -> EvalResult {
         #[cfg(debug_assertions)]
         let gc_cycles_at_entry = crate::emacs_core::gc_stats::snapshot().collections;
-        if func_value.is_heap_object() {
+        if func_value.is_bytecode_object_of(func) {
             #[cfg(debug_assertions)]
             debug_assert_eq!(
                 crate::emacs_core::gc_stats::snapshot().collections,

@@ -2733,6 +2733,9 @@ fn finish_fixed_builtin_from_native(
     bt_count: usize,
     result: neovm_value::error::EvalResult,
 ) -> neovm_value::error::EvalResult {
+    // GNU `Fthrow` (`src/eval.c:1464-1481`) validates the throw target before
+    // unwinding the throwing frame or its dynamic bindings.
+    let result = result.map_err(|flow| ctx.validate_throw(flow));
     let result = ctx.dispatch_signal_result_if_needed(result);
     ctx.pop_bytecode_backtrace_frame_with_result(bt_count, result)
 }

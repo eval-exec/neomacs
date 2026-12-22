@@ -7724,6 +7724,7 @@ pub unsafe fn run(mode: RuntimeMode) {
             install_diagnostics_eval_hooks(&mut evaluator);
         }
         TtyInputConnection::Noninteractive => {
+            evaluator.enable_batch_blocking_input();
             if neovm_core::face::realization::enabled() {
                 // GNU allows an explicit make-terminal-frame even in --batch
                 // (frame.c:1754-1823). Install the deferred auxiliary-device factory
@@ -8011,6 +8012,7 @@ pub(crate) fn bootstrap_tty_batch_evaluator(evaluator: &mut Context) {
     let (width, height) = startup_dimensions_for_tty(true, false);
 
     evaluator.setup_thread_locals();
+    evaluator.enable_batch_blocking_input();
     reset_terminal_host();
     reset_terminal_runtime();
     // GNU Emacs does NOT disable GC during startup — GC runs normally.
