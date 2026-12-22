@@ -397,7 +397,11 @@ impl QueryCache {
                     || row.y != expected_y
                     || !row.end_source.is_buffer()
                     || row.truncated_end_buffer_pos.is_some()
-                    || (is_text_extent && row.end_x > text_body_width)
+                    // `row.end_x` is rounded to `i64`; require strict `<` so
+                    // fractional pen positions like `text_body_width + 0.25`
+                    // (which round down to `text_body_width` and wrap in
+                    // canonical `f32` layout) fail closed.
+                    || (is_text_extent && row.end_x >= text_body_width)
                 {
                     return None;
                 }
