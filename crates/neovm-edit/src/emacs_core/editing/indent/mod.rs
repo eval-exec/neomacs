@@ -70,7 +70,6 @@ fn count_column_scan_character() {}
 #[cfg(not(any(test, feature = "test-support")))]
 #[inline(always)]
 fn count_column_scan_characters(_n: usize) {}
-
 fn next_visible_line_start<H: EditHost>(
     host: &mut H,
     buffer_id: crate::buffer::BufferId,
@@ -3274,6 +3273,21 @@ fn simple_backward_column(
     line_end: LineEndPolicy,
     control: ControlRendering,
 ) -> DisplayColumn {
+    if display_table.is_none() && line_end == LineEndPolicy::Newline {
+        let clamped = buf.accessible_emacs_byte_region().clamp(point);
+        let bol = bol_emacs_byte(buf, clamped);
+        let style = SimpleColumnStyle {
+            tab_width,
+            line_end,
+            control,
+        };
+        return DisplayColumn::new(advance_simple_column_forward(
+            buf,
+            EmacsByteRange::new(bol, clamped),
+            0,
+            style,
+        ));
+    }
     let mut scan = point;
     let start = buf.accessible_emacs_byte_region().start();
     let mut column = DisplayColumn::ZERO;
@@ -3563,11 +3577,13 @@ fn scan_for_column<H: EditHost>(
             .filter(|v| !v.is_nil())
     };
 
-    // GNU's simple backward scan resolves glyph vectors before deciding that
-    // CR ends a line. A literal-CR prefix reset would ignore table overrides
-    // and choose the wrong side of a line break inside a vector.
+    // GNU `current_column` (src/indent.c:352-357) takes its simple backward
+    // scan whenever the buffer has no intervals, no overlays and no multibyte
+    // characters (Z == Z_BYTE). That scan also resolves glyph vectors before
+    // deciding that CR ends a line: a literal-CR prefix reset would ignore
+    // table overrides and choose the wrong side of a line break inside a
+    // vector. Without a display table it reduces to a byte scan of the line.
     if let ColumnTarget::Position(point) = target
-        && (line_end_policy == LineEndPolicy::NewlineOrCarriageReturn || display_table.is_some())
         && let Some(buf) = host.edit_and_vars().0.buffers.get(buffer_id)
         && buf.text_props_is_empty()
         && buf.overlays.is_empty()
