@@ -19,6 +19,7 @@ impl ScenarioResult {
             Self::ScaleStress(_, result) => result.elapsed_us,
             Self::EditorWorkload(_, result) => result.elapsed_us,
             Self::OrgJournal(_, result) => result.elapsed_us,
+            Self::GuiStartup(result) => result.elapsed_us(),
             Self::ImagePreview(result) => result.elapsed_us,
             Self::SustainedNativeVideo(result) => result.elapsed_cpu_us,
         }

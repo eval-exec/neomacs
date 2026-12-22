@@ -238,6 +238,9 @@ impl RenderApp {
             pending_height,
             format
         );
+        neomacs_display_protocol::startup_timeline::record(
+            neomacs_display_protocol::startup_timeline::StartupMilestone::RendererReady,
+        );
 
         self.gpu = Some(RenderGpuContext {
             instance,

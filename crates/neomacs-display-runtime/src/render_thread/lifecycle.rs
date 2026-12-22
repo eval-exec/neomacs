@@ -533,6 +533,9 @@ impl RenderApp {
                         phys.width,
                         phys.height
                     );
+                    neomacs_display_protocol::startup_timeline::record(
+                        neomacs_display_protocol::startup_timeline::StartupMilestone::NativeWindowCreated,
+                    );
 
                     let descriptor = crate::wgpu_instance_descriptor_with_display(
                         event_loop.owned_display_handle(),

@@ -6396,6 +6396,9 @@ fn prepare_gui_host(
     }
     load_neomacs_gui_term_layer(evaluator);
     tracing::info!("GUI evaluator context initialized");
+    neomacs_display_protocol::startup_timeline::record(
+        neomacs_display_protocol::startup_timeline::StartupMilestone::EvaluatorReady,
+    );
 
     let (resources, preferred_font) = startup.gui.prepare(&invocation_name());
     let native_startup = startup_frame::InitialWindowOwner::new(startup_reply);
@@ -7161,6 +7164,9 @@ fn should_configure_webview_before_threads(mode: RuntimeMode, startup: &StartupO
 /// `std::env::remove_var` / `libc::fork`).
 pub unsafe fn run(mode: RuntimeMode) {
     let process_started_at = Instant::now();
+    neomacs_display_protocol::startup_timeline::record(
+        neomacs_display_protocol::startup_timeline::StartupMilestone::ProcessEntered,
+    );
     let process_args = std::env::args_os().collect::<Vec<_>>();
 
     // Always enable full backtraces for debugging low-level runtime crashes.

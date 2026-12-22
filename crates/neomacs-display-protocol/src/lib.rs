@@ -47,6 +47,7 @@ pub mod scroll_coverage;
 pub mod scroll_input;
 pub mod sealed_frame_presentation;
 pub mod snapshot_text;
+pub mod startup_timeline;
 pub mod terminal_color;
 pub mod tool_bar;
 pub mod toolbar_icon;

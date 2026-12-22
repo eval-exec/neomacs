@@ -246,10 +246,15 @@ impl RunRequest {
         {
             return Err("org-journal-typing requires the GUI frontend (--frontend gui)".to_owned());
         }
-        if self.scenario == ScenarioId::ImagePreview
-            && !matches!(self.frontend(), Frontend::Gui { .. })
+        if matches!(
+            self.scenario,
+            ScenarioId::ImagePreview | ScenarioId::GuiStartup
+        ) && !matches!(self.frontend(), Frontend::Gui { .. })
         {
-            return Err("image-preview requires the GUI frontend (--frontend gui)".to_owned());
+            return Err(format!(
+                "{} requires the GUI frontend (--frontend gui)",
+                self.scenario
+            ));
         }
         match (self.scenario, self.video_file.as_ref()) {
             (ScenarioId::SustainedNativeVideo, None) => Err(
@@ -570,6 +575,9 @@ impl PerfHarness {
                     None => frontend,
                 },
             };
+            if let Err(message) = prepared.prepare_launch(&mut command) {
+                return context.infrastructure_failure(message, files);
+            }
             let process_started = Instant::now();
             let execution = if profile.is_some() || counters.is_some() {
                 group_output_with_timeout(&mut command, request.timeout)

@@ -177,6 +177,21 @@ pub enum ScenarioId {
     /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
     /// baseline; an unmeasured row would move the board's geometric mean.
     ImagePreview,
+    /// GUI startup from `exec` to the first presented frame, with every
+    /// phase on one clock.
+    ///
+    /// `startup` runs `--batch`, so it never opens a window and never touches
+    /// the renderer; this row is the path a user waits on. The harness stamps
+    /// the launch instant, the fixture records `before-init-time`,
+    /// `after-init-time`, `window-setup-hook` and the first command-loop
+    /// `(redisplay t)`, and Neomacs adds its renderer milestones (native
+    /// window, GPU adapters, device, renderer, first presentation) through
+    /// `NEOMACS_STARTUP_TIMELINE`. GNU Emacs draws synchronously, so its
+    /// first frame is its first forced redisplay.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline; an unmeasured row would move the board's geometric mean.
+    GuiStartup,
     /// GNU ELPA's own Elisp benchmark suite, pinned.
     ///
     /// Every other fixture here was written in this repository, and auditing
@@ -1089,6 +1104,17 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     GUI_DEFAULT,
                     6,
                     MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::GuiStartup => {
+            &const {
+                spec(
+                    ScenarioId::GuiStartup,
+                    "GUI startup from exec to the first presented frame, with init, window-setup, first-redisplay and renderer phases on one clock",
+                    GUI_DEFAULT,
+                    1,
+                    MetricName::LaunchToFirstFrame,
                 )
             }
         }
