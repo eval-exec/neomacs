@@ -5,6 +5,7 @@
 
 mod cell_metrics;
 mod family_list;
+mod gdi_order;
 pub use family_list::frame_family_list_for as w32_frame_family_list;
 mod glyph_metrics;
 pub(crate) use glyph_metrics::DirectWriteFaceCache;
@@ -23,6 +24,7 @@ use dwrote::{
     FontFamily, FontFile, FontStretch, FontStyle, FontWeight, InformationalStringId,
     TextAnalysisSource, TextAnalysisSourceMethods,
 };
+use gdi_order::GdiFamilyOrder;
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
 use neovm_core::face::{FontSlant, FontWidth};
 use std::borrow::Cow;
@@ -55,6 +57,9 @@ pub struct DirectWriteBackend {
     /// Built family and whole-catalog candidate slices for the current
     /// catalog generation.
     candidate_cache: Mutex<CandidateCache>,
+    /// GDI's family order for whole-catalog searches, captured once per
+    /// catalog generation.
+    gdi_family_order: Mutex<Option<Arc<GdiFamilyOrder>>>,
 }
 
 impl DirectWriteBackend {
@@ -84,13 +89,24 @@ impl DirectWriteBackend {
             .insert(key, Arc::from(candidates.as_slice()));
         candidates
     }
+
+    /// GDI's family order for the current catalog generation.
+    fn gdi_family_order(&self) -> Arc<GdiFamilyOrder> {
+        Arc::clone(
+            self.gdi_family_order
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get_or_insert_with(|| Arc::new(GdiFamilyOrder::enumerate())),
+        )
+    }
 }
 
 /// The part of DirectWrite's system collection a cached enumeration covers.
 #[derive(Clone, Copy)]
 enum CatalogScope<'a> {
     Family(&'a FontFamilyName),
-    All,
+    /// Every family, in GNU's family-less order.
+    All(&'a GdiFamilyOrder),
 }
 
 /// Enumerate DirectWrite's system collection for a family or for every
@@ -120,14 +136,18 @@ fn enumerate_catalog_candidates(
                 .filter_map(font_candidate_from_font)
                 .collect()
         }
-        CatalogScope::All => FontCollection::system()
-            .families_iter()
-            .flat_map(|family| {
-                (0..family.get_font_count()).filter_map(move |index| family.font(index).ok())
-            })
-            .filter(|font| font_supports_query(font, query))
-            .filter_map(font_candidate_from_font)
-            .collect(),
+        CatalogScope::All(order) => {
+            let mut candidates: Vec<FontCandidate> = FontCollection::system()
+                .families_iter()
+                .flat_map(|family| {
+                    (0..family.get_font_count()).filter_map(move |index| family.font(index).ok())
+                })
+                .filter(|font| font_supports_query(font, query))
+                .filter_map(font_candidate_from_font)
+                .collect();
+            order.sort(&mut candidates);
+            candidates
+        }
     }
 }
 
@@ -165,7 +185,10 @@ impl FontBackend for DirectWriteBackend {
             FontCandidateScope::Family(family) => {
                 self.cached_catalog_candidates(CatalogScope::Family(family), query)
             }
-            FontCandidateScope::All => self.cached_catalog_candidates(CatalogScope::All, query),
+            FontCandidateScope::All => {
+                let order = self.gdi_family_order();
+                self.cached_catalog_candidates(CatalogScope::All(&order), query)
+            }
             // System fallback is not keyed by `CandidateQueryKey` (it is not
             // shown to read only keyed fields), so it is never cached.
             FontCandidateScope::NativeFallback { .. } => {
@@ -318,6 +341,10 @@ impl FontBackend for DirectWriteBackend {
 
     fn advance_catalog_generation(&mut self) {
         self.native_assets.clear();
+        *self
+            .gdi_family_order
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         self.candidate_cache
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

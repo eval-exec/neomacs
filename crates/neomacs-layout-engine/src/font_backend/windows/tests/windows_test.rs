@@ -689,3 +689,45 @@ fn native_fallback_enforces_charset_ranges_and_any_of_chars() {
         "NativeFallback must accept a candidate covering at least one any_of_chars codepoint"
     );
 }
+
+fn whole_catalog_families(order: &GdiFamilyOrder) -> Vec<String> {
+    let query = FontCandidateQuery {
+        scope: FontCandidateScope::All,
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        any_of_chars: None,
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+    enumerate_catalog_candidates(CatalogScope::All(order), &query)
+        .into_iter()
+        .map(|candidate| candidate.matched.family().to_owned())
+        .collect()
+}
+
+/// GNU's `list_all_matching_fonts` lists a family-less spec family by family
+/// in GDI order, and the first entity of the best score wins. DirectWrite's
+/// own order changes with the collection object: `GetSystemFontCollection
+/// (TRUE)` returns the same faces reordered. The whole-catalog list must
+/// follow GDI either way.
+#[test]
+fn whole_catalog_candidates_follow_gdi_family_order_for_every_collection_object() {
+    let order = GdiFamilyOrder::enumerate();
+    let system_set = whole_catalog_families(&order);
+    assert!(!system_set.is_empty(), "the system collection lists faces");
+    let ranks: Vec<_> = system_set.iter().map(|family| order.rank(family)).collect();
+    if let Some(window) = ranks.windows(2).find(|pair| pair[0] > pair[1]) {
+        panic!("candidates leave GDI family order at {window:?}: {system_set:?}");
+    }
+
+    // Swap the factory's collection for its reordered, update-checked one.
+    let _ = FontCollection::get_system(true);
+    assert_eq!(
+        whole_catalog_families(&order),
+        system_set,
+        "another collection object of the same fonts gives the same order"
+    );
+}
