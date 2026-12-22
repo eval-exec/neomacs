@@ -1095,38 +1095,45 @@ pub enum RenderCommand {
     Clipboard(ClipboardCommand),
 }
 
-/// What a modal main-thread wait does with a command taken off `cmd_rx`.
+/// What the render thread does with a command it takes off `cmd_rx` while
+/// it holds general command processing.
 ///
-/// The wait is macOS `-[NSMenuDelegate menuNeedsUpdate:]` while it holds the
-/// AppKit thread for the evaluator's deep menu-bar fill. The evaluator keeps
-/// running Lisp meanwhile (a menu item's `:enable` form), so it may send
-/// commands and block on their answers. The wait answers exactly one kind and
-/// fabricates nothing: a reply invented here would be an answer the evaluator
-/// never received from the component it asked.
+/// Two holds exist:
+/// - macOS `-[NSMenuDelegate menuNeedsUpdate:]`, while it holds the AppKit
+///   thread for the evaluator's deep menu-bar fill;
+/// - GPU startup, while the device is acquired and the renderer's pipelines
+///   compile, before any GPU-dependent command can run.
+///
+/// The evaluator keeps running Lisp during either (a menu item's `:enable`
+/// form, the menu bar's first redisplay), so it may send commands and block
+/// on their answers. A hold answers exactly the commands that need neither
+/// the GPU nor the held thread's other state, and fabricates nothing: a
+/// reply invented here would be an answer the evaluator never received from
+/// the component it asked.
 #[derive(Debug)]
-pub enum ModalWaitClass {
-    /// A clipboard request, forwarded to the clipboard worker. The evaluator
-    /// blocks on its reply while `gui-backend-selection-exists-p` runs.
+pub enum HeldCommandClass {
+    /// A clipboard request, served now by the clipboard service. The
+    /// evaluator blocks on its reply while `gui-backend-selection-exists-p`
+    /// runs.
     Serviced(ClipboardCommand),
-    /// Held until the wait ends, payload intact. `RenderApp::process_commands`
+    /// Held until the hold ends, payload intact. `RenderApp::process_commands`
     /// drains the held commands in arrival order before it reads new ones.
     Deferred(RenderCommand),
 }
 
 impl RenderCommand {
-    /// Classify this command for a modal main-thread wait
-    /// ([`ModalWaitClass`]). Every variant is listed, so a new command states
-    /// its class here.
-    pub fn classify_for_modal_wait(self) -> ModalWaitClass {
+    /// Classify this command for a hold ([`HeldCommandClass`]). Every
+    /// variant is listed, so a new command states its class here.
+    pub fn classify_while_held(self) -> HeldCommandClass {
         match self {
-            Self::Clipboard(cmd) => ModalWaitClass::Serviced(cmd),
-            Self::Lifecycle(cmd) => ModalWaitClass::Deferred(Self::Lifecycle(cmd)),
-            Self::Window(cmd) => ModalWaitClass::Deferred(Self::Window(cmd)),
-            Self::Asset(cmd) => ModalWaitClass::Deferred(Self::Asset(cmd)),
+            Self::Clipboard(cmd) => HeldCommandClass::Serviced(cmd),
+            Self::Lifecycle(cmd) => HeldCommandClass::Deferred(Self::Lifecycle(cmd)),
+            Self::Window(cmd) => HeldCommandClass::Deferred(Self::Window(cmd)),
+            Self::Asset(cmd) => HeldCommandClass::Deferred(Self::Asset(cmd)),
             #[cfg(feature = "neo-term")]
-            Self::Terminal(cmd) => ModalWaitClass::Deferred(Self::Terminal(cmd)),
-            Self::Ui(cmd) => ModalWaitClass::Deferred(Self::Ui(cmd)),
-            Self::Config(cmd) => ModalWaitClass::Deferred(Self::Config(cmd)),
+            Self::Terminal(cmd) => HeldCommandClass::Deferred(Self::Terminal(cmd)),
+            Self::Ui(cmd) => HeldCommandClass::Deferred(Self::Ui(cmd)),
+            Self::Config(cmd) => HeldCommandClass::Deferred(Self::Config(cmd)),
         }
     }
 }

@@ -3141,14 +3141,12 @@ fn renderer_generated_images_keep_identity_after_decoder_handoff() {
     let device = h.renderer.device().clone();
     let queue = h.renderer.queue().clone();
     let decoder = h.renderer.into_image_decoder();
-    let mut renderer = WgpuRenderer::with_device_and_image_decoder(
-        device,
-        queue,
-        W,
-        H,
+    let pipelines = neomacs_renderer_wgpu::RenderPipelineSet::compile(
+        &device,
         wgpu::TextureFormat::Bgra8UnormSrgb,
-        1.0,
-        decoder,
+    );
+    let mut renderer = WgpuRenderer::with_pipelines_and_image_decoder(
+        device, queue, pipelines, W, H, 1.0, decoder,
     );
 
     let second = load_fixture(&mut renderer, "blank-100x200.png");

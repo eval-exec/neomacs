@@ -946,8 +946,13 @@ impl ImageCache {
     }
 
     pub fn with_decoder(device: &wgpu::Device, decoder: ImageDecoder) -> Self {
-        // Create bind group layout for image textures
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        Self::with_layout_and_decoder(device, Self::create_bind_group_layout(device), decoder)
+    }
+
+    /// The layout image textures bind with: one filterable 2D texture and its
+    /// sampler. Pipelines compiled against it accept this cache's bind groups.
+    pub(crate) fn create_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Image Bind Group Layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -967,9 +972,16 @@ impl ImageCache {
                     count: None,
                 },
             ],
-        });
+        })
+    }
 
-        // Create sampler
+    /// A cache whose textures bind with BIND_GROUP_LAYOUT, made by
+    /// [`Self::create_bind_group_layout`] on DEVICE.
+    pub(crate) fn with_layout_and_decoder(
+        device: &wgpu::Device,
+        bind_group_layout: wgpu::BindGroupLayout,
+        decoder: ImageDecoder,
+    ) -> Self {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Image Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,

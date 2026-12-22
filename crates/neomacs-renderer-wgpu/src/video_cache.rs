@@ -609,16 +609,13 @@ pub struct VideoCache {
 }
 
 impl VideoCache {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        bind_group_layout: &wgpu::BindGroupLayout,
-        sampler: &wgpu::Sampler,
+        sampling: VideoSamplingResources,
         generation: GpuGeneration,
         wake: VideoWake,
     ) -> Self {
-        let sampling = VideoSamplingResources::new(device, bind_group_layout, sampler);
         let device = device.clone();
         let queue = queue.clone();
         let system_sampling = sampling.clone();

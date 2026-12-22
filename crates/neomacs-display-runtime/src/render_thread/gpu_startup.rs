@@ -2,6 +2,7 @@
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use neomacs_display_protocol::frame_time::EventTime;
+use neomacs_renderer_wgpu::RenderPipelineSet;
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use winit::{
@@ -126,8 +127,44 @@ impl StartupInputReplay {
 }
 
 pub(super) struct PendingGpuAttempt {
-    gpu: PendingGpu,
+    stage: AttemptStage,
     input: StartupInputReplay,
+}
+
+/// Where one window's GPU startup is.
+enum AttemptStage {
+    /// Opening a backend and requesting a device, with adapter fallback.
+    Acquiring(PendingGpu),
+    /// The device is acquired and the renderer's pipelines compile for it on
+    /// a worker, so the render thread keeps serving its event loop and the
+    /// commands that need no GPU.
+    Compiling {
+        gpu: PreparedGpu,
+        choice: StartupAdapterChoice,
+        pipelines: Reply<RenderPipelineSet, std::convert::Infallible>,
+    },
+}
+
+/// The surface format a renderer for CAPS targets: the first sRGB format,
+/// else the surface's preferred one.
+pub(super) fn surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
+    caps.formats
+        .iter()
+        .copied()
+        .find(|format| format.is_srgb())
+        .unwrap_or(caps.formats[0])
+}
+
+/// Compile the renderer's pipelines for GPU's device and surface on a worker.
+fn spawn_pipeline_compile(
+    gpu: &PreparedGpu,
+    proxy: &EventLoopProxy,
+) -> Result<Reply<RenderPipelineSet, std::convert::Infallible>, GpuStartupKind> {
+    let format = surface_format(&gpu.surface.get_capabilities(&gpu.adapter));
+    let device = gpu.device.clone();
+    spawn("gpu-pipelines", proxy.clone(), move || {
+        Ok(RenderPipelineSet::compile(&device, format))
+    })
 }
 
 /// A backend the startup plan actually opened. The list is the probes that
@@ -175,6 +212,9 @@ pub enum GpuStartupKind {
     NoAdapterSupportsSurface,
     /// A worker thread disconnected before sending a result.
     WorkerExited { phase: StartupWorkerPhase },
+    /// The pipeline compile worker disconnected before sending its set: a
+    /// pipeline failed wgpu validation and panicked the worker.
+    PipelineWorkerExited,
     /// A device request finished but the machine had no active stage.
     NoActiveStage { phase: StartupWorkerPhase },
     /// The OS refused to spawn a startup worker.
@@ -211,6 +251,9 @@ impl std::fmt::Display for GpuStartupKind {
             | Self::WindowCreateFailed { detail } => formatter.write_str(detail),
             Self::NoAdapterSupportsSurface => {
                 formatter.write_str("no GPU adapter supports the native surface")
+            }
+            Self::PipelineWorkerExited => {
+                formatter.write_str("GPU pipeline compile worker exited without a result")
             }
             Self::WorkerExited { phase } => formatter.write_str(match phase {
                 StartupWorkerPhase::Adapter => "GPU adapter worker exited without a result",
@@ -418,6 +461,7 @@ pub(super) enum GpuAttemptPoll {
     Pending(PendingGpuAttempt),
     Ready {
         gpu: PreparedGpu,
+        pipelines: RenderPipelineSet,
         input: StartupInputReplay,
         choice: StartupAdapterChoice,
     },
@@ -432,7 +476,7 @@ impl PendingGpuAttempt {
     ) -> Result<Self, GpuStartupKind> {
         let input = StartupInputReplay::new(window.id());
         Ok(Self {
-            gpu: PendingGpu::start(window, source, proxy, started)?,
+            stage: AttemptStage::Acquiring(PendingGpu::start(window, source, proxy, started)?),
             input,
         })
     }
@@ -442,7 +486,10 @@ impl PendingGpuAttempt {
     }
 
     pub(super) fn window(&self) -> &dyn Window {
-        self.gpu.window()
+        match &self.stage {
+            AttemptStage::Acquiring(gpu) => gpu.window(),
+            AttemptStage::Compiling { gpu, .. } => gpu.window.as_ref(),
+        }
     }
 
     pub(super) fn retain_input(&mut self, event: WindowEvent) {
@@ -455,19 +502,59 @@ impl PendingGpuAttempt {
         proxy: &EventLoopProxy,
         now: EventTime,
     ) -> Result<GpuAttemptPoll, GpuStartupError> {
-        let Self { gpu, input } = self;
-        match gpu.poll(proxy, now)? {
-            GpuPoll::Pending(gpu) => Ok(GpuAttemptPoll::Pending(Self { gpu, input })),
-            GpuPoll::Ready { gpu, choice } => Ok(GpuAttemptPoll::Ready { gpu, input, choice }),
-        }
+        let Self { stage, input } = self;
+        let stage = match stage {
+            AttemptStage::Acquiring(gpu) => match gpu.poll(proxy, now)? {
+                GpuPoll::Pending(gpu) => AttemptStage::Acquiring(gpu),
+                GpuPoll::Ready { gpu, choice } => match spawn_pipeline_compile(&gpu, proxy) {
+                    Ok(pipelines) => AttemptStage::Compiling {
+                        gpu,
+                        choice,
+                        pipelines,
+                    },
+                    Err(kind) => return Err(startup_err(choice, kind)),
+                },
+            },
+            AttemptStage::Compiling {
+                gpu,
+                choice,
+                pipelines,
+            } => match pipelines.try_recv() {
+                Ok(Ok(pipelines)) => {
+                    return Ok(GpuAttemptPoll::Ready {
+                        gpu,
+                        pipelines,
+                        input,
+                        choice,
+                    });
+                }
+                Ok(Err(never)) => match never {},
+                Err(TryRecvError::Empty) => AttemptStage::Compiling {
+                    gpu,
+                    choice,
+                    pipelines,
+                },
+                Err(TryRecvError::Disconnected) => {
+                    return Err(startup_err(choice, GpuStartupKind::PipelineWorkerExited));
+                }
+            },
+        };
+        Ok(GpuAttemptPoll::Pending(Self { stage, input }))
     }
 
     pub(super) fn watch_deadline(&self) -> Option<EventTime> {
-        self.gpu.watch_deadline()
+        match &self.stage {
+            AttemptStage::Acquiring(gpu) => gpu.watch_deadline(),
+            // Compiling has no driver-enumeration hang to warn about.
+            AttemptStage::Compiling { .. } => None,
+        }
     }
 
     pub(super) fn adapter_choice(&self) -> &StartupAdapterChoice {
-        self.gpu.adapter_choice()
+        match &self.stage {
+            AttemptStage::Acquiring(gpu) => gpu.adapter_choice(),
+            AttemptStage::Compiling { choice, .. } => choice,
+        }
     }
 }
 

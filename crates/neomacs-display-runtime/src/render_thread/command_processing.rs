@@ -92,6 +92,24 @@ impl RenderApp {
         should_exit
     }
 
+    /// Serve CLIPBOARD while GPU startup holds every other command
+    /// ([`crate::thread_comm::HeldCommandClass`]). The clipboard service
+    /// exists from the native window on, so Lisp's selection queries during
+    /// the first redisplay need not wait for the renderer.
+    pub(super) fn serve_held_clipboard(
+        &mut self,
+        clipboard: ClipboardCommand,
+        event_loop: &dyn ActiveEventLoop,
+        now: EventTime,
+    ) {
+        #[cfg(target_os = "linux")]
+        {
+            drain_wayland_selection_events(&mut self.wayland_selections, event_loop);
+            self.report_wayland_selection_loss(event_loop);
+        }
+        self.handle_clipboard(clipboard, Some((event_loop, now)));
+    }
+
     fn handle_clipboard(
         &mut self,
         command: ClipboardCommand,
