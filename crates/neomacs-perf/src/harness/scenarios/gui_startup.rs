@@ -79,8 +79,8 @@ impl StartupProbe {
     /// to the previous attempt's timeline, and the launch stamp is taken as
     /// late as the harness can take it.
     pub(in crate::harness) fn prepare_launch(&self, command: &mut Command) -> Result<(), String> {
-        if let Self::RendererTimeline(path) = self {
-            match fs::remove_file(path) {
+        match self {
+            Self::RendererTimeline(path) => match fs::remove_file(path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => {
@@ -89,7 +89,8 @@ impl StartupProbe {
                         path.display()
                     ));
                 }
-            }
+            },
+            Self::SynchronousRedisplay => {}
         }
         command.env(LAUNCH_ENV, UnixMicros::now().get().to_string());
         Ok(())
