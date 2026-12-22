@@ -3151,12 +3151,17 @@ fn retract_simple_column_same_line(
 /// table, using incremental delta reuse from `LAST_KNOWN_COLUMN` when on the
 /// same buffer/tick/restriction/style, else scanning `bol..point` with SWAR.
 ///
-/// Work is strictly `O(min(|point - cached_point|, point - bol))`:
-/// - Forward jumps past `NEWLINE_PROBE_THRESHOLD` probe `prev_newline_emacs_byte`
-///   first so multi-line jumps across megabytes scan only `bol..point`.
-/// - Backward jumps compare distance to `begv` (and probe `prev_newline_emacs_byte`
-///   within `delta` bytes of `point`) so jumps toward BOL never retract across
+/// Work is `O(min(|point - cached_point|, point - bol))` for forward moves and
+/// for backward moves that do not cross a `\t`:
+/// - Forward jumps past `NEWLINE_PROBE_THRESHOLD` probe `prev_line_end_emacs_byte`
+///   (honoring `style.line_end`, including `\r` under `selective-display = t`)
+///   so multi-line jumps across megabytes scan only `bol..point`.
+/// - Backward jumps compare distance to `begv` and probe `prev_line_end_emacs_byte`
+///   within `delta` bytes of `point`, so jumps toward BOL never retract across
 ///   an entire long line.
+/// - Because a tab's displayed width depends on the column preceding it, a
+///   backward move that crosses `\t` cannot retract locally and falls back to
+///   scanning `bol..point`.
 fn simple_buffer_current_column(
     buf: &Buffer,
     key: ColumnCacheKey,
@@ -3167,33 +3172,28 @@ fn simple_buffer_current_column(
     if point <= key.begv {
         return (0, style);
     }
+    let probe_line_end = match style.line_end {
+        LineEndPolicy::Newline => crate::buffer::buffer_text::LineEnd::Newline,
+        LineEndPolicy::NewlineOrCarriageReturn => {
+            crate::buffer::buffer_text::LineEnd::NewlineOrCarriageReturn
+        }
+    };
     if let Some((cached_point, cached_col)) = cached_simple_column_anchor(key, style) {
         match point.cmp(&cached_point) {
             std::cmp::Ordering::Equal => return (cached_col, style),
             std::cmp::Ordering::Greater => {
                 let delta = point.get() - cached_point.get();
                 if delta > NEWLINE_PROBE_THRESHOLD
-                    && let Some(nl) = buf.prev_newline_emacs_byte(point, cached_point)
+                    && let Some(line_break) =
+                        buf.prev_line_end_emacs_byte(point, cached_point, probe_line_end)
                 {
-                    let col = if style.line_end == LineEndPolicy::NewlineOrCarriageReturn {
-                        simple_backward_column(
-                            buf,
-                            point,
-                            None,
-                            style.tab_width,
-                            style.line_end,
-                            style.control,
-                        )
-                        .get()
-                    } else {
-                        let bol = nl.add_len(EmacsByteLen::new(1));
-                        advance_simple_column_forward(
-                            buf,
-                            EmacsByteRange::new(bol, point),
-                            0,
-                            style,
-                        )
-                    };
+                    let bol = line_break.add_len(EmacsByteLen::new(1));
+                    let col = advance_simple_column_forward(
+                        buf,
+                        EmacsByteRange::new(bol, point),
+                        0,
+                        style,
+                    );
                     return (col, style);
                 }
                 let col = advance_simple_column_forward(
@@ -3209,28 +3209,19 @@ fn simple_buffer_current_column(
                 let dist_from_begv = point.get() - key.begv.get();
                 if delta < dist_from_begv {
                     if delta > NEWLINE_PROBE_THRESHOLD
-                        && let Some(nl) = buf
-                            .prev_newline_emacs_byte(point, EmacsBytePos::new(point.get() - delta))
+                        && let Some(line_break) = buf.prev_line_end_emacs_byte(
+                            point,
+                            EmacsBytePos::new(point.get() - delta),
+                            probe_line_end,
+                        )
                     {
-                        let col = if style.line_end == LineEndPolicy::NewlineOrCarriageReturn {
-                            simple_backward_column(
-                                buf,
-                                point,
-                                None,
-                                style.tab_width,
-                                style.line_end,
-                                style.control,
-                            )
-                            .get()
-                        } else {
-                            let bol = nl.add_len(EmacsByteLen::new(1));
-                            advance_simple_column_forward(
-                                buf,
-                                EmacsByteRange::new(bol, point),
-                                0,
-                                style,
-                            )
-                        };
+                        let bol = line_break.add_len(EmacsByteLen::new(1));
+                        let col = advance_simple_column_forward(
+                            buf,
+                            EmacsByteRange::new(bol, point),
+                            0,
+                            style,
+                        );
                         return (col, style);
                     }
                     if let Some(col) = retract_simple_column_same_line(
@@ -3245,20 +3236,12 @@ fn simple_buffer_current_column(
             }
         }
     }
-    let col = if style.line_end == LineEndPolicy::NewlineOrCarriageReturn {
-        simple_backward_column(
-            buf,
-            point,
-            None,
-            style.tab_width,
-            style.line_end,
-            style.control,
-        )
-        .get()
-    } else {
-        let bol = bol_emacs_byte(buf, point);
-        advance_simple_column_forward(buf, EmacsByteRange::new(bol, point), 0, style)
-    };
+    let bol = buf
+        .prev_line_end_emacs_byte(point, key.begv, probe_line_end)
+        .map_or(key.begv, |line_break| {
+            line_break.add_len(EmacsByteLen::new(1))
+        });
+    let col = advance_simple_column_forward(buf, EmacsByteRange::new(bol, point), 0, style);
     (col, style)
 }
 

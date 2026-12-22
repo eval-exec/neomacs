@@ -1853,15 +1853,16 @@ impl BufferText {
         (past_last, crossed)
     }
 
-    /// Last `\n` in the logical emacs-byte range `[floor, from)`, or `None`.
-    /// Uses a backward galloping window so the work is O(distance back to the
-    /// newline), not O(from) -- the in-place analog of GNU `find_newline`
-    /// scanning backward with `memrchr`.  Each window is bulk-scanned.
-    #[doc(hidden)]
-    pub fn prev_newline_emacs_byte(
+    /// Byte position of the last line terminator strictly before `from` at or
+    /// after `floor`, honoring `line_end` (`\n` only, or `\n` / `\r` under
+    /// `selective-display`).  Uses a backward galloping window so work is
+    /// O(distance to line end), not O(from) -- the in-place analog of GNU
+    /// `find_newline` scanning backward with `memrchr` / `memrchr2`.
+    pub(crate) fn prev_line_end_emacs_byte(
         &self,
         from: EmacsBytePos,
         floor: EmacsBytePos,
+        line_end: LineEnd,
     ) -> Option<EmacsBytePos> {
         let total = self.emacs_byte_end_pos();
         let from = from.min(total);
@@ -1877,7 +1878,11 @@ impl BufferText {
             let mut last = None;
             let _ =
                 self.for_each_emacs_byte_range_chunk::<()>(EmacsByteRange::new(lo, hi), |chunk| {
-                    if let Some(off) = memchr::memrchr(b'\n', chunk) {
+                    let hit = match line_end {
+                        LineEnd::Newline => memchr::memrchr(b'\n', chunk),
+                        LineEnd::NewlineOrCarriageReturn => memchr::memrchr2(b'\n', b'\r', chunk),
+                    };
+                    if let Some(off) = hit {
                         last = Some(base.add_len(EmacsByteLen::new(off)));
                     }
                     base = base.add_len(EmacsByteLen::new(chunk.len()));
@@ -1893,6 +1898,17 @@ impl BufferText {
             window = window.add_len(window);
         }
         None
+    }
+
+    /// Byte position of the last `\n` strictly before `from` at or after
+    /// `floor`.  Work is O(distance to newline), not O(from).
+    #[doc(hidden)]
+    pub fn prev_newline_emacs_byte(
+        &self,
+        from: EmacsBytePos,
+        floor: EmacsBytePos,
+    ) -> Option<EmacsBytePos> {
+        self.prev_line_end_emacs_byte(from, floor, LineEnd::Newline)
     }
 
     /// Number of `\n` in the logical emacs-byte range `[from, limit)`, counted
