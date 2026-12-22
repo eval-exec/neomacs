@@ -83,6 +83,16 @@ const AUDITED_SYMID_MAPS: &[AuditedSymIdMap] = &[
         policy: SymIdTablePolicy::TransientOrSnapshot,
     },
     AuditedSymIdMap {
+        // Derived refcount index of `'category` symbols currently present on
+        // attached overlays; every referenced symbol is traced via the owning
+        // buffer's attached overlay plists and removed on detach/evaporate/put/clear.
+        crate_dir: "neovm-edit",
+        relative: "buffer/overlay_index.rs",
+        owner: "OverlayIndexCore",
+        field: "category_symbols",
+        policy: SymIdTablePolicy::TransientOrSnapshot,
+    },
+    AuditedSymIdMap {
         crate_dir: "neovm-edit",
         relative: "emacs_core/editing/mode/mod.rs",
         owner: "ModeRegistry",

@@ -639,20 +639,95 @@ impl<'a> CharPropertyResolver<'a> {
         )
     }
 
-    /// O(1)-fast-path check whether any key that can affect `self.prop`
-    /// (`prop`, `'category`, or an alias) may appear in `overlays`. Checks
-    /// `self.prop` and `'category` first so a direct hit bypasses alias
-    /// traversal entirely; alias traversal is cycle-guarded.
+    /// Classify whether attached overlays in `overlays` can resolve a non-nil
+    /// value for `self.prop`, distinguishing `DirectOnly` from `MayUseCategory`
+    /// using the owner-maintained distinct category symbol summary so endpoint
+    /// filters can omit `'category` when no live category carries `self.prop`.
+    #[inline]
+    fn overlay_presence(
+        &self,
+        overlays: &crate::buffer::overlay::OverlayList,
+    ) -> OverlayPropertyPresence {
+        let category = Value::from_sym_id(category_sym_id());
+        let category_supplies_prop = !eq_value(&self.prop, &category)
+            && overlays.may_contain_property(category)
+            && symbol_id_for_property_lookup(self.prop).is_some_and(|prop_id| {
+                overlays.any_category_symbol(|cat_id| {
+                    self.obarray
+                        .get_property_id(cat_id, prop_id)
+                        .is_some_and(|value| !value.is_nil())
+                })
+            });
+        if category_supplies_prop {
+            return OverlayPropertyPresence::MayUseCategory;
+        }
+        if overlays.may_contain_property(self.prop)
+            || cycle_safe_alias_iter(self.aliases).any(|alias| overlays.may_contain_property(alias))
+        {
+            return OverlayPropertyPresence::DirectOnly;
+        }
+        OverlayPropertyPresence::Absent
+    }
+
     #[inline]
     fn may_exist_in_overlays(&self, overlays: &crate::buffer::overlay::OverlayList) -> bool {
-        if overlays.may_contain_property(self.prop) {
-            return true;
+        self.overlay_presence(overlays) != OverlayPropertyPresence::Absent
+    }
+}
+
+/// How attached overlays in a buffer may contribute a queried property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverlayPropertyPresence {
+    /// Neither `prop`, any alias, nor any live `'category` symbol supplies `prop`.
+    Absent,
+    /// Only direct `prop` or alias keys on overlays can supply `prop`; no live
+    /// `'category` symbol carries `prop`, so endpoint sweeps omit `'category`.
+    DirectOnly,
+    /// At least one live `'category` symbol carries a non-nil `prop`.
+    MayUseCategory,
+}
+
+/// Pre-snapshotted overlay priority policy for a target buffer.
+enum OverlayPriorityPolicy<'a> {
+    /// Neither `'priority`, `'category` supplying `'priority`, nor any priority
+    /// alias exists on any overlay in this buffer.
+    UniformZero,
+    /// Snapshot of `'priority` resolution for this buffer.
+    Resolved(CharPropertyResolver<'a>),
+}
+
+impl<'a> OverlayPriorityPolicy<'a> {
+    /// Snapshot using `current_buffer`'s `char-property-alias-alist`, matching
+    /// GNU `get_char_property_and_overlay` (`src/textprop.c`), which does not
+    /// switch `current_buffer` when querying a non-current buffer object.
+    fn snapshot<Vars: EditVariableRead<'a>>(
+        vars: Vars,
+        buffers: &BufferManager,
+        overlays: &crate::buffer::overlay::OverlayList,
+    ) -> Self {
+        let priority_sym = Value::from_sym_id(neovm_value::intern::WellKnown::Priority.id());
+        let resolver = CharPropertyResolver::snapshot(vars, buffers, priority_sym);
+        if resolver.may_exist_in_overlays(overlays) {
+            Self::Resolved(resolver)
+        } else {
+            Self::UniformZero
         }
-        let category = Value::from_sym_id(category_sym_id());
-        if !eq_value(&self.prop, &category) && overlays.may_contain_property(category) {
-            return true;
+    }
+
+    /// Snapshot using `buf`'s `char-property-alias-alist`, matching GNU
+    /// `Fnext_single_char_property_change` / `Fprevious_single_char_property_change`
+    /// (`src/textprop.c`), which temporarily bind `current_buffer` to `buf`.
+    fn snapshot_for_buffer<Vars: EditVariableRead<'a>>(
+        vars: Vars,
+        buf: &crate::buffer::buffer::Buffer,
+    ) -> Self {
+        let priority_sym = Value::from_sym_id(neovm_value::intern::WellKnown::Priority.id());
+        let resolver = CharPropertyResolver::snapshot_for_buffer(vars, buf, priority_sym);
+        if resolver.may_exist_in_overlays(&buf.overlays) {
+            Self::Resolved(resolver)
+        } else {
+            Self::UniformZero
         }
-        cycle_safe_alias_iter(self.aliases).any(|alias| overlays.may_contain_property(alias))
     }
 }
 
@@ -666,12 +741,12 @@ enum CharPropertyWatchKeys {
 }
 
 impl CharPropertyWatchKeys {
-    fn from_prop_and_aliases(prop: Value, aliases: Value) -> Self {
+    fn from_prop_and_aliases(prop: Value, aliases: Value, include_category: bool) -> Self {
         let category = Value::from_sym_id(category_sym_id());
         let mut keys = [Value::NIL; 4];
         keys[0] = prop;
         let mut len = 1;
-        if !eq_value(&prop, &category) {
+        if include_category && !eq_value(&prop, &category) {
             keys[len] = category;
             len += 1;
         }
@@ -709,18 +784,19 @@ impl CharPropertyWatchKeys {
             Self::Heap(vec) => vec.as_slice(),
         }
     }
-
-    #[inline]
-    fn may_exist_in_overlays(&self, overlays: &crate::buffer::overlay::OverlayList) -> bool {
-        self.as_slice()
-            .iter()
-            .any(|&key| overlays.may_contain_property(key))
-    }
 }
 
 impl<'a> CharPropertyResolver<'a> {
     fn watch_keys(&self) -> CharPropertyWatchKeys {
-        CharPropertyWatchKeys::from_prop_and_aliases(self.prop, self.aliases)
+        CharPropertyWatchKeys::from_prop_and_aliases(self.prop, self.aliases, true)
+    }
+
+    fn overlay_watch_keys(&self, presence: OverlayPropertyPresence) -> CharPropertyWatchKeys {
+        CharPropertyWatchKeys::from_prop_and_aliases(
+            self.prop,
+            self.aliases,
+            presence == OverlayPropertyPresence::MayUseCategory,
+        )
     }
 
     #[inline]
@@ -2220,21 +2296,59 @@ fn buffer_overlay_property_at_byte_pos_with_known_presence<'a, Vars: EditVariabl
     resolver: &CharPropertyResolver<'a>,
     window_id: Option<WindowId>,
 ) -> Option<(Value, Value)> {
-    let prop = resolver.prop;
-    let value_of = |overlay: Value, property: Value| {
-        if eq_value(&property, &prop) {
-            let plist = overlay.as_overlay_data().map_or(Value::NIL, |d| d.plist);
-            Some(resolver.resolve_overlay_plist(plist))
-        } else {
-            Some(lookup_overlay_property(vars, buffers, overlay, property))
+    let priority_policy = OverlayPriorityPolicy::snapshot(vars, buffers, &buf.overlays);
+    buffer_overlay_property_at_byte_pos_with_policy(
+        vars,
+        buffers,
+        buf,
+        byte_pos,
+        resolver,
+        &priority_policy,
+        window_id,
+    )
+}
+
+fn buffer_overlay_property_at_byte_pos_with_policy<'a, Vars: EditVariableRead<'a>>(
+    vars: Vars,
+    buffers: &BufferManager,
+    buf: &crate::buffer::buffer::Buffer,
+    byte_pos: EmacsBytePos,
+    resolver: &CharPropertyResolver<'a>,
+    priority_policy: &OverlayPriorityPolicy<'a>,
+    window_id: Option<WindowId>,
+) -> Option<(Value, Value)> {
+    let prop_of = |overlay: Value| {
+        let plist = overlay.as_overlay_data().map_or(Value::NIL, |d| d.plist);
+        Some(resolver.resolve_overlay_plist(plist))
+    };
+    let priority_resolution = match priority_policy {
+        OverlayPriorityPolicy::UniformZero => {
+            crate::buffer::overlay::OverlayPriorityResolution::UniformZero
+        }
+        OverlayPriorityPolicy::Resolved(priority_resolver) => {
+            crate::buffer::overlay::OverlayPriorityResolution::Lookup(move |overlay: Value| {
+                let plist = overlay.as_overlay_data().map_or(Value::NIL, |d| d.plist);
+                Some(priority_resolver.resolve_overlay_plist(plist))
+            })
         }
     };
+    let window_filter = window_id.map(|wid| {
+        let window_resolver = CharPropertyResolver::snapshot(
+            vars,
+            buffers,
+            Value::from_sym_id(neovm_value::intern::WellKnown::Window.id()),
+        );
+        (wid.0, move |overlay: Value| {
+            let plist = overlay.as_overlay_data().map_or(Value::NIL, |d| d.plist);
+            Some(window_resolver.resolve_overlay_plist(plist))
+        })
+    });
     buf.overlays
-        .property_winner_at_emacs_byte_pos_with(
+        .property_winner_at_emacs_byte_pos_resolved(
             byte_pos,
-            prop,
-            window_id.map(|wid| wid.0),
-            &value_of,
+            prop_of,
+            priority_resolution,
+            window_filter,
         )
         .map(|winner| (winner.value(), winner.overlay()))
 }
@@ -4991,131 +5105,37 @@ fn single_char_property_change_buffer_id(
 /// Which buffer storage layers may carry any watched property key for a
 /// single-char-property-change scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WatchedPropertyCarriers {
-    Neither,
-    OverlaysOnly,
-    TextPropsOnly,
-    Both,
+struct WatchedPropertyCarriers {
+    overlays: OverlayPropertyPresence,
+    text_props: bool,
 }
 
 impl WatchedPropertyCarriers {
-    fn detect(buf: &crate::buffer::buffer::Buffer, watch_keys: &CharPropertyWatchKeys) -> Self {
-        let overlays = watch_keys.may_exist_in_overlays(&buf.overlays);
-        let text_props = !buf.text_props_property_names_are_absent(watch_keys.as_slice());
-        match (overlays, text_props) {
-            (false, false) => Self::Neither,
-            (true, false) => Self::OverlaysOnly,
-            (false, true) => Self::TextPropsOnly,
-            (true, true) => Self::Both,
+    fn detect(
+        buf: &crate::buffer::buffer::Buffer,
+        resolver: &CharPropertyResolver<'_>,
+        watch_keys: &CharPropertyWatchKeys,
+    ) -> Self {
+        Self {
+            overlays: resolver.overlay_presence(&buf.overlays),
+            text_props: !buf.text_props_property_names_are_absent(watch_keys.as_slice()),
         }
     }
 
     #[inline]
     fn includes_overlays(self) -> bool {
-        matches!(self, Self::OverlaysOnly | Self::Both)
+        self.overlays != OverlayPropertyPresence::Absent
     }
 
     #[inline]
     fn includes_text_props(self) -> bool {
-        matches!(self, Self::TextPropsOnly | Self::Both)
+        self.text_props
     }
 
     #[inline]
     fn is_empty(self) -> bool {
-        matches!(self, Self::Neither)
+        !self.includes_overlays() && !self.text_props
     }
-}
-
-fn buffer_char_property_at_validated_pos<'a, Vars: EditVariableRead<'a>>(
-    vars: Vars,
-    buffers: &BufferManager,
-    buf: &crate::buffer::buffer::Buffer,
-    pos: LispCharPos1,
-    resolver: &CharPropertyResolver<'a>,
-    carriers: WatchedPropertyCarriers,
-) -> Value {
-    let char_pos = pos.to_char_pos();
-    if carriers.includes_overlays() {
-        let byte_pos = buffer_char_to_emacs_byte_pos(buf, char_pos);
-        if let Some((value, _overlay)) = buffer_overlay_property_at_byte_pos_with_known_presence(
-            vars, buffers, buf, byte_pos, resolver, None,
-        ) {
-            return value;
-        }
-    }
-    resolver.resolve_buffer_text_at_char_pos(buf, char_pos, BufferPropertyLookupDomain::Accessible)
-}
-
-fn next_watched_char_property_change_for_buffer(
-    buf: &crate::buffer::buffer::Buffer,
-    cursor_byte: EmacsBytePos,
-    limit_byte: EmacsBytePos,
-    watch_keys: &CharPropertyWatchKeys,
-    carriers: WatchedPropertyCarriers,
-) -> Option<EmacsBytePos> {
-    let mut best: Option<EmacsBytePos> = None;
-    if carriers.includes_overlays()
-        && let Some(next_ov) = buf
-            .overlays
-            .next_property_boundary_after_until_emacs_byte_pos_indexed(
-                cursor_byte,
-                limit_byte,
-                watch_keys.as_slice(),
-            )
-        && next_ov < limit_byte
-    {
-        best = Some(next_ov);
-    }
-    if carriers.includes_text_props() {
-        let tp_cap = best.unwrap_or(limit_byte);
-        if let Some(next_tp) = buf.next_watched_property_state_change_after_emacs_byte_pos_bounded(
-            cursor_byte,
-            tp_cap,
-            watch_keys.as_slice(),
-        ) && best.is_none_or(|cur| next_tp < cur)
-        {
-            best = Some(next_tp);
-        }
-    }
-    best
-}
-
-fn previous_watched_char_property_change_for_buffer(
-    buf: &crate::buffer::buffer::Buffer,
-    cursor_byte: EmacsBytePos,
-    prev_char_byte: EmacsBytePos,
-    limit_byte: EmacsBytePos,
-    watch_keys: &CharPropertyWatchKeys,
-    carriers: WatchedPropertyCarriers,
-) -> Option<EmacsBytePos> {
-    let mut best: Option<EmacsBytePos> = None;
-    if carriers.includes_overlays()
-        && let Some(prev_ov) = buf
-            .overlays
-            .previous_property_boundary_before_since_emacs_byte_pos_indexed(
-                cursor_byte,
-                limit_byte,
-                watch_keys.as_slice(),
-            )
-        && prev_ov > limit_byte
-    {
-        best = Some(prev_ov);
-    }
-    if carriers.includes_text_props() {
-        let tp_floor = best.unwrap_or(limit_byte);
-        if let Some(prev_tp) = buf
-            .previous_watched_property_state_change_before_emacs_byte_pos_bounded(
-                prev_char_byte,
-                tp_floor,
-                watch_keys.as_slice(),
-            )
-            && prev_tp > limit_byte
-            && best.is_none_or(|cur| prev_tp > cur)
-        {
-            best = Some(prev_tp);
-        }
-    }
-    best
 }
 
 pub(crate) fn builtin_next_single_char_property_change_in_buffers<
@@ -5185,16 +5205,38 @@ pub fn builtin_next_single_char_property_change_in_buffers_with_symbols<
         validate_buffer_point_emacs_byte_pos_raw(buf, position, Value::fixnum(position))?;
     let resolver = CharPropertyResolver::snapshot_for_buffer(vars, buf, prop);
     let watch_keys = resolver.watch_keys();
-    let carriers = WatchedPropertyCarriers::detect(buf, &watch_keys);
+    let carriers = WatchedPropertyCarriers::detect(buf, &resolver, &watch_keys);
+    let priority_policy = if carriers.includes_overlays() {
+        OverlayPriorityPolicy::snapshot_for_buffer(vars, buf)
+    } else {
+        OverlayPriorityPolicy::UniformZero
+    };
 
-    let initial_value = buffer_char_property_at_validated_pos(
-        vars,
-        buffers,
-        buf,
-        validated_lisp_char_pos(position),
-        &resolver,
-        carriers,
-    );
+    let initial_value = if carriers.includes_overlays() {
+        if let Some((value, _overlay)) = buffer_overlay_property_at_byte_pos_with_policy(
+            vars,
+            buffers,
+            buf,
+            start_byte,
+            &resolver,
+            &priority_policy,
+            None,
+        ) {
+            value
+        } else {
+            resolver.resolve_buffer_text_at_char_pos(
+                buf,
+                validated_lisp_char_pos(position).to_char_pos(),
+                BufferPropertyLookupDomain::Accessible,
+            )
+        }
+    } else {
+        resolver.resolve_buffer_text_at_char_pos(
+            buf,
+            validated_lisp_char_pos(position).to_char_pos(),
+            BufferPropertyLookupDomain::Accessible,
+        )
+    };
     let limit = match args.get(3) {
         Some(v) if !v.is_nil() => expect_integer_or_marker_in_buffers(buffers, v)?,
         _ => point_max,
@@ -5213,28 +5255,76 @@ pub fn builtin_next_single_char_property_change_in_buffers_with_symbols<
 
     let limit_byte = elisp_pos_to_byte(buf, validated_lisp_char_pos(clamped_limit));
     let is_positioned = matches!(mode, SymbolMode::Positioned);
+    if carriers.includes_overlays() {
+        let prop_of = |overlay: Value| {
+            let plist = overlay.as_overlay_data().map_or(Value::NIL, |d| d.plist);
+            Some(resolver.resolve_overlay_plist(plist))
+        };
+        let priority_resolution = match &priority_policy {
+            OverlayPriorityPolicy::UniformZero => {
+                crate::buffer::overlay::OverlayPriorityResolution::UniformZero
+            }
+            OverlayPriorityPolicy::Resolved(priority_resolver) => {
+                crate::buffer::overlay::OverlayPriorityResolution::Lookup(move |overlay: Value| {
+                    let plist = overlay.as_overlay_data().map_or(Value::NIL, |d| d.plist);
+                    Some(priority_resolver.resolve_overlay_plist(plist))
+                })
+            }
+        };
+        let overlay_watch_keys = resolver.overlay_watch_keys(carriers.overlays);
+        let found = buf.overlays.find_single_property_change_emacs_byte_pos(
+            crate::buffer::overlay::OverlaySweepDirection::Forward,
+            EmacsByteRange::new(start_byte, limit_byte),
+            start_byte,
+            overlay_watch_keys.as_slice(),
+            initial_value,
+            resolver.default.unwrap_or(Value::NIL),
+            is_positioned,
+            prop_of,
+            priority_resolution,
+            carriers.includes_text_props(),
+            |cursor_byte, cap_byte| {
+                buf.next_watched_property_state_change_after_emacs_byte_pos_bounded(
+                    cursor_byte,
+                    cap_byte,
+                    watch_keys.as_slice(),
+                )
+                .filter(|&pos| pos < cap_byte)
+            },
+            |boundary_byte| {
+                let char_pos = buf
+                    .emacs_byte_pos_to_lisp_char_pos(boundary_byte)
+                    .to_char_pos();
+                resolver.resolve_buffer_text_at_char_pos(
+                    buf,
+                    char_pos,
+                    BufferPropertyLookupDomain::Accessible,
+                )
+            },
+        );
+        return Ok(Value::fixnum(match found {
+            Some(found_byte) => byte_to_elisp_pos(buf, found_byte).min(clamped_limit),
+            None => clamped_limit,
+        }));
+    }
+
     let mut cursor_byte = start_byte;
     loop {
-        let Some(next_byte) = next_watched_char_property_change_for_buffer(
-            buf,
+        let Some(next_byte) = buf.next_watched_property_state_change_after_emacs_byte_pos_bounded(
             cursor_byte,
             limit_byte,
-            &watch_keys,
-            carriers,
+            watch_keys.as_slice(),
         ) else {
             return Ok(Value::fixnum(clamped_limit));
         };
-        let cursor = byte_to_elisp_pos(buf, next_byte);
-        if cursor >= clamped_limit {
+        if next_byte >= limit_byte {
             return Ok(Value::fixnum(clamped_limit));
         }
-        let value = buffer_char_property_at_validated_pos(
-            vars,
-            buffers,
+        let cursor = byte_to_elisp_pos(buf, next_byte);
+        let value = resolver.resolve_buffer_text_at_char_pos(
             buf,
-            validated_lisp_char_pos(cursor),
-            &resolver,
-            carriers,
+            validated_lisp_char_pos(cursor).to_char_pos(),
+            BufferPropertyLookupDomain::Accessible,
         );
         if !eq_value_swp(&value, &initial_value, is_positioned) || cursor >= point_max {
             return Ok(Value::fixnum(cursor));
@@ -5322,16 +5412,40 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
 
     let resolver = CharPropertyResolver::snapshot_for_buffer(vars, buf, prop);
     let watch_keys = resolver.watch_keys();
-    let carriers = WatchedPropertyCarriers::detect(buf, &watch_keys);
+    let carriers = WatchedPropertyCarriers::detect(buf, &resolver, &watch_keys);
+    let priority_policy = if carriers.includes_overlays() {
+        OverlayPriorityPolicy::snapshot_for_buffer(vars, buf)
+    } else {
+        OverlayPriorityPolicy::UniformZero
+    };
 
-    let initial_value = buffer_char_property_at_validated_pos(
-        vars,
-        buffers,
-        buf,
-        validated_lisp_char_pos(initial_position),
-        &resolver,
-        carriers,
-    );
+    let initial_char_pos = validated_lisp_char_pos(initial_position).to_char_pos();
+    let initial_sample_byte = buffer_char_to_emacs_byte_pos(buf, initial_char_pos);
+    let initial_value = if carriers.includes_overlays() {
+        if let Some((value, _overlay)) = buffer_overlay_property_at_byte_pos_with_policy(
+            vars,
+            buffers,
+            buf,
+            initial_sample_byte,
+            &resolver,
+            &priority_policy,
+            None,
+        ) {
+            value
+        } else {
+            resolver.resolve_buffer_text_at_char_pos(
+                buf,
+                initial_char_pos,
+                BufferPropertyLookupDomain::Accessible,
+            )
+        }
+    } else {
+        resolver.resolve_buffer_text_at_char_pos(
+            buf,
+            initial_char_pos,
+            BufferPropertyLookupDomain::Accessible,
+        )
+    };
     let clamped_limit = limit.max(point_min);
     if position <= clamped_limit {
         return Ok(Value::fixnum(clamped_limit));
@@ -5342,37 +5456,90 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
 
     let limit_byte = elisp_pos_to_byte(buf, validated_lisp_char_pos(clamped_limit));
     let is_positioned = matches!(mode, SymbolMode::Positioned);
+    if carriers.includes_overlays() {
+        let prop_of = |overlay: Value| {
+            let plist = overlay.as_overlay_data().map_or(Value::NIL, |d| d.plist);
+            Some(resolver.resolve_overlay_plist(plist))
+        };
+        let priority_resolution = match &priority_policy {
+            OverlayPriorityPolicy::UniformZero => {
+                crate::buffer::overlay::OverlayPriorityResolution::UniformZero
+            }
+            OverlayPriorityPolicy::Resolved(priority_resolver) => {
+                crate::buffer::overlay::OverlayPriorityResolution::Lookup(move |overlay: Value| {
+                    let plist = overlay.as_overlay_data().map_or(Value::NIL, |d| d.plist);
+                    Some(priority_resolver.resolve_overlay_plist(plist))
+                })
+            }
+        };
+        let overlay_watch_keys = resolver.overlay_watch_keys(carriers.overlays);
+        let found = buf.overlays.find_single_property_change_emacs_byte_pos(
+            crate::buffer::overlay::OverlaySweepDirection::Reverse,
+            EmacsByteRange::new(limit_byte, start_byte),
+            initial_sample_byte,
+            overlay_watch_keys.as_slice(),
+            initial_value,
+            resolver.default.unwrap_or(Value::NIL),
+            is_positioned,
+            prop_of,
+            priority_resolution,
+            carriers.includes_text_props(),
+            |cursor_byte, floor_byte| {
+                let cursor_char = buf
+                    .emacs_byte_pos_to_lisp_char_pos(cursor_byte)
+                    .to_char_pos();
+                let prev_char = cursor_char.get().checked_sub(1)?;
+                let prev_char_byte = buffer_char_to_emacs_byte_pos(buf, CharPos0::new(prev_char));
+                buf.previous_watched_property_state_change_before_emacs_byte_pos_bounded(
+                    prev_char_byte,
+                    floor_byte,
+                    watch_keys.as_slice(),
+                )
+                .filter(|&pos| pos > floor_byte)
+            },
+            |boundary_byte| {
+                let boundary_char = buf
+                    .emacs_byte_pos_to_lisp_char_pos(boundary_byte)
+                    .to_char_pos();
+                resolver.resolve_buffer_text_at_char_pos(
+                    buf,
+                    CharPos0::new(boundary_char.get().saturating_sub(1)),
+                    BufferPropertyLookupDomain::Accessible,
+                )
+            },
+        );
+        return Ok(Value::fixnum(match found {
+            Some(found_byte) => byte_to_elisp_pos(buf, found_byte).max(clamped_limit),
+            None => clamped_limit,
+        }));
+    }
+
     let mut cursor = position;
-    let mut cursor_byte = start_byte;
     loop {
         let prev_char_byte = elisp_pos_to_byte(buf, validated_lisp_char_pos(cursor - 1));
-        let Some(prev_byte) = previous_watched_char_property_change_for_buffer(
-            buf,
-            cursor_byte,
-            prev_char_byte,
-            limit_byte,
-            &watch_keys,
-            carriers,
-        ) else {
+        let Some(prev_byte) = buf
+            .previous_watched_property_state_change_before_emacs_byte_pos_bounded(
+                prev_char_byte,
+                limit_byte,
+                watch_keys.as_slice(),
+            )
+            .filter(|&pos| pos > limit_byte)
+        else {
             return Ok(Value::fixnum(clamped_limit));
         };
         let next_cursor = byte_to_elisp_pos(buf, prev_byte);
         if next_cursor <= clamped_limit {
             return Ok(Value::fixnum(clamped_limit));
         }
-        let value = buffer_char_property_at_validated_pos(
-            vars,
-            buffers,
+        let value = resolver.resolve_buffer_text_at_char_pos(
             buf,
-            validated_lisp_char_pos(next_cursor - 1),
-            &resolver,
-            carriers,
+            validated_lisp_char_pos(next_cursor - 1).to_char_pos(),
+            BufferPropertyLookupDomain::Accessible,
         );
         if !eq_value_swp(&value, &initial_value, is_positioned) {
             return Ok(Value::fixnum(next_cursor));
         }
         cursor = next_cursor;
-        cursor_byte = prev_byte;
     }
 }
 

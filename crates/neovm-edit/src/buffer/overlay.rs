@@ -17,16 +17,19 @@ use crate::buffer::BufferId;
 use neovm_value::error::Flow;
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::heap_types::OverlayData;
+use neovm_value::intern::SymId;
 use neovm_value::plist;
 use neovm_value::value::scratch_bridge::{
     push_scratch_gc_root, restore_scratch_gc_roots, save_scratch_gc_roots,
 };
-use neovm_value::value::{Value, ValueKind, eq_value};
+use neovm_value::value::{Value, ValueKind, eq_value, eq_value_swp};
+use smallvec::SmallVec;
 
 pub use super::overlay_index::OverlayPropertyFilter;
 use super::overlay_index::{
-    EndpointKind, LiveOverlayIndex, OverlayBatchOrder, OverlayEditEffect, OverlayEditOrder,
-    OverlayEndpoint, OverlayEndpointRecords, OverlayIdentity, OverlayIndex, OverlayTextEdit,
+    EndpointKind, EndpointScanDirection, LiveOverlayIndex, OverlayBatchOrder, OverlayEditEffect,
+    OverlayEditOrder, OverlayEndpoint, OverlayEndpointRecords, OverlayIdentity, OverlayIndex,
+    OverlayTextEdit, category_property_bits, category_symbol_id_from_value,
 };
 use super::position::{CharPos0, EmacsByteLen, EmacsBytePos, EmacsByteRange};
 use super::text::{TextEditRange, TextInsertion, TextReplacement};
@@ -628,6 +631,7 @@ impl OverlayList {
         source: Value,
         start: EmacsBytePos,
         added_prop: Option<Value>,
+        category_delta: Option<(Option<SymId>, Option<SymId>)>,
     ) -> bool {
         const MIRROR_CANDIDATE_LIMIT: usize = 32;
         let source = source
@@ -663,7 +667,10 @@ impl OverlayList {
         // value was overwritten in place (`added_prop = None`). Mirror that
         // exact index update instead of rescanning the full plist keys.
         if let Some(prop) = added_prop {
-            self.index.overlay_property_key_added_to_member(copy, prop);
+            self.index
+                .overlay_property_key_added_to_member(copy, prop, category_delta);
+        } else if let Some((old_cat, new_cat)) = category_delta {
+            self.index.overlay_category_changed(old_cat, new_cat);
         } else {
             self.index.bump_generation();
         }
@@ -2222,21 +2229,30 @@ impl OverlayList {
         // and snapshot mirroring; resolve them once for the whole write.
         let range = self.index.range(overlay);
         let previous_component = Self::overlay_content_component_at_range(overlay, range);
-        let (changed, plist_replaced) = overlay
+        let (changed, plist_replaced, prev_value) = overlay
             .with_overlay_data_mut(|data| {
-                let (plist, changed) = overlay_plist_put(data.plist, prop, value);
+                let (plist, changed, prev_value) = overlay_plist_put(data.plist, prop, value);
                 let plist_replaced = plist.bits() != data.plist.bits();
                 data.plist = plist;
-                Ok::<_, Flow>((changed, plist_replaced))
+                Ok::<_, Flow>((changed, plist_replaced, prev_value))
             })
             .unwrap()?;
         // Adding a previously absent nil property changes the plist even
         // though GNU's display-change flag remains false.
         if changed || plist_replaced {
+            let category_delta = if range.is_some() && prop.bits() == category_property_bits() {
+                let old_cat = prev_value.and_then(category_symbol_id_from_value);
+                let new_cat = category_symbol_id_from_value(value);
+                (old_cat != new_cat).then_some((old_cat, new_cat))
+            } else {
+                None
+            };
             self.bump_snapshot_copy_revision(overlay);
             if plist_replaced && range.is_some() {
                 self.index
-                    .overlay_property_key_added_to_member(overlay, prop);
+                    .overlay_property_key_added_to_member(overlay, prop, category_delta);
+            } else if let Some((old_cat, new_cat)) = category_delta {
+                self.index.overlay_category_changed(old_cat, new_cat);
             } else {
                 self.index.bump_generation();
             }
@@ -2252,6 +2268,7 @@ impl OverlayList {
                         overlay,
                         range.start(),
                         plist_replaced.then_some(prop),
+                        category_delta,
                     )
                 })
             });
@@ -2612,44 +2629,277 @@ impl OverlayList {
         self.index.overlays_in_region_iter(range, accessible_end)
     }
 
+    /// Test whether any distinct `'category` symbol currently assigned to an
+    /// attached overlay satisfies `pred`.
+    #[inline]
+    pub(crate) fn any_category_symbol(&self, pred: impl FnMut(SymId) -> bool) -> bool {
+        self.index.any_category_symbol(pred)
+    }
+
     /// GNU textprop.c:647-663 reduces eligible carriers in ascending tree
-    /// order. The comparator can contain cycles, so sorting or heap selection
-    /// cannot replace this sequential reduction. Winner state is private to
-    /// this lookup under the buffer's existing ownership; nothing is cached
-    /// or published to other mutators.
-    pub(crate) fn property_winner_at_emacs_byte_pos_with(
+    /// order using concrete (zero-`dyn`) property and priority lookups and
+    /// direct record ranges from `OverlayIndex`.
+    pub(crate) fn property_winner_at_emacs_byte_pos_resolved<V, P, W>(
         &self,
         pos: EmacsBytePos,
-        property: Value,
-        window_id: Option<u64>,
-        value_of: OverlayPropertyLookup,
-    ) -> Option<OverlayPropertyWinner> {
-        let priority_of = |overlay| value_of(overlay, priority_value());
-        let window_filter = window_id.map(|id| (id, Value::from_sym_id(winner_window_symbol_id())));
+        prop_of: V,
+        priority_policy: OverlayPriorityResolution<P>,
+        window_filter: Option<(u64, W)>,
+    ) -> Option<OverlayPropertyWinner>
+    where
+        V: Fn(Value) -> Option<Value>,
+        P: Fn(Value) -> Option<Value>,
+        W: Fn(Value) -> Option<Value>,
+    {
         let mut best: Option<(OverlayPropertyWinner, Option<OverlayPrecedence>)> = None;
-        // Consume the complete ascending query directly. The index visitor
-        // preserves GNU's sequential comparison even for cyclic precedence,
-        // without constructing a resumable iterator for this single reduction.
-        self.index.for_each_overlay_at(pos, |overlay| {
-            let Some(value) = value_of(overlay, property).and_then(NonNilPropertyValue::new) else {
-                return;
-            };
-            if let Some((window_id, window_property)) = window_filter
-                && value_of(overlay, window_property)
-                    .and_then(Value::as_window_id)
-                    .is_some_and(|overlay_window| overlay_window != window_id)
-            {
-                return;
-            }
-            let key = overlay_precedence(overlay, &priority_of);
-            if best.is_none_or(|(current, current_key)| {
-                compare_overlay_precedence_keys(current.overlay(), current_key, overlay, key)
-                    == Ordering::Less
-            }) {
-                best = Some((OverlayPropertyWinner::new(overlay, value), key));
-            }
-        });
+        self.index
+            .for_each_overlay_record_at(pos, |overlay, range| {
+                let Some(value) = prop_of(overlay).and_then(NonNilPropertyValue::new) else {
+                    return;
+                };
+                if let Some((window_id, ref window_of)) = window_filter
+                    && window_of(overlay)
+                        .and_then(Value::as_window_id)
+                        .is_some_and(|overlay_window| overlay_window != window_id)
+                {
+                    return;
+                }
+                let priority = match &priority_policy {
+                    OverlayPriorityResolution::UniformZero => (0, 0),
+                    OverlayPriorityResolution::Lookup(priority_of) => {
+                        overlay_priority_from_value(priority_of(overlay))
+                    }
+                };
+                let key = overlay_precedence_with_range(overlay, range, priority);
+                if best.is_none_or(|(current, current_key)| {
+                    compare_overlay_precedence_keys(current.overlay(), current_key, overlay, key)
+                        == Ordering::Less
+                }) {
+                    best = Some((OverlayPropertyWinner::new(overlay, value), key));
+                }
+            });
         best.map(|(winner, _)| winner)
+    }
+
+    /// Monotonic streaming sweep for `next-single-char-property-change` and
+    /// `previous-single-char-property-change` across `bounds` (strictly inside
+    /// `(bounds.start(), bounds.end())`).
+    ///
+    /// Maintains the active set of overlays carrying a non-nil value of the
+    /// queried property incrementally across chunked endpoint groups while
+    /// interleaving a cached text-property change cursor (only active when no
+    /// overlay shadows text properties). When all active overlays agree with
+    /// `initial_value`, or all differ from `initial_value`, boundaries decide
+    /// in O(1) without precedence reduction; only mixed non-nil active sets
+    /// evaluate the exact GNU sequential reduction.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn find_single_property_change_emacs_byte_pos<V, P, Tn, Tv>(
+        &self,
+        direction: OverlaySweepDirection,
+        bounds: EmacsByteRange,
+        initial_sample_byte: EmacsBytePos,
+        overlay_watch_keys: &[Value],
+        initial_value: Value,
+        default_text_prop_value: Value,
+        is_positioned: bool,
+        prop_of: V,
+        priority_policy: OverlayPriorityResolution<P>,
+        has_text_props: bool,
+        mut next_text_prop_change: Tn,
+        mut text_prop_value_at_boundary: Tv,
+    ) -> Option<EmacsBytePos>
+    where
+        V: Fn(Value) -> Option<Value>,
+        P: Fn(Value) -> Option<Value>,
+        Tn: FnMut(EmacsBytePos, EmacsBytePos) -> Option<EmacsBytePos>,
+        Tv: FnMut(EmacsBytePos) -> Value,
+    {
+        if bounds.is_empty() {
+            return None;
+        }
+        self.note_overlay_view_query(initial_sample_byte);
+
+        // Initialize the active overlay set ONCE at the initial sample byte
+        // before opening any endpoint cursor (`intervals -> core` lock order).
+        #[derive(Clone, Copy)]
+        struct ActiveCarrier {
+            identity: OverlayIdentity,
+            matches_initial: bool,
+        }
+        let mut active: SmallVec<[ActiveCarrier; 32]> = SmallVec::new();
+        let mut differing_count: usize = 0;
+        self.index
+            .for_each_overlay_record_at(initial_sample_byte, |overlay, _range| {
+                let Some(val) = prop_of(overlay).and_then(NonNilPropertyValue::new) else {
+                    return;
+                };
+                let matches_initial = eq_value_swp(&val.value(), &initial_value, is_positioned);
+                if !matches_initial {
+                    differing_count += 1;
+                }
+                active.push(ActiveCarrier {
+                    identity: OverlayIdentity::of(overlay),
+                    matches_initial,
+                });
+            });
+
+        let scan_dir = match direction {
+            OverlaySweepDirection::Forward => EndpointScanDirection::Forward,
+            OverlaySweepDirection::Reverse => EndpointScanDirection::Reverse,
+        };
+        let filter = OverlayPropertyFilter::for_properties(overlay_watch_keys.iter().copied());
+        let mut endpoints = self
+            .index
+            .endpoint_records_chunked_strictly_within(bounds, filter, scan_dir)
+            .peekable();
+
+        let (start_cursor, limit_byte) = match direction {
+            OverlaySweepDirection::Forward => (bounds.start(), bounds.end()),
+            OverlaySweepDirection::Reverse => (bounds.end(), bounds.start()),
+        };
+        // Only track text-property boundaries while `active` is empty; any
+        // active non-nil overlay shadows underlying text properties.
+        let mut next_tp = if has_text_props && active.is_empty() {
+            next_text_prop_change(start_cursor, limit_byte)
+        } else {
+            None
+        };
+
+        let mut group: SmallVec<[OverlayEndpoint; 8]> = SmallVec::new();
+        loop {
+            let next_ov = endpoints.peek().map(|ep| ep.position);
+            let tp_comes_first = match (next_tp, next_ov) {
+                (Some(tp), None) => true,
+                (Some(tp), Some(ov)) => match direction {
+                    OverlaySweepDirection::Forward => tp < ov,
+                    OverlaySweepDirection::Reverse => tp > ov,
+                },
+                (None, _) => false,
+            };
+
+            if tp_comes_first {
+                debug_assert!(active.is_empty());
+                let tp_pos = next_tp.expect("tp_comes_first implies Some");
+                let tp_val = text_prop_value_at_boundary(tp_pos);
+                if !eq_value_swp(&tp_val, &initial_value, is_positioned) {
+                    return Some(tp_pos);
+                }
+                next_tp = next_text_prop_change(tp_pos, limit_byte);
+                continue;
+            }
+
+            let Some(ov_pos) = next_ov else {
+                return None;
+            };
+
+            // Collect all simultaneous overlay endpoints at `ov_pos`.
+            group.clear();
+            while endpoints.peek().is_some_and(|ep| ep.position == ov_pos) {
+                group.push(endpoints.next().expect("peeked endpoint"));
+            }
+
+            let was_empty = active.is_empty();
+            let mut active_changed = false;
+
+            // Cancel empty overlays `[ov_pos, ov_pos)` that have both Start
+            // and End in `group` in O(K log K) without touching `intervals`.
+            if group.len() > 1 {
+                group.sort_unstable_by_key(|ep| OverlayIdentity::of(ep.overlay));
+            }
+            let mut i = 0;
+            while i < group.len() {
+                let ep = group[i];
+                let ep_id = OverlayIdentity::of(ep.overlay);
+                if i + 1 < group.len()
+                    && OverlayIdentity::of(group[i + 1].overlay) == ep_id
+                    && group[i + 1].kind != ep.kind
+                {
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+                let enters = matches!(
+                    (direction, ep.kind),
+                    (OverlaySweepDirection::Forward, EndpointKind::Start)
+                        | (OverlaySweepDirection::Reverse, EndpointKind::End)
+                );
+                if enters {
+                    if let Some(val) = prop_of(ep.overlay).and_then(NonNilPropertyValue::new) {
+                        let matches_initial =
+                            eq_value_swp(&val.value(), &initial_value, is_positioned);
+                        if !matches_initial {
+                            differing_count += 1;
+                        }
+                        active.push(ActiveCarrier {
+                            identity: ep_id,
+                            matches_initial,
+                        });
+                        active_changed = true;
+                    }
+                } else if let Some(idx) = active.iter().position(|c| c.identity == ep_id) {
+                    let removed = active.swap_remove(idx);
+                    if !removed.matches_initial {
+                        differing_count -= 1;
+                    }
+                    active_changed = true;
+                }
+            }
+
+            let tp_at_ov_pos = next_tp == Some(ov_pos);
+            if !active.is_empty() {
+                next_tp = None;
+            } else if has_text_props && (!was_empty || tp_at_ov_pos) {
+                next_tp = next_text_prop_change(ov_pos, limit_byte);
+            }
+
+            if !active_changed && !tp_at_ov_pos {
+                continue;
+            }
+
+            // Decide whether the effective property changed at `ov_pos`:
+            if active.is_empty() {
+                let eff = if has_text_props {
+                    text_prop_value_at_boundary(ov_pos)
+                } else {
+                    default_text_prop_value
+                };
+                if !eq_value_swp(&eff, &initial_value, is_positioned) {
+                    return Some(ov_pos);
+                }
+            } else if differing_count == 0 {
+                // Every active overlay matches `initial_value`; regardless of
+                // precedence winner, the effective value is unchanged.
+            } else if differing_count == active.len() {
+                // Every active overlay differs from `initial_value`; regardless
+                // of precedence winner, the effective value has changed.
+                return Some(ov_pos);
+            } else {
+                // Mixed non-nil active overlays: run exact GNU sequential
+                // reduction at `sample_byte` (no `core.read()` lock is held).
+                let sample_byte = match direction {
+                    OverlaySweepDirection::Forward => ov_pos,
+                    OverlaySweepDirection::Reverse => EmacsBytePos::new(ov_pos.get() - 1),
+                };
+                let eff = self
+                    .property_winner_at_emacs_byte_pos_resolved(
+                        sample_byte,
+                        &prop_of,
+                        match &priority_policy {
+                            OverlayPriorityResolution::UniformZero => {
+                                OverlayPriorityResolution::UniformZero
+                            }
+                            OverlayPriorityResolution::Lookup(p) => {
+                                OverlayPriorityResolution::Lookup(p)
+                            }
+                        },
+                        None::<(u64, fn(Value) -> Option<Value>)>,
+                    )
+                    .map_or(Value::NIL, OverlayPropertyWinner::value);
+                if !eq_value_swp(&eff, &initial_value, is_positioned) {
+                    return Some(ov_pos);
+                }
+            }
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -3316,6 +3566,37 @@ struct OverlayPrecedence {
     identity: neovm_value::heap_types::OverlaySerial,
 }
 
+/// How overlay priority is resolved during a property-winner reduction.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OverlayPriorityResolution<P> {
+    /// Neither `'priority`, `'category`, nor any priority alias is present in
+    /// the buffer's overlays, so every overlay has `(0, 0)` priority.
+    UniformZero,
+    /// Resolve priority per overlay using caller-supplied concrete lookup.
+    Lookup(P),
+}
+
+/// Direction of a monotonic single-property-change sweep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverlaySweepDirection {
+    Forward,
+    Reverse,
+}
+
+fn overlay_precedence_with_range(
+    overlay: Value,
+    range: EmacsByteRange,
+    (priority, subpriority): (i64, i64),
+) -> Option<OverlayPrecedence> {
+    let data = overlay.as_overlay_data().filter(|d| d.buffer.is_some())?;
+    Some(OverlayPrecedence {
+        priority,
+        subpriority,
+        range,
+        identity: data.serial,
+    })
+}
+
 fn overlay_precedence(
     overlay: Value,
     priority_of: OverlayPriorityLookup,
@@ -3455,15 +3736,6 @@ fn priority_symbol_id() -> neovm_value::intern::SymId {
     *ID.get_or_init(|| neovm_value::intern::intern("priority"))
 }
 
-/// Immutable process-wide symbol ID for this query's window restriction.
-/// OnceLock publishes after initialization; it contains no mutable Lisp state
-/// and is shared safely by every mutator using the global interner.
-#[inline]
-fn winner_window_symbol_id() -> neovm_value::intern::SymId {
-    static ID: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
-    *ID.get_or_init(|| neovm_value::intern::intern("window"))
-}
-
 /// How the sort reads an overlay's `priority'.
 ///
 /// GNU's `sort_overlays' asks `Foverlay_get', which falls back to the
@@ -3491,8 +3763,9 @@ fn overlay_plist_priority(overlay: Value) -> Option<Value> {
     plist_get_by_symbol_id(overlay.as_overlay_data()?.plist, priority_symbol_id())
 }
 
-fn overlay_priority(overlay: Value, priority_of: OverlayPriorityLookup) -> (i64, i64) {
-    match priority_of(overlay).filter(|value| !value.is_nil()) {
+#[inline]
+fn overlay_priority_from_value(value: Option<Value>) -> (i64, i64) {
+    match value.filter(|value| !value.is_nil()) {
         None => (0, 0),
         Some(value) => match value.kind() {
             ValueKind::Fixnum(n) => (n, 0),
@@ -3503,6 +3776,10 @@ fn overlay_priority(overlay: Value, priority_of: OverlayPriorityLookup) -> (i64,
             _ => (0, 0),
         },
     }
+}
+
+fn overlay_priority(overlay: Value, priority_of: OverlayPriorityLookup) -> (i64, i64) {
+    overlay_priority_from_value(priority_of(overlay))
 }
 
 fn priority_component(value: Value) -> i64 {
@@ -3533,7 +3810,7 @@ fn plist_get_by_symbol_id(plist: Value, prop: neovm_value::intern::SymId) -> Opt
     }
 }
 
-fn overlay_plist_put(plist: Value, prop: Value, value: Value) -> (Value, bool) {
+fn overlay_plist_put(plist: Value, prop: Value, value: Value) -> (Value, bool, Option<Value>) {
     let mut tail = plist;
     while tail.is_cons() {
         let rest = tail.cons_cdr();
@@ -3541,15 +3818,17 @@ fn overlay_plist_put(plist: Value, prop: Value, value: Value) -> (Value, bool) {
             break;
         }
         if eq_value(&tail.cons_car(), &prop) {
-            let changed = !eq_value(&rest.cons_car(), &value);
+            let old = rest.cons_car();
+            let changed = !eq_value(&old, &value);
             rest.set_car(value);
-            return (plist, changed);
+            return (plist, changed, Some(old));
         }
         tail = rest.cons_cdr();
     }
     (
         Value::cons(prop, Value::cons(value, plist)),
         !value.is_nil(),
+        None,
     )
 }
 

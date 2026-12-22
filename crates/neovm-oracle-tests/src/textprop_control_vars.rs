@@ -358,3 +358,147 @@ fn oracle_prop_single_char_property_change_filtered_overlays_and_aliases() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_single_char_property_change_streaming_overlays_and_categories() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"
+(list
+  ;; 1. Overlapping same-value overlays: must NOT stop at internal edges
+  (with-temp-buffer
+    (insert "0123456789abcdefghij")
+    (let ((o1 (make-overlay 3 10))
+          (o2 (make-overlay 6 14))
+          (o3 (make-overlay 12 18)))
+      (overlay-put o1 'face 'bold)
+      (overlay-put o2 'face 'bold)
+      (overlay-put o3 'face 'bold)
+      (list
+        (next-single-char-property-change 1 'face)
+        (next-single-char-property-change 3 'face)
+        (next-single-char-property-change 7 'face)
+        (previous-single-char-property-change 21 'face)
+        (previous-single-char-property-change 18 'face)
+        (previous-single-char-property-change 11 'face))))
+  ;; 2. Mixed overlapping overlays with priority and empty [p,p) overlays
+  (with-temp-buffer
+    (insert "0123456789abcdefghij")
+    (let ((low (make-overlay 2 18))
+          (hi (make-overlay 6 12))
+          (same-hi (make-overlay 8 10))
+          (empty-diff (make-overlay 4 4))
+          (empty-hi (make-overlay 9 9)))
+      (overlay-put low 'face 'italic)
+      (overlay-put low 'priority 1)
+      (overlay-put hi 'face 'bold)
+      (overlay-put hi 'priority 10)
+      (overlay-put same-hi 'face 'bold)
+      (overlay-put same-hi 'priority 20)
+      (overlay-put empty-diff 'face 'underline)
+      (overlay-put empty-diff 'priority 100)
+      (overlay-put empty-hi 'face 'shadow)
+      (overlay-put empty-hi 'priority 100)
+      (list
+        (next-single-char-property-change 1 'face)
+        (next-single-char-property-change 2 'face)
+        (next-single-char-property-change 6 'face)
+        (next-single-char-property-change 12 'face)
+        (previous-single-char-property-change 21 'face)
+        (previous-single-char-property-change 18 'face)
+        (previous-single-char-property-change 12 'face)
+        (previous-single-char-property-change 6 'face))))
+  ;; 3. Dynamic category plist mutation after overlay creation + absent-prop category fast path
+  (with-temp-buffer
+    (insert "0123456789abcdefghij")
+    (setplist 'b1270-cat '(button t))
+    (let ((o1 (make-overlay 4 9))
+          (o2 (make-overlay 12 16)))
+      (overlay-put o1 'category 'b1270-cat)
+      (overlay-put o2 'category 'b1270-cat)
+      (let ((before (list (next-single-char-property-change 1 'help-echo)
+                          (previous-single-char-property-change 21 'help-echo))))
+        (put 'b1270-cat 'help-echo "tip")
+        (let ((after (list (next-single-char-property-change 1 'help-echo)
+                           (next-single-char-property-change 4 'help-echo)
+                           (previous-single-char-property-change 21 'help-echo)
+                           (previous-single-char-property-change 16 'help-echo))))
+          (put 'b1270-cat 'help-echo nil)
+          (let ((cleared (list (next-single-char-property-change 1 'help-echo)
+                               (previous-single-char-property-change 21 'help-echo))))
+            (list before after cleared))))))
+  ;; 4. Overlay masking underlying text-property boundary, revealing equal vs differing text prop
+  (with-temp-buffer
+    (insert "0123456789abcdefghij")
+    (put-text-property 2 10 'face 'bold)
+    (put-text-property 10 18 'face 'italic)
+    (let ((o-bold (make-overlay 5 13)))
+      (overlay-put o-bold 'face 'bold)
+      (list
+        (next-single-char-property-change 2 'face)
+        (next-single-char-property-change 13 'face)
+        (previous-single-char-property-change 18 'face)
+        (previous-single-char-property-change 13 'face)
+        (previous-single-char-property-change 5 'face))))
+  ;; 5. Cross-buffer OBJECT with target buffer-local priority alias on overlays
+  (let ((buf-a (generate-new-buffer " *b1270-a*"))
+        (buf-b (generate-new-buffer " *b1270-b*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf-b
+            (insert "0123456789")
+            (setq-local char-property-alias-alist '((priority my-prio)))
+            (let ((o1 (make-overlay 2 9))
+                  (o2 (make-overlay 4 7)))
+              (overlay-put o1 'face 'bold)
+              (overlay-put o1 'my-prio 50)
+              (overlay-put o2 'face 'italic)
+              (overlay-put o2 'my-prio 10)))
+          (with-current-buffer buf-a
+            (list
+              (get-char-property 5 'face buf-b)
+              (next-single-char-property-change 2 'face buf-b)
+              (previous-single-char-property-change 9 'face buf-b))))
+      (kill-buffer buf-a)
+      (kill-buffer buf-b)))
+  ;; 6. Category symbol supplying an ALIAS of the queried property
+  (with-temp-buffer
+    (insert "0123456789")
+    (setplist 'b1270-alias-cat '(b1270-alt-prop from-cat-alias))
+    (setq-local char-property-alias-alist '((face b1270-alt-prop)))
+    (let ((ov (make-overlay 3 7)))
+      (overlay-put ov 'category 'b1270-alias-cat)
+      (list
+        (get-char-property 4 'face)
+        (next-single-char-property-change 1 'face)
+        (next-single-char-property-change 3 'face)
+        (previous-single-char-property-change 11 'face)
+        (previous-single-char-property-change 7 'face))))
+  ;; 7. default-text-properties matching overlay value with no text-property intervals
+  (let ((default-text-properties '(face italic)))
+    (with-temp-buffer
+      (insert "0123456789")
+      (let ((ov (make-overlay 3 7)))
+        (overlay-put ov 'face 'italic)
+        (list
+          (next-single-char-property-change 1 'face)
+          (next-single-char-property-change 3 'face)
+          (previous-single-char-property-change 11 'face)
+          (previous-single-char-property-change 7 'face)))))
+  ;; 8. Positioned nil under symbols-with-pos-enabled
+  (let ((symbols-with-pos-enabled t))
+    (let ((swp-nil (position-symbol nil 10)))
+      (with-temp-buffer
+        (insert "0123456789")
+        (let ((ov (make-overlay 3 7)))
+          (overlay-put ov 'face swp-nil)
+          (list
+            (eq swp-nil nil)
+            (null swp-nil)
+            (next-single-char-property-change 1 'face)
+            (previous-single-char-property-change 11 'face)))))))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK ((3 18 18 18 3 3) (2 6 12 18 18 12 6 2) ((21 1) (4 9 16 12) (21 1)) (13 18 13 2 2) (italic 9 2) (nil 11 11 1 1) (11 11 1 1) (t nil 11 1))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
