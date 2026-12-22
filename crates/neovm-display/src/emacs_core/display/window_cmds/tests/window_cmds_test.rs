@@ -8605,3 +8605,535 @@ fn delete_frame_takes_its_own_child_minibuffer_users_with_it() {
     assert!(ev.frame_manager().get(child).is_none());
     assert!(ev.frame_manager().get(f2).is_some());
 }
+
+#[test]
+fn next_and_previous_window_honor_minibuf_and_all_frames_like_gnu() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let inactive_mini_buf = ev.edit.buffers.inactive_minibuffer().buffer();
+    ev.edit.buffers.set_current(scratch);
+    let make_gui_frame = |ev: &mut Context, name: &str| {
+        let id = ev.frame_manager_mut().create_frame(name, 800, 600, scratch);
+        let frame = ev.frame_manager_mut().get_mut(id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("x")));
+        frame.char_width = 10.0;
+        frame.char_height = 20.0;
+        if let Some(mini) = frame.minibuffer_leaf.as_mut() {
+            mini.replace_buffer_id(scratch, inactive_mini_buf);
+        }
+        id
+    };
+    let f1 = make_gui_frame(&mut ev, "f1");
+    let f2 = make_gui_frame(&mut ev, "f2");
+    ev.frame_manager_mut().select_frame(f1);
+
+    let split_half = |ev: &mut Context,
+                      fid: crate::window::FrameId|
+     -> (
+        crate::window::WindowId,
+        crate::window::WindowId,
+        crate::window::WindowId,
+    ) {
+        let w1 = ev.frame_manager().get(fid).unwrap().selected_window;
+        let mini = ev
+            .frame_manager()
+            .get(fid)
+            .unwrap()
+            .minibuffer_window
+            .unwrap();
+        let half_h = ev
+            .frame_manager()
+            .get(fid)
+            .unwrap()
+            .find_window(w1)
+            .unwrap()
+            .bounds()
+            .height as i64
+            / 2;
+        super::builtin_set_window_new_pixel(ev, &[Value::make_window(w1.0), Value::fixnum(half_h)])
+            .expect("set-window-new-pixel");
+        let w2_val = super::builtin_split_window_internal(
+            ev,
+            &[
+                Value::make_window(w1.0),
+                Value::fixnum(half_h),
+                Value::NIL,
+                Value::NIL,
+            ],
+        )
+        .expect("split-window-internal");
+        let w2 = crate::window::WindowId(w2_val.as_window_id().unwrap());
+        (w1, w2, mini)
+    };
+
+    let (w1, w2, m1) = split_half(&mut ev, f1);
+    let (w3, w4, m2) = split_half(&mut ev, f2);
+
+    // GNU `frame-list` is newest-first: (f2 f1), so canonical window order is
+    // [w3, w4, m2, w1, w2, m1].
+    let tag = |val: Value| -> &'static str {
+        let wid = crate::window::WindowId(val.as_window_id().expect("window"));
+        if wid == w1 {
+            "w1"
+        } else if wid == w2 {
+            "w2"
+        } else if wid == m1 {
+            "m1"
+        } else if wid == w3 {
+            "w3"
+        } else if wid == w4 {
+            "w4"
+        } else if wid == m2 {
+            "m2"
+        } else {
+            panic!("unexpected window {wid:?}")
+        }
+    };
+
+    let run_seq =
+        |ev: &mut Context, next: bool, minibuf: Value, all_frames: Value| -> Vec<&'static str> {
+            [w1, w2, m1, w3, w4, m2]
+                .into_iter()
+                .map(|start| {
+                    let args = [Value::make_window(start.0), minibuf, all_frames];
+                    let res = if next {
+                        super::builtin_next_window(ev, &args)
+                    } else {
+                        super::builtin_previous_window(ev, &args)
+                    }
+                    .expect("cycle window");
+                    tag(res)
+                })
+                .collect()
+        };
+
+    let f1_val = Value::make_frame(f1.0);
+    let f2_val = Value::make_frame(f2.0);
+    let nomini = Value::symbol("nomini");
+    let visible = Value::symbol("visible");
+    let zero = Value::fixnum(0);
+    let other = Value::symbol("other");
+
+    // 1. Inactive minibuffers: match GNU Emacs 31.1 across all MINIBUF/ALL-FRAMES combinations.
+    assert_eq!(
+        run_seq(&mut ev, true, Value::NIL, Value::NIL),
+        ["w2", "w1", "w1", "w4", "w3", "w3"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::NIL, Value::T),
+        ["w2", "w3", "w3", "w4", "w1", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::NIL, visible),
+        ["w2", "w3", "w3", "w4", "w1", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::NIL, zero),
+        ["w2", "w3", "w3", "w4", "w1", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::NIL, f1_val),
+        ["w2", "w1", "w1", "w1", "w1", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::NIL, f2_val),
+        ["w3", "w3", "w3", "w4", "w3", "w3"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::NIL, other),
+        ["w2", "w1", "w1", "w4", "w3", "w3"]
+    );
+
+    assert_eq!(
+        run_seq(&mut ev, true, Value::T, Value::NIL),
+        ["w2", "m1", "w1", "w4", "m2", "w3"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::T, Value::T),
+        ["w2", "m1", "w3", "w4", "m2", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::T, f1_val),
+        ["w2", "m1", "w1", "w1", "w1", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::T, f2_val),
+        ["w3", "w3", "w3", "w4", "m2", "w3"]
+    );
+
+    assert_eq!(
+        run_seq(&mut ev, true, nomini, Value::NIL),
+        ["w2", "w1", "w1", "w4", "w3", "w3"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, nomini, Value::T),
+        ["w2", "w3", "w3", "w4", "w1", "w1"]
+    );
+
+    assert_eq!(
+        run_seq(&mut ev, false, Value::NIL, Value::NIL),
+        ["w2", "w1", "w2", "w4", "w3", "w4"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, Value::NIL, Value::T),
+        ["w4", "w1", "w2", "w2", "w3", "w4"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, Value::NIL, f1_val),
+        ["w2", "w1", "w2", "w1", "w1", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, Value::NIL, f2_val),
+        ["w3", "w3", "w3", "w4", "w3", "w4"]
+    );
+
+    assert_eq!(
+        run_seq(&mut ev, false, Value::T, Value::NIL),
+        ["m1", "w1", "w2", "m2", "w3", "w4"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, Value::T, Value::T),
+        ["m2", "w1", "w2", "m1", "w3", "w4"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, Value::T, f1_val),
+        ["m1", "w1", "w2", "w1", "w1", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, Value::T, f2_val),
+        ["w3", "w3", "w3", "m2", "w3", "w4"]
+    );
+
+    assert_eq!(
+        run_seq(&mut ev, false, nomini, Value::NIL),
+        ["w2", "w1", "w2", "w4", "w3", "w4"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, nomini, Value::T),
+        ["w4", "w1", "w2", "w2", "w3", "w4"]
+    );
+
+    // 2. Cross-frame explicit frame ALWAYS returns `frame-first-window`, even
+    // when `frame-selected-window` is NOT the first window (GNU src/window.c:2879-2881).
+    ev.frame_manager_mut().get_mut(f1).unwrap().selected_window = w2;
+    assert_eq!(
+        tag(
+            super::builtin_next_window(&mut ev, &[Value::make_window(w3.0), Value::NIL, f1_val])
+                .unwrap()
+        ),
+        "w1"
+    );
+    assert_eq!(
+        tag(
+            super::builtin_previous_window(&mut ev, &[Value::make_window(w3.0), Value::T, f1_val])
+                .unwrap()
+        ),
+        "w1"
+    );
+    ev.frame_manager_mut().get_mut(f1).unwrap().selected_window = w1;
+
+    // 3. Visibility / iconified filtering on ALL-FRAMES = 'visible vs 0 vs t.
+    ev.frame_manager_mut().get_mut(f2).unwrap().visibility =
+        crate::window::FrameVisibility::Iconified;
+    assert_eq!(
+        tag(
+            super::builtin_next_window(&mut ev, &[Value::make_window(w2.0), Value::NIL, visible])
+                .unwrap()
+        ),
+        "w1",
+        "'visible skips iconified frame f2"
+    );
+    assert_eq!(
+        tag(
+            super::builtin_next_window(&mut ev, &[Value::make_window(w2.0), Value::NIL, zero])
+                .unwrap()
+        ),
+        "w3",
+        "0 includes iconified frame f2"
+    );
+    ev.frame_manager_mut().get_mut(f2).unwrap().visibility =
+        crate::window::FrameVisibility::Invisible;
+    assert_eq!(
+        tag(
+            super::builtin_next_window(&mut ev, &[Value::make_window(w2.0), Value::NIL, zero])
+                .unwrap()
+        ),
+        "w1",
+        "0 skips invisible frame f2"
+    );
+    assert_eq!(
+        tag(
+            super::builtin_next_window(&mut ev, &[Value::make_window(w2.0), Value::NIL, Value::T])
+                .unwrap()
+        ),
+        "w3",
+        "t includes invisible frame f2"
+    );
+    ev.frame_manager_mut().get_mut(f2).unwrap().visibility =
+        crate::window::FrameVisibility::Visible;
+
+    // 4. Active minibuffer on f1 (inactive m2 on f2): matches GNU Emacs 31.1 oracle table!
+    // Notably, starting from w3/w4/m2 on f2 with MINIBUF=nil checks f2's minibuffer (m2, inactive),
+    // so `(previous-window w3 nil t)` returns w2 (NOT m1), while starting on f1 includes m1!
+    let depth_one = ev
+        .edit
+        .buffers
+        .acquire_minibuffer(neovm_edit::buffer::MinibufferDepth::new(1))
+        .minibuffer()
+        .buffer();
+    ev.activate_minibuffer_window_for_buffer(depth_one, LispString::from_utf8("M-x "), None)
+        .expect("activate minibuffer on f1");
+    assert_eq!(
+        run_seq(&mut ev, true, Value::NIL, Value::NIL),
+        ["w2", "m1", "w1", "w4", "w3", "w3"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, Value::NIL, Value::T),
+        ["w2", "m1", "w3", "w4", "w1", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, nomini, Value::NIL),
+        ["w2", "w1", "w1", "w4", "w3", "w3"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, true, nomini, Value::T),
+        ["w2", "w3", "w3", "w4", "w1", "w1"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, Value::NIL, Value::NIL),
+        ["m1", "w1", "w2", "w4", "w3", "w4"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, Value::NIL, Value::T),
+        ["w4", "w1", "w2", "w2", "w3", "w4"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, nomini, Value::NIL),
+        ["w2", "w1", "w2", "w4", "w3", "w4"]
+    );
+    assert_eq!(
+        run_seq(&mut ev, false, nomini, Value::T),
+        ["w4", "w1", "w2", "w2", "w3", "w4"]
+    );
+
+    // `window-list` with MINIBUF=nil also includes the active minibuffer (GNU Fwindow_list),
+    // and `window-list-1` rotates minibuffer start windows to the front.
+    let wl_active =
+        super::builtin_window_list(&mut ev, &[f1_val, Value::NIL, Value::make_window(w1.0)])
+            .expect("window-list active");
+    let wl_active_tags: Vec<&str> = neovm_value::value::list_to_vec(&wl_active)
+        .unwrap()
+        .into_iter()
+        .map(tag)
+        .collect();
+    assert_eq!(wl_active_tags, ["w1", "w2", "m1"]);
+
+    let wl1_from_mini =
+        super::builtin_window_list_1(&mut ev, &[Value::make_window(m1.0), Value::T, Value::NIL])
+            .expect("window-list-1 from mini");
+    let wl1_tags: Vec<&str> = neovm_value::value::list_to_vec(&wl1_from_mini)
+        .unwrap()
+        .into_iter()
+        .map(tag)
+        .collect();
+    assert_eq!(wl1_tags, ["m1", "w1", "w2"]);
+
+    // 5. Error conditions: non-window, dead window, dead frame.
+    let dead_f = make_gui_frame(&mut ev, "dead");
+    let dead_w = ev.frame_manager().get(dead_f).unwrap().selected_window;
+    let _ = ev.frame_manager_mut().delete_frame(dead_f);
+    let err_non_win = super::builtin_next_window(&mut ev, &[Value::fixnum(42)]).unwrap_err();
+    assert_eq!(
+        err_non_win.as_signal().unwrap().data[0],
+        Value::symbol("window-live-p")
+    );
+    let err_dead_win =
+        super::builtin_next_window(&mut ev, &[Value::make_window(dead_w.0)]).unwrap_err();
+    assert_eq!(
+        err_dead_win.as_signal().unwrap().data[0],
+        Value::symbol("window-live-p")
+    );
+    let err_dead_frame_next = super::builtin_next_window(
+        &mut ev,
+        &[
+            Value::make_window(w1.0),
+            Value::NIL,
+            Value::make_frame(dead_f.0),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(
+        err_dead_frame_next.as_signal().unwrap().data[0],
+        Value::symbol("frame-live-p")
+    );
+    let err_dead_frame_prev = super::builtin_previous_window(
+        &mut ev,
+        &[
+            Value::make_window(w1.0),
+            Value::NIL,
+            Value::make_frame(dead_f.0),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(
+        err_dead_frame_prev.as_signal().unwrap().data[0],
+        Value::symbol("frame-live-p")
+    );
+    // GNU `window-list-1` on a dead frame returns `nil` (does not signal).
+    let dead_wl1 = super::builtin_window_list_1(
+        &mut ev,
+        &[
+            Value::make_window(w1.0),
+            Value::NIL,
+            Value::make_frame(dead_f.0),
+        ],
+    )
+    .expect("window-list-1 dead frame");
+    assert_eq!(dead_wl1, Value::NIL);
+}
+
+#[test]
+fn next_window_visible_and_zero_filter_by_selected_frame_terminal_and_surrogate_focus() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let (f1, f2, child) = surrogate_minibuffer_frames(&mut ev);
+    let w1 = ev.frame_manager().get(f1).unwrap().selected_window;
+    let m1 = ev
+        .frame_manager()
+        .get(f1)
+        .unwrap()
+        .minibuffer_window
+        .unwrap();
+    let w_child = ev.frame_manager().get(child).unwrap().selected_window;
+
+    // Surrogate minibuffer (`child` shares `m1` owned by `f1`):
+    // With `focus_frame` redirected to `f1`, `ALL-FRAMES = nil` and `MINIBUF = t`
+    // includes `child`'s window in `f1`'s cycle (GNU src/window.c:2806-2814).
+    ev.frame_manager_mut().get_mut(child).unwrap().focus_frame = Value::make_frame(f1.0);
+    let list_with_focus =
+        super::builtin_window_list_1(&mut ev, &[Value::make_window(w1.0), Value::T, Value::NIL])
+            .expect("window-list-1 surrogate focused");
+    let focused_vec = neovm_value::value::list_to_vec(&list_with_focus).unwrap();
+    assert!(focused_vec.contains(&Value::make_window(w_child.0)));
+    assert!(focused_vec.contains(&Value::make_window(m1.0)));
+
+    // Without focus redirection (`focus_frame = nil`), `child` is excluded from
+    // `f1`'s `ALL-FRAMES = nil` cycle (Bug#24500).
+    ev.frame_manager_mut().get_mut(child).unwrap().focus_frame = Value::NIL;
+    let list_without_focus =
+        super::builtin_window_list_1(&mut ev, &[Value::make_window(w1.0), Value::T, Value::NIL])
+            .expect("window-list-1 surrogate unfocused");
+    let unfocused_vec = neovm_value::value::list_to_vec(&list_without_focus).unwrap();
+    assert!(!unfocused_vec.contains(&Value::make_window(w_child.0)));
+
+    // GNU `Fwindow_list` on a surrogate-minibuffer frame does NOT include the
+    // surrogate owner's minibuffer window `m1` (which belongs to `f1`, not `child`).
+    let child_wl = super::builtin_window_list(&mut ev, &[Value::make_frame(child.0), Value::T])
+        .expect("window-list surrogate frame");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&child_wl).unwrap(),
+        vec![Value::make_window(w_child.0)],
+        "(window-list child t) must not include surrogate owner f1's minibuffer"
+    );
+
+    // Minibuffer-only frame (`FrameMinibuffer::Only` / `(minibuffer . only)`):
+    // cross-frame `next-window` returns `frame-first-window` (`m_only`),
+    // inactive `(window-list f_only nil)` is `nil`, and `MINIBUF = t` lists `(m_only)`.
+    let inactive_mini_buf = ev.edit.buffers.inactive_minibuffer().buffer();
+    let only_params = Value::list(vec![Value::cons(
+        Value::symbol("minibuffer"),
+        Value::symbol("only"),
+    )]);
+    let f_only_val = {
+        let (frames, mut buffers) = ev.frame_manager_and_buffer_view_mut();
+        crate::emacs_core::window_cmds::make_frame_plain(frames, &mut buffers, &[only_params])
+            .expect("minibuffer-only frame")
+    };
+    let f_only = crate::window::FrameId(f_only_val.as_frame_id().expect("f_only id"));
+    let m_only = ev.frame_manager().get(f_only).unwrap().selected_window;
+    {
+        let frame_only = ev.frame_manager_mut().get_mut(f_only).unwrap();
+        frame_only.minibuffer_leaf = None;
+        frame_only.minibuffer_window = Some(m_only);
+        if let Some(root) = frame_only.find_window_mut(m_only)
+            && let Some(cur_buf) = root.buffer_id()
+        {
+            root.replace_buffer_id(cur_buf, inactive_mini_buf);
+        }
+    }
+    assert_eq!(
+        super::builtin_next_window(&mut ev, &[Value::make_window(w1.0), Value::NIL, f_only_val])
+            .unwrap(),
+        Value::make_window(m_only.0),
+        "cross-frame next-window to a minibuffer-only frame returns its first window"
+    );
+    assert_eq!(
+        super::builtin_next_window(
+            &mut ev,
+            &[Value::make_window(m_only.0), Value::NIL, f_only_val]
+        )
+        .unwrap(),
+        Value::make_window(m_only.0),
+        "single-window minibuffer-only frame returns itself when inactive"
+    );
+    assert_eq!(
+        super::builtin_window_list(&mut ev, &[f_only_val, Value::NIL]).unwrap(),
+        Value::NIL,
+        "inactive minibuffer-only frame has empty (window-list f_only nil)"
+    );
+    assert_eq!(
+        neovm_value::value::list_to_vec(
+            &super::builtin_window_list(&mut ev, &[f_only_val, Value::T]).unwrap()
+        )
+        .unwrap(),
+        vec![Value::make_window(m_only.0)],
+        "minibuffer-only frame lists its sole window when MINIBUF=t"
+    );
+    let _ = ev.frame_manager_mut().delete_frame(f_only);
+
+    // Different terminal ID: `'visible` and `0` restrict to `selected_frame`'s terminal,
+    // while `t` spans all terminals (GNU src/window.c:2782-2805).
+    let _ = ev.frame_manager_mut().delete_frame(child);
+    let _ = ev.frame_manager_mut().delete_frame(f2);
+    ev.frame_manager_mut().select_frame(f1);
+    let scratch = ev.edit.buffers.current_buffer_id().expect("current buffer");
+    let other_tid = ev.frame_manager().get(f1).unwrap().terminal_id() + 99;
+    let f_other = ev.frame_manager_mut().create_frame_on_terminal(
+        "f-other-term",
+        other_tid,
+        800,
+        600,
+        scratch,
+    );
+    let w2 = ev.frame_manager().get(f_other).unwrap().selected_window;
+
+    assert_eq!(
+        super::builtin_next_window(
+            &mut ev,
+            &[
+                Value::make_window(w1.0),
+                Value::NIL,
+                Value::symbol("visible")
+            ]
+        )
+        .unwrap(),
+        Value::make_window(w1.0),
+        "'visible must exclude frames on another terminal"
+    );
+    assert_eq!(
+        super::builtin_next_window(
+            &mut ev,
+            &[Value::make_window(w1.0), Value::NIL, Value::fixnum(0)]
+        )
+        .unwrap(),
+        Value::make_window(w1.0),
+        "0 must exclude frames on another terminal"
+    );
+    assert_eq!(
+        super::builtin_next_window(&mut ev, &[Value::make_window(w1.0), Value::NIL, Value::T])
+            .unwrap(),
+        Value::make_window(w2.0),
+        "t must include frames on other terminals"
+    );
+}

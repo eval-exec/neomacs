@@ -172,6 +172,9 @@ mod oracle_mode_line_live_spine;
 #[path = "oracle_network_interface_info.rs"]
 mod oracle_network_interface_info;
 
+#[path = "oracle_next_previous_window.rs"]
+mod oracle_next_previous_window;
+
 #[path = "oracle_org_mode.rs"]
 mod oracle_org_mode;
 
