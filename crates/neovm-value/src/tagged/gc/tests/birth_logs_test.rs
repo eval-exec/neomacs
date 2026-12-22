@@ -166,6 +166,7 @@ fn every_page_header_and_box_link_records_a_fully_constructed_birth() {
         &prototype,
         vec![TaggedValue::fixnum(12)].into(),
         TaggedValue::NIL,
+        TaggedValue::NIL,
     ));
     keep!(phase.alloc_record(vec![TaggedValue::fixnum(13)]));
     keep!(phase.alloc_window_configuration(vec![TaggedValue::fixnum(14)]));

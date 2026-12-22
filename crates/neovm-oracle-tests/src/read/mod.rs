@@ -1,5 +1,6 @@
 //! Read oracle parity tests.
 
+mod batch_input_semantics;
 mod char_semantics;
 mod from_string_advanced;
 mod from_string_patterns;

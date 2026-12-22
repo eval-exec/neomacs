@@ -3664,10 +3664,67 @@ pub fn builtin_subr_type(args: &[Value]) -> EvalResult {
     Ok(Value::NIL)
 }
 
+/// Known tool-bar styles recognized by GNU `Ftool_bar_get_system_style`
+/// (`src/xsettings.c:1345-1361`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KnownToolBarStyle {
+    Image,
+    Text,
+    Both,
+    BothHoriz,
+    TextImageHoriz,
+}
+
+impl KnownToolBarStyle {
+    /// Match against canonical interned symbol IDs only (GNU `EQ`), so
+    /// uninterned symbols like `(make-symbol "text")` do not match while
+    /// positioned symbols match when `symbols-with-pos-enabled` is non-nil.
+    fn from_value(value: Value, mode: SymbolMode) -> Option<Self> {
+        let sym_id = value.as_symbol_id(mode)?;
+        if sym_id == intern("image") {
+            Some(Self::Image)
+        } else if sym_id == intern("text") {
+            Some(Self::Text)
+        } else if sym_id == intern("both") {
+            Some(Self::Both)
+        } else if sym_id == intern("both-horiz") {
+            Some(Self::BothHoriz)
+        } else if sym_id == intern("text-image-horiz") {
+            Some(Self::TextImageHoriz)
+        } else {
+            None
+        }
+    }
+
+    fn default_symbol() -> Value {
+        match Self::Image {
+            Self::Image => Value::symbol("image"),
+            Self::Text => Value::symbol("text"),
+            Self::Both => Value::symbol("both"),
+            Self::BothHoriz => Value::symbol("both-horiz"),
+            Self::TextImageHoriz => Value::symbol("text-image-horiz"),
+        }
+    }
+}
+
 #[doc(hidden)]
-pub fn builtin_tool_bar_get_system_style(args: &[Value]) -> EvalResult {
+pub fn builtin_tool_bar_get_system_style(
+    eval: &crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("tool-bar-get-system-style", &args, 0)?;
-    Ok(Value::NIL)
+    match eval.find_symbol_value_by_id(intern("tool-bar-style"))? {
+        super::eval::SymbolValueLookup::Bound(value)
+            if KnownToolBarStyle::from_value(value, eval.symbol_mode()).is_some() =>
+        {
+            // Return the original value (preserving `symbol-with-pos` wrapper),
+            // matching GNU `return Vtool_bar_style` (`src/xsettings.c:1357`).
+            Ok(value)
+        }
+        super::eval::SymbolValueLookup::Bound(_) | super::eval::SymbolValueLookup::Unbound => {
+            Ok(KnownToolBarStyle::default_symbol())
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -5610,16 +5667,103 @@ pub fn builtin_malloc_trim(args: &[Value]) -> EvalResult {
     Ok(Value::T)
 }
 
+/// System RAM and swap counters in KiB, matching GNU `Fmemory_info`
+/// (`src/alloc.c:7118-7172`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SystemMemoryKiB {
+    total_ram: u128,
+    free_ram: u128,
+    total_swap: u128,
+    free_swap: u128,
+}
+
+impl SystemMemoryKiB {
+    fn query() -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `libc::sysinfo` writes all fields of `sysinfo` on success (return value 0).
+            let mut si = std::mem::MaybeUninit::<libc::sysinfo>::zeroed();
+            if unsafe { libc::sysinfo(si.as_mut_ptr()) } != 0 {
+                return None;
+            }
+            let si = unsafe { si.assume_init() };
+            let units = u128::from(si.mem_unit.max(1));
+            Some(Self {
+                total_ram: u128::from(si.totalram) * units / 1024,
+                free_ram: u128::from(si.freeram) * units / 1024,
+                total_swap: u128::from(si.totalswap) * units / 1024,
+                free_swap: u128::from(si.freeswap) * units / 1024,
+            })
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::SystemInformation::{
+                GlobalMemoryStatusEx, MEMORYSTATUSEX,
+            };
+            let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+            status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+            // SAFETY: `dwLength` is initialized to `size_of::<MEMORYSTATUSEX>()`.
+            if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+                return None;
+            }
+            Some(Self {
+                total_ram: u128::from(status.ullTotalPhys) / 1024,
+                free_ram: u128::from(status.ullAvailPhys) / 1024,
+                total_swap: u128::from(status.ullTotalPageFile) / 1024,
+                free_swap: u128::from(status.ullAvailPageFile) / 1024,
+            })
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            None
+        }
+    }
+
+    fn into_lisp_list(self) -> Value {
+        let to_int = |v: u128| Value::make_integer(malachite::Integer::from(v));
+        Value::list(vec![
+            to_int(self.total_ram),
+            to_int(self.free_ram),
+            to_int(self.total_swap),
+            to_int(self.free_swap),
+        ])
+    }
+}
+
 #[doc(hidden)]
-pub fn builtin_memory_info(args: &[Value]) -> EvalResult {
+pub fn builtin_memory_info(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     expect_args("memory-info", &args, 0)?;
-    let counts = Value::memory_use_counts_snapshot();
-    Ok(Value::list(vec![
-        Value::fixnum(counts[0]),
-        Value::fixnum(counts[1]),
-        Value::fixnum(counts[2]),
-        Value::fixnum(counts[3]),
-    ]))
+    // GNU `src/alloc.c:7127-7131` unconditionally calls
+    // `Ffind_file_name_handler (BVAR (current_buffer, directory), Qmemory_info)`,
+    // which enforces `CHECK_STRING (filename)` (`src/fileio.c:388`) even when
+    // `file-name-handler-alist` is nil.
+    let dir = match eval.find_symbol_value_by_id(intern("default-directory"))? {
+        super::eval::SymbolValueLookup::Bound(val) => val,
+        super::eval::SymbolValueLookup::Unbound => Value::NIL,
+    };
+    if !dir.is_string() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("stringp"), dir],
+        ));
+    }
+    let has_handlers = matches!(
+        eval.find_symbol_value_by_id(intern("file-name-handler-alist"))?,
+        super::eval::SymbolValueLookup::Bound(v) if v.is_truthy()
+    );
+    if has_handlers {
+        let op = Value::symbol("memory-info");
+        let handler = eval.apply(Value::symbol("find-file-name-handler"), vec![dir, op])?;
+        if handler.is_truthy() {
+            return eval.apply(handler, vec![op]);
+        }
+    }
+    Ok(SystemMemoryKiB::query()
+        .map(SystemMemoryKiB::into_lisp_list)
+        .unwrap_or(Value::NIL))
 }
 
 // `memory-limit' is not here.  GNU dropped the C `Fmemory_limit' after
@@ -5971,19 +6115,22 @@ pub fn builtin_make_byte_code(args: &[Value]) -> EvalResult {
     }
 
     let function = make_byte_code_from_slots(&args)?;
-    adopt_make_byte_code_slot_objects(function, args[1], args[2]);
+    adopt_make_byte_code_slot_objects(function, args[1], args[2], args.get(4).copied());
     Ok(function)
 }
 
 /// GNU's `make-byte-code` result IS a vector of its arguments, so
-/// `(aref f 1)` and `(aref f 2)` are the very string and vector passed in.
+/// `(aref f 1)`, `(aref f 2)`, and `(aref f 4)` are the very objects passed in.
 /// Keep them as the function's slot objects (`Value::bytecode_slot_object`):
-/// the string always (its bytes are the function's), the vector only when
-/// its elements are exactly the pool the function runs from (construction
-/// converts nested compiled literals, which would make them differ). Neither
-/// is read by code afterwards, so a later `aset` into them is still not seen
-/// by the function (P3.2 L4b).
-fn adopt_make_byte_code_slot_objects(function: Value, code: Value, constants: Value) {
+/// the code string always (its bytes are the function's), the constants vector
+/// when its elements match the decoded pool (so subsequent `aset` mutations
+/// are live for execution), and any string docstring when `doc_form` is absent.
+fn adopt_make_byte_code_slot_objects(
+    function: Value,
+    code: Value,
+    constants: Value,
+    doc_string: Option<Value>,
+) {
     use neovm_value::tagged::mutate::install_bytecode_slot_object;
     let Some(bc) = function.get_bytecode_data() else {
         return;
@@ -5998,6 +6145,12 @@ fn adopt_make_byte_code_slot_objects(function: Value, code: Value, constants: Va
         })
     {
         install_bytecode_slot_object(function, ByteCodeSlotObject::Constants, constants);
+    }
+    if let Some(doc) = doc_string
+        && doc.is_string()
+        && bc.doc_form.is_none()
+    {
+        install_bytecode_slot_object(function, ByteCodeSlotObject::DocString, doc);
     }
 }
 
@@ -6536,7 +6689,7 @@ pub fn builtin_make_closure(args: &[Value]) -> EvalResult {
             unsafe { new_bc.mark_ops_sealed() };
             new_bc.refresh_stack_verification();
         }
-        return Ok(share_prototype_code(
+        return Ok(share_prototype_slots(
             *prototype,
             Value::make_bytecode(new_bc),
         ));
@@ -6547,46 +6700,77 @@ pub fn builtin_make_closure(args: &[Value]) -> EvalResult {
 
     // GNU .elc: a fresh constant vector (GNU copies it per call too — the
     // captured prefix is per instance), built in one pass: the captured
-    // values, then the prototype's tail.
-    let proto_constants = proto.constants().as_slice();
-    if closure_vars.len() > proto_constants.len() {
+    // values, then the prototype's live tail (reading `slot_objects.constants`
+    // when installed so prior `aset` mutations to the prototype's constants
+    // vector propagate, matching GNU `Fmake_closure`, `src/alloc.c:3587-3604`).
+    let live_proto_val = prototype.bytecode_live_constants_vector();
+    let live_proto_vec = live_proto_val.as_ref().and_then(|v| v.as_vector_data());
+    let proto_len = live_proto_vec
+        .as_ref()
+        .map_or_else(|| proto.constants().len(), |v| v.len());
+    if closure_vars.len() > proto_len {
         return Err(signal(
             "error",
             vec![Value::string("Closure vars do not fit in constvec")],
         ));
     }
-    let mut constants = Vec::with_capacity(proto_constants.len());
+    let mut constants = Vec::with_capacity(proto_len);
     constants.extend_from_slice(closure_vars);
-    constants.extend_from_slice(&proto_constants[closure_vars.len()..]);
+    if let Some(live) = live_proto_vec {
+        constants.extend(live.iter().skip(closure_vars.len()));
+    } else {
+        constants.extend_from_slice(&proto.constants().as_slice()[closure_vars.len()..]);
+    }
     // The instance shares the prototype's tiering state (jit::Runtime);
     // record how many leading constant slots are per-instance so a shared
     // native leaf reads them through the executing callee instead of baking
     // the prototype's `V0..Vn` placeholders — and drop any leaf compiled
-    // under a narrower prefix.
+    // under a narrower prefix. If the prototype's constants vector was
+    // mutated, cover the entire pool so sibling instances with different
+    // tails never bake each other's tail constants.
     #[cfg(feature = "jit")]
-    if let Some(id) = proto.jit_runtime().note_patched_prefix(closure_vars.len()) {
-        crate::emacs_core::jit::cache::evict_compiled(id);
+    {
+        let patched_width = if prototype.bytecode_constants_mutated() {
+            proto_len
+        } else {
+            closure_vars.len()
+        };
+        if let Some(id) = proto.jit_runtime().note_patched_prefix(patched_width) {
+            crate::emacs_core::jit::cache::evict_compiled(id);
+        }
     }
 
     // GNU copies the prototype's slots into the instance, so the two share
-    // one code string: create the prototype's now if nothing read it yet.
+    // one code string and one docstring object: materialize the prototype's
+    // now if nothing read them yet.
     let code = prototype
         .bytecode_slot_object(ByteCodeSlotObject::Code)
         .unwrap_or(Value::NIL);
-    Ok(Value::make_bytecode_instance(proto, constants.into(), code))
+    let doc_string = if proto.doc_form.is_none() && proto.docstring.is_some() {
+        prototype
+            .bytecode_slot_object(ByteCodeSlotObject::DocString)
+            .unwrap_or(Value::NIL)
+    } else {
+        Value::NIL
+    };
+    Ok(Value::make_bytecode_instance(
+        proto,
+        constants.into(),
+        code,
+        doc_string,
+    ))
 }
 
 /// A `make-closure` instance built outside the in-place writer, given its
-/// prototype's code-string object (GNU copies the slot, so the two are `eq`).
-fn share_prototype_code(prototype: Value, instance: Value) -> Value {
-    if let Some(code) = prototype.bytecode_slot_object(ByteCodeSlotObject::Code)
-        && !code.is_nil()
-    {
-        neovm_value::tagged::mutate::install_bytecode_slot_object(
-            instance,
-            ByteCodeSlotObject::Code,
-            code,
-        );
+/// prototype's shared slot objects (`Code` and `DocString`, which GNU copies
+/// so instance and prototype are `eq`).
+fn share_prototype_slots(prototype: Value, instance: Value) -> Value {
+    for slot in [ByteCodeSlotObject::Code, ByteCodeSlotObject::DocString] {
+        if let Some(obj) = prototype.bytecode_slot_object(slot)
+            && !obj.is_nil()
+        {
+            neovm_value::tagged::mutate::install_bytecode_slot_object(instance, slot, obj);
+        }
     }
     instance
 }
@@ -6649,18 +6833,39 @@ fn make_closure_by_clone(
     closure_vars: &[Value],
 ) -> EvalResult {
     let mut new_bc = proto.clone();
-    if closure_vars.len() > new_bc.constants().len() {
-        return Err(signal(
-            "error",
-            vec![Value::string("Closure vars do not fit in constvec")],
-        ));
+    let live_proto_val = prototype.bytecode_live_constants_vector();
+    if let Some(live) = live_proto_val.as_ref().and_then(|v| v.as_vector_data()) {
+        if closure_vars.len() > live.len() {
+            return Err(signal(
+                "error",
+                vec![Value::string("Closure vars do not fit in constvec")],
+            ));
+        }
+        let mut constants = Vec::with_capacity(live.len());
+        constants.extend_from_slice(closure_vars);
+        constants.extend(live.iter().skip(closure_vars.len()));
+        new_bc.overwrite_constant_prefix(&constants);
+    } else {
+        if closure_vars.len() > new_bc.constants().len() {
+            return Err(signal(
+                "error",
+                vec![Value::string("Closure vars do not fit in constvec")],
+            ));
+        }
+        new_bc.overwrite_constant_prefix(closure_vars);
     }
-    new_bc.overwrite_constant_prefix(closure_vars);
     #[cfg(feature = "jit")]
-    if let Some(id) = new_bc.jit_runtime().note_patched_prefix(closure_vars.len()) {
-        crate::emacs_core::jit::cache::evict_compiled(id);
+    {
+        let patched_width = if prototype.bytecode_constants_mutated() {
+            new_bc.constants().len()
+        } else {
+            closure_vars.len()
+        };
+        if let Some(id) = new_bc.jit_runtime().note_patched_prefix(patched_width) {
+            crate::emacs_core::jit::cache::evict_compiled(id);
+        }
     }
-    Ok(share_prototype_code(
+    Ok(share_prototype_slots(
         prototype,
         Value::make_bytecode(new_bc),
     ))

@@ -187,13 +187,18 @@ impl WhereIsKeymapState {
 /// semantics through `Value`'s `Eq`/`Hash` implementation.
 #[derive(Clone, Hash, Eq, PartialEq)]
 pub enum WhereIsDefinitionKey {
+    /// Explicit `nil` binding (e.g. menu separator or explicit unbinding).
+    Nil,
     Command(SymId),
     Equal(Value),
 }
 
 impl WhereIsDefinitionKey {
     pub fn from_value(value: Value) -> Option<Self> {
-        if value.is_nil() || is_list_keymap(&value, SymbolMode::Bare) {
+        if value.is_nil() {
+            return Some(Self::Nil);
+        }
+        if is_list_keymap(&value, SymbolMode::Bare) {
             return None;
         }
         if let Some(symbol) = value.as_bare_symbol_id().or_else(|| value.as_subr_id()) {

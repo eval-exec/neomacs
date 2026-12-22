@@ -367,6 +367,8 @@ pub(crate) unsafe extern "C" fn neovm_jit_call_source_spec(
     if !ctx_ref.attention_clear(AttentionMask::SPEC_CALL)
         || ctx_ref.debug_on_next_call_is_armed()
         || ctx_ref.depth >= ctx_ref.max_depth
+        || callee.bytecode_constants_mutated()
+        || neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() != 0
     {
         return source_slot_declined();
     }

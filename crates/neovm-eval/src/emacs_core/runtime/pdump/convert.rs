@@ -1793,6 +1793,9 @@ impl<'a> LoadDecoder<'a> {
             return false;
         };
         let ptr = header as *const ByteCodeObj;
+        if slot == ByteCodeSlotObject::Constants {
+            neovm_value::tagged::mutate::mark_vector_as_bytecode_constants(object);
+        }
         // SAFETY: the type test established a live byte-code object. The
         // slot words are atomics. Caller guarantees this runs pre-publish.
         unsafe { (*ptr).slot_objects.set(slot, object) };
@@ -2729,12 +2732,14 @@ impl<'a> LoadDecoder<'a> {
                 let mapped = self.mapped_slots_for_object_without_copy(id, len)?;
                 let code_object = bc.code_object.take();
                 let constants_object = bc.constants_object.take();
+                let doc_string_object = bc.doc_string_object.take();
                 let data = load_bytecode_owned(self, bc, mapped)?;
                 // SAFETY: `value` is a pre-publish pdump restore placeholder.
                 unsafe { Self::install_restored_bytecode_data(value, data)? };
                 for (slot, object) in [
                     (ByteCodeSlotObject::Code, code_object),
                     (ByteCodeSlotObject::Constants, constants_object),
+                    (ByteCodeSlotObject::DocString, doc_string_object),
                 ] {
                     if let Some(object) = object {
                         let object = self.load_value(&object);
@@ -3438,6 +3443,7 @@ pub(crate) fn dump_bytecode(
         // Filled by the caller, which holds the object (`ByteCodeObj`).
         code_object: None,
         constants_object: None,
+        doc_string_object: None,
     }
 }
 
@@ -3606,6 +3612,14 @@ fn dump_heap_object_from_value(encoder: &mut DumpEncoder, value: Value) -> DumpH
         }
         ValueKind::Veclike(VecLikeType::ByteCode) => {
             let mut function = dump_bytecode(encoder, value.get_bytecode_data().expect("bytecode"));
+            // If a live constants vector was mutated after construction, keep
+            // the dumped constant pool consistent with the live vector.
+            let live_vec_val = value.bytecode_live_constants_vector();
+            if let Some(live) = live_vec_val.as_ref().and_then(|v| v.as_vector_data())
+                && value.bytecode_constants_mutated()
+            {
+                function.constants = live.iter().map(|v| encoder.dump_value(&v)).collect();
+            }
             // The `aref` slot objects Lisp may hold: dumped so the loaded
             // function hands out the same objects (identity round trip).
             function.code_object = value
@@ -3614,6 +3628,14 @@ fn dump_heap_object_from_value(encoder: &mut DumpEncoder, value: Value) -> DumpH
             function.constants_object = value
                 .bytecode_slot_object_if_created(ByteCodeSlotObject::Constants)
                 .map(|object| encoder.dump_value(&object));
+            function.doc_string_object = value
+                .bytecode_slot_object_if_created(ByteCodeSlotObject::DocString)
+                .map(|object| {
+                    if let Some(live_doc) = object.as_lisp_string() {
+                        function.docstring = Some(dump_lisp_string(live_doc));
+                    }
+                    encoder.dump_value(&object)
+                });
             DumpHeapObject::ByteCode(function)
         }
         ValueKind::Veclike(VecLikeType::Record) => DumpHeapObject::Record(
@@ -4176,9 +4198,14 @@ fn dump_buffer(encoder: &mut DumpEncoder, buf: &Buffer) -> DumpBuffer {
         last_name_lisp: buf.last_name_value().as_lisp_string().map(dump_lisp_string),
         last_name: None,
         base_buffer: buf.base_buffer().map(|id| DumpBufferId(id.0)),
-        text: DumpBufferText {
-            backend_kind: dump_buffer_text_backend_kind(buf.dump_text_backend_kind()),
-            text: buf.dump_text_bytes(),
+        text: {
+            let (gap_pos_chars, gap_size_bytes) = buf.dump_gap_state();
+            DumpBufferText {
+                backend_kind: dump_buffer_text_backend_kind(buf.dump_text_backend_kind()),
+                text: buf.dump_text_bytes(),
+                gap_pos_chars,
+                gap_size_bytes,
+            }
         },
         pt: buf.point_emacs_byte_pos().get(),
         pt_char: Some(buf.point_char_pos().get()),
@@ -6154,10 +6181,13 @@ fn load_buffer(
     db: &DumpBuffer,
     saved_point_before_command: SavedPointBeforeCommand,
 ) -> Result<Buffer, DumpError> {
-    let text = BufferText::from_snapshot_with_backend_kind(
+    let text = BufferText::from_snapshot_with_backend_kind_and_gap(
         BufferTextBytesSnapshot::new(db.text.text.clone(), db.multibyte),
         load_buffer_text_backend_kind(db.text.backend_kind),
-    );
+        db.text.gap_pos_chars,
+        db.text.gap_size_bytes,
+    )
+    .map_err(|err| DumpError::ImageFormatError(err.to_string()))?;
     let total_chars = text.char_count().get();
     let begv_char = db
         .begv_char

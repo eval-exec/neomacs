@@ -46,7 +46,7 @@ pub(crate) enum LineEnd {
     /// `\r` hides the rest of its line and counts as a line end.
     NewlineOrCarriageReturn,
 }
-use super::gap_buffer::{GAP_BYTES_DFL, GAP_BYTES_MIN};
+use super::gap_buffer::{BUF_BYTES_MAX, GAP_BYTES_DFL, GAP_BYTES_MIN};
 use super::marker_data::{
     apply_marker_data_delta, marker_data_anchor, marker_data_byte_pos, set_marker_data_anchor,
 };
@@ -997,6 +997,26 @@ impl Drop for SyntaxParseBodyTakenGuard<'_> {
     }
 }
 
+/// Typed validation failure when restoring a buffer's gap state from a pdump
+/// image (`BufferText::from_snapshot_with_backend_kind_and_gap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[doc(hidden)]
+pub enum GapRestoreError {
+    #[error("buffer gap char position {gap_char_pos} exceeds text char length {total_chars}")]
+    PositionOutOfRange {
+        gap_char_pos: usize,
+        total_chars: usize,
+    },
+    #[error(
+        "buffer text ({text_bytes} bytes) plus gap ({gap_byte_len} bytes) exceeds limit ({max_bytes} bytes)"
+    )]
+    GapSizeOutOfRange {
+        text_bytes: usize,
+        gap_byte_len: usize,
+        max_bytes: usize,
+    },
+}
+
 impl BufferText {
     fn gap_compat_at_text_end(metrics: TextMetrics, byte_len: EmacsByteLen) -> GapCompatState {
         GapCompatState::new(metrics.char_end(), byte_len)
@@ -1425,6 +1445,11 @@ impl BufferText {
 
     pub(crate) fn gap_size_lisp(&self) -> i64 {
         self.storage.borrow().gap_compat_state().lisp_size()
+    }
+
+    pub(crate) fn dump_gap_state(&self) -> (usize, usize) {
+        let gap = self.storage.borrow().gap_compat_state();
+        (gap.pos().get(), gap.byte_len().get())
     }
 
     #[cfg(test)]
@@ -1931,6 +1956,46 @@ impl BufferText {
         kind: ImplementedBufferTextBackendKind,
     ) -> Self {
         Self::from_backend(TextBackend::from_snapshot(snapshot, kind))
+    }
+
+    /// Reconstruct buffer text from a pdump snapshot and its recorded gap
+    /// position (0-based char offset) and gap size in bytes, matching GNU
+    /// `src/pdumper.c:2803-2807` (`own_text.gpt` / `own_text.gap_size`).
+    #[doc(hidden)]
+    pub fn from_snapshot_with_backend_kind_and_gap(
+        snapshot: BufferTextBytesSnapshot,
+        kind: ImplementedBufferTextBackendKind,
+        gap_char_pos: usize,
+        gap_byte_len: usize,
+    ) -> Result<Self, GapRestoreError> {
+        let text_bytes = snapshot.bytes().len();
+        if text_bytes
+            .checked_add(gap_byte_len)
+            .is_none_or(|total| total > BUF_BYTES_MAX)
+        {
+            return Err(GapRestoreError::GapSizeOutOfRange {
+                text_bytes,
+                gap_byte_len,
+                max_bytes: BUF_BYTES_MAX,
+            });
+        }
+        let total_chars =
+            super::text::emacs_char_count_bytes(snapshot.bytes(), snapshot.is_multibyte()).get();
+        if gap_char_pos > total_chars {
+            return Err(GapRestoreError::PositionOutOfRange {
+                gap_char_pos,
+                total_chars,
+            });
+        }
+        let gap_state =
+            GapCompatState::new(CharPos0::new(gap_char_pos), EmacsByteLen::new(gap_byte_len));
+        let backend = TextBackend::from_snapshot_with_gap_compat_state(snapshot, kind, gap_state);
+        let text = Self::from_backend(backend);
+        {
+            let mut storage = text.storage.borrow_mut();
+            storage.virtual_gap = gap_state;
+        }
+        Ok(text)
     }
 
     /// Install the decoded property table on fresh, unpublished buffer text.

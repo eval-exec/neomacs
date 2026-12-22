@@ -651,7 +651,9 @@ impl BufferSourceWalkSetup {
             row_prelude_context.line_number_field().row_capacity() as i64,
         );
         output_emitter.set_collect_query_restarts(
-            params.measurement_pixels.is_some(),
+            params.measurement_pixels.is_some()
+                || (params.measurement_rows.is_some()
+                    && params.measurement_stop_after_charpos.is_none()),
             self.row_geometry_defaults,
         );
         let source_render = output

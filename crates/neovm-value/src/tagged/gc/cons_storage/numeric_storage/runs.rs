@@ -274,10 +274,10 @@ impl<'run> UninitBignumSlot<'run> {
         // into a complete object before its bit or initialized frontier moves.
         unsafe {
             ptr.write(BignumObj {
-                header: VecLikeHeader {
-                    gc: GcHeader::new_marked(HeapObjectKind::VecLike, core.parity),
-                    type_tag: VecLikeType::Bignum,
-                },
+                header: VecLikeHeader::with_gc(
+                    GcHeader::new_marked(HeapObjectKind::VecLike, core.parity),
+                    VecLikeType::Bignum,
+                ),
                 value,
             });
             core.commit_initialized_slot();

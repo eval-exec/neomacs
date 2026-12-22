@@ -667,6 +667,17 @@ impl<'run> MeasuredQueryRun<'run> {
                         self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
                         return Some(query);
                     }
+                    if let Some(query) = self.engine.query_shifted_retained_position_snapshot(
+                        self.evaluator,
+                        frame,
+                        window,
+                        target,
+                        &inputs.window,
+                        *layout,
+                    ) {
+                        self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
+                        return Some(query);
+                    }
                     if let Some(query) = try_reuse_scroll_carried_position_query(
                         self.evaluator,
                         frame,

@@ -3431,6 +3431,7 @@ impl Context {
                     if let neovm_value::symbol::FunctionCellSnapshot::Bound(callee_val) =
                         ctx.obarray.function_cell_snapshot(spec.sym_id)
                         && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
+                        && !callee_val.bytecode_constants_mutated()
                         && let Some(callee_bc) = callee_val.get_bytecode_data()
                         && let Some(cd) = reg
                             .probe_compiled_dispatch_lockfree(callee_bc)
@@ -3486,9 +3487,22 @@ impl Context {
         let refresh_after_transition =
             |ctx: &mut Context, reg: &NmjitCodeRegistry, rt_ref: &mut OwnerRuntimeV2| {
                 // Refresh caller's constants pointer from GC-rooted `bc_buf[saved_bc_buf]`
-                // so moving GC never leaves a stale `callee_constants_ptr` in native code.
-                if let Some(cur_bc) = ctx.bc_buf[saved_bc_buf].get_bytecode_data() {
-                    rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+                // so moving GC or a live constants-vector mutation never leaves a
+                // stale `callee_constants_ptr` in native code.
+                let cur_val = ctx.bc_buf[saved_bc_buf];
+                if let Some(cur_bc) = cur_val.get_bytecode_data() {
+                    let live_ptr = cur_val
+                        .bytecode_live_constants_vector()
+                        .and_then(|v| v.as_veclike_ptr())
+                        .and_then(|hdr| {
+                            let vec_obj = hdr as *const neovm_value::tagged::header::VectorObj;
+                            // SAFETY: `bytecode_live_constants_vector` proved a live `VectorObj`.
+                            let slice = unsafe { (*vec_obj).data.as_slice() };
+                            (slice.len() >= cur_bc.constants().len())
+                                .then_some(slice.as_ptr().cast::<u64>())
+                        });
+                    rt_ref.callee_constants_ptr =
+                        live_ptr.unwrap_or_else(|| cur_bc.constants().as_ptr().cast::<u64>());
                 }
                 // `B1`: If Lisp set `quit-flag` or bound `throw-on-input` inside
                 // a callee, `ctx.attention` is armed while `ASYNC_ATTENTION` is
@@ -4202,6 +4216,10 @@ impl Context {
         {
             let mut args = args;
             let mut func_value = func_value;
+            if func_value.bytecode_constants_mutated() {
+                let mut vm = super::super::bytecode::Vm::from_context(self);
+                return vm.execute_with_func_value(bc_data, args, func_value);
+            }
             if self.legacy_jit_withdrawn() {
                 let mut bc_data = bc_data;
                 if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
@@ -4319,6 +4337,10 @@ impl Context {
         mut args: LispArgVec,
         mut func_value: Value,
     ) -> EvalResult {
+        if func_value.bytecode_constants_mutated() {
+            let mut vm = super::super::bytecode::Vm::from_context(self);
+            return vm.execute_with_func_value(bc_data, args, func_value);
+        }
         if self.legacy_jit_withdrawn() {
             let mut bc_data = bc_data;
             if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
@@ -4745,6 +4767,12 @@ impl Context {
         mut arg0: Value,
         mut func_value: Value,
     ) -> EvalResult {
+        if func_value.bytecode_constants_mutated() {
+            let mut args = LispArgVec::new();
+            args.push(arg0);
+            let mut vm = super::super::bytecode::Vm::from_context(self);
+            return vm.execute_with_func_value(bc_data, args, func_value);
+        }
         if self.legacy_jit_withdrawn() {
             let mut bc_data = bc_data;
             if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
@@ -4938,6 +4966,10 @@ impl Context {
         args: &[Value; 2],
         mut function: Value,
     ) -> EvalResult {
+        if function.bytecode_constants_mutated() {
+            let mut vm = super::super::bytecode::Vm::from_context(self);
+            return vm.execute_with_func_value(bc_data, LispArgVec::from_slice(args), function);
+        }
         if self.legacy_jit_withdrawn() {
             let mut bc_data = bc_data;
             let mut two = *args;
@@ -5052,6 +5084,9 @@ impl Context {
     ) -> BytecodeStackCallDispatch {
         #[cfg(feature = "jit")]
         {
+            if func_value.bytecode_constants_mutated() {
+                return BytecodeStackCallDispatch::Interpret;
+            }
             if self.legacy_jit_withdrawn() {
                 if nargs <= 4
                     && let Some(dispatch) = self.probe_nmjit_on_main(bc_data)

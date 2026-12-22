@@ -146,7 +146,7 @@ impl<'a> DisplaySourceContext<'a> {
         base: RenderFaceRef,
         sources: &OrderedFaceSources,
     ) -> RenderFaceRef {
-        crate::cursor_source_dependencies::observe_heap_projections(sources.values(), || {
+        crate::cursor_source_dependencies::observe_face_collections(sources.values(), || {
             self.face_resolver
                 .as_mut()
                 .map(|resolver| resolver.resolve_face_sources(base, sources))

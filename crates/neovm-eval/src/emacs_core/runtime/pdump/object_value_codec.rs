@@ -363,6 +363,7 @@ fn write_byte_code(out: &mut Vec<u8>, function: &DumpByteCodeFunction) -> Result
     write_bool(out, function.ops_sealed);
     write_opt_value(out, function.code_object.as_ref())?;
     write_opt_value(out, function.constants_object.as_ref())?;
+    write_opt_value(out, function.doc_string_object.as_ref())?;
     Ok(())
 }
 
@@ -1014,6 +1015,7 @@ impl<'a> Cursor<'a> {
             ops_sealed: self.read_bool("bytecode ops sealed flag")?,
             code_object: self.read_opt_value()?,
             constants_object: self.read_opt_value()?,
+            doc_string_object: self.read_opt_value()?,
         })
     }
 

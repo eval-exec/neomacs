@@ -4408,6 +4408,7 @@ dependencies = [
  "quick-xml 0.41.0",
  "regex",
  "regex-automata",
+ "ring",
  "rusqlite",
  "rustc-hash 2.1.3",
  "rustix 1.1.6",

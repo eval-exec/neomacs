@@ -923,13 +923,18 @@ pub fn define_coding_system_alias(eval: &mut super::eval::Context, args: &[Value
 #[doc(hidden)]
 pub fn set_coding_system_priority(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    let result = neovm_text::emacs_core::coding::builtin_set_coding_system_priority(
-        &mut eval.coding_systems,
-        args,
-        mode,
-    )?;
-    // GNU `Fset_coding_system_priority` also rebuilds the `coding-category-list`
-    // variable (coding.c) from the reordered category priorities.
+    let (result, category_updates) =
+        neovm_text::emacs_core::coding::builtin_set_coding_system_priority_with_category_updates(
+            &mut eval.coding_systems,
+            args,
+            mode,
+        )?;
+    // GNU `Fset_coding_system_priority` binds each fronted category's Lisp
+    // variable (`Fset (AREF (Vcoding_category_table, category), args[i])`,
+    // `src/coding.c:10911`) and rebuilds `coding-category-list`.
+    for (category, coding_arg) in category_updates {
+        eval.set_variable(category, coding_arg);
+    }
     let categories =
         neovm_text::emacs_core::coding::coding_category_priority_list(&eval.coding_systems, mode);
     // GNU interns the `coding-category-*` symbols while building

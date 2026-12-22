@@ -203,13 +203,11 @@ fn slot_objects_survive_collections_through_the_function() {
     }
 }
 
-/// Expected divergence until P3.2 L4b: GNU runs the function from the vector
-/// `aref` returns, so an `aset` into it changes the result to 100. Neomacs
-/// never reads the slot object, on either tier: the interpreter reads its
-/// own pool and the JIT bakes constants (or, for a `make-closure` instance,
-/// reads the captured prefix from that same pool). Both tiers must agree.
+/// GNU runs the function from the live constants vector `aref` returns, so an
+/// `aset` into it changes the result to 100 on both the interpreter and JIT
+/// tiers (after `aset` invalidates/bypasses compiled code for that function).
 #[test]
-fn aset_into_the_constants_vector_is_not_seen_by_either_tier() {
+fn aset_into_the_constants_vector_is_seen_by_both_tiers() {
     for jit in [false, true] {
         for source in [
             ADDER,
@@ -243,7 +241,7 @@ fn aset_into_the_constants_vector_is_not_seen_by_either_tier() {
                        (aset c 0 99) \
                        (list (aref (aref csi-f 2) 0) (eq c (aref csi-f 2)) (funcall csi-f 1)))"
                 ),
-                "(99 t 4)",
+                "(99 t 100)",
                 "jit={jit} {source}"
             );
             #[cfg(not(feature = "jit"))]
@@ -253,7 +251,8 @@ fn aset_into_the_constants_vector_is_not_seen_by_either_tier() {
 }
 
 /// `make-byte-code`'s result holds the very string and vector it was given,
-/// as GNU's does; a pool the construction converted keeps its own vector.
+/// as GNU's does, and subsequent `aset` mutations to that vector are observed
+/// by `funcall`.
 #[test]
 fn make_byte_code_keeps_the_given_code_string_and_constants_vector() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
@@ -265,7 +264,6 @@ fn make_byte_code_keeps_the_given_code_string_and_constants_vector() {
                (list (eq (aref f 1) s) (eq (aref f 2) v) (funcall f) \
                      (progn (aset v 0 43) (aref (aref f 2) 0)) (funcall f)))"
         ),
-        // GNU: (t t 42 43 43); the last is P3.2 L4b (not seen by code).
-        "(t t 42 43 42)"
+        "(t t 42 43 43)"
     );
 }

@@ -3904,6 +3904,11 @@ impl Buffer {
     }
 
     #[doc(hidden)]
+    pub fn dump_gap_state(&self) -> (usize, usize) {
+        self.text.dump_gap_state()
+    }
+
+    #[doc(hidden)]
     pub fn convert_text_backend_kind(&mut self, kind: ImplementedBufferTextBackendKind) {
         self.text.convert_backend_kind(kind);
     }

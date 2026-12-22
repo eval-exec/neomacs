@@ -8300,69 +8300,13 @@ impl crate::emacs_core::eval::Context {
                 return Err(neovm_value::error::signal(LispCondition::Quit, vec![]));
             }
 
-            if deadline.is_none()
-                && !self.has_host_input()
-                && !crate::emacs_core::builtins::has_active_file_notify_watches()
-                && !crate::emacs_core::eval::lifecycle::dbusbind_has_active_watches()
-                && self.processes.live_process_ids().is_empty()
-            {
-                // With no host input, file-notify watch, or live process, this
-                // evaluator has no external source to keep an unbounded read
-                // alive. A pending ordinary timer can still become due and
-                // throw - GNU blocks in select with the timer deadline as its
-                // timeout, which is how
-                //   (with-timeout (0.01) (read-key-sequence "p"))
-                // returns nil in batch: the timer fires mid-wait and its
-                // handler throws out of the read. Wait out the earliest
-                // pending timer and service it (a thrown Flow propagates);
-                // report EOF only when no timer can ever fire.
-                //
-                // IDLE timers count too: GNU `read_char` starts the idle epoch
-                // before it waits for an unbounded read (keyboard.c:2869-2875)
-                // and services `timer-idle-list` from the same `timer_check`
-                // pass, so `(run-with-idle-timer 0 nil F)` runs F while the
-                // read blocks.  Helm's `helm--reset-update-flag` clears its
-                // update flag from a zero-delay idle timer, so a read that
-                // reported EOF here without servicing idle timers stalled the
-                // whole helm session.
-                idle_policy.start_idle(self);
-                let next_timer_timeout = [
-                    crate::emacs_core::eval::hooks_proof::timer::next_ordinary_gnu_timer_timeout_before(self),
-                    crate::emacs_core::eval::hooks_proof::timer::next_idle_gnu_timer_timeout(self),
-                ]
-                .into_iter()
-                .flatten()
-                .min();
-                if let Some(timer_timeout) = next_timer_timeout {
-                    if !timer_timeout.is_zero() {
-                        let timeout = timer_timeout.min(std::time::Duration::from_millis(50));
-                        let prev_idle = self.set_read_char_idle_state(true);
-                        let sleep_res = match self.green_select_switch(timeout) {
-                            Ok(crate::host_effect::wake::SelectTurn::Switched) => Ok(()),
-                            Ok(crate::host_effect::wake::SelectTurn::Block(timeout)) => {
-                                self.with_reclaim_suspended_for_os_wait(
-                                    "read_char_idle_timer_sleep",
-                                    |_| std::thread::sleep(timeout),
-                                );
-                                Ok(())
-                            }
-                            Err(flow) => Err(flow),
-                        };
-                        self.set_read_char_idle_state(prev_idle);
-                        sleep_res?;
-                    }
-                    crate::emacs_core::eval::hooks_proof::wait::service_timers_without_redisplay(
-                        self,
-                    )?;
-                    continue;
-                }
-                idle_policy.stop_idle(self);
-                return Ok(None);
-            }
-
             // GNU starts the idle epoch only for an unbounded read. A timed
             // Lisp `read-char` must not recursively activate idle timers, but
             // the command loop's unbounded read does (`keyboard.c:2869-2875`).
+            // Even without host input, watches, or live processes (e.g. batch
+            // mode with `/dev/null` stdin), GNU enters
+            // `wait_reading_process_output` with no timeout (`keyboard.c:4149`)
+            // and blocks for input/timers rather than returning synthetic EOF.
             idle_policy.start_idle(self);
 
             // `auto-save-timeout` is not a Lisp idle timer. GNU computes it

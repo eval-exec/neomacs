@@ -1185,6 +1185,9 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         callee: Value,
         args: &[Value],
     ) -> Option<Result<Value, RendezvousError>> {
+        if callee.bytecode_constants_mutated() {
+            return None;
+        }
         let runner = self.nmjit.as_ref()?;
         // G2: the driver published its operand cursor before this call, so
         // `ctx.bc_buf`'s length covers the callee and its arguments. A live

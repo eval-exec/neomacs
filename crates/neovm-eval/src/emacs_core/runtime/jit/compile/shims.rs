@@ -870,6 +870,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_call(
                 || !next_depth.is_multiple_of(
                     crate::emacs_core::bytecode::vm::VM_STACK_GROWTH_PROBE_INTERVAL,
                 ))
+            && !func_val.bytecode_constants_mutated()
             && let Some(bc) = func_val.bytecode_data_if_materialized()
             && let Some(leaf_ptr) =
                 crate::emacs_core::jit::cache::armed_leaf_for_native_call(bc, nargs)

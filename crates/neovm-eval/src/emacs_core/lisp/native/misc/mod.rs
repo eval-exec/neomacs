@@ -626,10 +626,36 @@ pub fn builtin_locale_info(args: &[Value]) -> EvalResult {
             Value::string("November"),
             Value::string("December"),
         ])),
-        Some(LocaleInfoItem::Paper) => {
-            Ok(Value::list(vec![Value::fixnum(210), Value::fixnum(297)]))
-        }
+        Some(LocaleInfoItem::Paper) => Ok(locale_info_paper()),
         None => Ok(Value::NIL),
+    }
+}
+
+/// Query the C locale paper dimensions `(WIDTH HEIGHT)` in millimeters,
+/// matching GNU `src/fns.c:3960-3972` (`_NL_PAPER_WIDTH` / `_NL_PAPER_HEIGHT`).
+fn locale_info_paper() -> Value {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // glibc `<langinfo.h>`: `_NL_ITEM(category, index) = (category << 16) | index`,
+        // with `_NL_PAPER_HEIGHT = _NL_ITEM(LC_PAPER, 0)` and
+        // `_NL_PAPER_WIDTH = _NL_ITEM(LC_PAPER, 1)`.
+        const NL_PAPER_HEIGHT: libc::nl_item = (libc::LC_PAPER << 16) | 0;
+        const NL_PAPER_WIDTH: libc::nl_item = (libc::LC_PAPER << 16) | 1;
+        // Double cast matches GNU `src/fns.c:3968-3969`:
+        // `(int) (intptr_t) nl_langinfo (_NL_PAPER_WIDTH)` because glibc
+        // returns an integer packed into `char *` for `_NL_PAPER_{WIDTH,HEIGHT}`.
+        // SAFETY: `NL_PAPER_WIDTH` and `NL_PAPER_HEIGHT` are valid glibc
+        // `nl_item` constants and `nl_langinfo` is safe to invoke with them.
+        let width = unsafe { libc::nl_langinfo(NL_PAPER_WIDTH) as isize as i32 };
+        let height = unsafe { libc::nl_langinfo(NL_PAPER_HEIGHT) as isize as i32 };
+        Value::list(vec![
+            Value::fixnum(i64::from(width)),
+            Value::fixnum(i64::from(height)),
+        ])
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        Value::NIL
     }
 }
 

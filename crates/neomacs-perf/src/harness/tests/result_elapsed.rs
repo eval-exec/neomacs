@@ -17,6 +17,7 @@ impl ScenarioResult {
             Self::AuditHotPath(result) => result.elapsed_us(),
             Self::BoundedSearch(_, result) => result.elapsed_us(),
             Self::ElispBenchmarks(result) => result.elapsed_us,
+            Self::ScaleStress(_, result) => result.elapsed_us,
             Self::EditorWorkload(_, result) => result.elapsed_us,
             Self::OrgJournal(_, result) => result.elapsed_us,
             Self::ImagePreview(result) => result.elapsed_us,

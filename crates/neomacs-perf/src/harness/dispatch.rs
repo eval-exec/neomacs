@@ -10,8 +10,8 @@ use neomacs_melpa_test_support::{MelpaSandbox, PreparedPackageSet};
 
 use crate::catalog::{
     BoundedSearchScenario, BuiltinCallScenario, EditorWorkloadScenario, FirstEntryLoop,
-    GreenThreadScenario, MxTabMode, OrgJournalScenario, RustLspScale, ScenarioTarget,
-    ScrollingScenario, SearchShapeScenario, SteadyVmLoop, VmLoopScenario,
+    GreenThreadScenario, MxTabMode, OrgJournalScenario, RustLspScale, ScaleStressScenario,
+    ScenarioTarget, ScrollingScenario, SearchShapeScenario, SteadyVmLoop, VmLoopScenario,
 };
 use crate::native_video::{NativeVideoExecutionIdentity, NativeVideoPresentationTarget};
 use crate::{ArtifactFile, ArtifactKind, Measurement, RunVerdict, ScenarioId};
@@ -56,6 +56,9 @@ pub(super) enum PreparedWorkload {
     ElispBenchmarks {
         package_dir: PathBuf,
         report: PathBuf,
+    },
+    ScaleStress {
+        org_news: PathBuf,
     },
     EditorWorkload {
         source: PathBuf,
@@ -213,6 +216,12 @@ impl PreparedScenario {
                     }
                 }));
             }
+            PreparedWorkload::ScaleStress { org_news } => {
+                artifacts.push(ArtifactFile {
+                    kind: ArtifactKind::SourceFixture,
+                    path: relative_artifact_path(org_news),
+                });
+            }
             PreparedWorkload::MxTab(_)
             | PreparedWorkload::Scrolling
             | PreparedWorkload::BytecodeCallLoop
@@ -249,6 +258,7 @@ impl PreparedScenario {
             | PreparedWorkload::AuditHotPath
             | PreparedWorkload::BoundedSearch(_)
             | PreparedWorkload::ElispBenchmarks { .. }
+            | PreparedWorkload::ScaleStress { .. }
             | PreparedWorkload::ImagePreview { .. }
             | PreparedWorkload::NativeVideo { .. } => {}
         }
@@ -279,6 +289,9 @@ impl PreparedScenario {
                 command
                     .env("NEOMACS_PERF_ELB_DIR", package_dir)
                     .env("NEOMACS_PERF_ELB_REPORT", report);
+            }
+            PreparedWorkload::ScaleStress { org_news } => {
+                command.env("NEOMACS_PERF_SCALE_ORG_NEWS", org_news);
             }
             PreparedWorkload::RustLspTyping {
                 source,
@@ -401,6 +414,9 @@ pub(super) fn prepare_scenario(
         ScenarioTarget::ElispBenchmarks => {
             scenarios::elisp_benchmarks::prepare(workspace_root, request, run_directory)
         }
+        ScenarioTarget::ScaleStress(_) => {
+            scenarios::scale_stress::prepare(workspace_root, request, run_directory)
+        }
         ScenarioTarget::EditorWorkload(workload) => {
             scenarios::editor_workload::prepare(workspace_root, request, workload, run_directory)
         }
@@ -442,6 +458,10 @@ pub(super) enum ScenarioResult {
         scenarios::bounded_search::BoundedSearchResult,
     ),
     ElispBenchmarks(scenarios::elisp_benchmarks::ElispBenchmarksResult),
+    ScaleStress(
+        ScaleStressScenario,
+        scenarios::scale_stress::ScaleStressResult,
+    ),
     EditorWorkload(
         EditorWorkloadScenario,
         scenarios::editor_workload::EditorWorkloadResult,
@@ -503,6 +523,9 @@ pub(super) fn parse_scenario_result(
         ScenarioTarget::ElispBenchmarks => {
             serde_json::from_str(raw).map(ScenarioResult::ElispBenchmarks)
         }
+        ScenarioTarget::ScaleStress(scenario) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::ScaleStress(scenario, result))
+        }
         ScenarioTarget::EditorWorkload(workload) => {
             serde_json::from_str(raw).map(|result| ScenarioResult::EditorWorkload(workload, result))
         }
@@ -560,6 +583,9 @@ pub(super) fn result_verdict(
         }
         ScenarioResult::ElispBenchmarks(result) => {
             scenarios::elisp_benchmarks::validate_elisp_benchmarks_result(request, result)
+        }
+        ScenarioResult::ScaleStress(scenario, result) => {
+            scenarios::scale_stress::validate_scale_stress_result(request, *scenario, result)
         }
         ScenarioResult::EditorWorkload(workload, result) => {
             scenarios::editor_workload::validate_editor_workload_result(request, *workload, result)
@@ -631,6 +657,9 @@ pub(super) fn valid_measurements(
                 result,
                 wall_elapsed_us,
             )
+        }
+        ScenarioResult::ScaleStress(_, result) => {
+            scenarios::scale_stress::valid_scale_stress_measurements(result, wall_elapsed_us)
         }
         ScenarioResult::EditorWorkload(workload, result) => {
             scenarios::editor_workload::valid_editor_workload_measurements(

@@ -2958,13 +2958,23 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
             // `substitute-command-keys`.
             let visible_binding =
                 lookup_key_in_keymaps_in_obarray_runtime(eval, &keymaps, &sequence, false)?;
+            // GNU `shadow_lookup` (`src/keymap.c:2470-2471`): a non-negative
+            // fixnum from `lookup-key` means `key` is too long / undefined and
+            // normalizes to `nil`.
+            let visible_binding = if visible_binding.as_fixnum().is_some_and(|n| n >= 0) {
+                Value::NIL
+            } else {
+                visible_binding
+            };
             let visible_binding =
                 if remapped && !visible_binding.is_nil() && !visible_binding.is_fixnum() {
                     key_binding_apply_remap_in_active_maps(eval, &keymaps, visible_binding, false)?
                 } else {
                     visible_binding
                 };
-            if !binding_matches_definition(&visible_binding, &definition, symbol_mode) {
+            let indirection = WhereIsIndirection::from_noindirect(noindirect);
+            if !binding_matches_definition(&visible_binding, &definition, indirection, symbol_mode)
+            {
                 continue;
             }
 
@@ -3213,16 +3223,37 @@ fn command_remapping_normalize_target(raw: Value, symbol_mode: SymbolMode) -> Va
     keymap_command_remapping_normalize_target(raw, symbol_mode)
 }
 
+/// Whether `where-is-internal` follows menu-item indirections (`NOINDIRECT`
+/// nil) or matches raw stored bindings directly (`NOINDIRECT` non-nil).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WhereIsIndirection {
+    Resolve,
+    Direct,
+}
+
+impl WhereIsIndirection {
+    fn from_noindirect(noindirect: bool) -> Self {
+        if noindirect {
+            Self::Direct
+        } else {
+            Self::Resolve
+        }
+    }
+}
+
 fn binding_matches_definition(
     binding: &Value,
     definition: &Value,
+    indirection: WhereIsIndirection,
     symbol_mode: SymbolMode,
 ) -> bool {
     if binding.is_nil() {
-        return false;
+        return definition.is_nil();
     }
-    if let Some(command) = menu_item_command(binding, symbol_mode) {
-        return binding_matches_definition(&command, definition, symbol_mode);
+    if indirection == WhereIsIndirection::Resolve
+        && let Some(command) = menu_item_command(binding, symbol_mode)
+    {
+        return binding_matches_definition(&command, definition, indirection, symbol_mode);
     }
     // If binding is a keymap (prefix), it doesn't match a command definition
     if is_list_keymap(binding, symbol_mode) {
@@ -3689,12 +3720,12 @@ fn collect_where_is_sequences_value(
             // underlying command. Forward `lookup-key` already does this; the
             // reverse scan must too, or leader hints like Doom's `SPC f r`
             // (bound as `("Recent files" . recentf-open-files)`) never resolve.
-            let candidate = if noindirect {
-                binding
-            } else {
-                get_keyelt(binding, symbol_mode)
+            let indirection = WhereIsIndirection::from_noindirect(noindirect);
+            let candidate = match indirection {
+                WhereIsIndirection::Direct => binding,
+                WhereIsIndirection::Resolve => get_keyelt(binding, symbol_mode),
             };
-            if !binding_matches_definition(&candidate, definition, symbol_mode) {
+            if !binding_matches_definition(&candidate, definition, indirection, symbol_mode) {
                 continue;
             }
             let mut sequence = map_prefix.clone();

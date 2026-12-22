@@ -227,45 +227,33 @@ fn posix_versioned_candidates(base: &str, suffix: &str) -> Vec<String> {
     }
 }
 
-fn parse_symbol_arg(name: &str, value: &Value, mode: SymbolMode) -> Result<SymId, Flow> {
+fn parse_symbol_arg(_name: &str, value: &Value, mode: SymbolMode) -> Result<SymId, Flow> {
     if value.is_nil() {
         return Ok(NIL_SYM_ID);
     }
     value.as_symbol_id(mode).ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
-            vec![
-                Value::symbol("symbolp"),
-                *value,
-                Value::from_sym_id(intern(name)),
-            ],
+            vec![Value::symbol("symbolp"), *value],
         )
     })
 }
 
-fn expect_symbol_or_nil(name: &str, value: Value, mode: SymbolMode) -> Result<Value, Flow> {
+fn expect_symbol_or_nil(_name: &str, value: Value, mode: SymbolMode) -> Result<Value, Flow> {
     if value.is_nil() || value.as_symbol_name(mode).is_some() {
         Ok(value)
     } else {
         Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![
-                Value::symbol("symbolp"),
-                value,
-                Value::from_sym_id(intern(name)),
-            ],
+            vec![Value::symbol("symbolp"), value],
         ))
     }
 }
 
-fn parser_type_error(name: &str, value: Value) -> Flow {
+fn parser_type_error(_name: &str, value: Value) -> Flow {
     signal(
         LispCondition::WrongTypeArgument,
-        vec![
-            Value::symbol("treesit-parser-p"),
-            value,
-            Value::from_sym_id(intern(name)),
-        ],
+        vec![Value::symbol("treesit-parser-p"), value],
     )
 }
 
@@ -276,25 +264,17 @@ fn node_type_error(_name: &str, value: Value) -> Flow {
     )
 }
 
-fn query_type_error(name: &str, value: Value) -> Flow {
+fn query_type_error(_name: &str, value: Value) -> Flow {
     signal(
         LispCondition::WrongTypeArgument,
-        vec![
-            Value::symbol("treesit-query-p"),
-            value,
-            Value::from_sym_id(intern(name)),
-        ],
+        vec![Value::symbol("treesit-query-p"), value],
     )
 }
 
-fn compiled_query_type_error(name: &str, value: Value) -> Flow {
+fn compiled_query_type_error(_name: &str, value: Value) -> Flow {
     signal(
         LispCondition::WrongTypeArgument,
-        vec![
-            Value::symbol("treesit-compiled-query-p"),
-            value,
-            Value::from_sym_id(intern(name)),
-        ],
+        vec![Value::symbol("treesit-compiled-query-p"), value],
     )
 }
 
@@ -621,6 +601,22 @@ fn load_language_from_path(
     ))
 }
 
+/// Format a `libloading::Error` like GNU `dynlib_error ()` (`src/treesit.c:825-837`).
+///
+/// `libloading 0.9`'s `Display` prints only `"dlopen failed"` / `"dlsym failed"`;
+/// the real OS loader diagnostic (naming the candidate library and reason) is
+/// carried on `std::error::Error::source()`.
+fn format_dynlib_error(candidate: &str, error: &libloading::Error) -> String {
+    let detail = std::error::Error::source(error)
+        .map(|source| source.to_string())
+        .unwrap_or_else(|| error.to_string());
+    if detail.contains(candidate) {
+        detail
+    } else {
+        format!("{candidate}: {detail}")
+    }
+}
+
 fn load_language(
     eval: &mut super::eval::Context,
     language: SymId,
@@ -644,11 +640,13 @@ fn load_language(
                 eval.treesit.cache_loaded_language(language, loaded);
                 return Ok(result);
             }
-            Err(GrammarLoadError::Open(error)) => errors.push(error.to_string()),
+            Err(GrammarLoadError::Open(error)) => {
+                errors.push(format_dynlib_error(&candidate, &error));
+            }
             Err(GrammarLoadError::Symbol(error)) => {
                 return Err(Value::list(vec![
                     Value::symbol("symbol-error"),
-                    Value::string(error.to_string()),
+                    Value::string(format_dynlib_error(&candidate, &error)),
                 ]));
             }
             Err(GrammarLoadError::IncompatibleLanguage { abi_version }) => {
@@ -2604,14 +2602,14 @@ pub fn builtin_treesit_node_check(eval: &mut super::eval::Context, args: &[Value
     if args[0].is_nil() {
         return Ok(Value::NIL);
     }
+    // GNU `Ftreesit_node_check` (`src/treesit.c`) validates the node argument
+    // before checking the property symbol.
+    let metadata = runtime::node_metadata(args[0])
+        .ok_or_else(|| node_type_error("treesit-node-check", args[0]))?;
     let property_name = args[1].as_symbol_name(eval.symbol_mode()).ok_or_else(|| {
         signal(
             LispCondition::WrongTypeArgument,
-            vec![
-                Value::symbol("symbolp"),
-                args[1],
-                Value::symbol("treesit-node-check"),
-            ],
+            vec![Value::symbol("symbolp"), args[1]],
         )
     })?;
     let Some(property) = TreesitNodeProperty::from_symbol_name(property_name) else {
@@ -2631,8 +2629,6 @@ pub fn builtin_treesit_node_check(eval: &mut super::eval::Context, args: &[Value
         // freshness. Reparse can already have purged the corresponding TSNode.
         // Neomacs safety invalidation can also retire raw nodes before reparse;
         // a current node stays non-outdated while ordinary node access signals.
-        let metadata = runtime::node_metadata(args[0])
-            .ok_or_else(|| node_type_error("treesit-node-check", args[0]))?;
         let parser_id =
             runtime::parser_id(metadata.parser()).ok_or_else(|| node_outdated_error(args[0]))?;
         let parser = eval

@@ -1254,6 +1254,35 @@ where
 /// syntax table drive GNU's `Freplace_match` decisions (`UPPERCASEP` /
 /// `LOWERCASEP` + `SYNTAX`). Used by the buffer replace-match path, which has
 /// both tables in scope.
+/// Apply `replace-match` case transfer using `buf`'s syntax table and active
+/// case table (falling back to the standard tables when `buf` is `None`).
+#[doc(hidden)]
+pub fn apply_replace_match_case_lisp_for_buffer(
+    replacement: &LispString,
+    matched: &LispString,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+    mode: neovm_value::tagged::SymbolMode,
+) -> LispString {
+    let syntax_table = buf.map(crate::emacs_core::syntax::SyntaxTable::for_buffer);
+    let casetab = buf.map_or_else(
+        || CaseTableOverride::standard_with_symbols(mode),
+        |b| CaseTableOverride::for_buffer_readonly_with_symbols(b, mode),
+    );
+    apply_replace_match_case_lisp_cased(
+        replacement,
+        matched,
+        |ch| {
+            syntax_table.as_ref().map_or_else(
+                || crate::emacs_core::syntax::standard_syntax_class_for_char(ch),
+                |st| st.char_syntax(ch),
+            ) == crate::emacs_core::syntax::SyntaxClass::Word
+        },
+        |ch| casetab.is_upper(ch),
+        |ch| casetab.is_lower(ch),
+        &casetab,
+    )
+}
+
 pub(crate) fn apply_replace_match_case_lisp_cased<W, U, L>(
     replacement: &LispString,
     matched: &LispString,
@@ -1290,13 +1319,23 @@ pub(crate) fn replace_match_case_action_lisp<F>(
 where
     F: FnMut(char) -> bool,
 {
-    // Default (no buffer case table) path: use Unicode case, matching GNU's
-    // standard case table over the ASCII/Unicode range.
+    // Default (no buffer case table) path: follow GNU's standard case-table
+    // predicates (`uppercasep` / `lowercasep`, `src/buffer.h:1666-1677`).
     replace_match_case_action_lisp_cased(
         matched,
         is_word_char,
-        char::is_uppercase,
-        char::is_lowercase,
+        |ch| {
+            crate::emacs_core::casetab::standard_case_table_is_upper(
+                ch,
+                neovm_value::tagged::SymbolMode::Bare,
+            )
+        },
+        |ch| {
+            crate::emacs_core::casetab::standard_case_table_is_lower(
+                ch,
+                neovm_value::tagged::SymbolMode::Bare,
+            )
+        },
     )
 }
 

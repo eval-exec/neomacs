@@ -1168,6 +1168,9 @@ const MAX_INLINE_INSTS: usize = 8;
 /// unless it is a required-only lexical bytecode function (so `build_mir`'s
 /// argument seeding matches the arity).
 fn resolve_inline_callee(ob: &Obarray, sym: Value) -> Option<mir::MirFunction> {
+    if neovm_value::tagged::mutate::bytecode_constants_mutation_epoch() != 0 {
+        return None;
+    }
     let sym_id = sym.as_bare_symbol_id()?;
     // A callee that keeps being redefined is called, not inlined: each
     // redefinition would evict and recompile every caller that inlined it.
@@ -1175,6 +1178,9 @@ fn resolve_inline_callee(ob: &Obarray, sym: Value) -> Option<mir::MirFunction> {
         return None;
     }
     let binding = ob.symbol_function_id(sym_id)?;
+    if binding.bytecode_constants_mutated() {
+        return None;
+    }
     let bc = binding.get_bytecode_data()?;
     // GNU setup_frame charges the callee's declared depth before the body
     // (src/bytecode.c:510-515). A depth that cannot fit at position 0 stays

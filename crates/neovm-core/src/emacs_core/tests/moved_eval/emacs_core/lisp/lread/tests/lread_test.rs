@@ -1004,10 +1004,10 @@ fn eval_region_preserves_utf8_bom_reader_error_shape() {
 }
 
 #[test]
-fn read_event_returns_nil() {
+fn read_event_with_zero_timeout_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_event(&mut ev, &[]).unwrap();
+    let result = builtin_read_event(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert!(result.is_nil());
 }
 
@@ -1333,10 +1333,11 @@ fn read_event_rejects_more_than_three_args() {
 }
 
 #[test]
-fn read_char_exclusive_returns_nil() {
+fn read_char_exclusive_with_zero_timeout_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_read_char_exclusive(&mut ev, &[]).unwrap();
+    let result =
+        builtin_read_char_exclusive(&mut ev, &[Value::NIL, Value::NIL, Value::fixnum(0)]).unwrap();
     assert!(result.is_nil());
 }
 

@@ -209,8 +209,7 @@ fn oracle_cl2_short_literal_unibyte_buffer_pattern_mixes() {
                   (string-make-multibyte (unibyte-string #xe9 ?q)) "éq" "aQ"))))"####;
     let expected =
         expect_test::expect![[r#""OK (((1 3) (4 6)) ((1 3) (4 6)) ((1 3) (4 6)) ((7 9)))""#]];
-    // The baseline does not convert a Unicode pattern to the equivalent unibyte byte. The shortcut excludes unibyte targets.
-    crate::common::assert_oracle_divergence_expect(form, expected);
+    crate::common::assert_oracle_parity_under_envs_expect(form, MODES, expected);
 }
 
 #[test]
@@ -242,8 +241,7 @@ fn oracle_cl2_short_literal_search_spaces_regexp_fallback() {
         (push (list (match-beginning 0) (match-end 0)) hits))
       (nreverse hits))))"####;
     let expected = expect_test::expect![[r#""OK ((1 4) (5 10))""#]];
-    // The baseline ignores search-spaces-regexp. Expanding it in the frontend is a separate compatibility fix.
-    crate::common::assert_oracle_divergence_expect(form, expected);
+    crate::common::assert_oracle_parity_under_envs_expect(form, MODES, expected);
 }
 
 #[test]

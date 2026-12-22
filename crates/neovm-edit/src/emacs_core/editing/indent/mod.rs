@@ -321,14 +321,22 @@ fn previous_screen_line_target<H: EditHost>(
         // back_to_previous_visible_line_start). Even a hidden accessible
         // beginning is a valid anchor: measure forward from it to retain
         // the actual row count and position reached by backward motion.
-        if anchor > point_min
+        let anchor_hidden_by_selective = anchor > point_min
             && host
-                .invisible_source_run_end(
-                    buffer_id,
-                    anchor.get(),
-                    InvisibleRunContext::DisplayMotion,
-                )?
-                .is_some_and(|next_visible| next_visible > anchor.get())
+                .edit_and_vars()
+                .0
+                .buffers
+                .get(buffer_id)
+                .is_some_and(|buf| SelectiveDisplayMode::buffer_hides_line_at(buf, anchor));
+        if anchor_hidden_by_selective
+            || (anchor > point_min
+                && host
+                    .invisible_source_run_end(
+                        buffer_id,
+                        anchor.get(),
+                        InvisibleRunContext::DisplayMotion,
+                    )?
+                    .is_some_and(|next_visible| next_visible > anchor.get()))
         {
             logical_lines_to_back = logical_lines_to_back.saturating_mul(2);
             continue;
@@ -499,22 +507,30 @@ fn current_screen_line_start_with_truncation<H: EditHost>(
         (accessible, target, line_start_at_or_before(buf, target))
     };
 
-    // GNU `vmotion` backs across invisible newline characters before it
-    // computes the current display row. A folded group of logical lines can
-    // therefore share one visual row with the text on either side of it. A
-    // scan anchored only at the target's logical BOL loses that relationship
-    // and reports the first line after a fold as a new display row.
+    // GNU `vmotion` backs across lines hidden by `selective-display` or
+    // invisible newline characters before it computes the current display row
+    // (`src/indent.c:2009-2017, 2059-2067`; `src/xdisp.c:7819-7831`). A folded
+    // group of logical lines can therefore share one visual row with the text
+    // on either side of it.
     while current > accessible.start() {
-        let preceding = current.saturating_sub_len(EmacsByteLen::new(1));
-        let preceding_lisp_pos = host
+        let hidden_by_selective = host
             .edit_and_vars()
             .0
             .buffers
             .get(buffer_id)
-            .map(|buf| buf.emacs_byte_pos_to_lisp_char_pos(preceding).as_i64())
-            .unwrap_or(1);
-        if !host.invisible_value_hides_source(Value::fixnum(preceding_lisp_pos))? {
-            break;
+            .is_some_and(|buf| SelectiveDisplayMode::buffer_hides_line_at(buf, current));
+        if !hidden_by_selective {
+            let preceding = current.saturating_sub_len(EmacsByteLen::new(1));
+            let preceding_lisp_pos = host
+                .edit_and_vars()
+                .0
+                .buffers
+                .get(buffer_id)
+                .map(|buf| buf.emacs_byte_pos_to_lisp_char_pos(preceding).as_i64())
+                .unwrap_or(1);
+            if !host.invisible_value_hides_source(Value::fixnum(preceding_lisp_pos))? {
+                break;
+            }
         }
         let Some(previous) = host
             .edit_and_vars()
@@ -887,19 +903,23 @@ fn next_screen_line_scan<H: EditHost, P: ScreenLineScanPolicy<H>>(
         scan = next;
         column = column.saturating_add(advance.width);
         if column >= screen_width {
-            // A newline occupies no column, so a row whose TEXT exactly fills
-            // the width and is then terminated still ends at the NEWLINE --
-            // GNU puts the newline one column past the last glyph rather than
-            // continuing the line.  Measured: in a 24-column window the row
-            // "lambda mu nu xi omicron\n" is 23 glyph columns plus the
-            // newline, and GNU draws it as ONE row ending at the newline.
+            // A newline occupies no column, and under CR-hiding
+            // `selective-display` a `\r` hides the remainder of the line up to
+            // `\n` without starting a continuation row. Let the next iteration
+            // consume either rather than breaking at `Edge`.
             if host
                 .edit_and_vars()
                 .0
                 .buffers
                 .get(buffer_id)
-                .and_then(|buf| buf.char_code_after_emacs_byte_pos(scan))
-                == Some(b'\n' as u32)
+                .is_some_and(|buf| match buf.char_code_after_emacs_byte_pos(scan) {
+                    Some(code) if code == b'\n' as u32 => true,
+                    Some(code) if code == b'\r' as u32 => {
+                        SelectiveDisplayMode::from_buffer(buf)
+                            == SelectiveDisplayMode::HideAfterCarriageReturn
+                    }
+                    _ => false,
+                })
             {
                 continue;
             }
@@ -983,22 +1003,30 @@ fn truncated_logical_line_step(
             end: ScreenLineEnd::BufferEnd,
         });
     }
-    let mut scan = from;
-    while scan < point_max {
-        if buf.emacs_byte_at_pos(scan) == Some(b'\n') {
-            // The clipped row is terminated by a newline, which both engines
-            // count: the display iterator counted the row itself, and
-            // `compute_motion' reaches the newline it skipped to.
-            return Ok(ScreenLineStep {
-                next: scan.add_len(EmacsByteLen::new(1)),
-                end: ScreenLineEnd::Newline,
-            });
+    let selective = SelectiveDisplayMode::from_buffer(buf);
+    let tab_width = TabWidth::from(buf.slots[crate::buffer::buffer::BUFFER_SLOT_TAB_WIDTH.index()]);
+    if let Some(newline) = buf.next_newline_emacs_byte(from, point_max) {
+        let mut next = newline.add_len(EmacsByteLen::new(1));
+        // GNU `reseat_at_next_visible_line_start` (`src/xdisp.c:7923-7933`)
+        // skips consecutive lines hidden by positive `selective-display`.
+        if let SelectiveDisplayMode::HideIndentedAtLeast(threshold) = selective {
+            while next < point_max && indented_beyond_p(buf, next, threshold, tab_width) {
+                let Some(hidden_nl) = buf.next_newline_emacs_byte(next, point_max) else {
+                    return Ok(ScreenLineStep {
+                        next: point_max,
+                        end: ScreenLineEnd::ClippedAtBufferEnd,
+                    });
+                };
+                next = hidden_nl.add_len(EmacsByteLen::new(1));
+            }
         }
-        let char_len = buf
-            .char_after_emacs_byte_len(scan)
-            .map(|len| len.max(EmacsByteLen::new(1)))
-            .unwrap_or(EmacsByteLen::new(1));
-        scan = scan.add_len(char_len);
+        // The clipped row is terminated by a newline, which both engines
+        // count: the display iterator counted the row itself, and
+        // `compute_motion' reaches the newline it skipped to.
+        return Ok(ScreenLineStep {
+            next,
+            end: ScreenLineEnd::Newline,
+        });
     }
     Ok(ScreenLineStep {
         next: point_max,
@@ -2118,6 +2146,119 @@ fn next_display_stop(
     stop.min(end).max(byte.saturating_add(1))
 }
 
+/// Buffer-local `selective-display` mode (GNU `src/indent.c:1268-1271`,
+/// `src/xdisp.c:3396-3401`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelectiveDisplayMode {
+    /// `nil` or `0`: selective display is inactive.
+    Off,
+    /// Non-nil non-fixnum (e.g., `t`) or negative fixnum: `\r` hides text up
+    /// to the next `\n`.
+    HideAfterCarriageReturn,
+    /// Positive fixnum `threshold`: logical lines indented by at least
+    /// `threshold` columns are hidden under the preceding visible line.
+    HideIndentedAtLeast(usize),
+}
+
+impl SelectiveDisplayMode {
+    fn from_value(value: Value) -> Self {
+        match value.kind() {
+            ValueKind::Nil => Self::Off,
+            ValueKind::Fixnum(0) => Self::Off,
+            ValueKind::Fixnum(n) if n > 0 => Self::HideIndentedAtLeast(n as usize),
+            _ => Self::HideAfterCarriageReturn,
+        }
+    }
+
+    fn from_buffer(buf: &Buffer) -> Self {
+        Self::from_value(buf.slots[crate::buffer::buffer::BUFFER_SLOT_SELECTIVE_DISPLAY.index()])
+    }
+
+    fn is_active(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    fn hides_line_at(self, buf: &Buffer, line_start: EmacsBytePos, tab_width: TabWidth) -> bool {
+        match self {
+            Self::Off | Self::HideAfterCarriageReturn => false,
+            Self::HideIndentedAtLeast(threshold) => {
+                indented_beyond_p(buf, line_start, threshold, tab_width)
+            }
+        }
+    }
+
+    fn buffer_hides_line_at(buf: &Buffer, line_start: EmacsBytePos) -> bool {
+        let selective = Self::from_buffer(buf);
+        if !matches!(selective, Self::HideIndentedAtLeast(_)) {
+            return false;
+        }
+        let tab_width =
+            TabWidth::from(buf.slots[crate::buffer::buffer::BUFFER_SLOT_TAB_WIDTH.index()]);
+        selective.hides_line_at(buf, line_start, tab_width)
+    }
+
+    /// GNU `selective_rlen` (`src/indent.c:1272-1274`): length of
+    /// `DISP_INVIS_VECTOR(dp)` (display-table extra slot 4) when selective
+    /// display is active and the active display table specifies one, else 0.
+    fn display_table_ellipsis_len(self, display_table: Option<&Value>) -> usize {
+        if !self.is_active() {
+            return 0;
+        }
+        display_table
+            .and_then(|dt| neovm_value::chartab::char_table_extra_slot_value(dt, 4))
+            .and_then(|v| v.as_vector_data().map(|slice| slice.len()))
+            .unwrap_or(0)
+    }
+}
+
+/// Column indentation of the line starting at `pos` (GNU
+/// `position_indentation`, `src/indent.c:1059-1088`).
+fn position_indentation_columns(buf: &Buffer, pos: EmacsBytePos, tab_width: TabWidth) -> usize {
+    let zv = buf.accessible_emacs_byte_region().end();
+    let multibyte = buf.get_multibyte();
+    let tab = tab_width.get();
+    let mut scan = pos;
+    let mut col = 0usize;
+    while scan < zv {
+        let Some(byte) = buf.emacs_byte_at_pos(scan) else {
+            break;
+        };
+        match byte {
+            b' ' => {
+                col += 1;
+                scan = scan.add_len(EmacsByteLen::new(1));
+            }
+            b'\t' => {
+                col += tab - (col % tab);
+                scan = scan.add_len(EmacsByteLen::new(1));
+            }
+            0o240 if !multibyte => {
+                col += 1;
+                scan = scan.add_len(EmacsByteLen::new(1));
+            }
+            _ => break,
+        }
+    }
+    col
+}
+
+/// Whether the line starting at `pos` is indented by at least `threshold`
+/// columns (GNU `indented_beyond_p`, `src/indent.c:1096-1106`). Blank lines
+/// inherit the preceding line's indentation.
+fn indented_beyond_p(
+    buf: &Buffer,
+    mut pos: EmacsBytePos,
+    threshold: usize,
+    tab_width: TabWidth,
+) -> bool {
+    let begv = buf.accessible_emacs_byte_region().start();
+    while pos > begv && buf.emacs_byte_at_pos(pos) == Some(b'\n') {
+        let prev = pos.saturating_sub_len(EmacsByteLen::new(1));
+        pos = bol_emacs_byte(buf, prev);
+    }
+    position_indentation_columns(buf, pos, tab_width) >= threshold
+}
+
 /// Header values captured before any display-stop probe can run Lisp.
 ///
 /// They are detached from World storage, with exactly the original read timing.
@@ -2128,6 +2269,7 @@ struct DisplayCharacterHeaders {
     end: EmacsBytePos,
     tab_width: TabWidth,
     display_table: Option<Value>,
+    selective: SelectiveDisplayMode,
 }
 
 static_assertions::assert_not_impl_any!(DisplayCharacterHeaders: Send, Sync);
@@ -2157,6 +2299,7 @@ impl DisplayCharacterHeaders {
                     .unwrap_or(Value::NIL),
             ),
             display_table,
+            selective: SelectiveDisplayMode::from_buffer(buf),
         }
     }
 }
@@ -2184,10 +2327,64 @@ fn decode_display_character(
         .saturating_add(char_len.get())
         .min(headers.end.get());
     if code == b'\n' as u32 {
+        if let SelectiveDisplayMode::HideIndentedAtLeast(threshold) = headers.selective
+            && next_byte < headers.end.get()
+            && indented_beyond_p(
+                buf,
+                EmacsBytePos::new(next_byte),
+                threshold,
+                headers.tab_width,
+            )
+        {
+            let mut hidden = EmacsBytePos::new(next_byte);
+            while hidden < headers.end
+                && indented_beyond_p(buf, hidden, threshold, headers.tab_width)
+            {
+                hidden = buf
+                    .next_newline_emacs_byte(hidden, headers.end)
+                    .map(|nl| nl.add_len(EmacsByteLen::new(1)))
+                    .unwrap_or(headers.end);
+            }
+            // Stop right before the terminating newline of the hidden block
+            // so the next iteration consumes that newline as a visible row
+            // break (`src/indent.c:1744-1765`). If the hidden block ran to ZV
+            // without a trailing newline, stop at ZV so the row ends at
+            // BufferEnd.
+            let stop_byte = if hidden.get() > next_byte
+                && buf.emacs_byte_at_pos(hidden.saturating_sub_len(EmacsByteLen::new(1)))
+                    == Some(b'\n')
+            {
+                hidden.saturating_sub_len(EmacsByteLen::new(1)).get()
+            } else {
+                hidden.get()
+            };
+            return Some(DisplayAdvance {
+                next_byte: stop_byte.max(next_byte),
+                width: headers
+                    .selective
+                    .display_table_ellipsis_len(headers.display_table.as_ref()),
+                hard_newline: false,
+                unbreakable_wide: false,
+            });
+        }
         return Some(DisplayAdvance {
             next_byte,
             width: 0,
             hard_newline: true,
+            unbreakable_wide: false,
+        });
+    }
+    if code == b'\r' as u32 && headers.selective == SelectiveDisplayMode::HideAfterCarriageReturn {
+        let stop_byte = buf
+            .next_newline_emacs_byte(EmacsBytePos::new(next_byte), headers.end)
+            .unwrap_or(headers.end)
+            .get();
+        return Some(DisplayAdvance {
+            next_byte: stop_byte.max(next_byte),
+            width: headers
+                .selective
+                .display_table_ellipsis_len(headers.display_table.as_ref()),
+            hard_newline: false,
             unbreakable_wide: false,
         });
     }
@@ -2534,14 +2731,42 @@ fn composition_run_at<'a, Vars: EditVariableRead<'a>>(
     // Resolve the property here (the edit layer owns textprop); the width
     // itself comes from the substrate's host-free C7 table.
     let seams = crate::buffer::composition::seams();
+    let prop_sym = seams.property_symbol();
+    // GNU `composition_compute_stop_pos` (`src/composite.c:1080-1084`) requires
+    // `start >= charpos` (a scan starting mid-composition does not compose) and
+    // `composition_valid_p (start, end, prop)` (`end - start == length`),
+    // unclipped by narrowing (`get_property_and_range`).
+    if let Some((prop, run_start, run_end)) =
+        buf.text_props_single_property_unclipped_char_range(charpos0, prop_sym, None)
+    {
+        if run_start != charpos0 {
+            return None;
+        }
+        let (width, length) = seams.width_of(prop, buffers, charpos1)?;
+        let len_usize = usize::try_from(length).ok()?;
+        if len_usize == 0 || run_end.get().saturating_sub(run_start.get()) != len_usize {
+            return None;
+        }
+        let end_byte = buf.char_pos_to_emacs_byte_pos_clamped(run_end).get();
+        return Some((width.max(0) as usize, end_byte));
+    }
+    // Fallback for `category`-inherited composition properties (not stored as
+    // a direct `composition` interval).
     let prop = super::textprop::builtin_get_text_property_in_state(
         vars,
         buffers,
-        &[Value::fixnum(charpos1), seams.property_symbol()],
+        &[Value::fixnum(charpos1), prop_sym],
     )
     .ok()?;
+    if prop.is_nil() {
+        return None;
+    }
     let (width, length) = seams.width_of(prop, buffers, charpos1)?;
-    let end_charpos0 = charpos0.get() + length.max(0) as usize;
+    let len_usize = usize::try_from(length).ok()?;
+    if len_usize == 0 {
+        return None;
+    }
+    let end_charpos0 = charpos0.get().saturating_add(len_usize);
     let end_byte = buf
         .char_pos_to_emacs_byte_pos_clamped(CharPos0::new(end_charpos0))
         .get();
@@ -3847,13 +4072,21 @@ pub fn compute_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
         extract_cons_fixnums(args[3])?
     };
 
-    // Extract WIDTH.
+    // Extract WIDTH (GNU passes -1 when nil, which resolves to body width - 1
+    // on TTY/batch frames without fringes; `src/indent.c:1326-1334`).
+    let window_arg = args[6].is_window().then_some(args[6]);
+    let geometry = host.window_geometry(window_arg);
     let width = if args[4].is_nil() {
-        80i64 // default window width
+        (geometry.body_width - 1).max(1)
     } else {
-        expect_fixnum(&args[4])?
+        let raw = expect_fixnum(&args[4])?;
+        if raw < 0 {
+            (geometry.body_width - 1).max(1)
+        } else {
+            raw
+        }
     };
-    if !args[5].is_nil() {
+    let (hscroll, tab_offset) = if !args[5].is_nil() {
         let (hscroll, tab_offset) = extract_cons_fixnums(args[5])?;
         if hscroll < 0 || tab_offset < 0 || tab_offset > i32::MAX as i64 {
             return Err(signal(
@@ -3861,15 +4094,26 @@ pub fn compute_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
                 vec![args[5].cons_car(), args[5].cons_cdr()],
             ));
         }
-    }
+        (hscroll, tab_offset)
+    } else {
+        (0, 0)
+    };
 
-    // One edit phase makes every pre-scan read (`tab-width` from the slot,
-    // the buffer-local, then the global by name; the accessible char bounds
-    // and the byte offsets) and scans [FROM, TO) in place, as GNU
-    // `compute_motion` (indent.c:1254) does: the buffer is never copied.
-    let (scan, final_charpos) = {
+    // Inspect buffer metadata and pick either the zero-copy fast path (plain
+    // buffers with no invisible text, no compositions, no selective-display,
+    // and no truncation) or the host-aware path that shares the exact same
+    // `ComputeMotionState` state machine.
+    let (
+        buffer_id,
+        from_pos,
+        to_pos,
+        limits,
+        needs_host_scan,
+        may_have_invisible,
+        may_have_composition,
+    ) = {
         let (edit, vars) = host.edit_and_vars();
-        let Some(buf) = edit.buffers.current_buffer() else {
+        let Some(buffer_id) = edit.buffers.current_buffer_id() else {
             return Ok(Value::list(vec![
                 Value::fixnum(from),
                 Value::fixnum(from_hpos),
@@ -3878,13 +4122,20 @@ pub fn compute_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
                 Value::NIL,
             ]));
         };
-        let tab_width = vars
-            .value_in_buffer(Some(buf), tab_width_sym_id())
-            .and_then(|value: Value| match value.kind() {
-                ValueKind::Fixnum(n) if n > 0 => Some(n as usize),
-                _ => None,
-            })
-            .unwrap_or(8);
+        let Some(buf) = edit.buffers.get(buffer_id) else {
+            return Ok(Value::list(vec![
+                Value::fixnum(from),
+                Value::fixnum(from_hpos),
+                Value::fixnum(from_vpos),
+                Value::fixnum(0),
+                Value::NIL,
+            ]));
+        };
+        // GNU `SANE_TAB_WIDTH (current_buffer)` (`src/indent.c:1265`): 1..=1000, else 8.
+        let tab_width = TabWidth::from(
+            vars.value_in_buffer(Some(buf), tab_width_sym_id())
+                .unwrap_or(Value::NIL),
+        );
 
         // Convert 1-based char positions to byte offsets.
         let point_min = buf.point_min_lisp_char_pos().as_i64();
@@ -3912,23 +4163,116 @@ pub fn compute_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult {
 
         let from_pos = buf.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(from));
         let to_pos = buf.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(to));
-        let start = MotionScan {
-            pos: from_pos,
-            hpos: from_hpos,
-            vpos: from_vpos,
-            prev_hpos: from_hpos,
-            contin: false,
+        let ctl_arrow = buf.slots[crate::buffer::buffer::BUFFER_SLOT_CTL_ARROW.index()].is_truthy();
+        let selective = SelectiveDisplayMode::from_buffer(buf);
+        let display_table = vars
+            .value_in_buffer(Some(buf), buffer_display_table_sym_id())
+            .filter(|v| !v.is_nil())
+            .or_else(|| vars.value_in_buffer(Some(buf), standard_display_table_sym_id()))
+            .filter(|v| !v.is_nil());
+        let selective_rlen = selective.display_table_ellipsis_len(display_table.as_ref()) as i64;
+        let continuation_glyph_width = 1i64;
+        let total_width = width.saturating_add(continuation_glyph_width);
+        let partial_width_truncate = if total_width < geometry.body_width {
+            let tpw = vars
+                .value_in_buffer(
+                    Some(buf),
+                    neovm_value::display_vocab::WindowLayoutVariable::TruncatePartialWidthWindows
+                        .sym_id(),
+                )
+                .unwrap_or(Value::NIL);
+            match tpw.kind() {
+                ValueKind::Nil => false,
+                ValueKind::Fixnum(n) => total_width < n.max(0),
+                _ => true,
+            }
+        } else {
+            false
         };
+        let truncate = hscroll > 0 || partial_width_truncate || buf.truncate_lines_p();
+        let invis_spec = buf.slots[crate::buffer::buffer::BUFFER_SLOT_INVISIBILITY_SPEC.index()];
+        let has_overlays = !buf.overlays.is_empty();
+        let may_have_invisible = !invis_spec.is_nil()
+            && (has_overlays
+                || buf.text_props_property_name_presence(invisible_prop_symbol())
+                    != crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent);
+        let may_have_composition = has_overlays
+            || buf.text_props_property_name_presence(composition_prop_symbol())
+                != crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent;
+
         let limits = MotionLimits {
             to_hpos,
             to_vpos,
             width,
-            tab_width: tab_width.max(1) as i64,
+            tab_width,
+            hscroll,
+            tab_offset,
+            continuation_glyph_width,
+            ctl_arrow,
+            truncate,
+            selective,
+            selective_rlen,
         };
-        let span = EmacsByteRange::new(from_pos, to_pos.max(from_pos));
-        let scan = scan_compute_motion(buf, span, start, limits);
-        (scan, point_char_pos(buf, scan.pos))
+        let needs_host_scan =
+            may_have_invisible || may_have_composition || selective.is_active() || truncate;
+        (
+            buffer_id,
+            from_pos,
+            to_pos,
+            limits,
+            needs_host_scan,
+            may_have_invisible,
+            may_have_composition,
+        )
     };
+
+    let start = MotionScan {
+        pos: from_pos,
+        hpos: from_hpos,
+        vpos: from_vpos,
+        prev_hpos: 0,
+        contin: false,
+    };
+
+    let scan = if needs_host_scan {
+        scan_compute_motion_with_host(
+            host,
+            buffer_id,
+            from_pos,
+            to_pos,
+            start,
+            limits,
+            may_have_invisible,
+            may_have_composition,
+        )?
+    } else {
+        let plain_limits = PlainMotionLimits::try_from(limits)
+            .expect("fast path requires non-truncating, non-selective limits");
+        let (edit, _vars) = host.edit_and_vars();
+        let Some(buf) = edit.buffers.get(buffer_id) else {
+            return Ok(Value::list(vec![
+                Value::fixnum(from),
+                Value::fixnum(from_hpos),
+                Value::fixnum(from_vpos),
+                Value::fixnum(0),
+                Value::NIL,
+            ]));
+        };
+        scan_compute_motion(
+            buf,
+            EmacsByteRange::new(from_pos, to_pos),
+            start,
+            plain_limits,
+        )
+    };
+
+    let final_charpos = host
+        .edit_and_vars()
+        .0
+        .buffers
+        .get(buffer_id)
+        .map(|buf| point_char_pos(buf, scan.pos))
+        .unwrap_or(from);
 
     Ok(Value::list(vec![
         Value::fixnum(final_charpos),
@@ -3956,11 +4300,87 @@ struct MotionLimits {
     to_hpos: i64,
     to_vpos: i64,
     width: i64,
-    tab_width: i64,
+    tab_width: TabWidth,
+    hscroll: i64,
+    tab_offset: i64,
+    continuation_glyph_width: i64,
+    ctl_arrow: bool,
+    truncate: bool,
+    selective: SelectiveDisplayMode,
+    selective_rlen: i64,
 }
 
-/// The scan reached TOPOS before the end of its span.
-struct ReachedTopos;
+/// Fast-path subset of [`MotionLimits`] for plain sequential chunk scanning.
+///
+/// Encoding the absence of `truncate` and `selective` in the type makes it
+/// impossible for [`scan_compute_motion`] to jump `state.pos` non-sequentially
+/// and desynchronize from the chunk iterator.
+#[derive(Clone, Copy, Debug)]
+struct PlainMotionLimits {
+    to_hpos: i64,
+    to_vpos: i64,
+    width: i64,
+    tab_width: TabWidth,
+    hscroll: i64,
+    tab_offset: i64,
+    continuation_glyph_width: i64,
+    ctl_arrow: bool,
+}
+
+impl PlainMotionLimits {
+    #[cfg(test)]
+    fn simple(width: i64) -> Self {
+        Self {
+            to_hpos: i64::MAX,
+            to_vpos: i64::MAX,
+            width,
+            tab_width: TabWidth::from(Value::fixnum(8)),
+            hscroll: 0,
+            tab_offset: 0,
+            continuation_glyph_width: 1,
+            ctl_arrow: true,
+        }
+    }
+
+    fn into_motion_limits(self) -> MotionLimits {
+        MotionLimits {
+            to_hpos: self.to_hpos,
+            to_vpos: self.to_vpos,
+            width: self.width,
+            tab_width: self.tab_width,
+            hscroll: self.hscroll,
+            tab_offset: self.tab_offset,
+            continuation_glyph_width: self.continuation_glyph_width,
+            ctl_arrow: self.ctl_arrow,
+            truncate: false,
+            selective: SelectiveDisplayMode::Off,
+            selective_rlen: 0,
+        }
+    }
+}
+
+impl TryFrom<MotionLimits> for PlainMotionLimits {
+    type Error = ();
+
+    fn try_from(limits: MotionLimits) -> Result<Self, Self::Error> {
+        if limits.truncate || limits.selective.is_active() {
+            return Err(());
+        }
+        Ok(Self {
+            to_hpos: limits.to_hpos,
+            to_vpos: limits.to_vpos,
+            width: limits.width,
+            tab_width: limits.tab_width,
+            hscroll: limits.hscroll,
+            tab_offset: limits.tab_offset,
+            continuation_glyph_width: limits.continuation_glyph_width,
+            ctl_arrow: limits.ctl_arrow,
+        })
+    }
+}
+
+/// The scan terminated (reached TOPOS, rewound past TO, or hit ZV).
+struct MotionStop;
 
 /// What a `compute-motion` scan reads at one buffer position.
 #[derive(Clone, Copy, Debug)]
@@ -3974,138 +4394,444 @@ enum MotionChar {
     UnibyteByte,
 }
 
-/// What a line continuation does with the character that ran past WIDTH.
-#[derive(Clone, Copy, Debug)]
-enum Overrun {
-    /// The columns past WIDTH start the next line (GNU subtracts WIDTH).
-    Split,
-    /// A multibyte character wider than one column moves whole to the next
-    /// line: GNU sets `wide_column_end_hpos` and subtracts the column the
-    /// character started at (indent.c `compute_motion`).
-    Whole,
-}
-
 /// Columns of a raw byte, which GNU displays as `\NNN`: `CHARACTER_WIDTH`
 /// of an eight-bit character, and `(ctl_arrow && c < 0200) ? 2 : 4` for a
 /// unibyte byte (indent.c `compute_motion`).
 const RAW_BYTE_COLUMNS: i64 = 4;
 
-impl MotionScan {
-    fn reached(&self, limits: &MotionLimits) -> bool {
+/// Exact GNU `compute_motion` loop state (`src/indent.c:1254-1844`).
+///
+/// Both the zero-copy chunk fast path (`scan_compute_motion`) and the
+/// property/selective-aware host path (`scan_compute_motion_with_host`) drive
+/// this single state machine so continuation, `prev_hpos` rewinding, and
+/// `contin` never diverge between paths.
+#[derive(Clone, Copy, Debug)]
+struct ComputeMotionState {
+    pos: EmacsBytePos,
+    prev_pos: EmacsBytePos,
+    hpos: i64,
+    vpos: i64,
+    prev_hpos: i64,
+    prev_vpos: i64,
+    contin_hpos: i64,
+    wide_column_end_hpos: i64,
+    tab_offset: i64,
+    prev_tab_offset: i64,
+}
+
+impl ComputeMotionState {
+    fn new(start: MotionScan, tab_offset: i64) -> Self {
+        Self {
+            pos: start.pos,
+            prev_pos: start.pos,
+            hpos: start.hpos,
+            vpos: start.vpos,
+            prev_hpos: 0,
+            prev_vpos: 0,
+            contin_hpos: 0,
+            wide_column_end_hpos: 0,
+            tab_offset,
+            prev_tab_offset: tab_offset,
+        }
+    }
+
+    fn reached_topos(&self, limits: &MotionLimits) -> bool {
         self.vpos > limits.to_vpos || (self.vpos == limits.to_vpos && self.hpos >= limits.to_hpos)
     }
 
-    /// Advance over CH, LEN bytes long, or stop when TOPOS is already reached.
-    fn step(
+    /// Rewind when a line break occurred because the next character did not
+    /// fit on the previous line and we already overshot `to_hpos`
+    /// (`src/indent.c:1367-1381`, `1564-1578`).
+    fn maybe_rewind_topos_continuation(&mut self, limits: &MotionLimits) {
+        if self.contin_hpos != 0
+            && self.prev_hpos == 0
+            && self.hpos > limits.to_hpos
+            && (self.contin_hpos == limits.width || self.wide_column_end_hpos > limits.width)
+        {
+            self.pos = self.prev_pos;
+            self.hpos = self.prev_hpos;
+            self.vpos = self.prev_vpos;
+            self.tab_offset = self.prev_tab_offset;
+        }
+    }
+
+    /// Execute the top of GNU's `compute_motion` loop after invisible
+    /// boundary skipping: right-margin handling (`indent.c:1474-1529`),
+    /// `pos > to` rewind (`1532-1560`), TOPOS stop (`1562-1580`), `pos == ZV`
+    /// stop (`1581-1582`), and saving `prev_*` (`1584-1588`).
+    fn prepare_before_step(
         &mut self,
+        buf: &Buffer,
+        limits: &MotionLimits,
+        to: EmacsBytePos,
+        zv: EmacsBytePos,
+        next_boundary: Option<&mut EmacsBytePos>,
+    ) -> Result<(), MotionStop> {
+        if self.hpos > limits.width {
+            if limits.truncate {
+                if self.pos <= to {
+                    self.pos = buf.next_newline_emacs_byte(self.pos, to).unwrap_or(to);
+                    self.hpos = limits.width;
+                    if let Some(nb) = next_boundary
+                        && self.pos >= *nb
+                    {
+                        *nb = self.pos.add_len(EmacsByteLen::new(1));
+                    }
+                    self.prev_hpos = limits.width;
+                    self.prev_vpos = self.vpos;
+                    self.prev_tab_offset = self.tab_offset;
+                }
+            } else {
+                self.prev_tab_offset = self.tab_offset;
+                if self.wide_column_end_hpos > limits.width {
+                    self.hpos = self.hpos.saturating_sub(self.prev_hpos);
+                    self.tab_offset = self.tab_offset.saturating_add(self.prev_hpos);
+                } else {
+                    self.tab_offset = self.tab_offset.saturating_add(limits.width);
+                    self.hpos = self.hpos.saturating_sub(limits.width);
+                }
+                self.vpos = self.vpos.saturating_add(1);
+                self.contin_hpos = self.prev_hpos;
+                self.prev_hpos = 0;
+                self.prev_vpos = self.vpos;
+            }
+        }
+
+        if self.pos > to {
+            self.pos = self.prev_pos;
+            self.hpos = self.prev_hpos;
+            self.vpos = self.prev_vpos;
+            self.tab_offset = self.prev_tab_offset;
+            if self.contin_hpos != 0
+                && self.prev_hpos == 0
+                && self.contin_hpos < limits.width
+                && self.wide_column_end_hpos == 0
+            {
+                self.hpos = self.contin_hpos;
+                self.vpos = self.vpos.saturating_sub(1);
+            }
+            return Err(MotionStop);
+        }
+
+        if self.reached_topos(limits) {
+            self.maybe_rewind_topos_continuation(limits);
+            return Err(MotionStop);
+        }
+
+        if self.pos == zv {
+            return Err(MotionStop);
+        }
+
+        self.prev_hpos = self.hpos;
+        self.prev_vpos = self.vpos;
+        self.prev_pos = self.pos;
+        self.wide_column_end_hpos = 0;
+        Ok(())
+    }
+
+    fn apply_composition(&mut self, comp_end: EmacsBytePos, width: i64) {
+        self.pos = comp_end;
+        self.hpos = self.hpos.saturating_add(width);
+    }
+
+    fn apply_char(
+        &mut self,
+        buf: &Buffer,
         ch: MotionChar,
         len: usize,
         limits: &MotionLimits,
-    ) -> Result<(), ReachedTopos> {
-        if self.reached(limits) {
-            return Err(ReachedTopos);
-        }
-        self.prev_hpos = self.hpos;
+        to: EmacsBytePos,
+        zv: EmacsBytePos,
+        next_boundary: Option<&mut EmacsBytePos>,
+    ) {
         self.pos = self.pos.add_len(EmacsByteLen::new(len));
-        let overrun = match ch {
+        match ch {
             MotionChar::Char('\n') => {
-                self.vpos += 1;
-                self.hpos = 0;
-                self.contin = false;
-                Overrun::Split
+                if let SelectiveDisplayMode::HideIndentedAtLeast(threshold) = limits.selective
+                    && self.pos < zv
+                    && indented_beyond_p(buf, self.pos, threshold, limits.tab_width)
+                {
+                    if self.pos < to {
+                        loop {
+                            self.pos = buf.next_newline_emacs_byte(self.pos, to).unwrap_or(to);
+                            if self.pos < to {
+                                self.pos = self.pos.add_len(EmacsByteLen::new(1));
+                            }
+                            if self.pos >= to
+                                || !indented_beyond_p(buf, self.pos, threshold, limits.tab_width)
+                            {
+                                break;
+                            }
+                        }
+                        if limits.selective_rlen > 0 {
+                            self.hpos = self
+                                .hpos
+                                .saturating_add(limits.selective_rlen)
+                                .min(limits.width);
+                        }
+                        // GNU `dec_both (&pos, &pos_byte)` (`src/indent.c:1762`):
+                        // step back onto the terminating newline (or char before
+                        // `to`) so the next iteration handles it.
+                        let prev_len = buf
+                            .char_before_emacs_byte_len(self.pos)
+                            .unwrap_or(EmacsByteLen::new(1));
+                        self.pos = self.pos.saturating_sub_len(prev_len);
+                    }
+                } else {
+                    self.vpos = self.vpos.saturating_add(1);
+                    self.hpos = limits.hscroll.saturating_neg();
+                    if limits.hscroll > 0 {
+                        self.hpos = self.hpos.saturating_add(limits.continuation_glyph_width);
+                    }
+                    self.tab_offset = 0;
+                }
+                self.contin_hpos = 0;
+            }
+            MotionChar::Char('\r')
+                if limits.selective == SelectiveDisplayMode::HideAfterCarriageReturn =>
+            {
+                if self.pos < to {
+                    self.pos = buf.next_newline_emacs_byte(self.pos, to).unwrap_or(to);
+                }
+                if let Some(nb) = next_boundary
+                    && self.pos > *nb
+                {
+                    *nb = self.pos;
+                }
+                if limits.selective_rlen > 0 {
+                    self.hpos = self
+                        .hpos
+                        .saturating_add(limits.selective_rlen)
+                        .min(limits.width);
+                }
             }
             MotionChar::Char('\t') => {
-                self.hpos += limits.tab_width - (self.hpos % limits.tab_width);
-                Overrun::Split
+                let tw = limits.tab_width.get() as i128;
+                let numerator = i128::from(self.hpos)
+                    + i128::from(self.tab_offset)
+                    + i128::from(limits.hscroll)
+                    - i128::from(limits.hscroll > 0);
+                let mut tem = numerator % tw;
+                if tem < 0 {
+                    tem += tw;
+                }
+                self.hpos = self.hpos.saturating_add((tw - tem) as i64);
             }
-            MotionChar::Char(ch) => {
-                let width = neovm_value::emacs_char::char_width(ch) as i64;
-                self.hpos += width;
-                if !ch.is_ascii() && width > 1 {
-                    Overrun::Whole
+            MotionChar::Char(c) => {
+                let code = c as u32;
+                if (0o40..0o177).contains(&code) {
+                    self.hpos = self.hpos.saturating_add(1);
+                } else if code < 0o200 {
+                    self.hpos = self
+                        .hpos
+                        .saturating_add(if limits.ctl_arrow { 2 } else { 4 });
                 } else {
-                    Overrun::Split
+                    let mb_width = neovm_value::emacs_char::char_width(c) as i64;
+                    if mb_width > 1 {
+                        self.wide_column_end_hpos = self.hpos.saturating_add(mb_width);
+                    }
+                    self.hpos = self.hpos.saturating_add(mb_width);
                 }
             }
             MotionChar::RawByte => {
-                self.hpos += RAW_BYTE_COLUMNS;
-                Overrun::Whole
+                self.wide_column_end_hpos = self.hpos.saturating_add(RAW_BYTE_COLUMNS);
+                self.hpos = self.hpos.saturating_add(RAW_BYTE_COLUMNS);
             }
             MotionChar::UnibyteByte => {
-                self.hpos += RAW_BYTE_COLUMNS;
-                Overrun::Split
+                self.hpos = self.hpos.saturating_add(RAW_BYTE_COLUMNS);
             }
-        };
-        // Line continuation (wrapping): GNU continues only when `hpos > width`
-        // (src/indent.c:1474), so a character that ends right at WIDTH stays
-        // on the current line.
-        if self.hpos > limits.width && !matches!(ch, MotionChar::Char('\n')) {
-            self.vpos += 1;
-            self.contin = true;
-            self.hpos -= match overrun {
-                Overrun::Whole => self.prev_hpos,
-                Overrun::Split => limits.width,
-            };
         }
-        Ok(())
+    }
+
+    fn finish(self) -> MotionScan {
+        let contin = self.contin_hpos != 0 && self.prev_hpos == 0;
+        let prev_hpos = if contin {
+            self.contin_hpos
+        } else {
+            self.prev_hpos
+        };
+        MotionScan {
+            pos: self.pos,
+            hpos: self.hpos,
+            vpos: self.vpos,
+            prev_hpos,
+            contin,
+        }
     }
 }
 
-/// Scan SPAN of BUF from START, reading the text in place one physical chunk
-/// at a time.  An eight-bit raw byte is a [`MotionChar::RawByte`] and a
-/// byte >= 0x80 of a unibyte buffer a [`MotionChar::UnibyteByte`]; every
-/// character advances by its own byte length.
+/// Scan plain text of BUF from `span.start()` toward `span.end()` in place
+/// without copying buffer text. Uses the exact same [`ComputeMotionState`] as
+/// the host-aware scanner; iterates chunks up to `zv` and stops as soon as
+/// `pos > to`, TOPOS, or `zv` is reached (stepping onto `to` and rewinding
+/// when `to < zv`, matching GNU `src/indent.c:1532-1588`).
 ///
 /// # Contract
 ///
 /// `BUF`'s text backend must never split a multibyte character across two
 /// chunks yielded by `try_for_each_emacs_byte_range_chunk` (chunk boundaries
 /// must fall on character boundaries, as gap, rope leaf, and piece edges do).
-/// The multibyte loop verifies this with a `debug_assert!` before decoding
-/// each character with `string_char`.
 fn scan_compute_motion(
     buf: &Buffer,
     span: EmacsByteRange,
     start: MotionScan,
-    limits: MotionLimits,
+    plain_limits: PlainMotionLimits,
 ) -> MotionScan {
-    let mut scan = start;
-    if !buf.get_multibyte() {
-        let _ = buf.try_for_each_emacs_byte_range_chunk(span, |chunk| {
-            chunk.iter().try_for_each(|&b| {
+    debug_assert_eq!(
+        span.start(),
+        start.pos,
+        "scan_compute_motion expects span.start() == start.pos"
+    );
+    let limits = plain_limits.into_motion_limits();
+    let zv = buf.accessible_emacs_byte_region().end();
+    let to = span.end();
+    let mut state = ComputeMotionState::new(start, limits.tab_offset);
+    let chunk_span = EmacsByteRange::new(start.pos.min(zv), zv);
+
+    let stopped: Result<(), MotionStop> = if !buf.get_multibyte() {
+        buf.try_for_each_emacs_byte_range_chunk(chunk_span, |chunk| {
+            for &b in chunk {
+                state.prepare_before_step(buf, &limits, to, zv, None)?;
                 let ch = if b < 0x80 {
                     MotionChar::Char(b as char)
                 } else {
                     MotionChar::UnibyteByte
                 };
-                scan.step(ch, 1, &limits)
-            })
-        });
-        return scan;
+                state.apply_char(buf, ch, 1, &limits, to, zv, None);
+            }
+            Ok(())
+        })
+    } else {
+        buf.try_for_each_emacs_byte_range_chunk(chunk_span, |chunk| {
+            let mut i = 0;
+            while i < chunk.len() {
+                state.prepare_before_step(buf, &limits, to, zv, None)?;
+                debug_assert!(
+                    chunk.len() - i >= neovm_value::emacs_char::bytes_by_char_head(chunk[i]),
+                    "a buffer chunk ends inside a character"
+                );
+                let (code, len) = neovm_value::emacs_char::string_char(&chunk[i..]);
+                let ch = if code.is_byte8() {
+                    MotionChar::RawByte
+                } else {
+                    MotionChar::Char(char::from_u32(code.code()).unwrap_or('\u{FFFD}'))
+                };
+                state.apply_char(buf, ch, len, &limits, to, zv, None);
+                i += len;
+            }
+            Ok(())
+        })
+    };
+
+    if stopped.is_ok() {
+        // Handle right-margin continuation, `pos > to` rewind, or TOPOS after
+        // the final character at `zv` (or when `start.pos == zv`).
+        let _ = state.prepare_before_step(buf, &limits, to, zv, None);
     }
 
-    let _: Result<(), ReachedTopos> = buf.try_for_each_emacs_byte_range_chunk(span, |chunk| {
-        let mut i = 0;
-        while i < chunk.len() {
-            // Every backend splits its text only at character boundaries
-            // (the gap, rope leaves, piece edges), so no character straddles
-            // two chunks.
-            debug_assert!(
-                chunk.len() - i >= neovm_value::emacs_char::bytes_by_char_head(chunk[i]),
-                "a buffer chunk ends inside a character"
-            );
-            let (code, len) = neovm_value::emacs_char::string_char(&chunk[i..]);
-            let ch = if code.is_byte8() {
-                MotionChar::RawByte
-            } else {
-                MotionChar::Char(char::from_u32(code.code()).unwrap_or('\u{FFFD}'))
-            };
-            scan.step(ch, len, &limits)?;
-            i += len;
+    state.finish()
+}
+
+/// Property-, composition-, truncation-, and selective-display-aware
+/// `compute-motion` scanner (`src/indent.c:1355-1843`).
+#[allow(clippy::too_many_arguments)]
+fn scan_compute_motion_with_host<H: EditHost>(
+    host: &mut H,
+    buffer_id: BufferId,
+    from_pos: EmacsBytePos,
+    to_pos: EmacsBytePos,
+    start: MotionScan,
+    limits: MotionLimits,
+    may_have_invisible: bool,
+    may_have_composition: bool,
+) -> Result<MotionScan, Flow> {
+    let mut state = ComputeMotionState::new(start, limits.tab_offset);
+    let mut next_boundary = from_pos;
+
+    loop {
+        if may_have_invisible {
+            while state.pos == next_boundary {
+                if state.reached_topos(&limits) {
+                    state.maybe_rewind_topos_continuation(&limits);
+                    break;
+                }
+                if state.pos >= to_pos {
+                    break;
+                }
+                if let Some(next_visible) = host.invisible_source_run_end(
+                    buffer_id,
+                    state.pos.get(),
+                    InvisibleRunContext::DisplayMotion,
+                )? && next_visible > state.pos.get()
+                {
+                    let new_pos = EmacsBytePos::new(next_visible);
+                    if new_pos >= to_pos {
+                        state.pos = to_pos.min(new_pos);
+                        return Ok(state.finish());
+                    }
+                    state.pos = new_pos;
+                    next_boundary = new_pos;
+                } else {
+                    let next = next_char_property_boundary_byte(
+                        &host.edit_and_vars().0.buffers,
+                        buffer_id,
+                        state.pos.get(),
+                        invisible_prop_symbol(),
+                        to_pos.get(),
+                    );
+                    next_boundary = EmacsBytePos::new(next.max(state.pos.get().saturating_add(1)));
+                }
+            }
         }
-        Ok(())
-    });
-    scan
+
+        let (edit, vars) = host.edit_and_vars();
+        let Some(buf) = edit.buffers.get(buffer_id) else {
+            break;
+        };
+        let zv = buf.accessible_emacs_byte_region().end();
+
+        if state
+            .prepare_before_step(buf, &limits, to_pos, zv, Some(&mut next_boundary))
+            .is_err()
+        {
+            break;
+        }
+
+        if may_have_composition
+            && let Some((comp_width, comp_end)) =
+                composition_run_at(vars, &edit.buffers, buffer_id, state.pos.get())
+            && comp_end > state.pos.get()
+        {
+            // Do not clamp `comp_end` to `zv`: GNU `src/indent.c:1654` advances
+            // `pos += cmp_it.nchars` so a composition extending past `to`
+            // (including under narrowing) trips `pos > to` and rewinds.
+            state.apply_composition(EmacsBytePos::new(comp_end), comp_width as i64);
+            continue;
+        }
+
+        let Some(code) = buf.char_code_after_emacs_byte_pos(state.pos) else {
+            break;
+        };
+        let len = buf
+            .char_after_emacs_byte_len(state.pos)
+            .map(|l| l.max(EmacsByteLen::new(1)).get())
+            .unwrap_or(1);
+        let ch = if !buf.get_multibyte() {
+            let b = buf.emacs_byte_at_pos(state.pos).unwrap_or(0);
+            if b < 0x80 {
+                MotionChar::Char(b as char)
+            } else {
+                MotionChar::UnibyteByte
+            }
+        } else if neovm_value::emacs_char::char_byte8_p(code) {
+            MotionChar::RawByte
+        } else {
+            MotionChar::Char(char::from_u32(code).unwrap_or('\u{FFFD}'))
+        };
+        state.apply_char(buf, ch, len, &limits, to_pos, zv, Some(&mut next_boundary));
+    }
+
+    Ok(state.finish())
 }
 
 /// (line-number-display-width &optional ON-DISPLAY) -> integer
