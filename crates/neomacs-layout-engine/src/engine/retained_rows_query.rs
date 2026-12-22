@@ -762,10 +762,7 @@ impl LayoutEngine {
         if !std::sync::Arc::ptr_eq(&base.published, &fresh) {
             return None;
         }
-        Some(WindowLayoutQuery::new(
-            query_end,
-            Some((*base.published).clone()),
-        ))
+        Some(WindowLayoutQuery::new_shared(query_end, base.published))
     }
 
     /// Reuse the window's retained `display_snapshot` for a `Position` query

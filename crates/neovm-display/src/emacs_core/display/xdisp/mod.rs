@@ -11445,7 +11445,7 @@ fn display_table_p(table: Value) -> bool {
 
 struct ResolvedPositionVisibility {
     visibility: PositionVisibility,
-    computed: Option<WindowDisplaySnapshot>,
+    computed: Option<std::sync::Arc<WindowDisplaySnapshot>>,
     source: PositionGeometrySource,
 }
 
@@ -11760,17 +11760,19 @@ fn live_position_visibility_with_snapshot(
         crate::window::WindowLayoutQueryScope::Position { target }
     });
     match eval.query_window_layout_scope(fid, wid, scope)? {
-        crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry() {
-            Some(geometry) => {
-                let visibility = measure(&geometry, None)?;
-                Ok(Some(ResolvedPositionVisibility {
-                    visibility,
-                    computed: Some(geometry),
-                    source: PositionGeometrySource::Redisplay,
-                }))
+        crate::window::WindowLayoutQueryOutcome::Ready(query) => {
+            match query.into_geometry_shared() {
+                Some(geometry) => {
+                    let visibility = measure(&geometry, None)?;
+                    Ok(Some(ResolvedPositionVisibility {
+                        visibility,
+                        computed: Some(geometry),
+                        source: PositionGeometrySource::Redisplay,
+                    }))
+                }
+                None => Ok(None),
             }
-            None => Ok(None),
-        },
+        }
         crate::window::WindowLayoutQueryOutcome::Unavailable => {
             if !retained_valid
                 && let Some(frame) = eval.frame_manager().get(fid)
@@ -13263,7 +13265,7 @@ pub fn builtin_posn_at_point(
     let window = args.get(1).copied().unwrap_or(Value::NIL);
     posn_at_x_y_impl(
         eval,
-        resolved.computed.as_ref(),
+        resolved.computed.as_deref(),
         resolved.source,
         &[Value::fixnum(x), Value::fixnum(y), window, Value::NIL],
     )
