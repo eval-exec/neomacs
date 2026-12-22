@@ -2890,3 +2890,114 @@ fn shifted_position_reuse_rejects_wrapped_continuation_forward_scroll() {
         "forward scroll onto a wrapped continuation row must not shift retained snapshot"
     );
 }
+
+#[test]
+fn published_gui_text_extent_reuses_with_face_remapping_and_disjoint_eob_overlay() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    let start_pos = neovm_edit::buffer::LispCharPos1::new(line_starts[1425] as i64);
+    let end_pos = neovm_edit::buffer::LispCharPos1::new(line_starts[1440] as i64);
+    eval.eval_str(&format!(
+        "(progn
+           (set (make-local-variable 'face-remapping-alist)
+                '((default (:foreground \"#cdd6f4\" :background \"#1e1e2e\") default)))
+           (let ((ov (make-overlay (point-max) (point-max))))
+             (overlay-put ov 'priority 100)
+             (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+           (set-window-start (selected-window) {} t)
+           (goto-char {}))",
+        line_starts[1420], line_starts[1430]
+    ))
+    .expect("setup");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: start_pos,
+        end: end_pos,
+        width: None,
+        height: None,
+    };
+    let fast = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("TextExtentGeometry");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "TextExtentGeometry must reuse published GUI matrix with unchanged face-remapping-alist and disjoint EOB overlay"
+    );
+
+    // Compare against canonical TextExtent.
+    let canonical = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::TextExtent {
+                buffer: buf_id,
+                start: start_pos,
+                end: end_pos,
+                width: None,
+                height: None,
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("canonical TextExtent");
+    assert_eq!(fast.end(), canonical.end());
+    let f_rows: Vec<_> = fast
+        .geometry()
+        .expect("fast")
+        .rows
+        .iter()
+        .map(|r| (r.row, r.y, r.height, r.end_x, r.start_buffer_pos))
+        .collect();
+    let c_rows: Vec<_> = canonical
+        .geometry()
+        .expect("canonical")
+        .rows
+        .iter()
+        .map(|r| (r.row, r.y, r.height, r.end_x, r.start_buffer_pos))
+        .collect();
+    assert_eq!(f_rows, c_rows, "reused TextExtentGeometry must match canonical row geometry");
+
+    // Negative check 1: changing face-remapping-alist without redisplay must fail closed.
+    eval.eval_str("(setq face-remapping-alist '((default (:height 1.5))))")
+        .expect("change remap");
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_none(),
+        "TextExtentGeometry must fail closed when face-remapping-alist changed after publication"
+    );
+
+    // Negative check 2: overlay overlapping [start, end] must fail closed.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    eval.eval_str(&format!(
+        "(let ((ov (make-overlay {} {})))
+           (overlay-put ov 'before-string \">>\"))",
+        start_pos.as_i64(),
+        start_pos.as_i64()
+    ))
+    .expect("add overlapping overlay");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_none(),
+        "TextExtentGeometry must fail closed when a non-face overlay overlaps [start, end]"
+    );
+}

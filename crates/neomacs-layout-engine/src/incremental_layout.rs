@@ -415,6 +415,10 @@ pub struct RetainedWindowKey {
     /// Per-window fail-closed structural fingerprint of `window.display_table`
     /// (`set-window-display-table` + in-place `aset` / glyph-vector edits).
     pub window_display_table: neovm_core::window::DisplayVarFingerprint,
+    /// Raw `Value::bits()` of buffer-local/global `face-remapping-alist`
+    /// observed when this retained matrix was built (pairs with `display_vars`
+    /// to catch both rebindings and in-place `setcar`/`setcdr` mutations).
+    pub face_remapping_alist_bits: usize,
 }
 
 /// GNU `gui_set_line_spacing` (`src/frame.c:5516-5570`): convert a frame's
@@ -683,6 +687,18 @@ impl RetainedWindowKey {
             window_display_table: evaluator.window_display_table_fingerprint_by_window(
                 neovm_core::window::WindowId(p.window_id as u64),
             ),
+            face_remapping_alist_bits: evaluator
+                .buffer_manager()
+                .get(neovm_core::buffer::BufferId(p.buffer_id))
+                .and_then(|buf| {
+                    crate::neovm_bridge::resolve_single_layout_var(
+                        buf,
+                        evaluator.variables(),
+                        crate::neovm_bridge::LayoutVar::FaceRemappingAlist,
+                    )
+                })
+                .unwrap_or(neovm_core::emacs_core::Value::NIL)
+                .bits(),
         }
     }
 
