@@ -1229,17 +1229,6 @@ impl LayoutEngine {
             return None;
         }
         let first_row_idx = body_rows[0].row;
-
-        if target >= window_start {
-            let pt = published.point_for_buffer_pos(target)?;
-            if pt.row < body_rows[start_row_idx].row
-                || !published.row_has_points(pt.row)
-                || pt.role == neovm_core::window::DisplayPointRole::OverlaidMarker
-            {
-                return None;
-            }
-        }
-
         let min_old_row = slice.first()?.row;
         let row_delta = first_row_idx
             .checked_add(row_offset)?
@@ -1271,6 +1260,21 @@ impl LayoutEngine {
         }
         if shifted_rows.is_empty() {
             return None;
+        }
+        let covers_to_body_bottom = shifted_rows
+            .last()
+            .is_some_and(|row| row.y.saturating_add(row.height) >= body_bottom);
+        let last_visible_end = shifted_rows.last().and_then(|row| row.end_buffer_pos);
+        let target_strictly_below_viewport =
+            covers_to_body_bottom && last_visible_end.is_some_and(|end| target > end);
+        if target >= window_start && !target_strictly_below_viewport {
+            let pt = published.point_for_buffer_pos(target)?;
+            if pt.row < body_rows[start_row_idx].row
+                || !published.row_has_points(pt.row)
+                || pt.role == neovm_core::window::DisplayPointRole::OverlaidMarker
+            {
+                return None;
+            }
         }
         let map_row = |old_row: i64| -> Option<i64> {
             (old_row >= min_old_row && old_row <= max_old_row)
