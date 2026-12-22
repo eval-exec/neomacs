@@ -43,6 +43,7 @@ impl<S: CatalogSource> Tracker<S> {
         Self { source, observed }
     }
 
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn source(&self) -> &S {
         &self.source
     }
