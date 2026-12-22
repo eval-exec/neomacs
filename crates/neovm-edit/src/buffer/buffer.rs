@@ -4631,6 +4631,20 @@ impl Buffer {
         )
     }
 
+    pub fn text_props_apply_property_plist_in_emacs_byte_range(
+        &mut self,
+        range: EmacsByteRange,
+        properties: &[(Value, Value)],
+        application: crate::buffer::text_props::PropertyPlistApplication,
+    ) -> bool {
+        self.text
+            .text_props_apply_property_plist_in_emacs_byte_range(
+                self.clamped_emacs_byte_range(range),
+                properties,
+                application,
+            )
+    }
+
     pub(crate) fn text_props_remove_properties_in_emacs_byte_range(
         &mut self,
         range: EmacsByteRange,
@@ -9509,6 +9523,87 @@ impl BufferManager {
             .collect();
         record_buffer_text_property_undo_entries(buf, entries);
         Some(buf.text_props_put_property_in_emacs_byte_range(byte_range, name, value))
+    }
+
+    pub(crate) fn apply_buffer_text_property_plist_in_emacs_byte_range(
+        &mut self,
+        id: BufferId,
+        byte_range: EmacsByteRange,
+        properties: &[(Value, Value)],
+        application: crate::buffer::text_props::PropertyPlistApplication,
+    ) -> Option<bool> {
+        if properties.is_empty() {
+            return Some(false);
+        }
+        if properties.len() == 1 {
+            let (name, value) = properties[0];
+            return self.put_buffer_text_property_in_emacs_byte_range(id, byte_range, name, value);
+        }
+        let has_duplicate_key = properties.len() > 32
+            || properties.iter().enumerate().any(|(i, &(name, _))| {
+                properties[i + 1..]
+                    .iter()
+                    .any(|&(other, _)| eq_value(&name, &other))
+            });
+        if has_duplicate_key {
+            let mut any_changed = false;
+            match application {
+                crate::buffer::text_props::PropertyPlistApplication::AddProperties => {
+                    for &(name, value) in properties {
+                        any_changed |= self.put_buffer_text_property_in_emacs_byte_range(
+                            id, byte_range, name, value,
+                        )?;
+                    }
+                }
+                crate::buffer::text_props::PropertyPlistApplication::PreserveSuppliedOrder => {
+                    for &(name, value) in properties.iter().rev() {
+                        any_changed |= self.put_buffer_text_property_in_emacs_byte_range(
+                            id, byte_range, name, value,
+                        )?;
+                    }
+                }
+            }
+            return Some(any_changed);
+        }
+        let buf = self.storage_mut().buffers.get_mut(&id)?;
+        let runs = buffer_text_property_undo_runs(buf, byte_range);
+        if !runs.is_empty() {
+            let record_one = |buf: &mut Buffer, name: Value, value: Value| {
+                let entries = runs
+                    .iter()
+                    .filter_map(|run| {
+                        let old_value = plist_get_eq(&run.plist, name);
+                        if old_value.is_some_and(|old_value| eq_value(&old_value, &value)) {
+                            None
+                        } else {
+                            Some(TextPropertyUndoEntry::new(
+                                name,
+                                old_value.unwrap_or(Value::NIL),
+                                run.range,
+                            ))
+                        }
+                    })
+                    .collect();
+                record_buffer_text_property_undo_entries(buf, entries);
+            };
+            match application {
+                crate::buffer::text_props::PropertyPlistApplication::AddProperties => {
+                    for &(name, value) in properties {
+                        record_one(buf, name, value);
+                    }
+                }
+                crate::buffer::text_props::PropertyPlistApplication::PreserveSuppliedOrder => {
+                    for &(name, value) in properties.iter().rev() {
+                        record_one(buf, name, value);
+                    }
+                }
+            }
+        }
+        Some(buf.text_props_apply_property_plist_in_emacs_byte_range(
+            byte_range,
+            properties,
+            application,
+        ))
     }
 
     pub(crate) fn append_buffer_text_properties(

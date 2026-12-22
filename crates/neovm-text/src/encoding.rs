@@ -8831,6 +8831,80 @@ fn coding_result_for_buffer_multibyte(
     converted
 }
 
+/// Zero-copy in-place ASCII identity eligibility check for
+/// `decode-coding-region` (GNU `coding.c:7930-7935`).
+///
+/// Returns `Some(resolved_coding_symbol)` when the bytes in `byte_range` of
+/// `buffer_id` decode identically in place with no text-property annotations,
+/// no translation table, no `:post-read-conversion` hook, and no EOL byte
+/// rewriting. Otherwise returns `None` so the caller runs the general codec.
+fn try_in_place_ascii_decode_identity<H: TextHost>(
+    ctx: &H,
+    buffer_id: neovm_edit::buffer::BufferId,
+    byte_range: neovm_edit::buffer::EmacsByteRange,
+    coding: RuntimeCodingSystem,
+) -> Option<SymId> {
+    use crate::emacs_core::coding::{EolConversion, EolType, ResolvedTranslationTables};
+
+    let disable_ascii = ctx
+        .forwarded_variable_value(intern("disable-ascii-optimization"))
+        .unwrap_or_else(|| ctx.visible_variable_value_or_nil(intern("disable-ascii-optimization")));
+    if disable_ascii.is_truthy() {
+        return None;
+    }
+    let view = ctx.coding_systems().registered_coding(coding)?;
+    if !view.ascii_compatible_p() || view.post_read_conversion().is_some() {
+        return None;
+    }
+    let coding_type = view.coding_type();
+    if coding_type != intern("utf-8") && coding_type != intern("raw-text") {
+        return None;
+    }
+    if !ResolvedTranslationTables::registered_table_is_nil(ctx, coding, false) {
+        return None;
+    }
+
+    let eol_type = view.eol_type();
+    let eol_conversion = ctx.eol_conversion();
+    let (requires_no_cr, track_lf) = match eol_type {
+        EolType::Unix => (false, false),
+        EolType::Undecided => match eol_conversion {
+            EolConversion::Inhibited => (false, false),
+            EolConversion::Enabled => (true, true),
+        },
+        EolType::Dos | EolType::Mac => return None,
+    };
+
+    let buf = ctx.buffers().get(buffer_id)?;
+    let mut has_lf = false;
+    let scan = buf.try_for_each_emacs_byte_range_chunk::<()>(byte_range, |chunk| {
+        if !chunk.is_ascii() {
+            return Err(());
+        }
+        if requires_no_cr && memchr::memchr(b'\r', chunk).is_some() {
+            return Err(());
+        }
+        if track_lf && !has_lf && memchr::memchr(b'\n', chunk).is_some() {
+            has_lf = true;
+        }
+        Ok(())
+    });
+    if scan.is_err() {
+        return None;
+    }
+
+    let resolved = match eol_type {
+        EolType::Unix => coding,
+        EolType::Undecided => {
+            let sample: &[u8] = if has_lf { b"\n" } else { b"" };
+            let resolution = eol_type.resolve_for_decode(sample, eol_conversion);
+            adjusted_coding_name(ctx.coding_systems(), coding, resolution)
+        }
+        EolType::Dos | EolType::Mac => unreachable!("excluded above"),
+    };
+    Some(resolved.symbol())
+}
+
 fn builtin_coding_region<H: TextHost>(
     ctx: &mut H,
     args: &[Value],
@@ -8868,12 +8942,10 @@ fn builtin_coding_region<H: TextHost>(
     let generic_in_place = matches!(destination, Some(None))
         && !(direction == CodingDirection::Decode && is_emacs_mule(ctx, coding));
     if generic_in_place {
-        let deferred = std::rc::Rc::new(std::cell::Cell::new(None));
-        let deferred_for_produce = std::rc::Rc::clone(&deferred);
+        let deferred_post_read = std::cell::Cell::new(None);
         // `code_convert_region` publishes this name only after the object
         // function's hooks (coding.c:9496). The produce closure records it.
-        let region_symbol = std::rc::Rc::new(std::cell::Cell::new(None));
-        let region_symbol_for_produce = std::rc::Rc::clone(&region_symbol);
+        let region_symbol = std::cell::Cell::new(None);
         // A same-buffer encode with a Lisp pre-write deletes through both
         // hooks before the hook runs (coding.c:8349-8353). The native utf-7
         // and HZ codecs subsume their built-in hook symbols and keep the
@@ -8892,15 +8964,48 @@ fn builtin_coding_region<H: TextHost>(
             direction.gap_role(),
             protocol,
             |ctx, source| {
-                let text = source
-                    .as_lisp_string()
-                    .ok_or_else(|| {
-                        signal(
-                            LispCondition::WrongTypeArgument,
-                            vec![Value::symbol("stringp"), source],
-                        )
-                    })?
-                    .clone();
+                let text = match source {
+                    neovm_edit::emacs_core::editfns::CodingRegionSource::PreparedRange {
+                        range: prepared,
+                        identity_token,
+                    } => {
+                        if direction == CodingDirection::Decode
+                            && let Some(resolved_sym) = try_in_place_ascii_decode_identity(
+                                ctx,
+                                current_id,
+                                prepared.byte_range(),
+                                coding,
+                            )
+                        {
+                            region_symbol.set(Some(resolved_sym));
+                            return Ok(
+                                neovm_edit::emacs_core::editfns::CodingReplacement::in_place_identity(
+                                    identity_token,
+                                    neovm_edit::emacs_core::editfns::ProducedChars::new(
+                                        prepared.char_len().get() as i64,
+                                    ),
+                                ),
+                            );
+                        }
+                        ctx.buffers()
+                            .get(current_id)
+                            .ok_or_else(|| {
+                                signal("error", vec![Value::string("Selecting deleted buffer")])
+                            })?
+                            .buffer_substring_lisp_string_range(prepared.byte_range())
+                    }
+                    neovm_edit::emacs_core::editfns::CodingRegionSource::RootedString(rooted) => {
+                        rooted
+                            .as_lisp_string()
+                            .ok_or_else(|| {
+                                signal(
+                                    LispCondition::WrongTypeArgument,
+                                    vec![Value::symbol("stringp"), rooted],
+                                )
+                            })?
+                            .clone()
+                    }
+                };
                 let target_multibyte = ctx
                     .buffers()
                     .get(current_id)
@@ -8917,8 +9022,8 @@ fn builtin_coding_region<H: TextHost>(
                         direction == CodingDirection::Decode,
                     )?;
                 let _written = written;
-                deferred_for_produce.set(hook);
-                region_symbol_for_produce.set(resolved);
+                deferred_post_read.set(hook);
+                region_symbol.set(resolved);
                 let decoded = result.as_lisp_string().ok_or_else(|| {
                     signal(
                         LispCondition::WrongTypeArgument,
@@ -8932,13 +9037,13 @@ fn builtin_coding_region<H: TextHost>(
                 // length for the character count.
                 let logical = produced.unwrap_or(decoded.schars() as i64);
                 let stored = coding_result_for_buffer_multibyte(decoded, target_multibyte);
-                Ok(neovm_edit::emacs_core::editfns::CodingReplacement {
-                    text: Value::heap_string(stored),
-                    produced: neovm_edit::emacs_core::editfns::ProducedChars::new(logical),
-                })
+                Ok(neovm_edit::emacs_core::editfns::CodingReplacement::text(
+                    Value::heap_string(stored),
+                    neovm_edit::emacs_core::editfns::ProducedChars::new(logical),
+                ))
             },
             |ctx, at, inserted| {
-                let Some(hook) = deferred.take() else {
+                let Some(hook) = deferred_post_read.take() else {
                     return Ok(inserted);
                 };
                 // coding.c:8190 sets the current buffer's point to `dst_pos`

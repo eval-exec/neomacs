@@ -2897,15 +2897,14 @@ pub(crate) fn builtin_add_text_properties_in_buffers(
     let Some(byte_range) = validate_buffer_property_range(buf, beg, end, args[0], args[1])? else {
         return Ok(Value::NIL);
     };
-    let mut any_changed = false;
-    for (name, val) in pairs {
-        if buffers
-            .put_buffer_text_property_in_emacs_byte_range(buf_id, byte_range, name, val)
-            .unwrap_or(false)
-        {
-            any_changed = true;
-        }
-    }
+    let any_changed = buffers
+        .apply_buffer_text_property_plist_in_emacs_byte_range(
+            buf_id,
+            byte_range,
+            &pairs,
+            PropertyPlistApplication::AddProperties,
+        )
+        .unwrap_or(false);
     if any_changed {
         let _ = buffers.record_buffer_text_property_modification(buf_id, byte_range);
     }

@@ -6442,6 +6442,30 @@ impl TextPropertyTable {
         properties: &[(Value, Value)],
         application: PropertyPlistApplication,
     ) -> bool {
+        if range.is_empty() || properties.is_empty() {
+            return false;
+        }
+        if properties.len() == 1 {
+            let (name, value) = properties[0];
+            return self.put_property_for_object_len_raw(range, object_len, name, value);
+        }
+        // Single-pass walk when all property names are distinct (the common
+        // `add-text-properties` / `propertize` case): descends and splits the
+        // interval tree once instead of `properties.len()` times.
+        let has_duplicate_key = properties.len() > 32
+            || properties.iter().enumerate().any(|(i, &(name, _))| {
+                properties[i + 1..]
+                    .iter()
+                    .any(|&(other, _)| eq_value(&name, &other))
+            });
+        if !has_duplicate_key {
+            return self.apply_distinct_property_plist_for_object_len_raw(
+                range,
+                object_len,
+                properties,
+                application,
+            );
+        }
         let mut changed = false;
         let mut apply = |&(name, value): &(Value, Value)| {
             changed |= self.put_property_for_object_len_raw(range, object_len, name, value);
@@ -6453,6 +6477,147 @@ impl TextPropertyTable {
             }
         }
         changed
+    }
+
+    fn apply_distinct_property_plist_for_object_len_raw(
+        &mut self,
+        range: CharRange,
+        object_len: CharLen,
+        properties: &[(Value, Value)],
+        application: PropertyPlistApplication,
+    ) -> bool {
+        self.bump_mutation_tick();
+        let mut any_syntax_relevant = false;
+        for &(name, _) in properties {
+            self.property_names.get_mut().observe(name);
+            if Self::name_is_syntax_relevant(name) {
+                any_syntax_relevant = true;
+            }
+        }
+        if any_syntax_relevant {
+            self.syntax_prop_tick += 1;
+        }
+        let (changed, written) =
+            self.apply_distinct_property_plist_walk(range, object_len, properties, application);
+        self.note_interval_tree_presence();
+        if any_syntax_relevant {
+            let noted = written.unwrap_or_else(|| CharRange::new(range.start(), range.start()));
+            self.syntax_ranges_note_put(noted);
+        }
+        if changed {
+            self.mark_journal_dirty();
+        }
+        changed
+    }
+
+    fn apply_distinct_property_plist_walk(
+        &mut self,
+        range: CharRange,
+        object_len: CharLen,
+        properties: &[(Value, Value)],
+        application: PropertyPlistApplication,
+    ) -> (bool, Option<CharRange>) {
+        self.intervals
+            .ensure_cover(CharPos0::ZERO.add_len(object_len).max(range.end()));
+
+        let Some((seat_start, mut id)) = self.intervals.find_id(range.start()) else {
+            return (false, None);
+        };
+        let has_all_properties = |plist: Value| {
+            properties.iter().all(|&(name, value)| {
+                plist_value_get(plist, name).is_some_and(|existing| eq_value(&existing, &value))
+            })
+        };
+        let apply_all_to_node = |table: &mut Self, node_id: IntervalId| -> bool {
+            let previous = table.intervals.nodes[node_id].plist;
+            let mut node_changed = false;
+            match application {
+                PropertyPlistApplication::AddProperties => {
+                    for &(name, value) in properties {
+                        node_changed |= plist_value_put_replace(
+                            &mut table.intervals.nodes[node_id].plist,
+                            name,
+                            value,
+                            &table.plist_revisions,
+                        );
+                    }
+                }
+                PropertyPlistApplication::PreserveSuppliedOrder => {
+                    for &(name, value) in properties.iter().rev() {
+                        node_changed |= plist_value_put_replace(
+                            &mut table.intervals.nodes[node_id].plist,
+                            name,
+                            value,
+                            &table.plist_revisions,
+                        );
+                    }
+                }
+            }
+            if node_changed {
+                table.intervals.refresh_written_plist(node_id, previous);
+            }
+            node_changed
+        };
+
+        let mut node_start = seat_start;
+        let mut node_end = self.intervals.interval_end(node_start, id);
+        if has_all_properties(self.intervals.nodes[id].plist) {
+            loop {
+                if node_end >= range.end() {
+                    return (false, None);
+                }
+                let Some(next) = self.intervals.next_id(id) else {
+                    return (false, None);
+                };
+                id = next;
+                node_start = node_end;
+                node_end = self.intervals.interval_end(node_start, id);
+                if !has_all_properties(self.intervals.nodes[id].plist) {
+                    break;
+                }
+            }
+        } else if seat_start < range.start() {
+            let original = self.intervals.nodes[id].plist;
+            let right = self
+                .intervals
+                .node_shaped_like(id, copy_plist_value(original));
+            let right_id =
+                self.intervals
+                    .split_node_right_raw(id, node_start, range.start(), right);
+            self.intervals.balance_after_split(id);
+            id = right_id;
+            node_start = range.start();
+        }
+
+        let written_start = node_start;
+        let mut changed = false;
+        loop {
+            if node_end >= range.end() {
+                if has_all_properties(self.intervals.nodes[id].plist) {
+                    let written = (written_start < node_start)
+                        .then(|| CharRange::new(written_start, node_start));
+                    return (changed, written);
+                }
+                if node_end > range.end() {
+                    let original = self.intervals.nodes[id].plist;
+                    let right = self.intervals.node_shaped_like(id, original);
+                    self.intervals
+                        .split_node_right_raw(id, node_start, range.end(), right);
+                    let copied = copy_plist_value(original);
+                    self.intervals.set_node_plist_from_copy(id, copied);
+                    self.intervals.balance_after_split(id);
+                }
+                changed |= apply_all_to_node(self, id);
+                return (changed, Some(CharRange::new(written_start, range.end())));
+            }
+            changed |= apply_all_to_node(self, id);
+            let Some(next) = self.intervals.next_id(id) else {
+                return (changed, Some(CharRange::new(written_start, node_end)));
+            };
+            id = next;
+            node_start = node_end;
+            node_end = self.intervals.interval_end(node_start, id);
+        }
     }
 
     fn put_property_for_object_len_raw(

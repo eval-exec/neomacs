@@ -401,6 +401,9 @@ pub struct CompiledPattern {
     /// Immutable whole-literal codes for bounded folded searches (CL2 knob).
     short_literal: Option<short_literal::Literal>,
 
+    /// Precompiled fast path for single ASCII character-class `+` runs (`[^ ]+`, `[0-9]+`, …).
+    simple_char_class_run: Option<simple_char_class_run::SimpleCharClassRun>,
+
     /// The zero-width anchor every path from the start meets before it
     /// consumes anything ([`start_anchor`]), when that is more than the first
     /// opcode shows (`\(?:^a\|^b\)`).  Computed only under
@@ -584,6 +587,9 @@ pub struct CompiledPattern {
 
     /// Immutable whole-literal codes for bounded folded searches (CL2 knob).
     short_literal: Option<short_literal::Literal>,
+
+    /// Precompiled fast path for single ASCII character-class `+` runs (`[^ ]+`, `[0-9]+`, …).
+    simple_char_class_run: Option<simple_char_class_run::SimpleCharClassRun>,
 
     /// The zero-width anchor every path from the start meets before it
     /// consumes anything ([`start_anchor`]), when that is more than the first
@@ -1157,6 +1163,7 @@ impl CompiledPattern {
             rewind: RewindView::Buffer,
             prefilter: std::cell::OnceCell::new(),
             short_literal: None,
+            simple_char_class_run: None,
             start_anchor: StartAnchor::None,
             dfa: dfa::DfaCell::default(),
         }
@@ -3090,6 +3097,7 @@ pub(crate) fn regex_compile_lisp_with_options(
     );
 
     buf.short_literal = short_literal::Literal::compile(&buf);
+    buf.simple_char_class_run = simple_char_class_run::SimpleCharClassRun::compile(&buf);
 
     // Anchors behind alternations (P3.3 Stage 0), for the search's
     // line-start scan; opt-in until measured.
@@ -11179,6 +11187,12 @@ pub(crate) fn re_search_with_quit(
     {
         return result;
     }
+    if !fastmap_force_disabled()
+        && let Some(run) = &pattern.simple_char_class_run
+        && let Some(result) = run.search_contiguous(pattern, text, start, range)
+    {
+        return result;
+    }
     // One scratch for the whole search (see re_match_candidate_in): lease
     // the per-thread one out of its cell for the duration (its Vec capacity
     // moves with it, nothing allocates) and hand it back on every exit; a
@@ -11962,6 +11976,12 @@ fn re_search_haystack<H: Haystack + ?Sized>(
     if !fastmap_force_disabled()
         && let Some(literal) = &pattern.short_literal
         && let Some(result) = literal.search(pattern, text, start, range)
+    {
+        return result;
+    }
+    if !fastmap_force_disabled()
+        && let Some(run) = &pattern.simple_char_class_run
+        && let Some(result) = run.search_haystack(pattern, text, start, range)
     {
         return result;
     }
@@ -12839,6 +12859,9 @@ mod suffix_literal;
 #[path = "short_literal.rs"]
 mod short_literal;
 
+#[path = "simple_char_class_run.rs"]
+mod simple_char_class_run;
+
 #[cfg(test)]
 #[path = "tests/split_gap_fast_paths_test.rs"]
 mod split_gap_fast_paths_tests;
@@ -12846,6 +12869,10 @@ mod split_gap_fast_paths_tests;
 #[cfg(test)]
 #[path = "tests/short_literal_test.rs"]
 mod short_literal_tests;
+
+#[cfg(test)]
+#[path = "tests/simple_char_class_run_test.rs"]
+mod simple_char_class_run_tests;
 
 #[cfg(test)]
 #[path = "tests/opcode_decode_test.rs"]
