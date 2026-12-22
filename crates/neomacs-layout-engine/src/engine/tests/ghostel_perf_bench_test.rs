@@ -3069,3 +3069,110 @@ fn project_shifted_body_preserves_window_metadata_and_test_policy() {
     assert!(projected.logical_cursor.is_none());
     assert!(projected.layout_freshness.is_none());
 }
+
+#[test]
+fn backward_scroll_position_reuses_cached_text_extent_geometry_prefix() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[1425];
+    let start_bwd = line_starts[1424];
+    let pt_pos = line_starts[1435];
+    let target = neovm_edit::buffer::LispCharPos1::new(pt_pos as i64);
+    let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
+
+    let fast_pt = {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn
+               (set (make-local-variable 'mode-line-format)
+                    '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+               (set-window-start (selected-window) {start0} t)
+               (goto-char {pt_pos}))"
+        ))
+        .expect("setup");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        // Measure the newly exposed line via TextExtentGeometry (as
+        // `window-text-pixel-size` does during `pixel-scroll-precision-scroll-up-page`).
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: neovm_edit::buffer::LispCharPos1::new(start_bwd as i64),
+                    end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                    width: Some(1168),
+                    height: None,
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("TextExtentGeometry prefix");
+
+        eval.eval_str(&format!("(set-window-start (selected-window) {start_bwd} t)"))
+            .expect("bwd start");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 9.0, true, true)
+            .expect("set vscroll");
+
+        let q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("bwd Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Reused,
+            "backward-scroll Position must reuse cached TextExtentGeometry prefix"
+        );
+        q.geometry().expect("geom").point_for_buffer_pos(target)
+    };
+
+    let canonical_pt = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn
+               (set (make-local-variable 'mode-line-format)
+                    '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+               (set-window-start (selected-window) {start_bwd} t)
+               (goto-char {pt_pos}))"
+        ))
+        .expect("ref setup");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 9.0, true, true)
+            .expect("ref vscroll");
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("ref Position");
+        assert_eq!(cold.query_body_cache_state, QueryBodyCacheState::Produced);
+        q.geometry().expect("ref geom").point_for_buffer_pos(target)
+    };
+
+    assert_eq!(
+        fast_pt, canonical_pt,
+        "backward-scroll Position via cached TextExtentGeometry prefix must match canonical"
+    );
+}

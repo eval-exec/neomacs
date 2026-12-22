@@ -73,6 +73,59 @@ fn snapshot_fits(snapshot: &WindowDisplaySnapshot) -> bool {
         && snapshot.point_count() <= MAX_POINTS
 }
 
+/// Returns `true` when `[start, end)` contains no RTL script or bidirectional
+/// formatting control characters (so `TextExtentGeometry`'s `bidi_p = false`
+/// produces identical row breaks and pixel heights to normal bidi layout).
+fn span_has_no_rtl_or_bidi_controls(
+    buffer: &neovm_core::buffer::Buffer,
+    start: LispCharPos1,
+    end: LispCharPos1,
+) -> bool {
+    let Ok(char_len) = usize::try_from(end.as_i64() - start.as_i64()) else {
+        return false;
+    };
+    if char_len > 4096 {
+        return false;
+    }
+    let start_byte = buffer.lisp_pos_to_emacs_byte_pos(start);
+    let end_byte = buffer.lisp_pos_to_emacs_byte_pos(end);
+    if !buffer.get_multibyte() || end_byte.get().saturating_sub(start_byte.get()) == char_len {
+        return true;
+    }
+    let mut pos = start_byte;
+    while pos < end_byte {
+        let Some(code) = buffer.char_code_after_emacs_byte_pos(pos) else {
+            return false;
+        };
+        if code > 0x10FFFF
+            || matches!(
+                code,
+                0x0590..=0x08FF
+                    | 0x200E..=0x200F
+                    | 0x202A..=0x202E
+                    | 0x2066..=0x2069
+                    | 0xFB1D..=0xFDFF
+                    | 0xFE70..=0xFEFF
+                    | 0x10800..=0x10FFF
+                    | 0x1E800..=0x1EFFF
+            )
+        {
+            return false;
+        }
+        let step = if code < 0x80 {
+            1
+        } else if code < 0x800 {
+            2
+        } else if code < 0x10000 {
+            3
+        } else {
+            4
+        };
+        pos = neovm_core::buffer::EmacsBytePos::new(pos.get() + step);
+    }
+    true
+}
+
 fn query_source_start(scope: WindowLayoutQueryScope, window_start: LispCharPos1) -> LispCharPos1 {
     match scope {
         WindowLayoutQueryScope::Viewport | WindowLayoutQueryScope::Position { .. } => window_start,
@@ -213,6 +266,7 @@ impl QueryCache {
         start: neovm_core::buffer::LispCharPos1,
         end: neovm_core::buffer::LispCharPos1,
         point_move_affects_geometry: bool,
+        text_body_width: i64,
     ) -> Option<CachedPrefixMetrics> {
         if start >= end {
             return None;
@@ -224,17 +278,36 @@ impl QueryCache {
         let current =
             evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buffer_id)?;
         self.entries.iter().rev().find_map(|entry| {
+            let text_extent_limits = match entry.scope {
+                WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: scope_buf,
+                    width,
+                    height,
+                    ..
+                } if scope_buf == buffer_id => Some((width, height)),
+                _ => None,
+            };
+            let is_text_extent = text_extent_limits.is_some();
             if entry.frame != frame
                 || entry.window != window
-                || entry.row_coverage != QueryRowCoverage::Complete
-                || !matches!(
-                    entry.scope,
-                    WindowLayoutQueryScope::Rows { .. }
-                        | WindowLayoutQueryScope::RowGeometry { .. }
-                        | WindowLayoutQueryScope::Pixels { .. }
-                        | WindowLayoutQueryScope::PixelsGeometry { .. }
-                )
+                || (!is_text_extent && entry.row_coverage != QueryRowCoverage::Complete)
+                || (!is_text_extent
+                    && !matches!(
+                        entry.scope,
+                        WindowLayoutQueryScope::Rows { .. }
+                            | WindowLayoutQueryScope::RowGeometry { .. }
+                            | WindowLayoutQueryScope::Pixels { .. }
+                            | WindowLayoutQueryScope::PixelsGeometry { .. }
+                    ))
             {
+                return None;
+            }
+            if let Some((width_limit, _)) = text_extent_limits
+                && width_limit.is_some_and(|w| (w as i64) < text_body_width)
+            {
+                return None;
+            }
+            if is_text_extent && !span_has_no_rtl_or_bidi_controls(buffer, start, end) {
                 return None;
             }
             let (query, collections) = match &entry.payload {
@@ -242,7 +315,7 @@ impl QueryCache {
                 Payload::Certified(_) => return None,
             };
             let snapshot = query.geometry()?;
-            if !snapshot.regions_materialized
+            if (!is_text_extent && !snapshot.regions_materialized)
                 || !snapshot.chrome_strings.is_empty()
                 || snapshot.display_when_status
                     != neovm_core::window::SnapshotDisplayWhenStatus::NoSites
@@ -324,6 +397,7 @@ impl QueryCache {
                     || row.y != expected_y
                     || !row.end_source.is_buffer()
                     || row.truncated_end_buffer_pos.is_some()
+                    || (is_text_extent && row.end_x > text_body_width)
                 {
                     return None;
                 }
@@ -331,19 +405,17 @@ impl QueryCache {
                 total_height = total_height.checked_add(row.height)?;
                 expected_row = expected_row.checked_add(1)?;
                 expected_y = expected_y.checked_add(row.height)?;
-                // Require a certified subsequent restart row at `end` on the
-                // exact expected row index and `y`: this simultaneously proves
-                // a clean non-continued newline restart at `end` and exact
-                // integer vertical translation (`query_translation_is_exact`).
                 if let Some(next) = body_rows.get(first + idx + 1) {
                     if next.start_buffer_pos == Some(end) {
-                        if next.row == expected_row
-                            && next.y == expected_y
-                            && entry
-                                .restart_rows
-                                .iter()
-                                .any(|(anchor, index)| *anchor == end && *index == next.row)
-                        {
+                        let height_ok = text_extent_limits
+                            .and_then(|(_, h)| h)
+                            .is_none_or(|h| total_height < h.get() as i64);
+                        let restart_ok = entry
+                            .restart_rows
+                            .iter()
+                            .any(|(anchor, index)| *anchor == end && *index == next.row)
+                            || (is_text_extent && query.end() == end && height_ok);
+                        if next.row == expected_row && next.y == expected_y && restart_ok {
                             return Some(CachedPrefixMetrics {
                                 rows: count,
                                 height: total_height,

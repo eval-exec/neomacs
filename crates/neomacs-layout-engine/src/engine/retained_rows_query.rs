@@ -1180,6 +1180,7 @@ impl LayoutEngine {
                         window_start,
                         old_window_start,
                         point_affects_geom,
+                        layout.regions().text_body.width.floor() as i64,
                     )?;
                     if new_top_y > body_top
                         || new_top_y.checked_add(prefix.first_row_height)? <= body_top

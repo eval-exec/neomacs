@@ -9121,7 +9121,11 @@ impl LayoutEngine {
                 // `query_cache`, and `TextExtent` is never cached either. Skip
                 // `collection_reads::capture_normalized` so these walks do not record
                 // every property cons read.
-                let skip_collection_capture = text_extent
+                let remember_text_extent_prefix = matches!(
+                    scope,
+                    neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry { .. }
+                );
+                let skip_collection_capture = (text_extent && !remember_text_extent_prefix)
                     || matches!(
                         scope,
                         neovm_core::window::WindowLayoutQueryScope::RowsUntil { .. }
@@ -9322,7 +9326,11 @@ impl LayoutEngine {
                     // epoch/source/read-set revalidation and native insertion.
                     self.query_cache.remember_certified(evaluator, candidate);
                 }
-            } else if !text_extent
+            } else if (!text_extent
+                || matches!(
+                    scope,
+                    neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry { .. }
+                ))
                 && self.query_body_cache_state == QueryBodyCacheState::Produced
                 && let Some(collections) = collections
             {
