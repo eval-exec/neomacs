@@ -2749,7 +2749,7 @@ fn module_pipe_service_polling_is_nonblocking_before_write_and_services_data() {
                 threads,
                 None,
                 ConnectionProcessCodingVariables::unbound(),
-                vec![
+                &[
                     Value::keyword(":name"),
                     Value::string("module-service-idle"),
                     Value::keyword(":buffer"),
@@ -2936,7 +2936,7 @@ fn module_channel_fd_is_writable_through_system_ucrtbase() {
         &threads,
         None,
         ConnectionProcessCodingVariables::unbound(),
-        vec![
+        &[
             Value::keyword(":name"),
             Value::string("module-ucrt-channel"),
             Value::keyword(":buffer"),
