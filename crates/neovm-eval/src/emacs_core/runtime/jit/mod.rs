@@ -1059,6 +1059,17 @@ pub(crate) trait RuntimeStateTieringExt {
     /// call sites use this; the unsized `dispatch` is the flat rule (tests,
     /// tiny bodies).
     fn dispatch_sized(&self, ops_len: usize) -> Plan;
+    /// True when entry tier-up is currently held back by a `NotProfitable`
+    /// deferral (`profit_deferred_heat > 0 && heat < profit_deferred_heat`).
+    #[cfg(feature = "jit")]
+    fn is_profit_deferred(&self) -> bool;
+    /// Adaptive-mode fast path for cached `PreparedByteCode` calls: when the
+    /// callee has no armed leaf under `leaf_epoch`, is not AOT-prewarmed, and
+    /// advancing heat by one still selects `Plan::Interpret`, commit the heat
+    /// increment, record the dispatch stat, and return `true`. Otherwise leave
+    /// heat untouched and return `false` so the full tier dispatcher runs.
+    #[cfg(feature = "jit")]
+    fn try_consume_adaptive_interpret_call(&self, ops_len: usize, leaf_epoch: u64) -> bool;
     #[cfg(any(test, feature = "test-support"))]
     fn dispatch(&self) -> Plan;
     /// This function's compiled-cache id, assigning a fresh process-unique one
@@ -1075,6 +1086,9 @@ pub(crate) trait RuntimeStateTieringExt {
     fn compiled_id(&self) -> Option<u64>;
     /// True once this function has crossed the tier-up threshold.
     fn is_hot(&self) -> bool;
+    /// Whether this function's heat has reached the size-scaled threshold for
+    /// `ops_len` instructions (matching [`Self::dispatch_sized`]).
+    fn is_hot_for_ops(&self, ops_len: usize) -> bool;
     /// Current invocation count.
     /// Advance the call heat by one (what `dispatch_sized` does before its
     /// tier decision) and return the new value — the direct stack entry keeps
@@ -1342,15 +1356,11 @@ impl RuntimeStateTieringExt for RuntimeState {
     /// whole compile inside one fontification for nothing. V8's interrupt
     /// budget is the precedent for scaling tier-up by bytecode length.
     ///
-    /// 512 since 2026-09-15 (was 64), with [`Self::MAX_TIER_OPS`] raised to
-    /// 4096: the byte compiler's workhorses are big and called tens of times
-    /// per file — `byte-optimize-lapcode` is 2,528 ops and ~64 calls, which at
-    /// 64 ops a unit needed 39,000 calls, and `byte-compile-out-toplevel` (288
-    /// ops) was over the old cap — so they never left the interpreter. elb
-    /// bytecomp -11.5% instructions (50 compiles: 19.83G -> 17.54G, GNU
-    /// 16.0G), org-editing -3.7%, org-editing-heavy -0.7%; the other ELB rows
-    /// within noise; a 3-file compile pays +4.7% in compile time.
-    const SIZE_UNIT: u32 = 512;
+    /// 32 (was 512 / 64), with [`Self::MAX_TIER_OPS`] at 4096: keeps small hot
+    /// helpers (`<= 32` ops) at the flat `hot_threshold()` while proportionally
+    /// scaling larger bodies so medium cold callers do not stall compilation
+    /// during short interactive or Org-navigation runs.
+    const SIZE_UNIT: u32 = 32;
 
     /// Default [`retier_heat`] factor: a leaf compiled with the fast register
     /// allocator (`lowering::RegallocChoice::Fast`) is rebuilt with the full
@@ -1453,10 +1463,10 @@ impl RuntimeStateTieringExt for RuntimeState {
         }
         let threshold = hot_threshold();
         let unit = size_unit();
-        let factor = if unit == 0 {
+        let factor = if unit == 0 || ops_len <= unit as usize {
             1
         } else {
-            u32::try_from(ops_len / unit as usize)
+            u32::try_from(ops_len.div_ceil(unit as usize))
                 .unwrap_or(u32::MAX)
                 .max(1)
         };
@@ -1468,6 +1478,123 @@ impl RuntimeStateTieringExt for RuntimeState {
         #[cfg(feature = "jit")]
         super::jit::stats::record_dispatch(matches!(plan, Plan::Compiled));
         plan
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline]
+    fn is_profit_deferred(&self) -> bool {
+        self.tier_up_deferred(self.heat_ref().load(Ordering::Relaxed))
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn try_consume_adaptive_interpret_call(&self, ops_len: usize, leaf_epoch: u64) -> bool {
+        #[derive(Clone, Copy)]
+        enum SizeUnitDivisor {
+            Disabled,
+            PowerOfTwo { shift: u32, mask: usize },
+            General(usize),
+        }
+
+        impl SizeUnitDivisor {
+            fn from_u32(unit: u32) -> Self {
+                let unit = unit as usize;
+                if unit == 0 {
+                    Self::Disabled
+                } else if unit.is_power_of_two() {
+                    Self::PowerOfTwo {
+                        shift: unit.trailing_zeros(),
+                        mask: unit - 1,
+                    }
+                } else {
+                    Self::General(unit)
+                }
+            }
+
+            #[inline(always)]
+            fn factor(self, ops_len: usize) -> u32 {
+                match self {
+                    Self::Disabled => 1,
+                    Self::PowerOfTwo { shift, mask } => {
+                        if ops_len <= mask + 1 {
+                            1
+                        } else {
+                            u32::try_from((ops_len.saturating_add(mask)) >> shift)
+                                .unwrap_or(u32::MAX)
+                                .max(1)
+                        }
+                    }
+                    Self::General(unit) => {
+                        if ops_len <= unit {
+                            1
+                        } else {
+                            u32::try_from(ops_len.div_ceil(unit))
+                                .unwrap_or(u32::MAX)
+                                .max(1)
+                        }
+                    }
+                }
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        struct AdaptiveTierConfig {
+            enabled: bool,
+            threshold: u32,
+            size_unit: SizeUnitDivisor,
+            max_tier_ops: u32,
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if jit_forced_off_for_test() {
+            return true;
+        }
+        static CONFIG: OnceLock<AdaptiveTierConfig> = OnceLock::new();
+        let cfg = *CONFIG.get_or_init(|| AdaptiveTierConfig {
+            enabled: !matches!(
+                std::env::var("NEOVM_JIT").ok().as_deref(),
+                Some("0" | "off" | "false" | "no")
+            ),
+            threshold: hot_threshold(),
+            size_unit: SizeUnitDivisor::from_u32(size_unit()),
+            max_tier_ops: max_tier_ops(),
+        });
+        if !cfg.enabled {
+            return true;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if self.force_interpret_loaded_for_test() {
+            return true;
+        }
+        if self.armed_leaf_word(leaf_epoch).is_some()
+            || self.aot_prewarmed_ref().load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        let now = self.heat_ref().load(Ordering::Relaxed).saturating_add(1);
+        // Fast path for cold functions below the base threshold: since every
+        // size-scaling factor is >= 1, `now < cfg.threshold` already implies
+        // `now < cfg.threshold * factor`, skipping `native_rejected`,
+        // `tier_up_deferred`, `max_tier_ops`, and size-unit division on every
+        // cold call (except when `profit_deferred_heat` is armed).
+        let profit_deferred = self.profit_deferred_heat_ref().load(Ordering::Relaxed);
+        let interpret = if profit_deferred == 0 && now < cfg.threshold {
+            true
+        } else if self.native_rejected() || self.tier_up_deferred(now) {
+            true
+        } else if profit_deferred != 0 {
+            false
+        } else if cfg.max_tier_ops != 0 && ops_len > cfg.max_tier_ops as usize {
+            true
+        } else {
+            let factor = cfg.size_unit.factor(ops_len);
+            now < cfg.threshold.saturating_mul(factor)
+        };
+        if !interpret {
+            return false;
+        }
+        self.heat_ref().store(now, Ordering::Relaxed);
+        super::jit::stats::record_dispatch(false);
+        true
     }
 
     #[inline]
@@ -1546,6 +1673,23 @@ impl RuntimeStateTieringExt for RuntimeState {
             return false;
         }
         self.heat_ref().load(Ordering::Relaxed) >= hot_threshold()
+    }
+
+    #[inline]
+    fn is_hot_for_ops(&self, ops_len: usize) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.force_interpret_loaded_for_test() {
+            return false;
+        }
+        let unit = size_unit() as usize;
+        let factor = if unit == 0 || ops_len <= unit {
+            1
+        } else {
+            u32::try_from(ops_len.div_ceil(unit))
+                .unwrap_or(u32::MAX)
+                .max(1)
+        };
+        self.heat_ref().load(Ordering::Relaxed) >= hot_threshold().saturating_mul(factor)
     }
 
     /// Current invocation count.

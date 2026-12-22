@@ -335,6 +335,27 @@ impl<'a> BorrowedIntervalPlist<'a> {
 /// Probe related property names at one character, seating its interval on
 /// demand. Subsequent probes read the actual plist of the same interval.
 #[doc(hidden)]
+/// Result of a single-descent text-property display-stop probe at one character
+/// position when overlays, `char-property-alias-alist`, and
+/// `default-text-properties` are absent.
+#[derive(Clone, Copy, Debug)]
+pub enum DirectDisplayStop {
+    /// Neither `invisible`, `display`, `composition`, nor `category` is present
+    /// in the interval covering `pos`. `until_char` is the exclusive end of
+    /// that interval (`None` when the table is empty or `pos` is past the end).
+    Clear { until_char: Option<CharPos0> },
+    /// At least one display-stop or `category` property is present in the
+    /// interval covering `pos`.
+    HasRelevantProp {
+        /// Direct `invisible` property value in this interval, if present.
+        invisible: Option<Value>,
+        /// Whether `category` is present (requiring plist resolution on the category).
+        has_category: bool,
+        /// Exclusive end of this interval.
+        until_char: CharPos0,
+    },
+}
+
 pub struct PointPropertyRead<'a> {
     table: &'a TextPropertyTable,
     pos: CharPos0,
@@ -342,6 +363,22 @@ pub struct PointPropertyRead<'a> {
 }
 
 impl PointPropertyRead<'_> {
+    /// True when the text-property interval at `self.pos` carries an empty
+    /// (`nil`) plist (or the object has no interval tree at all).
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        if !self.table.interval_tree_present() {
+            return true;
+        }
+        let Some(node) = *self
+            .node
+            .get_or_init(|| self.table.find_interval(self.pos).map(|(_, node)| node))
+        else {
+            return true;
+        };
+        node.plist.is_nil()
+    }
+
     #[inline]
     pub fn get(&self, name: Value) -> Option<Value> {
         if self.node.get().is_none() && self.table.can_prove_name_absent_without_plist_read(name) {
@@ -554,10 +591,22 @@ impl WatchedPropFlags {
     const FONT_LOCK_FACE: Self = Self(1 << 7);
 
     const SYNTAX_MASK: u8 = Self::SYNTAX_TABLE.0 | Self::CATEGORY.0;
+    const DISPLAY_STOP_MASK: u8 =
+        Self::INVISIBLE.0 | Self::DISPLAY.0 | Self::COMPOSITION.0 | Self::CATEGORY.0;
 
     #[inline(always)]
     const fn has_syntax(self) -> bool {
         (self.0 & Self::SYNTAX_MASK) != 0
+    }
+
+    #[inline(always)]
+    const fn has_display_stop(self) -> bool {
+        (self.0 & Self::DISPLAY_STOP_MASK) != 0
+    }
+
+    #[inline(always)]
+    const fn contains(self, flag: Self) -> bool {
+        (self.0 & flag.0) != 0
     }
 
     #[inline(always)]
@@ -4088,6 +4137,7 @@ impl IntervalTree {
         self.test_counts
             .point_lookups
             .set(self.test_counts.point_lookups.get() + 1);
+        let mut id = self.root?;
         // Positional last-descent memo (see the `version`/`cache_*` fields): a lookup
         // that lands inside the previously located interval, at the same tree
         // version, returns without re-descending.
@@ -4141,7 +4191,6 @@ impl IntervalTree {
                 }
             }
         }
-        let mut id = self.root?;
         let mut base = CharPos0::ZERO;
         loop {
             let node = &self.nodes[id];
@@ -8161,6 +8210,97 @@ impl TextPropertyTable {
             return Some(boundary);
         }
         None
+    }
+
+    /// Single-descent probe for `invisible`, `display`, `composition`, and
+    /// `category` at `pos`, returning the covering interval's exclusive end so
+    /// motion/display scanners can advance their stop cache without re-searching
+    /// the interval tree.
+    #[inline]
+    pub fn display_stop_probe_at_char_pos(&self, pos: CharPos0) -> DirectDisplayStop {
+        if !self.interval_tree_present() {
+            return DirectDisplayStop::Clear { until_char: None };
+        }
+        let Some((start, id)) = self.intervals.find_id(pos) else {
+            return DirectDisplayStop::Clear { until_char: None };
+        };
+        let node = &self.intervals.nodes[id];
+        let until_char = self.intervals.interval_end(start, id);
+        if !node.watched_props.has_display_stop() {
+            return DirectDisplayStop::Clear {
+                until_char: Some(until_char),
+            };
+        }
+        let has_category = node.watched_props.contains(WatchedPropFlags::CATEGORY);
+        let invisible = if node.watched_props.contains(WatchedPropFlags::INVISIBLE) {
+            let ctx = self.spine_read_context();
+            plist_value_get_node(
+                node,
+                Value::symbol("invisible"),
+                WatchedPropFlags::INVISIBLE,
+                ctx,
+            )
+        } else {
+            None
+        };
+        DirectDisplayStop::HasRelevantProp {
+            invisible,
+            has_category,
+            until_char,
+        }
+    }
+
+    pub fn run_end_while_property_char_pos(
+        &self,
+        start: CharPos0,
+        limit: CharPos0,
+        name: Value,
+        category_sym: Value,
+        mut resolve_category: impl FnMut(Value) -> Option<Value>,
+        mut predicate: impl FnMut(Value) -> bool,
+    ) -> Option<CharPos0> {
+        if start >= limit || !self.interval_tree_present() {
+            return None;
+        }
+        let mut cursor = self.intervals.cursor_at(start);
+        let (_, first_end, first_node) = cursor.next()?;
+        let ctx = self.spine_read_context();
+        let key_flag = WatchedPropFlags::for_key(name);
+        let cat_flag = WatchedPropFlags::for_key(category_sym);
+        let mut resolve_node = |node: &IntervalNode| -> Value {
+            if node.plist.is_nil() {
+                return Value::NIL;
+            }
+            if let Some(val) = plist_value_get_node(node, name, key_flag, ctx) {
+                return val;
+            }
+            if let Some(cat) = plist_value_get_node(node, category_sym, cat_flag, ctx)
+                && let Some(val) = resolve_category(cat)
+            {
+                return val;
+            }
+            Value::NIL
+        };
+        if !predicate(resolve_node(first_node)) {
+            return None;
+        }
+        let mut boundary = first_end.min(limit);
+        if boundary >= limit {
+            return Some(limit);
+        }
+        for (iv_start, iv_end, node) in cursor {
+            if iv_start >= limit {
+                return Some(limit);
+            }
+            if !predicate(resolve_node(node)) {
+                return Some(iv_start);
+            }
+            boundary = iv_end.min(limit);
+            if boundary >= limit {
+                return Some(limit);
+            }
+        }
+        Some(boundary)
     }
 
     fn next_property_change_raw(&self, pos: CharPos0, bound: Option<CharPos0>) -> Option<CharPos0> {

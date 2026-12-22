@@ -1373,10 +1373,31 @@ pub fn register_bytecode_constants_mutation_hook(hook: fn()) {
     }
 }
 
-/// Current byte-code constants mutation epoch.
+/// Current byte-code constants mutation epoch. Zero means no byte-code
+/// constants vector has been mutated since publication and no reader
+/// closure-slots vector (`slot_objects.slots`) has been installed, so every
+/// live bytecode object's `data.constants()` matches its observable constants.
 #[inline(always)]
 pub fn bytecode_constants_mutation_epoch() -> u64 {
     BYTECODE_CONSTANTS_MUTATION_EPOCH.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Process-stable address of [`BYTECODE_CONSTANTS_MUTATION_EPOCH`] for JIT
+/// inline guards (JIT-only, never AOT).
+#[inline(always)]
+pub fn bytecode_constants_mutation_epoch_addr() -> usize {
+    core::ptr::addr_of!(BYTECODE_CONSTANTS_MUTATION_EPOCH) as usize
+}
+
+/// Record that a byte-code object's observable constants/slots storage may
+/// differ from its immutable `ByteCodeFunction::constants` slice.
+#[cold]
+#[inline(never)]
+pub fn note_bytecode_constants_epoch_dirty() {
+    BYTECODE_CONSTANTS_MUTATION_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
+    if let Some(&callback) = BYTECODE_CONSTANTS_MUTATION_HOOK.get() {
+        callback();
+    }
 }
 
 #[cold]
@@ -1448,6 +1469,7 @@ pub fn install_bytecode_slots_vector(value: TaggedValue, slots: TaggedValue) -> 
     }
     note_heap_write(value, HeapWriteKind::ByteCodeData);
     objects.set_slots_vector(slots);
+    note_bytecode_constants_epoch_dirty();
     true
 }
 

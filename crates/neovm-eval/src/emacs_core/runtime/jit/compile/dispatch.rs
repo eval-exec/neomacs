@@ -1663,6 +1663,112 @@ macro_rules! spec_call_body {
                 Value::from_bits($expected as usize)
             };
             let $nargs = $nargs as usize;
+            let mut padded = core::mem::MaybeUninit::<[i64; FAST_PATH_MAX_ARITY]>::uninit();
+            if leaf.pure_nargs_mask.contains($nargs)
+                && leaf.frame_bytes != 0
+                && ctx_ref
+                    .bytecode_stack_position
+                    .checked_add(leaf.frame_bytes)
+                    .is_some_and(|pos| {
+                        pos <= crate::emacs_core::bytecode::vm::BC_STACK_POSITION_LIMIT
+                    })
+            {
+                // Pure, forward-only, allocation-free, call-free leaf for this
+                // `nargs`: nothing inside the callee can observe `specpdl`,
+                // `ctx.depth`, or `bytecode_stack_position`. On any non-OK exit
+                // (e.g. precise deopt on a non-cons `car`), fall back to
+                // `call_spec_slow` which replays from scratch with a full
+                // backtrace frame (sound because zero side effects can precede it).
+                let frame_args: *const i64 = if direct_consts & SpecSlot::KEY_SHORT_CALL == 0 {
+                    $args_ptr
+                } else {
+                    let arity = leaf.arity;
+                    let buf = padded.as_mut_ptr() as *mut i64;
+                    // SAFETY: `leaf.pure_nargs_mask` excludes `&rest` and bounds
+                    // `arity <= FAST_PATH_MAX_ARITY`; `$args_ptr` holds `$nargs` words.
+                    unsafe {
+                        let nil = Value::NIL.bits() as i64;
+                        match ($nargs, arity - $nargs) {
+                            (1, 1) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = nil;
+                            }
+                            (2, 1) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = *$args_ptr.add(1);
+                                *buf.add(2) = nil;
+                            }
+                            (1, 2) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = nil;
+                                *buf.add(2) = nil;
+                            }
+                            (0, 1) => {
+                                *buf = nil;
+                            }
+                            _ => {
+                                for i in 0..$nargs {
+                                    *buf.add(i) = *$args_ptr.add(i);
+                                }
+                                for i in $nargs..arity {
+                                    *buf.add(i) = nil;
+                                }
+                            }
+                        }
+                    }
+                    buf as *const i64
+                };
+                let (pure_status, pure_bits) = if direct_consts & SpecSlot::KEY_REGISTER == 0 {
+                    let consts = (direct_consts & !SpecSlot::KEY_FLAGS) as usize as *const Value;
+                    let mut bits: i64 = 0;
+                    // SAFETY: `frame_args` addresses `leaf.arity` live words of
+                    // a frameless memory-ABI leaf; `ctx_ref` is dormant.
+                    let status = unsafe {
+                        leaf.entry_call_raw_memory(
+                            std::ptr::from_mut(ctx_ref).cast::<u8>(),
+                            consts,
+                            frame_args,
+                            &mut bits,
+                        )
+                    };
+                    (status, bits)
+                } else {
+                    // SAFETY: `frame_args` addresses `leaf.arity` live words of
+                    // a frameless register-ABI leaf; `ctx_ref` is dormant.
+                    let ret = unsafe {
+                        call_spec_register_run(
+                            std::ptr::from_mut(ctx_ref).cast::<u8>(),
+                            frame_args,
+                            leaf,
+                            direct_consts,
+                        )
+                    };
+                    (ret.status, ret.value)
+                };
+                if pure_status == STATUS_OK {
+                    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                    {
+                        SPEC_FAST_CALL_COUNT.fetch_add(1, Ordering::Relaxed);
+                        SPEC_SHIM_FAST_COUNT.fetch_add(1, Ordering::Relaxed);
+                        crate::emacs_core::jit::cache::NATIVE_OK_COUNT
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
+                    if $census {
+                        $crate::emacs_core::jit::compile::call_census::record_spec_fast_for_census(
+                            false,
+                        );
+                    }
+                    // SAFETY: `$out` is the generated code's result stack slot.
+                    unsafe { *$out = pure_bits };
+                    return STATUS_OK;
+                }
+                // SAFETY: zero side effects occurred; replay on full slow path.
+                return unsafe {
+                    call_spec_slow(
+                        $ctx, $sym_bits, $expected, slot_ref, $args_ptr, $nargs, $out,
+                    )
+                };
+            }
             // GNU's bytecode stack (`setup_frame`, src/bytecode.c:496-516):
             // this fast path runs the leaf without the Rust entry, so it
             // charges the callee's DECLARED stack depth here by the same rule
@@ -1726,7 +1832,6 @@ macro_rules! spec_call_body {
             // missing `&optional` slot, in a buffer of this frame (the arming
             // condition bounds the arity; the backtrace entry above still
             // records the call's own arguments). The nils need no rooting.
-            let mut padded = core::mem::MaybeUninit::<[i64; FAST_PATH_MAX_ARITY]>::uninit();
             let frame_args: *const i64 = if direct_consts & SpecSlot::KEY_SHORT_CALL == 0 {
                 $args_ptr
             } else {
@@ -1738,11 +1843,38 @@ macro_rules! spec_call_body {
                     unsafe { spec_rest_frame(ctx_ref, $args_ptr, $nargs, arity - 1, buf) };
                 } else {
                     // SAFETY: nargs < arity <= FAST_PATH_MAX_ARITY (the arming
-                    // condition), and args_ptr addresses `nargs` words.
+                    // condition), and args_ptr addresses `nargs` words. Unroll
+                    // the dominant 1..=2 arg / 1..=2 missing-optional shapes
+                    // (e.g. `(org-element-type node)` with 1 arg + 1 nil) so
+                    // LLVM does not emit PLT `memcpy`/`memset` calls per call.
                     unsafe {
-                        core::ptr::copy_nonoverlapping($args_ptr, buf, $nargs);
-                        for i in $nargs..arity {
-                            *buf.add(i) = Value::NIL.bits() as i64;
+                        let nil = Value::NIL.bits() as i64;
+                        match ($nargs, arity - $nargs) {
+                            (1, 1) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = nil;
+                            }
+                            (2, 1) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = *$args_ptr.add(1);
+                                *buf.add(2) = nil;
+                            }
+                            (1, 2) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = nil;
+                                *buf.add(2) = nil;
+                            }
+                            (0, 1) => {
+                                *buf = nil;
+                            }
+                            _ => {
+                                for i in 0..$nargs {
+                                    *buf.add(i) = *$args_ptr.add(i);
+                                }
+                                for i in $nargs..arity {
+                                    *buf.add(i) = nil;
+                                }
+                            }
                         }
                     }
                 }
@@ -4203,10 +4335,16 @@ pub(crate) unsafe extern "C" fn neovm_jit_save_current_buffer(ctx: *mut u8) {
     // typed reborrows; no older-raw callback intervenes before its last use
     // (condition b absent).
     let ctx = unsafe { &mut *(ctx as *mut Context) };
-    if let Some(buffer_id) = ctx.edit.buffers.current_buffer().map(|buffer| buffer.id()) {
-        ctx.jit_bind_stack.push(ctx.specpdl.len());
-        ctx.specpdl
-            .push(SpecBinding::SaveCurrentBuffer { buffer_id });
+    if let Some(buffer_id) = ctx.edit.buffers.current_buffer_id() {
+        let count = ctx.specpdl.len();
+        ctx.jit_bind_stack.push(count);
+        // Reserve and write directly into the final slot to avoid Vec::push's
+        // 32-byte stack temporary and `movups` store-to-load forwarding stall
+        // (matching `Context::record_save_excursion`).
+        ctx.specpdl.reserve(1);
+        ctx.specpdl.spare_capacity_mut()[0].write(SpecBinding::SaveCurrentBuffer { buffer_id });
+        // SAFETY: `reserve(1)` ensured spare capacity and `write` initialized slot `count`.
+        unsafe { ctx.specpdl.set_len(count + 1) };
     }
 }
 
@@ -4240,8 +4378,12 @@ pub(crate) unsafe extern "C" fn neovm_jit_save_restriction(ctx: *mut u8) {
     // (condition b absent).
     let ctx = unsafe { &mut *(ctx as *mut Context) };
     if let Some(saved) = ctx.edit.buffers.save_current_restriction_state() {
-        ctx.jit_bind_stack.push(ctx.specpdl.len());
-        ctx.specpdl.push(SpecBinding::save_restriction(saved));
+        let count = ctx.specpdl.len();
+        ctx.jit_bind_stack.push(count);
+        ctx.specpdl.reserve(1);
+        ctx.specpdl.spare_capacity_mut()[0].write(SpecBinding::save_restriction(saved));
+        // SAFETY: `reserve(1)` ensured spare capacity and `write` initialized slot `count`.
+        unsafe { ctx.specpdl.set_len(count + 1) };
     }
 }
 

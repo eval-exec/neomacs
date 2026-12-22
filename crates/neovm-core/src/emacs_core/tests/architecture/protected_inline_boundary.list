@@ -156,15 +156,20 @@ always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::enter_callee	ru
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::has_no_suspended_callers	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::leave_callee	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::suspended_len	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::osr_tried	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::pc	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::save_execution_state	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::set_osr_tried	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::set_pc	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterResumePoint::new	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterResumePoint::osr_tried	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterResumePoint::pc	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	PreparedInterpreterCall::new	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	RecentInterpreterCall::get	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	RecentInterpreterCall::replace	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	ResolvedByteCodeCallee::code	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	StackCursor::acquire	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	StackCursor::len_slots	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	StackCursor::pop	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	StackCursor::publish	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	StackCursor::push_unchecked	run_loop,inline
@@ -191,6 +196,8 @@ always	emacs_core/runtime/bytecode/vm.rs	fixnum_le	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	fixnum_lt	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	release_bytecode_frame	run_loop,inline
 never	emacs_core/runtime/bytecode/vm.rs	publish_primitive_position	run_loop	# outlined #[cold] publish before a reentrant primitive; never inlined into run_loop's hot body (lead #1590)
+never	emacs_core/runtime/bytecode/vm.rs	reload_frame_constants_parts	run_loop	# outlined constants-slice reload after rejoin/aset when slot_objects constants are present; takes InterpreterFunction by value
+never	emacs_core/runtime/bytecode/vm.rs	Vm::handle_backward_branch_wrap	run_loop	# cold 1-in-256 back-edge quit/GC/OSR handler shared by all six branch opcodes
 always	emacs_core/runtime/bytecode/vm.rs	vm_stack_return_after_push_enabled	run_loop,inline
 always	emacs_core/runtime/debug_on_call/mod.rs	Context::debug_on_next_call_is_armed	run_loop,inline
 always	emacs_core/runtime/error/flow_word.rs	Flow::tag	run_loop,inline
@@ -247,6 +254,7 @@ always	tagged/mutate.rs	set_cons_cdr	run_loop,inline
 never	tagged/mutate.rs	set_cons_cdr_without_heap	run_loop
 always	tagged/mutate.rs	set_cons_car_in_store	run_loop,inline
 always	tagged/mutate.rs	set_cons_cdr_in_store	run_loop,inline
+never	tagged/mutate.rs	note_bytecode_constants_epoch_dirty	run_loop	# cold bytecode constants/slots epoch bump off hot mutation/restore paths
 always	tagged/cons_cell/permit.rs	store_cons_slot	run_loop,inline
 always	tagged/cons_cell/permit.rs	store_cons_slot_from	run_loop,inline
 never	tagged/cons_cell/permit.rs	store_cons_slot_engaged	run_loop

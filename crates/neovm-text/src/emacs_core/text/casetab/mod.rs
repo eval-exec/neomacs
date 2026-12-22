@@ -54,6 +54,18 @@ pub fn collect_casetab_gc_roots(roots: &mut Vec<Value>, heap_identity: usize) {
     });
 }
 
+/// Invalidate the cached standard case table when an extra slot of that
+/// exact table is mutated via `set-char-table-extra-slot`, so subsequent
+/// `current-case-table` checks re-run full validation.
+pub(crate) fn invalidate_standard_case_table_cache_if_eq(table: Value) {
+    STANDARD_CASE_TABLE_OBJECT.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if guard.is_some_and(|cached| cached.bits() == table.bits()) {
+            *guard = None;
+        }
+    });
+}
+
 /// Restore the explicit standard-table cache without changing hot case lookups.
 #[doc(hidden)]
 pub fn activate_casetab_thread_locals(table: Option<Value>) {
@@ -248,6 +260,7 @@ pub fn ensure_standard_case_table_object_in_state_with_symbols(
         standard_case_table_object_symbol_id(),
     ) && is_case_table_with_symbols(&value, mode)
     {
+        activate_casetab_thread_locals(Some(value));
         return Ok(value);
     }
     let table = make_standard_case_table_value();
@@ -256,6 +269,7 @@ pub fn ensure_standard_case_table_object_in_state_with_symbols(
         standard_case_table_object_symbol_id(),
         table,
     );
+    activate_casetab_thread_locals(Some(table));
     Ok(table)
 }
 
@@ -266,7 +280,6 @@ pub fn current_case_table_for_buffer_in_state_with_symbols(
     mode: SymbolMode,
 ) -> Result<Value, Flow> {
     use neovm_edit::buffer::buffer::BUFFER_SLOT_CASE_TABLE;
-    let fallback = ensure_standard_case_table_object_in_state_with_symbols(obarray, mode)?;
     let current_id = buffers
         .current_buffer_id()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
@@ -277,13 +290,23 @@ pub fn current_case_table_for_buffer_in_state_with_symbols(
 
     // Mirrors GNU `Fcurrent_case_table` (`casetab.c:65-72`):
     //     return BVAR (current_buffer, downcase_table);
-    if is_case_table_with_symbols(&value, mode) {
-        return Ok(value);
+    // Check cached standard-table identity (for the active tagged heap) first,
+    // then full validation.
+    if !value.is_nil() {
+        let current_heap = neovm_value::tagged::gc::current_tagged_heap_identity().unwrap_or(0);
+        let matches_standard = current_heap != 0
+            && STANDARD_CASE_TABLE_HEAP.with(Cell::get) == current_heap
+            && STANDARD_CASE_TABLE_OBJECT
+                .with(|slot| slot.borrow().is_some_and(|s| s.bits() == value.bits()));
+        if matches_standard || is_case_table_with_symbols(&value, mode) {
+            return Ok(value);
+        }
     }
 
     // Slot unset or invalid: seed from the standard table —
     // matches GNU `reset_buffer` cloning the standard tables
     // into a fresh buffer (`buffer.c:1149-1157`).
+    let fallback = ensure_standard_case_table_object_in_state_with_symbols(obarray, mode)?;
     let _ = buffers.set_buffer_slot(current_id, BUFFER_SLOT_CASE_TABLE, fallback);
     Ok(fallback)
 }
@@ -298,19 +321,31 @@ pub(crate) fn buffer_case_canon_table(buf: &neovm_edit::buffer::Buffer) -> Optio
     buffer_case_canon_table_with_symbols(buf, SymbolMode::Bare)
 }
 
-pub(crate) fn buffer_case_canon_table_with_symbols(
+#[doc(hidden)]
+pub fn buffer_case_canon_table_with_symbols(
     buf: &neovm_edit::buffer::Buffer,
     mode: SymbolMode,
 ) -> Option<Value> {
+    use super::chartable::is_char_table;
     use neovm_edit::buffer::buffer::BUFFER_SLOT_CASE_TABLE;
     let table = buf.slots()[BUFFER_SLOT_CASE_TABLE.index()];
-    if !is_case_table_with_symbols(&table, mode) {
+    let obj = table.as_char_table_obj()?;
+    let purpose = case_table_sym_id();
+    let purpose_matches = obj.purpose().bits() == Value::from_sym_id(purpose).bits()
+        || obj.purpose().as_symbol_id(mode) == Some(purpose);
+    if !purpose_matches || obj.extras.len() < 3 {
         return None;
     }
-    // The canon subsidiary lives in extras[1] (derived by
-    // `set-case-table`). Only use it if it is a usable char-table.
-    let canon = case_table_extra(table, 1);
-    super::chartable::is_char_table(&canon).then_some(canon)
+    let up = obj.extras[0];
+    let canon = obj.extras[1];
+    let eqv = obj.extras[2];
+    if !is_char_table(&up) || !is_char_table(&canon) || !is_char_table(&eqv) {
+        return None;
+    }
+    if case_table_extra(canon, 2).bits() != eqv.bits() {
+        return None;
+    }
+    Some(canon)
 }
 
 /// Which subsidiary case char-table to consult for a per-buffer override.
@@ -411,11 +446,14 @@ impl CaseTableOverride {
     ) -> Self {
         use neovm_edit::buffer::buffer::BUFFER_SLOT_CASE_TABLE;
         let table = buf.slots()[BUFFER_SLOT_CASE_TABLE.index()];
-        if !is_case_table_with_symbols(&table, mode) {
+        if table.is_nil() {
             return Self::Standard(mode);
         }
         let standard = STANDARD_CASE_TABLE_OBJECT.with(|slot| *slot.borrow());
         if standard.is_some_and(|s| s.bits() == table.bits()) {
+            return Self::Standard(mode);
+        }
+        if !is_case_table_with_symbols(&table, mode) {
             return Self::Standard(mode);
         }
         Self::Installed(InstalledCaseTables {

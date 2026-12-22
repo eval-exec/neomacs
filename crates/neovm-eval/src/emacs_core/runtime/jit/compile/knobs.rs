@@ -1072,8 +1072,8 @@ impl ColdExitsMode {
     #[doc(hidden)]
     pub fn parse(value: Option<&str>) -> Self {
         match value.map(str::trim) {
-            None | Some("1" | "on" | "true" | "yes") => Self::On,
-            Some("share") => Self::Share,
+            None | Some("share") => Self::Share,
+            Some("1" | "on" | "true" | "yes") => Self::On,
             _ => Self::Off,
         }
     }

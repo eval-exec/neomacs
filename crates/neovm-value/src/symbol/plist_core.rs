@@ -225,12 +225,66 @@ impl SafeTailGuard {
 /// Walk `plist` looking for `prop`. Returns the associated value or None.
 /// Matches GNU `Fplist_get` when keys compare by eq.
 pub fn plist_get(plist: Value, prop: &Value) -> Option<Value> {
+    #[cfg(any(test, feature = "test-support"))]
+    note_plist_get_walk();
     plist_get_select::<ExactIdentity>(plist, prop)
 }
 
+/// Maximum key-value pairs walked on the fast plain `plist-get` path before
+/// delegating to the tortoise-and-hare slow path. Short acyclic plists (e.g.
+/// symbol plists and Org element property lists) avoid all cycle-guard
+/// bookkeeping per pair while long or cyclic plists preserve exact GNU
+/// semantics.
+const PLIST_SCAN_BUDGET: usize = 64;
+
 /// Walk `plist` looking for `prop`, using GNU's symbol-with-position aware
 /// `EQ` semantics when `symbols_with_pos_enabled` is true.
+#[inline(never)]
 pub fn plist_get_swp(plist: Value, prop: &Value, symbols_with_pos_enabled: bool) -> Option<Value> {
+    if !symbols_with_pos_enabled && !crate::tagged::collection_reads::reads_need_observation() {
+        #[cfg(any(test, feature = "test-support"))]
+        note_plist_get_walk();
+        let prop_bits = prop.bits();
+        let mut tail = plist;
+        let mut budget = PLIST_SCAN_BUDGET;
+        while budget != 0 {
+            if !tail.is_cons() {
+                return None;
+            }
+            // SAFETY: `tail.is_cons()` just succeeded and this walk is unobserved.
+            let key = unsafe { tail.cons_car_unobserved_unchecked() };
+            // SAFETY: `tail` is still that cons.
+            let rest = unsafe { tail.cons_cdr_unobserved_unchecked() };
+            if !rest.is_cons() {
+                return None;
+            }
+            if key.bits() == prop_bits {
+                // SAFETY: `rest.is_cons()` just succeeded.
+                return Some(unsafe { rest.cons_car_unobserved_unchecked() });
+            }
+            // SAFETY: `rest` is still that cons.
+            tail = unsafe { rest.cons_cdr_unobserved_unchecked() };
+            budget -= 1;
+        }
+        return plist_get_swp_slow(tail, prop, false, false);
+    }
+    plist_get_swp_slow(plist, prop, symbols_with_pos_enabled, true)
+}
+
+#[cold]
+#[inline(never)]
+fn plist_get_swp_slow(
+    plist: Value,
+    prop: &Value,
+    symbols_with_pos_enabled: bool,
+    record_walk: bool,
+) -> Option<Value> {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = record_walk;
+    #[cfg(any(test, feature = "test-support"))]
+    if record_walk {
+        note_plist_get_walk();
+    }
     if symbols_with_pos_enabled {
         plist_get_select::<SymbolWithPositionTransparent>(plist, prop)
     } else {
@@ -285,8 +339,6 @@ fn plist_get_with<Comparison: PlistKeyComparison, const OBSERVE: bool>(
     plist: Value,
     prop: &Value,
 ) -> Option<Value> {
-    #[cfg(any(test, feature = "test-support"))]
-    note_plist_get_walk();
     let mut tail = plist;
     let mut safe_tail = SafeTailGuard::new(tail);
     while tail.is_cons() {
@@ -454,5 +506,63 @@ impl Obarray {
         store_runtime_plist_head(sym, new_plist);
         SymbolPropertyRevision::changed(symbol);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod plist_fast_path_tests {
+    use super::*;
+
+    #[test]
+    fn plist_get_swp_short_long_cyclic_improper_and_swp() {
+        // Short plist hit and miss.
+        let k1 = Value::symbol("plist-fp-k1");
+        let k2 = Value::symbol("plist-fp-k2");
+        let missing = Value::symbol("plist-fp-missing");
+        let short = Value::list(vec![k1, Value::fixnum(10), k2, Value::fixnum(20)]);
+        assert_eq!(plist_get_swp(short, &k1, false), Some(Value::fixnum(10)));
+        assert_eq!(plist_get_swp(short, &k2, false), Some(Value::fixnum(20)));
+        assert_eq!(plist_get_swp(short, &missing, false), None);
+
+        // Long plist exceeding `PLIST_SCAN_BUDGET` (64 pairs -> 80 pairs).
+        let mut items = Vec::with_capacity(160);
+        let mut target_key = Value::NIL;
+        for i in 0..80usize {
+            let sym = Value::from_sym_id(intern(&format!("plist-fp-long-{i}")));
+            if i == 75 {
+                target_key = sym;
+            }
+            items.push(sym);
+            items.push(Value::fixnum(i as i64));
+        }
+        let long = Value::list(items);
+        assert_eq!(
+            plist_get_swp(long, &target_key, false),
+            Some(Value::fixnum(75))
+        );
+        assert_eq!(plist_get_swp(long, &missing, false), None);
+
+        // Short cyclic plist terminates and returns None for missing keys.
+        let c_val = Value::cons(Value::fixnum(1), Value::NIL);
+        let c_head = Value::cons(k1, c_val);
+        c_val.set_cdr(c_head);
+        assert_eq!(plist_get_swp(c_head, &k1, false), Some(Value::fixnum(1)));
+        assert_eq!(plist_get_swp(c_head, &missing, false), None);
+
+        // Odd-length / improper plist returns None without panicking.
+        let odd = Value::list(vec![k1, Value::fixnum(1), k2]);
+        assert_eq!(plist_get_swp(odd, &k2, false), None);
+        let improper = Value::cons(k1, Value::fixnum(7));
+        assert_eq!(plist_get_swp(improper, &k1, false), None);
+
+        // `symbols-with-pos-enabled` transparent matching.
+        let swp_sym = unsafe {
+            crate::tagged::gc::with_tagged_heap(|heap| {
+                heap.alloc_symbol_with_pos(k1, Value::fixnum(42))
+            })
+        };
+        let swp_plist = Value::list(vec![swp_sym, Value::fixnum(99)]);
+        assert_eq!(plist_get_swp(swp_plist, &k1, false), None);
+        assert_eq!(plist_get_swp(swp_plist, &k1, true), Some(Value::fixnum(99)));
     }
 }

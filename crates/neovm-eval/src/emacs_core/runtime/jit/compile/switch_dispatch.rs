@@ -222,12 +222,18 @@ pub(crate) fn emit_switch_dispatch_with_epoch(
     inline: Option<&InlineSwitch>,
     epoch_check: EpochCheck,
 ) {
-    if let Some(site) = inline {
+    let slow_span = if let Some(site) = inline {
         let slow = fb.create_block();
+        if super::jit_cold_exits_on() {
+            fb.set_cold_block(slow);
+        }
         emit_inline_dispatch(fb, rt, dispatch, site, miss, slow, landings, epoch_check);
         fb.switch_to_block(slow);
         fb.seal_block(slow);
-    }
+        Some(super::cold_exits::ColdSpan::begin(fb))
+    } else {
+        None
+    };
     // Without an inline dispatch every landing has one predecessor, its
     // compare, and is filled right after it: the lowering before inline
     // dispatch existed, block for block. With one, a landing an inline hit
@@ -268,6 +274,9 @@ pub(crate) fn emit_switch_dispatch_with_epoch(
     let switch_stale = rt.refs.get(fb.func, Shim::SwitchStale);
     fb.ins().call(switch_stale, &[]);
     fb.ins().jump(stale, &[]);
+    if let Some(span) = slow_span {
+        span.end(fb, None);
+    }
     if !fill_each {
         landings.fill_pending(fb);
     }

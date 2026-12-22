@@ -8321,16 +8321,28 @@ fn display_single_spec_replacing_p(
 // in `runtime/eval`. Threading: the id resolves once from the process-global
 // symbol registry via `OnceLock` and reads lock-free; no Lisp state is cached.
 
+/// GNU's staticpro'd `Qinvisible` symbol id.
+#[inline(always)]
+fn invisible_prop_sym_id() -> neovm_value::intern::SymId {
+    static SYMBOL: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
+    *SYMBOL.get_or_init(|| intern("invisible"))
+}
+
 /// GNU's staticpro'd `Qinvisible`.
 #[inline(always)]
 fn invisible_prop_symbol() -> Value {
+    Value::symbol(invisible_prop_sym_id())
+}
+
+/// GNU's staticpro'd `Qcategory`.
+#[inline(always)]
+fn category_prop_symbol() -> Value {
     static SYMBOL: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
-    Value::symbol(*SYMBOL.get_or_init(|| intern("invisible")))
+    Value::symbol(*SYMBOL.get_or_init(|| intern("category")))
 }
 
 /// `buffer-invisibility-spec` (DEFVAR_PER_BUFFER, src/buffer.c), read through
-/// `VariableView::value_in_buffer` so buffer-local slots and dynamic `let`
-/// bindings both apply.
+/// the always-local buffer slot when no Green owner binding overrides it.
 #[inline(always)]
 fn buffer_invisibility_spec_sym_id() -> neovm_value::intern::SymId {
     static SYMBOL: std::sync::OnceLock<neovm_value::intern::SymId> = std::sync::OnceLock::new();
@@ -8366,6 +8378,22 @@ fn read_invisibility_spec(
         Some(id) => eval.edit.buffers.get(id),
         None => eval.edit.buffers.current_buffer(),
     };
+    if let Some(buf) = buf {
+        // `buffer-invisibility-spec` is an always-local `BUFFER_OBJFWD` slot
+        // (`BUFFER_SLOT_INVISIBILITY_SPEC`); check only for an active Green
+        // owner override before reading the buffer slot directly in O(1).
+        let vars = eval.variables();
+        if let Some(override_val) = vars.owner_display_binding_in_buffer(Some(buf), sym) {
+            if let Some(val) = override_val {
+                return Ok(val);
+            }
+        } else {
+            let slot_val = buf.invisibility_spec_slot_value();
+            if !slot_val.is_unbound() {
+                return Ok(slot_val);
+            }
+        }
+    }
     if let Some(val) = eval.variables().value_in_buffer(buf, sym) {
         return Ok(val);
     }
@@ -8379,18 +8407,46 @@ pub(crate) fn invisible_status_for_value(
     let invisibility_spec = read_invisibility_spec(eval, None)?;
     let prop = match pos_or_prop.kind() {
         ValueKind::Fixnum(v) if v >= 0 => {
-            if invisibility_spec.is_nil()
-                && let Some(buf) = eval.edit.buffers.current_buffer()
-            {
-                // GNU `Finvisible_p` validates POS before checking
-                // `buffer-invisibility-spec`; range check in O(1) without
-                // char-to-byte conversion.
+            if let Some(buf) = eval.edit.buffers.current_buffer() {
                 let point_min = buf.point_min_lisp_char_pos().as_i64();
                 let point_max = buf.point_max_lisp_char_pos().as_i64();
                 if !(point_min <= v && v <= point_max) {
                     return Err(signal("args-out-of-range", vec![Value::fixnum(v)]));
                 }
-                return Ok(Invisibility::Visible);
+                if invisibility_spec.is_nil() {
+                    return Ok(Invisibility::Visible);
+                }
+                let inv_sym = invisible_prop_symbol();
+                if neovm_edit::emacs_core::textprop::buffer_has_direct_char_property_path(
+                    eval.variables(),
+                    buf,
+                    inv_sym,
+                ) {
+                    let char_idx = (v - 1) as usize;
+                    if point_min == point_max || char_idx >= buf.total_char_len().get() {
+                        return Ok(Invisibility::Visible);
+                    }
+                    let char_pos = neovm_edit::buffer::CharPos0::new(char_idx);
+                    let inv_sym_id = invisible_prop_sym_id();
+                    let cat_sym = category_prop_symbol();
+                    let obarray = eval.variables().obarray();
+                    let found = buf.with_interval_plist_run_at_char_pos(char_pos, |plist, _, _| {
+                        let plist = plist?;
+                        if let Some(val) = plist.get_eq(inv_sym) {
+                            return Some(val);
+                        }
+                        if let Some(cat) = plist.get_eq(cat_sym)
+                            && let Some(cat_id) = cat.as_bare_symbol_id()
+                        {
+                            return obarray.get_property_id(cat_id, inv_sym_id);
+                        }
+                        None
+                    });
+                    return Ok(text_prop_means_invisible(
+                        found.unwrap_or(Value::NIL),
+                        invisibility_spec,
+                    ));
+                }
             }
             char_property_in_buffer_object(eval, pos_or_prop, invisible_prop_symbol(), Value::NIL)?
         }
@@ -8409,6 +8465,56 @@ pub(crate) fn invisible_source_run_end_byte(
     context: InvisibleRunContext,
 ) -> Result<Option<usize>, Flow> {
     let byte_pos = EmacsBytePos::new(byte_pos);
+    let invisibility_spec = read_invisibility_spec(eval, Some(buffer_id))?;
+    if invisibility_spec.is_nil() {
+        return Ok(None);
+    }
+    let inv_sym = invisible_prop_symbol();
+
+    // Fast path when overlays, `char-property-alias-alist`, and
+    // `default-text-properties` cannot contribute an `'invisible` value: walk
+    // the buffer's interval tree directly in char-position space with a single
+    // cursor descent and zero Lisp-position round-trips.
+    if let Some(buf) = eval.edit.buffers.get(buffer_id) {
+        let zv = buf.accessible_emacs_byte_region().end();
+        if byte_pos >= zv {
+            return Ok(None);
+        }
+        if neovm_edit::emacs_core::textprop::buffer_has_direct_char_property_path(
+            eval.variables(),
+            buf,
+            inv_sym,
+        ) {
+            let start_char = buf.emacs_byte_pos_to_char_pos_clamped(byte_pos);
+            let limit_char = buf.emacs_byte_pos_to_char_pos_clamped(zv);
+            let inv_sym_id = invisible_prop_sym_id();
+            let cat_sym = category_prop_symbol();
+            let obarray = eval.variables().obarray();
+            let Some(end_char) = buf.run_end_while_property_char_pos(
+                start_char,
+                limit_char,
+                inv_sym,
+                cat_sym,
+                |cat| {
+                    cat.as_bare_symbol_id()
+                        .and_then(|cat_id| obarray.get_property_id(cat_id, inv_sym_id))
+                },
+                |prop| {
+                    invisibility_elides_source_for(
+                        context,
+                        text_prop_means_invisible(prop, invisibility_spec),
+                    )
+                },
+            ) else {
+                return Ok(None);
+            };
+            let end_byte = buf.char_pos_to_emacs_byte_pos_clamped(end_char).min(zv);
+            return Ok(Some(end_byte.get()));
+        }
+    } else {
+        return Ok(None);
+    }
+
     let (mut cursor_lisp, zv_byte) = {
         let Some(buf) = eval.edit.buffers.get(buffer_id) else {
             return Ok(None);
@@ -8422,12 +8528,7 @@ pub(crate) fn invisible_source_run_end_byte(
             zv,
         )
     };
-    let invisibility_spec = read_invisibility_spec(eval, Some(buffer_id))?;
-    if invisibility_spec.is_nil() {
-        return Ok(None);
-    }
 
-    let inv_sym = invisible_prop_symbol();
     let buf_val = Value::make_buffer(buffer_id);
     let initial_prop =
         char_property_in_buffer_object(eval, Value::fixnum(cursor_lisp), inv_sym, buf_val)?;

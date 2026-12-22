@@ -16,7 +16,9 @@
 //!   use-after-free.
 
 use super::compile::lowering::{RegallocChoice, RegallocPolicy, RegallocScope, forced_regalloc};
-use super::compile::{CompileError, CompileRequest, compile_bytecode_function_requested};
+use super::compile::{
+    CompileError, CompileRequest, compile_bytecode_function_requested, profit_defer_target_heat,
+};
 use crate::emacs_core::bytecode::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::jit::compile::param_shape::JitParamShape;
@@ -1327,6 +1329,16 @@ unsafe fn osr_lookup(
     if super::bg::pending_count() != 0 && adopt_pending_entry(id, func, live) {
         return OsrLookup::Pending;
     }
+    // Respect an active `NotProfitable` entry deferral — or defer a large
+    // (`> 96` op) call-heavy body that crossed `hot_threshold` via
+    // `note_loop_work()` before entry profitability ever ran (e.g.
+    // `org-element-create`, 2014 CLIF ops for 7 entries) — before starting a
+    // NEW OSR compile. Already-pending OSR/entry jobs settled above still
+    // complete. Return `Entry(None)` without writing `OSR_CACHE` so OSR engages
+    // normally once heat reaches `profit_deferred_heat`.
+    if super::compile::should_defer_osr_body(func) {
+        return OsrLookup::Entry(None);
+    }
     // The running function's own frame is the innermost one.
     let name_hint = stats::naming_enabled()
         // SAFETY: `ctx` is the live owner `Context` guaranteed by this function's contract and any `args_ptr`/`leaf` arguments remain valid for the call.
@@ -1803,9 +1815,7 @@ fn compile_cache_entry(
             // Not a verdict, a deferral: come back once the body has the
             // calls to amortize its compile (see `profit_deferred_heat`).
             let rt = func.jit_runtime();
-            let at = super::hot_threshold()
-                .saturating_mul(super::profit_defer_factor())
-                .max(rt.heat().saturating_add(1));
+            let at = profit_defer_target_heat(func.executable_ops().len(), rt.heat());
             if !spine_upgrade {
                 rt.defer_tier_up(at);
             }
@@ -3623,14 +3633,15 @@ pub(crate) fn armed_leaf_for_native_call(
 }
 
 /// Run a leaf returned by `armed_leaf_for_stack_call` on `args_ptr`
-/// (its premarshaled `Value` bits, NOT a pointer into the operand stack: a
-/// nested call's shim pushes onto it and may reallocate). Same result shape
+/// (its premarshaled `Value` bits; exact-arity passthrough from `bc_buf` is
+/// sound because the leaf prologue reads every argument word into its own
+/// frame before any call or allocation can mutate `bc_buf`). Same result shape
 /// as `try_run_compiled`: `Ok(None)` = interpret instead.
 ///
 /// # Safety
 /// `ctx` must point to the dormant owner-thread [`Context`], `leaf` must be a
 /// live leaf pointer armed under the current `leaf_slot_epoch`, and `args_ptr`
-/// must address `leaf.arity` readable tagged words for the call.
+/// must address `leaf.arity` readable tagged words through the leaf prologue.
 #[inline(never)]
 pub(crate) unsafe fn run_armed_leaf(
     ctx: *mut Context,
@@ -3761,6 +3772,19 @@ pub(crate) unsafe fn resolve_spec_call_leaf(
         if super::compile::jit_tier_upgrade_enabled() {
             // SAFETY: `ctx` is the live owner `Context` guaranteed by this function's contract and any `args_ptr`/`leaf` arguments remain valid for the call.
             unsafe { probe_tier2_upgrade(&mut cache, id, func, ctx) };
+        }
+        // Do not eagerly FirstSight-compile large unheated callees on call #1
+        // from a spec site (e.g. a 150-op rebalancing helper taking ~1 ms to
+        // compile for ~1k calls). Already-compiled callees of any size are
+        // still returned and armed immediately; large uncompiled callees wait
+        // until they cross their own size-scaled heat threshold.
+        const FIRST_SIGHT_MAX_OPS: usize = 96;
+        let ops_len = func.executable_ops().len();
+        if cache.get(id).is_none()
+            && ops_len > FIRST_SIGHT_MAX_OPS
+            && !func.jit_runtime().is_hot_for_ops(ops_len)
+        {
+            return None;
         }
         match cache.get_or_insert_with(id, |cache| {
             // SAFETY: same dormant-Context contract as try_run_compiled.

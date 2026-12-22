@@ -7,15 +7,11 @@
 //! 1. Decode all instructions sequentially, building a byte-offset → instruction-index map.
 //! 2. Patch all jump targets from absolute byte offsets to instruction indices.
 
-// FxHashMap, not std's SipHash map: `offset_map`/`byte_targets` are built on
-// EVERY bytecode decode (small-int keys), and SipHash dominated decode_pass1
-// on decode-heavy phases (byte-compile: ~30M Ir of map inserts per bench).
-use rustc_hash::FxHashMap as HashMap;
 use std::fmt;
 
 use super::chunk::GnuByteOffsetMapEntry;
 use super::opcode::Op;
-use neovm_value::intern::intern;
+use neovm_value::intern::{SymId, intern};
 pub(crate) use neovm_value::tagged::bytecode::decode_data::StackProof;
 use neovm_value::value::{Value, ValueKind};
 
@@ -113,12 +109,12 @@ pub(crate) fn decode_gnu_bytecode_with_offset_map(
     bytecodes: &[u8],
     constants: &mut Vec<Value>,
 ) -> Result<(Vec<Op>, Vec<GnuByteOffsetMapEntry>), DecodeError> {
-    let (raw_ops, offset_map, jump_patches) = decode_pass1(bytecodes, constants)?;
+    let (raw_ops, offset_map, jump_patches, has_switch) = decode_pass1(bytecodes, constants)?;
     let ops = seal_ops(
         patch_jumps(raw_ops, &offset_map, &jump_patches, bytecodes.len())?,
         constants.len(),
     );
-    let entries = offset_map_entries(ops_have_switch(&ops), offset_map);
+    let entries = offset_map_entries(has_switch, offset_map);
     Ok((ops, entries))
 }
 
@@ -132,7 +128,8 @@ pub(crate) fn decode_gnu_bytecode_for_published_pool(
     published_constants_len: usize,
 ) -> Result<(Vec<Op>, Vec<GnuByteOffsetMapEntry>), DecodeError> {
     let mut scratch_constants = Vec::new();
-    let (raw_ops, offset_map, jump_patches) = decode_pass1(bytecodes, &mut scratch_constants)?;
+    let (raw_ops, offset_map, jump_patches, has_switch) =
+        decode_pass1(bytecodes, &mut scratch_constants)?;
     debug_assert!(
         scratch_constants.is_empty(),
         "deferred decode must not extend a published constant pool"
@@ -141,12 +138,8 @@ pub(crate) fn decode_gnu_bytecode_for_published_pool(
         patch_jumps(raw_ops, &offset_map, &jump_patches, bytecodes.len())?,
         published_constants_len,
     );
-    let entries = offset_map_entries(ops_have_switch(&ops), offset_map);
+    let entries = offset_map_entries(has_switch, offset_map);
     Ok((ops, entries))
-}
-
-fn ops_have_switch(ops: &[Op]) -> bool {
-    ops.iter().any(|op| matches!(op, Op::Switch))
 }
 
 fn offset_map_entries(have_switch: bool, offset_map: InstrStarts) -> Vec<GnuByteOffsetMapEntry> {
@@ -394,18 +387,20 @@ pub(crate) fn verify_stack_effects_with_tables(
     max_stack: usize,
     tables: Option<SwitchTables<'_>>,
 ) -> Option<StackProof> {
-    if entry_depth > max_stack || ops.is_empty() {
+    if entry_depth > max_stack || ops.is_empty() || max_stack >= StackProof::UNREACHABLE as usize {
         return None;
     }
     let mut switch_targets: Vec<(i64, u32)> = Vec::new();
-    let mut depths: Vec<Option<usize>> = vec![None; ops.len()];
-    depths[0] = Some(entry_depth);
-    let mut worklist: Vec<(usize, usize)> = vec![(0, entry_depth)];
+    let mut depths: Vec<u32> = vec![StackProof::UNREACHABLE; ops.len()];
+    depths[0] = entry_depth as u32;
+    let mut worklist: Vec<u32> = Vec::with_capacity(16);
+    worklist.push(0);
 
     // Merge `depth` into pc's state; false = inconsistent or out of bounds.
+    #[inline]
     fn flow(
-        depths: &mut [Option<usize>],
-        worklist: &mut Vec<(usize, usize)>,
+        depths: &mut [u32],
+        worklist: &mut Vec<u32>,
         pc: usize,
         depth: usize,
         max_stack: usize,
@@ -413,17 +408,20 @@ pub(crate) fn verify_stack_effects_with_tables(
         if pc >= depths.len() || depth > max_stack {
             return false;
         }
-        match depths[pc] {
-            Some(existing) => existing == depth,
-            None => {
-                depths[pc] = Some(depth);
-                worklist.push((pc, depth));
-                true
-            }
+        let existing = depths[pc];
+        let depth_u32 = depth as u32;
+        if existing == StackProof::UNREACHABLE {
+            depths[pc] = depth_u32;
+            worklist.push(pc as u32);
+            true
+        } else {
+            existing == depth_u32
         }
     }
 
-    while let Some((pc, depth)) = worklist.pop() {
+    while let Some(pc_u32) = worklist.pop() {
+        let pc = pc_u32 as usize;
+        let depth = depths[pc] as usize;
         // (min required depth, net delta) for the fall-through edge; branch
         // and handler edges are pushed onto the worklist explicitly.
         let (min, net): (usize, isize) = match &ops[pc] {
@@ -630,14 +628,10 @@ pub(crate) fn verify_stack_effects_with_tables(
             return None;
         }
     }
-    // Every admitted stream keeps its depth table. Resume checks one entry,
-    // in O(1), and a switch still uses the same table after a mutated jump
-    // table retargets. Dropping the table for non-switch bodies made that
-    // resume check fail closed and left every deopt on the checked driver.
-    let depths = depths
-        .iter()
-        .map(|depth| depth.map_or(StackProof::UNREACHABLE, |depth| depth as u32))
-        .collect();
+    // Every admitted stream keeps its depth table (`Vec<u32>` directly, with
+    // `StackProof::UNREACHABLE` marking dead PCs). Resume checks one entry in
+    // O(1), and a switch still uses the same table after a mutated jump table
+    // retargets.
     switch_targets.sort_unstable();
     switch_targets.dedup_by_key(|entry| entry.0);
     Some(unsafe {
@@ -696,16 +690,7 @@ pub(crate) fn seal_ops(mut ops: Vec<Op>, constants_len: usize) -> Vec<Op> {
     ops
 }
 
-/// Intermediate instruction that may contain raw byte-offset jump targets.
-#[derive(Clone, Debug)]
-enum RawOp {
-    /// A fully resolved Op (no jump target to patch).
-    Resolved(Op),
-    /// An Op with a jump target that needs patching from byte offset to instruction index.
-    Jump(JumpKind, usize),
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum JumpKind {
     Goto,
     GotoIfNil,
@@ -716,10 +701,124 @@ enum JumpKind {
     PushCatch,
 }
 
-/// Jump patch entry: instruction index and source byte offset (for error messages).
+impl JumpKind {
+    #[inline]
+    const fn placeholder_op(self) -> Op {
+        match self {
+            Self::Goto => Op::Goto(0),
+            Self::GotoIfNil => Op::GotoIfNil(0),
+            Self::GotoIfNotNil => Op::GotoIfNotNil(0),
+            Self::GotoIfNilElsePop => Op::GotoIfNilElsePop(0),
+            Self::GotoIfNotNilElsePop => Op::GotoIfNotNilElsePop(0),
+            Self::PushConditionCaseRaw => Op::PushConditionCaseRaw(0),
+            Self::PushCatch => Op::PushCatch(0),
+        }
+    }
+}
+
+/// Jump patch entry: instruction index, raw byte target, and source byte offset
+/// (for error messages). Storing `byte_target` directly eliminates both the
+/// intermediate `RawOp` enum and the SipHash `HashMap` during `patch_jumps`.
 struct JumpPatch {
     instr_idx: usize,
+    byte_target: usize,
     source_byte: usize,
+}
+
+/// All inline builtin symbols referenced by GNU bytecode opcodes (0140..0177
+/// plus `set-marker`, `match-beginning`, `match-end`, `upcase`, `downcase`,
+/// `insert`). Cached once in a fixed array so deferred decoding resolves each
+/// `SymId` in O(1) without touching the global interner `RwLock`.
+#[derive(Clone, Copy, Debug)]
+#[repr(usize)]
+enum GnuInlineBuiltin {
+    Point = 0,
+    ObsoleteMark,
+    GotoChar,
+    Insert,
+    PointMax,
+    PointMin,
+    CharAfter,
+    FollowingChar,
+    PrecedingChar,
+    CurrentColumn,
+    IndentTo,
+    ObsoleteScanBuffer,
+    Eolp,
+    Eobp,
+    Bolp,
+    Bobp,
+    CurrentBuffer,
+    SetBuffer,
+    ObsoleteInteractiveP,
+    ObsoleteForwardChar,
+    ForwardChar,
+    ForwardWord,
+    SkipCharsForward,
+    SkipCharsBackward,
+    ForwardLine,
+    CharSyntax,
+    BufferSubstring,
+    DeleteRegion,
+    NarrowToRegion,
+    Widen,
+    EndOfLine,
+    SetMarker,
+    MatchBeginning,
+    MatchEnd,
+    Upcase,
+    Downcase,
+}
+
+impl GnuInlineBuiltin {
+    const COUNT: usize = 36;
+
+    const NAMES: [&'static str; Self::COUNT] = [
+        "point",
+        "%%obsolete-mark",
+        "goto-char",
+        "insert",
+        "point-max",
+        "point-min",
+        "char-after",
+        "following-char",
+        "preceding-char",
+        "current-column",
+        "indent-to",
+        "%%obsolete-scan-buffer",
+        "eolp",
+        "eobp",
+        "bolp",
+        "bobp",
+        "current-buffer",
+        "set-buffer",
+        "%%obsolete-interactive-p",
+        "%%obsolete-forward-char",
+        "forward-char",
+        "forward-word",
+        "skip-chars-forward",
+        "skip-chars-backward",
+        "forward-line",
+        "char-syntax",
+        "buffer-substring",
+        "delete-region",
+        "narrow-to-region",
+        "widen",
+        "end-of-line",
+        "set-marker",
+        "match-beginning",
+        "match-end",
+        "upcase",
+        "downcase",
+    ];
+
+    #[inline]
+    fn sym_id(self) -> SymId {
+        static IDS: std::sync::OnceLock<[SymId; GnuInlineBuiltin::COUNT]> =
+            std::sync::OnceLock::new();
+        let table = IDS.get_or_init(|| std::array::from_fn(|i| intern(Self::NAMES[i])));
+        table[self as usize]
+    }
 }
 
 /// Which byte offsets start an instruction, and the instruction index each
@@ -776,9 +875,9 @@ trait DecodeSink {
     fn start(&mut self, byte_offset: usize, instr_idx: usize);
     /// A complete instruction.
     fn op(&mut self, op: Op);
-    /// A call of the builtin `name` with `arg_count` arguments that the
-    /// opcode names itself (GNU's inline dispatch of the buffer ops).
-    fn builtin(&mut self, name: &'static str, arg_count: u8);
+    /// A call of the builtin that the opcode names itself (GNU's inline
+    /// dispatch of the buffer ops).
+    fn builtin(&mut self, builtin: GnuInlineBuiltin, arg_count: u8);
     /// A jump of `kind` to byte offset `target`, from the instruction at
     /// `source_byte`.
     fn jump(&mut self, kind: JumpKind, target: usize, source_byte: usize);
@@ -947,8 +1046,8 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
                 if byte == 114 {
                     sink.op(Op::SaveCurrentBuffer);
                 } else {
-                    let (name, arg_count) = buffer_op_info(byte);
-                    sink.builtin(name, arg_count);
+                    let (builtin, arg_count) = buffer_op_info(byte);
+                    sink.builtin(builtin, arg_count);
                 }
             }
 
@@ -1024,23 +1123,23 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
 
             147 => {
                 // set-marker (GNU bytecode.c Bset_marker, inline dispatch)
-                sink.builtin("set-marker", 3);
+                sink.builtin(GnuInlineBuiltin::SetMarker, 3);
             }
             148 => {
                 // match-beginning
-                sink.builtin("match-beginning", 1);
+                sink.builtin(GnuInlineBuiltin::MatchBeginning, 1);
             }
             149 => {
                 // match-end
-                sink.builtin("match-end", 1);
+                sink.builtin(GnuInlineBuiltin::MatchEnd, 1);
             }
             150 => {
                 // upcase
-                sink.builtin("upcase", 1);
+                sink.builtin(GnuInlineBuiltin::Upcase, 1);
             }
             151 => {
                 // downcase
-                sink.builtin("downcase", 1);
+                sink.builtin(GnuInlineBuiltin::Downcase, 1);
             }
 
             152 => sink.op(Op::StringEqual),
@@ -1077,7 +1176,7 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
             177 => {
                 // insertN: 1-byte count (GNU Binsert_n, inline dispatch)
                 let count = fetch1(bytecodes, &mut pos, byte_offset)?;
-                sink.builtin("insert", count);
+                sink.builtin(GnuInlineBuiltin::Insert, count);
             }
             178 => {
                 // stack-set: 1-byte
@@ -1115,12 +1214,14 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
     Ok(())
 }
 
-/// [`DecodeSink`] of the decoder: the instructions (jumps still at byte
-/// offsets), the instruction-start table, and the jumps to patch.
+/// [`DecodeSink`] of the decoder: the instructions (jumps initially carrying
+/// placeholder `0` targets), the instruction-start table, and the jumps to
+/// patch in place.
 struct RawOpSink {
-    ops: Vec<RawOp>,
+    ops: Vec<Op>,
     offset_map: InstrStarts,
     jump_patches: Vec<JumpPatch>,
+    has_switch: bool,
 }
 
 impl DecodeSink for RawOpSink {
@@ -1132,22 +1233,26 @@ impl DecodeSink for RawOpSink {
 
     #[inline]
     fn op(&mut self, op: Op) {
-        self.ops.push(RawOp::Resolved(op));
+        if matches!(op, Op::Switch) {
+            self.has_switch = true;
+        }
+        self.ops.push(op);
     }
 
     #[inline]
-    fn builtin(&mut self, name: &'static str, arg_count: u8) {
+    fn builtin(&mut self, builtin: GnuInlineBuiltin, arg_count: u8) {
         self.ops
-            .push(RawOp::Resolved(Op::CallBuiltinSym(intern(name), arg_count)));
+            .push(Op::CallBuiltinSym(builtin.sym_id(), arg_count));
     }
 
     #[inline]
     fn jump(&mut self, kind: JumpKind, target: usize, source_byte: usize) {
         self.jump_patches.push(JumpPatch {
             instr_idx: self.ops.len(),
+            byte_target: target,
             source_byte,
         });
-        self.ops.push(RawOp::Jump(kind, target));
+        self.ops.push(kind.placeholder_op());
     }
 }
 
@@ -1195,7 +1300,7 @@ impl DecodeSink for ValidateSink {
     fn op(&mut self, _op: Op) {}
 
     #[inline]
-    fn builtin(&mut self, _name: &'static str, _arg_count: u8) {}
+    fn builtin(&mut self, _builtin: GnuInlineBuiltin, _arg_count: u8) {}
 
     #[inline]
     fn jump(&mut self, _kind: JumpKind, target: usize, source_byte: usize) {
@@ -1240,12 +1345,12 @@ pub(crate) fn full_decode_count_for_test() -> usize {
     FULL_DECODE_COUNT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-// Pass one intentionally returns its three coupled decode artifacts together.
+// Pass one intentionally returns its coupled decode artifacts together.
 #[allow(clippy::type_complexity)]
 fn decode_pass1(
     bytecodes: &[u8],
     _constants: &mut Vec<Value>,
-) -> Result<(Vec<RawOp>, InstrStarts, Vec<JumpPatch>), DecodeError> {
+) -> Result<(Vec<Op>, InstrStarts, Vec<JumpPatch>, bool), DecodeError> {
     #[cfg(any(test, feature = "test-support"))]
     FULL_DECODE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut sink = RawOpSink {
@@ -1253,55 +1358,37 @@ fn decode_pass1(
         ops: Vec::with_capacity(bytecodes.len()),
         offset_map: InstrStarts::new(bytecodes.len()),
         jump_patches: Vec::new(),
+        has_switch: false,
     };
     walk_gnu_bytecode(bytecodes, &mut sink)?;
-    Ok((sink.ops, sink.offset_map, sink.jump_patches))
+    Ok((
+        sink.ops,
+        sink.offset_map,
+        sink.jump_patches,
+        sink.has_switch,
+    ))
 }
 
 fn patch_jumps(
-    raw_ops: Vec<RawOp>,
+    mut ops: Vec<Op>,
     offset_map: &InstrStarts,
     jump_patches: &[JumpPatch],
     bytecode_len: usize,
 ) -> Result<Vec<Op>, DecodeError> {
-    // Build the ops vector, extracting byte targets for jump instructions.
-    let mut ops: Vec<Op> = Vec::with_capacity(raw_ops.len());
-    let mut byte_targets: HashMap<usize, usize> = HashMap::default();
-
-    for (i, raw) in raw_ops.into_iter().enumerate() {
-        match raw {
-            RawOp::Resolved(op) => ops.push(op),
-            RawOp::Jump(kind, byte_target) => {
-                byte_targets.insert(i, byte_target);
-                ops.push(match kind {
-                    JumpKind::Goto => Op::Goto(0),
-                    JumpKind::GotoIfNil => Op::GotoIfNil(0),
-                    JumpKind::GotoIfNotNil => Op::GotoIfNotNil(0),
-                    JumpKind::GotoIfNilElsePop => Op::GotoIfNilElsePop(0),
-                    JumpKind::GotoIfNotNilElsePop => Op::GotoIfNotNilElsePop(0),
-                    JumpKind::PushConditionCaseRaw => Op::PushConditionCaseRaw(0),
-                    JumpKind::PushCatch => Op::PushCatch(0),
-                });
-            }
-        }
-    }
-
-    // Patch jump targets from byte offsets to instruction indices.
+    // Patch jump targets in place from byte offsets to instruction indices.
     for patch in jump_patches {
-        let byte_target = byte_targets[&patch.instr_idx];
+        let byte_target = patch.byte_target;
         // If byte_target equals the end of the bytecode stream, it points past
         // the last instruction (used for fall-through after the function body).
         let instr_target = if let Some(idx) = offset_map.instruction_at(byte_target) {
             idx
+        } else if byte_target == bytecode_len {
+            ops.len()
         } else {
-            if byte_target == bytecode_len {
-                ops.len()
-            } else {
-                return Err(DecodeError::InvalidJumpTarget {
-                    target_byte_offset: byte_target,
-                    source_byte_offset: patch.source_byte,
-                });
-            }
+            return Err(DecodeError::InvalidJumpTarget {
+                target_byte_offset: byte_target,
+                source_byte_offset: patch.source_byte,
+            });
         };
 
         let target = instr_target as u32;
@@ -1361,42 +1448,42 @@ fn add_or_find_symbol(constants: &mut Vec<Value>, name: &str) -> u16 {
     idx
 }
 
-/// Map buffer/point opcode byte (96-127) to (builtin name, arg count).
-fn buffer_op_info(byte: u8) -> (&'static str, u8) {
+/// Map buffer/point opcode byte (96-127) to (cached inline builtin, arg count).
+const fn buffer_op_info(byte: u8) -> (GnuInlineBuiltin, u8) {
     match byte {
-        96 => ("point", 0),
-        97 => ("%%obsolete-mark", 0), // obsolete
-        98 => ("goto-char", 1),
-        99 => ("insert", 1),
-        100 => ("point-max", 0),
-        101 => ("point-min", 0),
-        102 => ("char-after", 1),
-        103 => ("following-char", 0),
-        104 => ("preceding-char", 0),
-        105 => ("current-column", 0),
-        106 => ("indent-to", 1),
-        107 => ("%%obsolete-scan-buffer", 0), // obsolete
-        108 => ("eolp", 0),
-        109 => ("eobp", 0),
-        110 => ("bolp", 0),
-        111 => ("bobp", 0),
-        112 => ("current-buffer", 0),
-        113 => ("set-buffer", 1),
-        114 => unreachable!("byte 114 handled as SaveCurrentBuffer"),
-        115 => ("%%obsolete-interactive-p", 0), // obsolete
-        116 => ("%%obsolete-forward-char", 0),  // obsolete
-        117 => ("forward-char", 1),
-        118 => ("forward-word", 1),
-        119 => ("skip-chars-forward", 2),
-        120 => ("skip-chars-backward", 2),
-        121 => ("forward-line", 1),
-        122 => ("char-syntax", 1),
-        123 => ("buffer-substring", 2),
-        124 => ("delete-region", 2),
-        125 => ("narrow-to-region", 2),
-        126 => ("widen", 0),
-        127 => ("end-of-line", 1),
-        _ => unreachable!("buffer_op_info called with byte outside 96-127"),
+        96 => (GnuInlineBuiltin::Point, 0),
+        97 => (GnuInlineBuiltin::ObsoleteMark, 0), // obsolete
+        98 => (GnuInlineBuiltin::GotoChar, 1),
+        99 => (GnuInlineBuiltin::Insert, 1),
+        100 => (GnuInlineBuiltin::PointMax, 0),
+        101 => (GnuInlineBuiltin::PointMin, 0),
+        102 => (GnuInlineBuiltin::CharAfter, 1),
+        103 => (GnuInlineBuiltin::FollowingChar, 0),
+        104 => (GnuInlineBuiltin::PrecedingChar, 0),
+        105 => (GnuInlineBuiltin::CurrentColumn, 0),
+        106 => (GnuInlineBuiltin::IndentTo, 1),
+        107 => (GnuInlineBuiltin::ObsoleteScanBuffer, 0), // obsolete
+        108 => (GnuInlineBuiltin::Eolp, 0),
+        109 => (GnuInlineBuiltin::Eobp, 0),
+        110 => (GnuInlineBuiltin::Bolp, 0),
+        111 => (GnuInlineBuiltin::Bobp, 0),
+        112 => (GnuInlineBuiltin::CurrentBuffer, 0),
+        113 => (GnuInlineBuiltin::SetBuffer, 1),
+        114 => unreachable!(),
+        115 => (GnuInlineBuiltin::ObsoleteInteractiveP, 0), // obsolete
+        116 => (GnuInlineBuiltin::ObsoleteForwardChar, 0),  // obsolete
+        117 => (GnuInlineBuiltin::ForwardChar, 1),
+        118 => (GnuInlineBuiltin::ForwardWord, 1),
+        119 => (GnuInlineBuiltin::SkipCharsForward, 2),
+        120 => (GnuInlineBuiltin::SkipCharsBackward, 2),
+        121 => (GnuInlineBuiltin::ForwardLine, 1),
+        122 => (GnuInlineBuiltin::CharSyntax, 1),
+        123 => (GnuInlineBuiltin::BufferSubstring, 2),
+        124 => (GnuInlineBuiltin::DeleteRegion, 2),
+        125 => (GnuInlineBuiltin::NarrowToRegion, 2),
+        126 => (GnuInlineBuiltin::Widen, 0),
+        127 => (GnuInlineBuiltin::EndOfLine, 1),
+        _ => unreachable!(),
     }
 }
 
