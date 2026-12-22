@@ -20,6 +20,7 @@ mod frame_sched;
 mod frame_state;
 pub(crate) mod frame_stats;
 pub(crate) mod frame_windows;
+mod gpu_prelude;
 mod gpu_startup;
 mod input;
 #[cfg(test)]
