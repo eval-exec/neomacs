@@ -279,6 +279,7 @@ impl RenderApp {
                 surface_generation: super::frame_windows::next_surface_generation(),
                 surface_backend: adapter_info.backend,
                 surface_config: config,
+                surface_config_sync: super::frame_windows::SurfaceConfigSync::Configured,
                 width: pending_width,
                 height: pending_height,
                 scale_factor: pending_scale_factor,

@@ -63,6 +63,9 @@ impl RenderApp {
         };
 
         let is_primary_frame = self.frame_windows.is_primary_frame_id(emacs_frame_id);
+        let Some(gpu) = self.gpu.as_ref() else {
+            return SubmissionResult::Timeout;
+        };
         let Some(renderer) = self.renderer.as_mut() else {
             return SubmissionResult::Timeout;
         };
@@ -81,6 +84,15 @@ impl RenderApp {
             // applies it at the next redisplay (dispnew.c:6694-6742), so it
             // never draws the old layout on the resized surface.
             return SubmissionResult::AwaitingContent;
+        }
+        if let crate::render_thread::frame_windows::FrameLifecycle::Active { native, .. } =
+            &mut window_state.lifecycle
+        {
+            native.ensure_surface_configured(&gpu.device, &gpu.instance);
+            if is_primary_frame {
+                renderer.set_scale_factor(native.scale_factor as f32);
+                renderer.resize(native.surface_config.width, native.surface_config.height);
+            }
         }
         window_state.synchronize_window_chrome_and_publish(&self.comms, emacs_frame_id);
         #[cfg(feature = "video")]
@@ -122,6 +134,15 @@ impl RenderApp {
             Err(failure) => {
                 #[cfg(feature = "video")]
                 renderer.cancel_video_surface_render();
+                if matches!(failure, FrameRenderFailure::SurfaceLost)
+                    && let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id)
+                    && let crate::render_thread::frame_windows::FrameLifecycle::Active {
+                        native,
+                        ..
+                    } = &mut window_state.lifecycle
+                {
+                    native.mark_surface_needs_configure();
+                }
                 // X11 (and only X11 among the platforms whose `is_visible`
                 // reports `Some`) can deliver a configure while a window
                 // manager has not mapped the window yet: EXWM resizes a

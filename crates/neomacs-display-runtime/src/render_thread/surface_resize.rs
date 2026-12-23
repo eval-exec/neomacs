@@ -360,23 +360,16 @@ impl RenderApp {
             .event_frame_for_winit(window)
             .unwrap_or(0);
         let is_primary = self.frame_windows.is_primary_winit(window);
-        if let Some(gpu) = self.gpu.as_ref()
-            && let Some(ws) = self.frame_windows.get_by_winit_mut(window)
-        {
-            ws.handle_resize(&gpu.device, &gpu.instance, size.width, size.height);
-            if is_primary {
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.set_scale_factor(ws.scale_factor() as f32);
-                    renderer.resize(size.width, size.height);
-                }
-                if self.effects.resize_padding.enabled
-                    && let Some(renderer) = self.renderer.as_ref()
-                {
-                    renderer.trigger_transient_resize_padding(
-                        &mut ws.render.compositor.renderer_effects,
-                        neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
-                    );
-                }
+        if let Some(ws) = self.frame_windows.get_by_winit_mut(window) {
+            ws.handle_resize(size.width, size.height);
+            if is_primary
+                && self.effects.resize_padding.enabled
+                && let Some(renderer) = self.renderer.as_ref()
+            {
+                renderer.trigger_transient_resize_padding(
+                    &mut ws.render.compositor.renderer_effects,
+                    neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+                );
             }
             let scale_factor = ws.scale_factor();
             let (content_width, content_height) = ws.content_size();

@@ -1226,6 +1226,105 @@ fn withheld_demand_and_failsafe_deadline_agree_at_the_pass_instant() {
     assert_eq!(deadline, pass.plus(NATIVE_RESIZE_WITHHOLD_LIMIT));
 }
 
+/// Issue #1317 regression: during a continuous drag, when the evaluator
+/// delivers freshly relaid intermediate extents while the compositor keeps
+/// advancing the target size, the render thread must release after the short
+/// `INTERACTIVE_RESIZE_SETTLE_GRACE` (~32 ms) instead of stalling for the full
+/// 1-second failsafe (`NATIVE_RESIZE_WITHHOLD_LIMIT`).
+#[test]
+fn continuous_drag_releases_fresh_relaid_intermediate_frames_after_short_grace() {
+    let mut render = GuiFrameRenderState::new_without_device(
+        0x42,
+        false,
+        neomacs_display_protocol::frame_time::observe_platform_now(),
+    );
+    render.set_current_frame(
+        Some(make_frame(0x42, 0)), // baseline 800x600
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    render.mark_dirty();
+
+    let t0 = neomacs_display_protocol::frame_time::observe_platform_now();
+    render.note_native_resize_at(820, 600, t0);
+    render.note_native_resize_at(840, 600, t0.plus(Duration::from_millis(8)));
+
+    // Stale pre-resize extent (800x600) stays withheld for the full 1s limit.
+    render.set_current_frame(
+        Some(make_frame(0x42, 0)),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    assert!(render.native_resize_withheld_at(t0.plus(INTERACTIVE_RESIZE_SETTLE_GRACE)));
+
+    // Freshly relaid intermediate extent (820x600 != baseline 800x600) is still
+    // withheld during the 32ms settle window, then becomes presentable at 32ms
+    // (NOT 1000ms).
+    let mut relaid_820 = make_frame(0x42, 0);
+    relaid_820.width = 820.0;
+    relaid_820.height = 600.0;
+    render.set_current_frame(
+        Some(relaid_820),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    let just_before_grace = t0.plus(INTERACTIVE_RESIZE_SETTLE_GRACE - Duration::from_millis(1));
+    let at_grace = t0.plus(INTERACTIVE_RESIZE_SETTLE_GRACE);
+    assert!(render.native_resize_withheld_at(just_before_grace));
+    assert_eq!(
+        render.native_resize_withhold_deadline_at(just_before_grace),
+        Some(at_grace)
+    );
+    assert!(
+        !render.native_resize_withheld_at(at_grace),
+        "fresh relaid drag frame must present after INTERACTIVE_RESIZE_SETTLE_GRACE, not 1s"
+    );
+    assert!(render.has_presentable_dirty_content_at(at_grace));
+
+    // Another compositor resize after grace elapsed (within the outer 1s bound)
+    // must not re-arm a 1s freeze before this fresh frame renders.
+    render.note_native_resize_at(860, 600, at_grace.plus(Duration::from_millis(4)));
+    assert!(
+        !render.native_resize_withheld_at(at_grace.plus(Duration::from_millis(4))),
+        "retargeting after interactive grace elapsed must not re-arm a 1s freeze"
+    );
+
+    // Once the intermediate drag frame actually paints, the wait clears so a
+    // clamped/rounded window never freezes subsequent edits, and a later resize
+    // starts a fresh wait anchored to the newly presented 820x600 baseline.
+    render.begin_presentable_render(crate::render_thread::frame_sched::RenderWork::RebuildScene);
+    assert!(render.native_resize_awaiting.is_none());
+    let t1 = at_grace.plus(Duration::from_millis(10));
+    render.note_native_resize_at(880, 600, t1);
+    assert!(render.native_resize_withheld_at(t1));
+    let mut relaid_860 = make_frame(0x42, 0);
+    relaid_860.width = 860.0;
+    relaid_860.height = 600.0;
+    render.set_current_frame(
+        Some(relaid_860),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    assert!(
+        !render.native_resize_withheld_at(t1.plus(INTERACTIVE_RESIZE_SETTLE_GRACE)),
+        "second intermediate drag frame also releases after INTERACTIVE_RESIZE_SETTLE_GRACE"
+    );
+
+    // If a ChasingIntermediate wait outlives its outer 1s deadline without
+    // presenting (e.g. window was hidden/occluded), a later resize must start a
+    // fresh wait instead of staying permanently unwithheld (#178).
+    let after_outer = t1.plus(NATIVE_RESIZE_WITHHOLD_LIMIT + Duration::from_millis(5));
+    render.note_native_resize_at(920, 600, after_outer);
+    assert!(
+        render.native_resize_withheld_at(after_outer),
+        "expired ChasingIntermediate must re-arm a fresh wait on a later resize"
+    );
+}
+
 #[test]
 fn beginning_presentable_render_consumes_dirty_content() {
     let Some(device) = make_test_device() else {

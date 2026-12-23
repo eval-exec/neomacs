@@ -3213,15 +3213,15 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     // (`src/xterm.c:28432-28468`) delivers resize observations out-of-band to
     // frame geometry without letting queued Focus, image-decode, presentation,
     // or key events head-of-line block them. Extract every queued resize /
-    // fullscreen event while keeping all other events in exact FIFO order.
-    for event in pending_input_events.extract_resize_or_fullscreen() {
-        apply_event(frames, event);
-    }
+    // fullscreen event while keeping all other events in exact FIFO order, and
+    // coalesce consecutive `InputEvent::Resize` observations for the same frame
+    // without crossing any completion/fullscreen/insets barrier (#1317).
+    let mut drained = pending_input_events.extract_resize_or_fullscreen();
 
     if let Some(rx) = input_rx {
         loop {
             match rx.try_recv() {
-                Ok(event) if is_resize_or_fullscreen(&event) => apply_event(frames, event),
+                Ok(event) if is_resize_or_fullscreen(&event) => drained.push(event),
                 Ok(event) => {
                     pending_input_events.push_back(stamp_tty_input_target_in_frames(frames, event));
                 }
@@ -3231,7 +3231,77 @@ fn sync_pending_resize_events_in_keyboard_runtime(
         }
     }
 
+    let selected_frame_id = frames.selected_frame().map(|frame| frame.id.0);
+    for event in coalesce_resize_events(drained, selected_frame_id) {
+        apply_event(frames, event);
+    }
+
     (applied_resize, size_changed)
+}
+
+/// Coalesce consecutive `InputEvent::Resize` events for the same logical frame
+/// (normalizing `emacs_frame_id == 0` to `selected_frame_id`) while preserving
+/// every non-resize barrier (`ResizeRequestCompleted`,
+/// `WindowFullscreenChanged`, `WindowFrameInsetsChanged`, or any unknown future
+/// variant) in exact order.
+fn coalesce_resize_events(
+    events: Vec<InputEvent>,
+    selected_frame_id: Option<u64>,
+) -> Vec<InputEvent> {
+    let resolve_fid = |fid: u64| {
+        if fid == 0 {
+            selected_frame_id.unwrap_or(0)
+        } else {
+            fid
+        }
+    };
+    let mut out: Vec<InputEvent> = Vec::with_capacity(events.len());
+    for event in events {
+        if let InputEvent::Resize { emacs_frame_id, .. } = &event {
+            let target_fid = resolve_fid(*emacs_frame_id);
+            // Walk backwards until we see either an earlier Resize for the
+            // same logical frame (which this newer size supersedes) or any
+            // barrier event for the same frame (or an unknown variant).
+            let mut superseded = None;
+            for (idx, prev) in out.iter().enumerate().rev() {
+                match prev {
+                    InputEvent::Resize {
+                        emacs_frame_id: prev_fid,
+                        ..
+                    } => {
+                        if resolve_fid(*prev_fid) == target_fid {
+                            superseded = Some(idx);
+                            break;
+                        }
+                    }
+                    InputEvent::ResizeRequestCompleted {
+                        emacs_frame_id: prev_fid,
+                        ..
+                    }
+                    | InputEvent::WindowFullscreenChanged {
+                        emacs_frame_id: prev_fid,
+                        ..
+                    }
+                    | InputEvent::WindowFrameInsetsChanged {
+                        emacs_frame_id: prev_fid,
+                        ..
+                    } => {
+                        if resolve_fid(*prev_fid) == target_fid {
+                            break;
+                        }
+                    }
+                    // Conservative barrier for any future event variant added
+                    // to `is_resize_or_fullscreen_event`.
+                    _ => break,
+                }
+            }
+            if let Some(idx) = superseded {
+                out.remove(idx);
+            }
+        }
+        out.push(event);
+    }
+    out
 }
 
 fn apply_opening_gui_frame_size_in_keyboard_runtime(
@@ -11385,5 +11455,155 @@ mod key_reader_scope_tests {
             vec![Value::fixnum(97)]
         );
         assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn coalesce_resize_events_collapses_burst_per_frame_and_preserves_barriers() {
+        let req_id = neovm_value::display_vocab::GuiResizeRequestId::new(7).unwrap();
+        let events = vec![
+            InputEvent::Resize {
+                width: 810,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 500,
+                height: 400,
+                scale_factor: 1.0,
+                emacs_frame_id: 2,
+            },
+            InputEvent::Resize {
+                width: 820,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 830,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::ResizeRequestCompleted {
+                request_id: req_id,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 840,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 850,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 520,
+                height: 400,
+                scale_factor: 1.0,
+                emacs_frame_id: 2,
+            },
+        ];
+
+        let coalesced = coalesce_resize_events(events, Some(1));
+        assert_eq!(coalesced.len(), 4);
+        assert!(matches!(
+            coalesced[0],
+            InputEvent::Resize {
+                width: 830,
+                height: 600,
+                emacs_frame_id: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            coalesced[1],
+            InputEvent::ResizeRequestCompleted {
+                request_id,
+                emacs_frame_id: 1,
+            } if request_id == req_id
+        ));
+        assert!(matches!(
+            coalesced[2],
+            InputEvent::Resize {
+                width: 850,
+                height: 600,
+                emacs_frame_id: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            coalesced[3],
+            InputEvent::Resize {
+                width: 520,
+                height: 400,
+                emacs_frame_id: 2,
+                ..
+            }
+        ));
+
+        // Mixing `emacs_frame_id == 0` with the selected frame's explicit ID
+        // must respect fullscreen and insets barriers and coalesce same-frame
+        // resizes across 0 / selected-id aliasing.
+        let aliased = vec![
+            InputEvent::Resize {
+                width: 900,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 0,
+            },
+            InputEvent::WindowFullscreenChanged {
+                fullscreen: neovm_value::display_vocab::FrameFullscreen::Maximized,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 910,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+            InputEvent::Resize {
+                width: 920,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 0,
+            },
+            InputEvent::WindowFrameInsetsChanged {
+                insets: neovm_value::display_vocab::NativeFrameInsets::default(),
+                emacs_frame_id: 0,
+            },
+            InputEvent::Resize {
+                width: 930,
+                height: 600,
+                scale_factor: 1.0,
+                emacs_frame_id: 1,
+            },
+        ];
+        let aliased_coalesced = coalesce_resize_events(aliased, Some(1));
+        assert_eq!(aliased_coalesced.len(), 5);
+        assert!(matches!(
+            aliased_coalesced[0],
+            InputEvent::Resize { width: 900, .. }
+        ));
+        assert!(matches!(
+            aliased_coalesced[1],
+            InputEvent::WindowFullscreenChanged { .. }
+        ));
+        assert!(matches!(
+            aliased_coalesced[2],
+            InputEvent::Resize { width: 920, .. }
+        ));
+        assert!(matches!(
+            aliased_coalesced[3],
+            InputEvent::WindowFrameInsetsChanged { .. }
+        ));
+        assert!(matches!(
+            aliased_coalesced[4],
+            InputEvent::Resize { width: 930, .. }
+        ));
     }
 }

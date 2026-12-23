@@ -512,6 +512,18 @@ impl ProgrammaticMoveGate {
     }
 }
 
+/// Whether a window's native `wgpu::Surface` has been configured for the
+/// current [`GuiFrameNativeWindowState::surface_config`] dimensions.
+///
+/// Deferring `surface.configure` from `WindowEvent::SurfaceResized` to the
+/// next actual render pass coalesces bursty Wayland/X11 configure streams so
+/// skipped or withheld intermediate sizes never recreate the swapchain (#1317).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SurfaceConfigSync {
+    Configured,
+    NeedsConfigure,
+}
+
 /// Native window/surface state for a top-level GUI frame.
 pub(crate) struct GuiFrameNativeWindowState {
     pub(super) window_chrome: crate::window_chrome::WindowChromeController,
@@ -523,6 +535,7 @@ pub(crate) struct GuiFrameNativeWindowState {
     /// do not expose it, and the GL resize quirk needs it.
     pub surface_backend: wgpu::Backend,
     pub surface_config: wgpu::SurfaceConfiguration,
+    pub(super) surface_config_sync: SurfaceConfigSync,
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
@@ -824,6 +837,27 @@ impl GuiFrameNativeWindowState {
         }
     }
 
+    /// Mark the native swapchain as needing reconfiguration on the next render
+    /// pass (deferred so rapid resize bursts coalesce into one configure).
+    pub(super) fn mark_surface_needs_configure(&mut self) {
+        self.surface_config_sync = SurfaceConfigSync::NeedsConfigure;
+    }
+
+    /// Reconfigure or rebuild the native surface once before acquiring a
+    /// swapchain texture if `surface_config` or exposure state changed.
+    pub(super) fn ensure_surface_configured(
+        &mut self,
+        device: &wgpu::Device,
+        instance: &wgpu::Instance,
+    ) {
+        match self.surface_config_sync {
+            SurfaceConfigSync::Configured => {}
+            SurfaceConfigSync::NeedsConfigure => {
+                self.surface_configure_or_rebuild(device, instance);
+            }
+        }
+    }
+
     /// Bring the present surface to `surface_config`'s geometry after a
     /// window resize, encoding the backend quirk in one place: GL's
     /// emulated swapchain needs a rebuilt window surface, every other
@@ -835,6 +869,7 @@ impl GuiFrameNativeWindowState {
         instance: &wgpu::Instance,
     ) -> bool {
         self.surface_generation = next_surface_generation();
+        self.surface_config_sync = SurfaceConfigSync::Configured;
         if self.surface_backend == wgpu::Backend::Gl {
             let rebuilt = instance
                 .create_surface(self.window.clone())
@@ -1102,12 +1137,34 @@ pub(crate) struct GuiFrameRenderState {
     pub(super) native_size_move: super::native_size_move::NativeSizeMoveWatch,
 }
 
-/// How long a requested native extent may be withheld before the retained
-/// presentation is drawn anyway. GNU does not face this because its redisplay
-/// applies the queued size itself; Neomacs' relayout crosses to the evaluator,
-/// so a size it cannot reproduce (for example a window clamped to a minimum
-/// width) must not leave the window blank.
+/// How long a requested native extent may withhold a stale *pre-resize*
+/// presentation before the retained presentation is drawn anyway. GNU does not
+/// face this because its redisplay applies the queued size itself; Neomacs'
+/// relayout crosses to the evaluator, so a size it cannot reproduce (for
+/// example a window clamped to a minimum width) must not leave the window
+/// blank.
 const NATIVE_RESIZE_WITHHOLD_LIMIT: Duration = Duration::from_secs(1);
+
+/// Short settle window used when the evaluator has already delivered a freshly
+/// relaid presentation whose extent differs from the pre-resize baseline while
+/// the native window is still being dragged to newer sizes.
+///
+/// If a discrete resize completes within ~2 refresh intervals, the exact-size
+/// frame lands with zero mismatched edge; if the user keeps dragging, fresh
+/// relaid frames present smoothly (~30–60 FPS) instead of freezing for the full
+/// `NATIVE_RESIZE_WITHHOLD_LIMIT` (1 s, issue #1317).
+const INTERACTIVE_RESIZE_SETTLE_GRACE: Duration = Duration::from_millis(32);
+
+/// Progress of an active native-resize withhold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativeResizeProgress {
+    /// Still holding the pre-resize (or previously presented) extent; no newer
+    /// relaid extent has arrived yet.
+    AwaitingFirstRelaid { baseline_extent: Option<(u32, u32)> },
+    /// A freshly relaid intermediate extent arrived while the native size kept
+    /// advancing; withhold only until `grace_deadline` (capped by `deadline`).
+    ChasingIntermediate { grace_deadline: EventTime },
+}
 
 /// One outstanding native size report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1116,7 +1173,27 @@ struct NativeResizeAwaiting {
     /// receives in [`crate::thread_comm::InputEvent::WindowResize`].
     width: u32,
     height: u32,
+    /// Anchor instant for [`INTERACTIVE_RESIZE_SETTLE_GRACE`] once a freshly
+    /// relaid intermediate extent arrives.
+    grace_anchor: EventTime,
+    /// Outer failsafe deadline anchored to the first unanswered report.
     deadline: EventTime,
+    progress: NativeResizeProgress,
+}
+
+impl NativeResizeAwaiting {
+    fn effective_deadline(&self) -> EventTime {
+        match self.progress {
+            NativeResizeProgress::AwaitingFirstRelaid { .. } => self.deadline,
+            NativeResizeProgress::ChasingIntermediate { grace_deadline } => {
+                if grace_deadline < self.deadline {
+                    grace_deadline
+                } else {
+                    self.deadline
+                }
+            }
+        }
+    }
 }
 
 /// Compile-time separation of a suspended surface from drawable geometry.
@@ -2018,8 +2095,25 @@ impl GuiFrameRenderState {
             self.native_size_move.sync_withheld_timer(false);
             return;
         }
+        let retained_extent = self.retained_extent();
         match self.native_resize_awaiting {
-            Some(ref mut awaiting) if now < awaiting.deadline => {
+            Some(ref mut awaiting) if now < awaiting.effective_deadline() => {
+                awaiting.width = width;
+                awaiting.height = height;
+            }
+            Some(ref mut awaiting)
+                if now < awaiting.deadline
+                    && matches!(
+                        awaiting.progress,
+                        NativeResizeProgress::ChasingIntermediate { .. }
+                    ) =>
+            {
+                // Interactive drag grace already elapsed for a freshly relaid
+                // frame (within the outer 1 s bound): retarget without
+                // re-arming a fresh 1 s freeze so the pending render presents
+                // immediately. Once the outer deadline expires, fall through
+                // to start a fresh wait so later resizes never stay permanently
+                // unwithheld (#178).
                 awaiting.width = width;
                 awaiting.height = height;
             }
@@ -2027,7 +2121,11 @@ impl GuiFrameRenderState {
                 self.native_resize_awaiting = Some(NativeResizeAwaiting {
                     width,
                     height,
+                    grace_anchor: now,
                     deadline: now.plus(NATIVE_RESIZE_WITHHOLD_LIMIT),
+                    progress: NativeResizeProgress::AwaitingFirstRelaid {
+                        baseline_extent: retained_extent,
+                    },
                 });
             }
         }
@@ -2045,7 +2143,8 @@ impl GuiFrameRenderState {
         let Some(awaiting) = self.native_resize_awaiting else {
             return false;
         };
-        now < awaiting.deadline && !self.retained_extent_matches(awaiting.width, awaiting.height)
+        now < awaiting.effective_deadline()
+            && !self.retained_extent_matches(awaiting.width, awaiting.height)
     }
 
     /// When the bounded wait expires, observed at the pass instant, so the
@@ -2058,15 +2157,27 @@ impl GuiFrameRenderState {
     /// wake entirely.
     pub(super) fn native_resize_withhold_deadline_at(&self, now: EventTime) -> Option<EventTime> {
         let awaiting = self.native_resize_awaiting?;
-        (now < awaiting.deadline && !self.retained_extent_matches(awaiting.width, awaiting.height))
-            .then_some(awaiting.deadline)
+        let deadline = awaiting.effective_deadline();
+        (now < deadline && !self.retained_extent_matches(awaiting.width, awaiting.height))
+            .then_some(deadline)
+    }
+
+    fn frame_extent(frame: &FrameGlyphBuffer) -> (u32, u32) {
+        (
+            frame.width.round().max(0.0) as u32,
+            frame.height.round().max(0.0) as u32,
+        )
+    }
+
+    fn retained_extent(&self) -> Option<(u32, u32)> {
+        self.compositor
+            .current_frame
+            .as_ref()
+            .map(Self::frame_extent)
     }
 
     fn retained_extent_matches(&self, width: u32, height: u32) -> bool {
-        self.compositor.current_frame.as_ref().is_some_and(|frame| {
-            frame.width.round() as i64 == i64::from(width)
-                && frame.height.round() as i64 == i64::from(height)
-        })
+        self.retained_extent() == Some((width, height))
     }
 
     /// Test convenience: sample the platform clock. Production demand
@@ -2135,6 +2246,27 @@ impl GuiFrameRenderState {
         let Some(frame) = self.compositor.current_frame.as_ref() else {
             return;
         };
+        if matches!(
+            work,
+            RenderWork::RepaintLayers { .. } | RenderWork::RebuildScene
+        ) {
+            let presented_extent = Self::frame_extent(frame);
+            if let Some(awaiting) = self.native_resize_awaiting
+                && ((awaiting.width == presented_extent.0 && awaiting.height == presented_extent.1)
+                    || matches!(
+                        awaiting.progress,
+                        NativeResizeProgress::ChasingIntermediate { .. }
+                    ))
+            {
+                // A freshly relaid frame (exact match or interactive-drag
+                // intermediate after grace) is now reaching the surface. Clear
+                // the wait so clamped/rounded frames never freeze subsequent
+                // edits and any later compositor resize starts cleanly from
+                // this newly presented baseline.
+                self.native_resize_awaiting = None;
+                self.native_size_move.sync_withheld_timer(false);
+            }
+        }
         let presentation = frame.presentation_id;
         if self
             .compositor
@@ -2314,20 +2446,37 @@ impl GuiFrameRenderState {
         });
         self.compositor.child_frames.set_root_frame(frame.as_ref());
         if let Some(frame) = frame.as_ref() {
-            // Only a presentation of the requested extent answers the native
-            // size report. A frame already in flight when the resize was sent
-            // still describes the old geometry, however recently it arrived.
-            let (width, height) = (frame.width.round() as u32, frame.height.round() as u32);
-            if let Some(awaiting) = self.native_resize_awaiting
-                && awaiting.width == width
-                && awaiting.height == height
-            {
-                self.native_resize_awaiting = None;
+            // Exact-extent presentations answer the native size report
+            // immediately. A presentation already in flight when the resize
+            // began (matching `baseline_extent`) keeps the full failsafe
+            // withhold; a freshly relaid intermediate extent during an active
+            // drag transitions to the short interactive settle grace.
+            let extent = Self::frame_extent(frame);
+            if let Some(ref mut awaiting) = self.native_resize_awaiting {
+                if awaiting.width == extent.0 && awaiting.height == extent.1 {
+                    self.native_resize_awaiting = None;
+                } else if let NativeResizeProgress::AwaitingFirstRelaid { baseline_extent } =
+                    awaiting.progress
+                    && baseline_extent != Some(extent)
+                {
+                    let grace_deadline =
+                        awaiting.grace_anchor.plus(INTERACTIVE_RESIZE_SETTLE_GRACE);
+                    awaiting.progress = NativeResizeProgress::ChasingIntermediate {
+                        grace_deadline: if grace_deadline < awaiting.deadline {
+                            grace_deadline
+                        } else {
+                            awaiting.deadline
+                        },
+                    };
+                }
             }
+        }
+        let has_frame = frame.is_some();
+        self.compositor.current_frame = frame;
+        if has_frame {
             self.native_size_move
                 .sync_withheld_timer(self.native_resize_withheld());
         }
-        self.compositor.current_frame = frame;
         self.compositor.current_frame_media = media;
         #[cfg(feature = "neo-term")]
         {
@@ -2726,30 +2875,32 @@ impl GuiFrameWindowState {
         surface_state
     }
 
-    pub fn handle_resize(
-        &mut self,
-        device: &wgpu::Device,
-        instance: &wgpu::Instance,
-        width: u32,
-        height: u32,
-    ) {
+    pub fn handle_resize(&mut self, width: u32, height: u32) {
         if let Some(scale_factor) = self.pending_scale_factor.take() {
             self.set_scale_factor(scale_factor);
         }
+        let was_suspended = matches!(self.render.present_state, GuiFramePresentState::Suspended);
         let SurfaceState::Drawable(surface) = self.observe_surface_size(width, height) else {
             return;
         };
         if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
-            native.surface_config.width = surface.device_width().get();
-            native.surface_config.height = surface.device_height().get();
-            // The GL backend's emulated swapchain does not survive a
-            // reconfigure-and-keep-surface resize: presents after it land a
-            // buffer with stale geometry (the present-path contract test
-            // shows exactly the stale-height fraction).  Rebuilding the
-            // surface from the window gives EGL a fresh window surface at
-            // the new size; every other backend reconfigures in place, as
-            // the same contract verifies for Vulkan.
-            native.surface_configure_or_rebuild(device, instance);
+            let next_width = surface.device_width().get();
+            let next_height = surface.device_height().get();
+            if was_suspended
+                || native.surface_config.width != next_width
+                || native.surface_config.height != next_height
+            {
+                native.surface_config.width = next_width;
+                native.surface_config.height = next_height;
+                // Defer swapchain configure/rebuild until the next actual
+                // render pass so bursty Wayland/X11 configure streams coalesce
+                // and skipped intermediate drag sizes never recreate the
+                // swapchain (#1317). GL still rebuilds inside
+                // `ensure_surface_configured` -> `surface_configure_or_rebuild`,
+                // and `Suspended -> Drawable` restores always reconfigure even
+                // when returning to the prior dimensions.
+                native.mark_surface_needs_configure();
+            }
             clear_frame_transition_textures(&mut self.render.compositor.transitions);
             self.render.compositor.dirty = true;
         }
@@ -4220,6 +4371,7 @@ impl GuiFrameWindowManager {
                                     surface_generation: next_surface_generation(),
                                     surface_backend: adapter.get_info().backend,
                                     surface_config: config,
+                                    surface_config_sync: SurfaceConfigSync::Configured,
                                     width: phys.width,
                                     height: phys.height,
                                     scale_factor,
@@ -4789,6 +4941,7 @@ impl GuiFrameWindowManager {
             // Replacing the fields drops the old-instance surface in place.
             native.surface = surface;
             native.surface_config = config;
+            native.surface_config_sync = SurfaceConfigSync::Configured;
             native.last_swapchain_background = None;
             let scale_factor = native.scale_factor;
             window_state
