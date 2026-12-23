@@ -931,3 +931,93 @@ fn an_exact_identity_query_does_not_enumerate_the_whole_catalog() {
         "the identity query enumerated the whole catalog"
     );
 }
+
+/// A generation answers each lookup once, found or not. A lookup under
+/// another family, or for another PostScript name, is its own question,
+/// and a new generation asks again.
+#[test]
+fn a_font_place_is_located_once_per_catalog_generation() {
+    let locates = std::cell::Cell::new(0);
+    let locate = |answer: Option<FontPlace>| {
+        let locates = &locates;
+        move || {
+            locates.set(locates.get() + 1);
+            answer
+        }
+    };
+    let placed = FontPlace::NamedFamily { font: 2 };
+    let identity = ResolvedFontIdentity::from_file("C:/Fonts/probe.ttf", 0, Some("Probe".into()));
+    let mut places = FontPlaces::default();
+
+    assert_eq!(
+        places.place_or_locate("Probe", &identity, locate(Some(placed))),
+        Some(placed)
+    );
+    assert_eq!(
+        places.place_or_locate("Probe", &identity, locate(None)),
+        Some(placed)
+    );
+    assert_eq!(locates.get(), 1, "a found place is remembered");
+
+    let absent = ResolvedFontIdentity::from_file("C:/Fonts/absent.ttf", 0, None);
+    assert_eq!(places.place_or_locate("Probe", &absent, locate(None)), None);
+    assert_eq!(
+        places.place_or_locate("Probe", &absent, locate(Some(placed))),
+        None
+    );
+    assert_eq!(locates.get(), 2, "an absent face is remembered too");
+
+    places.place_or_locate("Other", &identity, locate(None));
+    let renamed = ResolvedFontIdentity::from_file("C:/Fonts/probe.ttf", 0, Some("Renamed".into()));
+    assert_eq!(
+        renamed, identity,
+        "identity equality ignores the PostScript name"
+    );
+    places.place_or_locate("Probe", &renamed, locate(None));
+    assert_eq!(locates.get(), 4);
+
+    places.clear();
+    places.place_or_locate("Probe", &identity, locate(Some(placed)));
+    assert_eq!(locates.get(), 5, "a new generation locates again");
+}
+
+/// The backend's remembered font is the font `find_font` finds, and every
+/// backend question about one match shares one place.
+#[test]
+fn the_backend_remembers_the_font_find_font_finds() {
+    let mut backend = DirectWriteBackend::default();
+    let matched = regular_face(&backend, "Courier New").expect("Courier New is a Windows face");
+    let places = |backend: &DirectWriteBackend| backend.font_places.lock().unwrap().len();
+    let after_finalize = places(&backend);
+    assert!(after_finalize > 0, "finalization located the match");
+
+    backend
+        .cell_metrics(&matched, 13.0)
+        .expect("Courier New cell");
+    backend
+        .cell_metrics(&matched, 20.0)
+        .expect("Courier New cell");
+    backend
+        .design_metrics(&matched)
+        .expect("Courier New design metrics");
+    assert!(backend.opened_font_has_char(&matched, 'M'));
+    assert!(
+        places(&backend) <= after_finalize + 1,
+        "one place for the finalized match"
+    );
+
+    let remembered = backend
+        .font_of(matched.family(), &matched.identity)
+        .expect("the collection holds Courier New");
+    let found = find_font(matched.family(), &matched.identity).expect("find_font finds it");
+    assert!(font_matches(&remembered, &matched.identity));
+    assert_eq!(
+        remembered.informational_string(InformationalStringId::PostscriptName),
+        found.informational_string(InformationalStringId::PostscriptName)
+    );
+    assert_eq!(remembered.weight(), found.weight());
+    assert_eq!(remembered.simulations(), found.simulations());
+
+    backend.advance_catalog_generation();
+    assert_eq!(places(&backend), 0, "a new generation forgets every place");
+}
