@@ -2460,16 +2460,25 @@ impl RetainedWindowMatrix {
     /// top. The engine limits that optimization to small moves. Vscroll, line
     /// numbers, and unsafe continuation/truncation rows bail conservatively.
     pub fn scroll_replay(&self, curr: &RetainedWindowKey) -> Option<ScrollReplay> {
-        self.scroll_replay_for_placement(curr, None, None)
+        self.scroll_replay_for_placement(curr, None, None, None)
+    }
+
+    pub(crate) fn scroll_replay_with_buffer(
+        &self,
+        curr: &RetainedWindowKey,
+        live_buffer: Option<&neovm_core::buffer::Buffer>,
+    ) -> Option<ScrollReplay> {
+        self.scroll_replay_for_placement(curr, None, None, live_buffer)
     }
 
     /// Reuse only rows outside both generations of face-overlay coverage.
     /// Forward scrolling keeps a clean prefix; backward scrolling walks to a
     /// clean suffix. Faces can change row heights and box-run boundaries, not
     /// just colors, so every affected row must be measured again.
-    pub(crate) fn face_overlay_scroll_replay(
+    pub(crate) fn face_overlay_scroll_replay_with_buffer(
         &self,
         curr: &RetainedWindowKey,
+        live_buffer: Option<&neovm_core::buffer::Buffer>,
     ) -> Option<ScrollReplay> {
         if !RetainedWindowKey::trailing_whitespace_unchanged_by_point_motion(&self.key, curr) {
             return None;
@@ -2487,7 +2496,7 @@ impl RetainedWindowMatrix {
             .key
             .face_overlay_coverage
             .damage(curr.face_overlay_coverage, self.key.window_start)?;
-        self.scroll_replay_for_placement(curr, None, Some(damage))
+        self.scroll_replay_for_placement(curr, None, Some(damage), live_buffer)
     }
 
     /// A shifted prefix for joining with prepared coverage. It is not a
@@ -2497,7 +2506,7 @@ impl RetainedWindowMatrix {
         curr: &RetainedWindowKey,
         text_y: f32,
     ) -> Option<ScrollReplay> {
-        self.scroll_replay_for_placement(curr, Some(text_y), None)
+        self.scroll_replay_for_placement(curr, Some(text_y), None, None)
     }
 
     fn scroll_replay_for_placement(
@@ -2505,6 +2514,7 @@ impl RetainedWindowMatrix {
         curr: &RetainedWindowKey,
         projected_y: Option<f32>,
         face_damage: Option<(i64, i64)>,
+        live_buffer: Option<&neovm_core::buffer::Buffer>,
     ) -> Option<ScrollReplay> {
         if self.validity != MatrixValidity::Valid {
             return None;
@@ -2700,13 +2710,39 @@ impl RetainedWindowMatrix {
             return None;
         }
         let last = reuse_end - 1;
-        let last_row = body[last].1;
-        let walk_start_pos = body
-            .get(reuse_end)
-            .map_or(last_row.end_charpos as i64 + 1, |(_, row)| {
-                row.start_charpos as i64
-            });
+        let (last_idx, last_row) = body[last];
         let exposed_text_y = last_row.pixel_y + dvpos + last_row.height_px;
+        let walk_start_pos = match body.get(reuse_end) {
+            Some((_, row)) => row.start_charpos as i64,
+            None => {
+                // Without a following retained row to supply `start_charpos`,
+                // resuming a partial tail walk at `last_row.end_charpos + 1` is
+                // only sound when `last_row` ended cleanly on a literal buffer
+                // newline (not right-truncated, not a string newline, not an
+                // ellipsis, not selective-display-skipped) and `end_charpos`
+                // points to `'\n'` in the live buffer.
+                if projected_y.is_none() && !last_row.ends_at_zv {
+                    if curr.selective_display != 0
+                        || last_row.continued
+                        || last_row.ends_in_ellipsis
+                        || last_row.ends_in_newline_from_string
+                    {
+                        return None;
+                    }
+                    if !self.display_snapshot.rows.is_empty()
+                        && !self.row_has_clean_buffer_newline_boundary(last_idx, last_row)
+                    {
+                        return None;
+                    }
+                    if let Some(buffer) = live_buffer
+                        && !Self::row_ends_at_live_buffer_newline(last_row, buffer)
+                    {
+                        return None;
+                    }
+                }
+                last_row.end_charpos as i64 + 1
+            }
+        };
         if vscroll_shift.is_some() && projected_y.is_none() {
             // 1. If the last reused row already rendered ZV (e.g. an EOB
             //    `after-string` overlay or a buffer without a trailing newline),
@@ -2869,6 +2905,19 @@ impl RetainedWindowMatrix {
             face_generation: self.face_generation,
             reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
         })
+    }
+
+    /// True when `row.end_charpos` points to a literal `'\n'` character in
+    /// `buffer` (so `row.end_charpos + 1` is the exact start of the next source
+    /// line, never mid-line, on an unconsumed `'\n'`, or past a right-truncated
+    /// tail).
+    fn row_ends_at_live_buffer_newline(
+        row: &GlyphRow,
+        buffer: &neovm_core::buffer::Buffer,
+    ) -> bool {
+        let byte = buffer
+            .char_pos_to_emacs_byte_pos_clamped(neovm_core::buffer::CharPos0::new(row.end_charpos));
+        buffer.char_at_emacs_byte_pos(byte) == Some('\n')
     }
 
     /// True when retained row `matrix_row_idx` ends cleanly on a literal
@@ -3126,12 +3175,8 @@ impl RetainedWindowMatrix {
                 // Verify `last_row.end_charpos` is a real newline in the live
                 // buffer so neither a right-truncated tail nor an invisible /
                 // replaced suffix past `end_charpos` can be skipped or double-walked.
-                let ends_at_real_newline = live_buffer.is_some_and(|buffer| {
-                    let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
-                        neovm_core::buffer::CharPos0::new(last_row.end_charpos),
-                    );
-                    buffer.char_at_emacs_byte_pos(byte) == Some('\n')
-                });
+                let ends_at_real_newline = live_buffer
+                    .is_some_and(|buffer| Self::row_ends_at_live_buffer_newline(last_row, buffer));
                 if !ends_at_real_newline {
                     return None;
                 }

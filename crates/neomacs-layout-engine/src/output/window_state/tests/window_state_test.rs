@@ -195,6 +195,11 @@ fn cursor_row_lookup_admits_interior_point_on_non_displays_text_row() {
 
     assert_eq!(grid.find_cursor_row_for_charpos(0), Some(0));
     assert_eq!(grid.find_cursor_row_for_charpos(2), Some(0));
+    assert_eq!(
+        grid.find_cursor_row_for_charpos(4),
+        Some(0),
+        "EOL newline on a zero-width-only line (e.g. hidden \\r before \\n) belongs to row 0"
+    );
     assert_eq!(grid.find_cursor_row_for_charpos(5), Some(1));
 }
 

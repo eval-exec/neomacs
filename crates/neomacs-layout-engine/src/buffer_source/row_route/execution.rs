@@ -1066,6 +1066,8 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         }
 
         self.progress.max_charpos(line_end.get() as i64);
+        self.source_render
+            .advance_current_row_source_end(line_end.get());
         let newline_byte_idx = row.byte_idx + plan.line_byte_len();
         self.progress.set_byte_idx(newline_byte_idx);
         note_routed_row(&plan, policy.wrap_mode, mid_line_start);

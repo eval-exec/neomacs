@@ -633,12 +633,11 @@ impl CursorRowBufferMatch {
             return None;
         }
         // 4. Otherwise `end_charpos` is this row's own buffer newline (EOL slot),
-        //    including an empty buffer line (`start == end`, `displays_text == false`,
-        //    which on a GUI frame with `:extend nil` emits no text-area glyphs).
-        if row.displays_text || row.start_charpos == row.end_charpos {
-            return Some(Self::DisplayedInterior);
-        }
-        None
+        //    including an empty buffer line (`start == end`, `displays_text == false`)
+        //    and a zero-width-only line (`start < end`, `displays_text == false`,
+        //    e.g. an empty CRLF line `"\r\n"` with `?\r` mapped to `[]`, an
+        //    all-invisible line without ellipsis, or a trailing `'display ""`).
+        Some(Self::DisplayedInterior)
     }
 }
 

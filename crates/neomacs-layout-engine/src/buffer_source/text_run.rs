@@ -172,6 +172,7 @@ impl BufferSourceTextRunRenderRequest {
             WholeRunClip::Complete => {
                 if let Some(end_charpos) = source_end_charpos {
                     progress.max_charpos(end_charpos);
+                    source_render.advance_current_row_source_end(end_charpos.max(0) as usize);
                 }
                 if let Some(end_byte_idx) = source_end_byte_idx {
                     progress.set_byte_idx(end_byte_idx);
