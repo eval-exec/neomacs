@@ -30,6 +30,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `TextPropertiesRef<'static>: Send`
            `Cell<u64>: std::marker::Sync`
            which is required by `TextPropertiesRef<'static>: Send`
+           `Cell<Option<gc::collection_observed::ExposedPlistMutationEpoch>>: std::marker::Sync`
+           which is required by `TextPropertiesRef<'static>: Send`
            `Cell<usize>: std::marker::Sync`
            which is required by `TextPropertiesRef<'static>: Send`
            `RefCell<Option<std::boxed::Box<neovm_core::emacs_core::builtins::text_props::TrackedPlists>>>: std::marker::Sync`

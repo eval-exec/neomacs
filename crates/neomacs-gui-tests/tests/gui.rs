@@ -117,6 +117,9 @@ mod issue_941_folded_display_string_cursor_gui_oracle;
 mod issue_941_n4_bidi_cursor_gui_oracle;
 #[path = "issue_964_fontset_reorder_gui_oracle.rs"]
 mod issue_964_fontset_reorder_gui_oracle;
+
+#[path = "frame_font_parameter_gui_oracle.rs"]
+mod frame_font_parameter_gui_oracle;
 #[path = "posn_at_point_gui_oracle.rs"]
 mod posn_at_point_gui_oracle;
 

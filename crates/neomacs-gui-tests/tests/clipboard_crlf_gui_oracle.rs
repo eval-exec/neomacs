@@ -2548,38 +2548,90 @@ fn clipboard_sway_stalled_external_reader_does_not_block_display() {
             wlr_primary: None,
             cancelled: false,
         };
-        let manager = globals
+        let finish_stalled_reader = |reader: std::io::PipeReader| {
+            // The pipe becoming readable is the receipt that Neomacs received
+            // the send request and filled the buffer, so the reader is stalled.
+            wait_for_pipe_readable(
+                reader.as_fd(),
+                &HangCap::from_secs(20),
+                "Neomacs never started the stalled transfer",
+            );
+            fs::write(&go_t, b"go\n").expect("signal stall");
+            // Keep the read end open until Neomacs's writer idle deadline drops
+            // the writer; the pipe then reports HUP. The probe holds its process
+            // alive until this receipt, so HUP cannot come from process exit.
+            wait_for_pipe_writer_closed(
+                reader.as_fd(),
+                &HangCap::from_secs(30),
+                "Neomacs never dropped the idle stalled-transfer writer",
+            );
+            fs::write(&dropped_t, b"dropped\n").expect("signal writer drop");
+            drop(reader);
+        };
+        // Ubuntu 24.04 CI ships Sway 1.9 (wlr-data-control only); newer Sway
+        // advertises ext-data-control. Bind whichever protocol the compositor
+        // actually offers, like the owner helper above.
+        enum StalledDataControl {
+            Ext {
+                    _manager: ext_data_control_manager_v1::ExtDataControlManagerV1,
+                    _device: wayland_protocols::ext::data_control::v1::client::ext_data_control_device_v1::ExtDataControlDeviceV1,
+                    offer: wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1,
+                },
+                Wlr {
+                    _manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
+                    _device: wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_device_v1::ZwlrDataControlDeviceV1,
+                    offer: wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_offer_v1::ZwlrDataControlOfferV1,
+                },
+            }
+        impl StalledDataControl {
+            fn receive(&self, mime: String, fd: std::os::fd::BorrowedFd<'_>) {
+                match self {
+                    Self::Ext { offer, .. } => offer.receive(mime, fd),
+                    Self::Wlr { offer, .. } => offer.receive(mime, fd),
+                }
+            }
+        }
+        let handle = match globals
             .bind::<ext_data_control_manager_v1::ExtDataControlManagerV1, _, _>(&qh, 1..=1, ())
-            .expect("ext-data-control");
-        let device = manager.get_data_device(&seat, &qh, ());
-        queue.roundtrip(&mut state).unwrap();
-        let offer = state
-            .ext_selection
-            .clone()
-            .expect("Neomacs selection offer");
+        {
+            Ok(manager) => {
+                let device = manager.get_data_device(&seat, &qh, ());
+                queue.roundtrip(&mut state).unwrap();
+                let offer = state
+                    .ext_selection
+                    .clone()
+                    .expect("Neomacs selection offer");
+                StalledDataControl::Ext {
+                    _manager: manager,
+                    _device: device,
+                    offer,
+                }
+            }
+            Err(_) => {
+                let manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 =
+                    globals.bind(&qh, 1..=2, ()).expect(
+                        "compositor must advertise ext-data-control-v1 or zwlr-data-control-v1",
+                    );
+                let device = manager.get_data_device(&seat, &qh, ());
+                queue.roundtrip(&mut state).unwrap();
+                let offer = state
+                    .wlr_selection
+                    .clone()
+                    .expect("Neomacs selection offer");
+                StalledDataControl::Wlr {
+                    _manager: manager,
+                    _device: device,
+                    offer,
+                }
+            }
+        };
         let (reader, writer) = std::io::pipe().unwrap();
-        offer.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
+        handle.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
         drop(writer);
         conn.flush().unwrap();
-        // The pipe becoming readable is the receipt that Neomacs received the
-        // send request and filled the buffer, so the reader is stalled.
-        wait_for_pipe_readable(
-            reader.as_fd(),
-            &HangCap::from_secs(20),
-            "Neomacs never started the stalled transfer",
-        );
-        fs::write(&go_t, b"go\n").expect("signal stall");
-        // Keep the read end open until Neomacs's writer idle deadline drops
-        // the writer; the pipe then reports HUP. The probe holds its process
-        // alive until this receipt, so HUP cannot come from process exit.
-        wait_for_pipe_writer_closed(
-            reader.as_fd(),
-            &HangCap::from_secs(30),
-            "Neomacs never dropped the idle stalled-transfer writer",
-        );
-        fs::write(&dropped_t, b"dropped\n").expect("signal writer drop");
-        drop(reader);
-        (device, manager, conn)
+        finish_stalled_reader(reader);
+        drop(handle);
+        conn
     });
     let records = run_probe(
         &root,

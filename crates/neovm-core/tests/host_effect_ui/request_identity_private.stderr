@@ -4,6 +4,7 @@ error[E0423]: cannot initialize a tuple struct which contains private fields
 5 |     let _forged = HostRequestId(NonZeroU64::MIN);
   |                   ^^^^^^^^^^^^^
   |
+  = note: a struct named `HostRequestId` exists in another namespace
 note: constructor is not visible here due to private fields
  --> $WORKSPACE/crates/neovm-eval/src/host_effect/contracts.rs
   |

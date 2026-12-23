@@ -27,8 +27,8 @@ note: consider changing this parameter type in method `retire_thread_completion`
 note: if `CompletingThread` implemented `Clone`, you could clone the value
   --> tests/p15_threading_ui/../p15_threading_support/../../../neovm-eval/src/emacs_core/runtime/threads/completion.rs
    |
-   | pub(crate) struct CompletingThread {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ consider implementing `Clone` for this type
+   | pub struct CompletingThread {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ consider implementing `Clone` for this type
    |
   ::: tests/p15_threading_ui/completion_double_consume.rs:11:51
    |

@@ -38,3 +38,8 @@ error[E0599]: the associated function or constant `share` exists for struct `Thr
            which is required by `BufferManager: std::marker::Sync`
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): Send`
            which is required by `BufferManager: std::marker::Sync`
+   = help: items from traits can only be used if the trait is in scope
+help: trait `Share` which provides `share` is implemented but not in scope; perhaps you want to import it
+   |
+ 1 + use std::clone::Share;
+   |

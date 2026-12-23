@@ -10,6 +10,10 @@ description: >-
 runs:
   using: 'composite'
   steps:
+    - name: Disable unreachable Microsoft APT source
+      if: runner.os == 'Linux'
+      shell: bash
+      run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/drop-unreachable-apt-sources.sh"
     - name: Configure fast APT mirror
       if: runner.os == 'Linux'
       uses: vegardit/fast-apt-mirror.sh@806c59276adfff2df420124ad5e4587f018c358a # 1.4.5

@@ -4,6 +4,7 @@ error[E0423]: cannot initialize a tuple struct which contains private fields
 7 |         SingleByteBufferEnd(EmacsBytePos::new(10), PhantomData);
   |         ^^^^^^^^^^^^^^^^^^^
   |
+  = note: a struct named `SingleByteBufferEnd` exists in another namespace
 note: constructor is not visible here due to private fields
  --> $WORKSPACE/crates/neovm-edit/src/buffer/buffer_text.rs
   |

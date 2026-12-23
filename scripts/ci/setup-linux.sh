@@ -75,6 +75,9 @@ readonly -a font_packages=(
     fonts-dejavu-core
     fonts-ubuntu
     fonts-noto-cjk
+    # Bitmapped Misc-Fixed faces: GNU and the GUI oracle resolve the generic
+    # "Fixed" alias to this family for the fontset ordering rows.
+    xfonts-base
 )
 
 declare -a profile_packages=()
@@ -104,7 +107,11 @@ case "$profile" in
     # Emacs with no GTK to run it. The action installs what it needs on every
     # run, hit or miss.
     oracle)
-        profile_packages=(libfaketime)
+        # The oracle shards and TUI comparisons start private Xvfb sessions
+        # (active mode-line oracle, font-set tests); do not rely on the
+        # hosted runner image preinstalling them.
+        profile_packages=(libfaketime xvfb xauth x11-utils)
+        required_commands=(Xvfb xauth xdpyinfo)
         requires_libfaketime=true
         ;;
     ecosystem)
@@ -217,6 +224,12 @@ if [[ $(uname -s) != "Linux" ]] || ! command -v apt-get >/dev/null 2>&1; then
     echo "setup-linux.sh requires an apt-based Linux runner" >&2
     exit 1
 fi
+
+# Hosted Ubuntu images carry a packages.microsoft.com source that can return
+# 403 Forbidden and abort apt-get update. Strip only Microsoft entries/stanzas
+# before refreshing indexes via the single shared CI helper.
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+bash "$script_dir/drop-unreachable-apt-sources.sh"
 
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends "${packages[@]}"

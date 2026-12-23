@@ -12366,14 +12366,17 @@ fn adaptive_read_timer_fires_during_skip_delay() {
                     (setq adaptive-timer-delay (- (float-time) adaptive-timer-start))
                     (setq adaptive-timer-on-time
                           (let ((delay adaptive-timer-delay))
-                            (and (> delay 0.005) (< delay 0.060))))))
+                            (and (> delay 0.005) (< delay 0.200))))))
             (setq adaptive-timer-on-time nil)
             (setq adaptive-timer-ran nil)
             (setq adaptive-timer-delay nil))"#,
     )
     .expect("timer handler");
-    let (_slow, slow_pid) = arm_skipping_sleeper(&mut ev, "adaptive-timer-skip-a", 50);
-    let (_fast, fast_pid) = arm_skipping_sleeper(&mut ev, "adaptive-timer-skip-b", 50);
+    // Keep `timer (20ms) < upper_bound (200ms) < single_skipper (250ms)` so
+    // runner scheduling jitter does not flake the test while a regression that
+    // sleeps for even one skipper before firing the timer still fails.
+    let (_slow, slow_pid) = arm_skipping_sleeper(&mut ev, "adaptive-timer-skip-a", 250);
+    let (_fast, fast_pid) = arm_skipping_sleeper(&mut ev, "adaptive-timer-skip-b", 250);
     let _kill = KillChildren(vec![slow_pid, fast_pid]);
     ev.eval_str("(setq adaptive-timer-start (float-time))")
         .expect("timer start");
@@ -12386,7 +12389,7 @@ fn adaptive_read_timer_fires_during_skip_delay() {
     );
 
     let started = Instant::now();
-    let outcome = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.25)])
+    let outcome = builtin_accept_process_output(&mut ev, &[Value::NIL, Value::make_float(0.60)])
         .expect("accept-process-output");
     let elapsed = started.elapsed();
     let on_time = ev

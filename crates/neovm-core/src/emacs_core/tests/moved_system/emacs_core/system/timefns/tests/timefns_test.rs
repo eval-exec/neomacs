@@ -1323,20 +1323,37 @@ fn current_time_zone_name_is_decoded_with_locale_coding_system() {
                 .unwrap();
         let items = list_to_vec(&numeric).unwrap();
         assert_eq!(items[0], Value::fixnum(0), "{coding:?}");
-        assert_eq!(items[1].as_utf8_str(), Some("+00"), "{coding:?}");
-        assert!(
-            items[1]
-                .as_lisp_string()
-                .is_some_and(|name| !name.is_multibyte()),
-            "{coding:?}"
-        );
+        // glibc rejects the one-character abbreviation and leaves the libc
+        // name empty, so GNU substitutes the unibyte numeric "+00". Darwin's
+        // tzalloc keeps the short name, which format-time-string decodes
+        // through locale-coding-system like any other abbreviation.
+        let expected_formatted = match crate::emacs_core::platform_facts::POSIX_TZ_SEMANTICS {
+            crate::emacs_core::platform_facts::PosixTzSemantics::Darwin => {
+                assert_eq!(items[1].as_utf8_str(), Some("X"), "{coding:?}");
+                "[X]"
+            }
+            crate::emacs_core::platform_facts::PosixTzSemantics::Glibc => {
+                assert_eq!(items[1].as_utf8_str(), Some("+00"), "{coding:?}");
+                assert!(
+                    items[1]
+                        .as_lisp_string()
+                        .is_some_and(|name| !name.is_multibyte()),
+                    "{coding:?}"
+                );
+                "[]"
+            }
+        };
         let formatted =
             crate::emacs_core::format_time_entries::builtin_format_time_string_in_context(
                 &mut eval,
                 &[Value::string("[%Z]"), Value::fixnum(0), short.clone()],
             )
             .unwrap();
-        assert_eq!(formatted.as_utf8_str(), Some("[]"), "{coding:?}");
+        assert_eq!(
+            formatted.as_utf8_str(),
+            Some(expected_formatted),
+            "{coding:?}"
+        );
     }
     reset_tz_rule();
 }

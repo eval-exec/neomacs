@@ -8,7 +8,7 @@ error[E0382]: use of moved value: `batch`
 14 |     let _ = batch.lend(next);
    |             ^^^^^ value used here after move
    |
-note: `Batch::lend_world` takes ownership of the receiver `self`, which moves `batch`
+note: `driver_core::Batch::lend_world` takes ownership of the receiver `self`, which moves `batch`
   --> tests/pentry_e2_loan_ui/../../../neovm-eval/src/emacs_core/runtime/eval/parallel_entry/driver_core.rs
    |
    |     fn lend_world(self) -> Result<(O::WorldTurn, Self::WorldHeld), CustodyRefused>;

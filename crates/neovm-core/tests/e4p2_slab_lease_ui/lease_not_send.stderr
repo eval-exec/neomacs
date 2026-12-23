@@ -166,7 +166,7 @@ note: required because it appears within the type `alloc::raw_vec::RawVec<*mut G
 note: required because it appears within the type `Vec<*mut GcHeader>`
  --> $RUST/alloc/src/vec/mod.rs
   |
-  | pub struct Vec<T, #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global> {
+  | pub struct Vec<
   |            ^^^
 note: required because it appears within the type `gc::mutator_gc::MutatorGcState`
  --> $WORKSPACE/crates/neovm-value/src/tagged/gc/mutator_gc.rs
@@ -384,7 +384,7 @@ note: required because it appears within the type `alloc::raw_vec::RawVec<Tagged
 note: required because it appears within the type `Vec<TaggedValue>`
  --> $RUST/alloc/src/vec/mod.rs
   |
-  | pub struct Vec<T, #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global> {
+  | pub struct Vec<
   |            ^^^
 note: required because it appears within the type `gc::mutator_gc::MutatorGcState`
  --> $WORKSPACE/crates/neovm-value/src/tagged/gc/mutator_gc.rs

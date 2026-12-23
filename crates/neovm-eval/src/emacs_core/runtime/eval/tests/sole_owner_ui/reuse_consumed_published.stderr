@@ -8,7 +8,7 @@ error[E0382]: use of moved value: `published`
   |     let _stale = published.into_running();
   |                  ^^^^^^^^^ value used here after move
   |
-note: `PublishedSoleOwnerDriver::into_running` takes ownership of the receiver `self`, which moves `published`
+note: `sole_owner::PublishedSoleOwnerDriver::into_running` takes ownership of the receiver `self`, which moves `published`
  --> $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/tests/sole_owner_ui/../../world/sole_owner.rs
   |
   |     pub(crate) fn into_running(self) -> SoleOwnerDriver {

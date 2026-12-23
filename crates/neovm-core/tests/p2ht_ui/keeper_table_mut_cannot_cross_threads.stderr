@@ -14,16 +14,15 @@ note: required because it appears within the type `KeeperTableMut<'_>`
   |
   | pub struct KeeperTableMut<'stop> {
   |            ^^^^^^^^^^^^^^
-note: required because it's used within this closure
- --> tests/p2ht_ui/keeper_table_mut_cannot_cross_threads.rs:7:28
+note: required because `license` is used within this closure
+ --> tests/p2ht_ui/keeper_table_mut_cannot_cross_threads.rs:7:41
   |
 7 |         std::thread::spawn(move || drop(license));
-  |                            ^^^^^^^
+  |                                         ^^^^^^^
 note: required by a bound in `spawn`
  --> $RUST/std/src/thread/functions.rs
   |
   | pub fn spawn<F, T>(f: F) -> JoinHandle<T>
-  |        ----- required by a bound in this function
 ...
   |     F: Send + 'static,
   |        ^^^^ required by this bound in `spawn`
@@ -49,16 +48,15 @@ note: required because it appears within the type `KeeperTableMut<'_>`
   |
   | pub struct KeeperTableMut<'stop> {
   |            ^^^^^^^^^^^^^^
-note: required because it's used within this closure
- --> tests/p2ht_ui/keeper_table_mut_cannot_cross_threads.rs:7:28
+note: required because `license` is used within this closure
+ --> tests/p2ht_ui/keeper_table_mut_cannot_cross_threads.rs:7:41
   |
 7 |         std::thread::spawn(move || drop(license));
-  |                            ^^^^^^^
+  |                                         ^^^^^^^
 note: required by a bound in `spawn`
  --> $RUST/std/src/thread/functions.rs
   |
   | pub fn spawn<F, T>(f: F) -> JoinHandle<T>
-  |        ----- required by a bound in this function
 ...
   |     F: Send + 'static,
   |        ^^^^ required by this bound in `spawn`
@@ -89,16 +87,15 @@ note: required because it appears within the type `KeeperTableMut<'_>`
   |
   | pub struct KeeperTableMut<'stop> {
   |            ^^^^^^^^^^^^^^
-note: required because it's used within this closure
- --> tests/p2ht_ui/keeper_table_mut_cannot_cross_threads.rs:7:28
+note: required because `license` is used within this closure
+ --> tests/p2ht_ui/keeper_table_mut_cannot_cross_threads.rs:7:41
   |
 7 |         std::thread::spawn(move || drop(license));
-  |                            ^^^^^^^
+  |                                         ^^^^^^^
 note: required by a bound in `spawn`
  --> $RUST/std/src/thread/functions.rs
   |
   | pub fn spawn<F, T>(f: F) -> JoinHandle<T>
-  |        ----- required by a bound in this function
 ...
   |     F: Send + 'static,
   |        ^^^^ required by this bound in `spawn`

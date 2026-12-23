@@ -264,8 +264,13 @@ fn linux_ci_setup_profiles_expose_capabilities_and_reject_unknown_profiles() {
     assert!(!build.lines().any(|package| package == "emacs-nox"));
 
     let oracle = packages("oracle");
-    for package in ["liblcms2-dev", "libfaketime"] {
+    for package in ["liblcms2-dev", "libfaketime", "xvfb", "xauth", "x11-utils"] {
         assert!(oracle.lines().any(|candidate| candidate == package));
+    }
+
+    let fonts = packages("fonts");
+    for package in ["fonts-noto-cjk", "xfonts-base"] {
+        assert!(fonts.lines().any(|candidate| candidate == package));
     }
 
     // GNU Emacs is never an apt package: the apt emacs-nox (29.3 on
@@ -274,7 +279,7 @@ fn linux_ci_setup_profiles_expose_capabilities_and_reject_unknown_profiles() {
     // runs the build that .github/actions/setup-gnu-emacs installs.
     // Every profile setup-linux.sh defines. `--list` exits non-zero on an
     // unknown profile, so this list and the script's case arms must agree.
-    for profile in ["build", "oracle", "ecosystem", "release"] {
+    for profile in ["build", "oracle", "ecosystem", "fonts", "release"] {
         assert!(
             !packages(profile)
                 .lines()
