@@ -1095,7 +1095,7 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.18.2"
-source = "git+https://github.com/neomacs-deps/cosmic-text?rev=5951ae9b0a4c794e594c56f596ba04e5f57416a1#5951ae9b0a4c794e594c56f596ba04e5f57416a1"
+source = "git+https://github.com/neomacs-deps/cosmic-text?rev=4d03b839bfbaf87c1a8426059b17208826c88b7f#4d03b839bfbaf87c1a8426059b17208826c88b7f"
 dependencies = [
  "bitflags 2.13.1",
  "fontdb",
