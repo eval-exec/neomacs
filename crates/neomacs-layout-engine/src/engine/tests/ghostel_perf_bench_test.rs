@@ -5615,3 +5615,62 @@ fn shifted_viewport_and_position_fail_closed_on_raw_visible_text_prop_mutation_b
         }
     }
 }
+
+#[test]
+fn partial_dirty_text_extent_prefix_folds_gnu_beg_unchanged_before_property_start() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let prop_line_start = line_starts[805];
+    let prev_line_start = line_starts[804];
+    let req_end = line_starts[812];
+
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str(&format!(
+        "(progn (set-window-start (selected-window) {start0} t) (goto-char {start0}))"
+    ))
+    .expect("setup");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Put a text property starting exactly on the first char of line 805.
+    // `effective_dirty_char_start()` is `prop_line_start - 1` (0-based), while
+    // GNU `textprop.c:87` `gnu_beg_unchanged()` backs up by one more char onto
+    // line 804's trailing newline (`prop_line_start - 2` 0-based -> 1-based
+    // `prop_line_start - 1`). Line 804 must therefore NOT be reused as a clean
+    // prefix row; the tail walk must start at or before `prev_line_start`.
+    eval.eval_str(&format!(
+        "(put-text-property {prop_line_start} {} 'face 'bold)",
+        prop_line_start + 4
+    ))
+    .expect("put-text-property");
+
+    let prefix = warm
+        .query_partial_dirty_gui_text_extent_prefix(
+            &eval,
+            frame_id,
+            win_id,
+            buf_id,
+            neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+            neovm_edit::buffer::LispCharPos1::new(req_end as i64),
+            None,
+            None,
+        )
+        .expect("leading rows 800..804 should still produce a partial prefix");
+    match prefix {
+        crate::engine::retained_rows_query::PartialDirtyTextExtentPrefix::NeedsTail(pending) => {
+            assert_eq!(
+                pending.tail_start(),
+                neovm_edit::buffer::LispCharPos1::new(prev_line_start as i64),
+                "gnu_beg_unchanged() must invalidate row 804 while reusing rows 800..804 before property start {prop_line_start}",
+            );
+        }
+        crate::engine::retained_rows_query::PartialDirtyTextExtentPrefix::Complete(_) => {
+            panic!("expected NeedsTail after property write before req_end");
+        }
+    }
+}
