@@ -533,14 +533,24 @@ impl RenderApp {
                         phys.width,
                         phys.height
                     );
-
-                    let descriptor = crate::wgpu_instance_descriptor_with_display(
-                        event_loop.owned_display_handle(),
+                    neomacs_display_protocol::startup_timeline::record(
+                        neomacs_display_protocol::startup_timeline::StartupMilestone::NativeWindowCreated,
                     );
+
+                    // Only the first window can use the prelude; a retry or a
+                    // recreated window opens its stage cold.
+                    let source = match self.gpu_prelude.take() {
+                        Some(prelude) => super::gpu_startup::GpuStartupSource::Prelude(prelude),
+                        None => super::gpu_startup::GpuStartupSource::Cold(Box::new(
+                            crate::wgpu_instance_descriptor_with_display(
+                                event_loop.owned_display_handle(),
+                            ),
+                        )),
+                    };
                     let proxy = event_loop.create_proxy();
                     match super::gpu_startup::PendingGpuAttempt::start(
                         window.clone(),
-                        descriptor,
+                        source,
                         proxy,
                         neomacs_display_protocol::frame_time::observe_platform_now(),
                     ) {
@@ -631,9 +641,14 @@ impl RenderApp {
                     self.startup_adapter_choice = pending.adapter_choice().clone();
                     self.gpu_startup = Some(pending)
                 }
-                Ok(super::gpu_startup::GpuAttemptPoll::Ready { gpu, input, choice }) => {
+                Ok(super::gpu_startup::GpuAttemptPoll::Ready {
+                    gpu,
+                    pipelines,
+                    input,
+                    choice,
+                }) => {
                     self.startup_adapter_choice = choice;
-                    self.install_wgpu(gpu);
+                    self.install_wgpu(gpu, pipelines);
                     self.startup_input = Some(input);
                 }
                 Err(error) => {
@@ -655,22 +670,23 @@ impl RenderApp {
                 .primary_window()
                 .is_some_and(|primary| !primary.lifecycle.is_active())
         {
-            // Keep GPU-dependent commands in their original order. Shutdown
-            // must remain observable even for the legacy render-loop caller
-            // that has no evaluator preparation lifetime to monitor.
-            while let Ok(command) = self.comms.cmd_rx.try_recv() {
-                if matches!(
-                    command,
-                    crate::thread_comm::RenderCommand::Lifecycle(
-                        crate::thread_comm::LifecycleCommand::Shutdown
-                    )
-                ) {
-                    self.lifecycle_flags
-                        .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
-                    self.exit_after_webview_shutdown(event_loop);
-                    return;
-                }
-                self.startup_commands.push_back(command);
+            // Keep GPU-dependent commands in their original order, and serve
+            // the ones that need no GPU now. Shutdown must remain observable
+            // even for the legacy render-loop caller that has no evaluator
+            // preparation lifetime to monitor.
+            let cmd_rx = self.comms.cmd_rx.clone();
+            let mut startup_commands = std::mem::take(&mut self.startup_commands);
+            let drained = hold_commands_during_gpu_startup(
+                &cmd_rx,
+                &mut startup_commands,
+                &mut |clipboard| self.serve_held_clipboard(clipboard, event_loop, now),
+            );
+            self.startup_commands = startup_commands;
+            if drained == StartupHold::ShutdownRequested {
+                self.lifecycle_flags
+                    .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
+                self.exit_after_webview_shutdown(event_loop);
+                return;
             }
             // Enumeration can outlive this wake. Arm the 10s watch or the
             // warning never runs until the worker itself finishes.
@@ -1741,6 +1757,44 @@ pub(super) fn publish_monitor_snapshot(
         false
     }
 }
+
+/// How [`hold_commands_during_gpu_startup`] left the command channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StartupHold {
+    /// Every queued command was served or deferred.
+    Drained,
+    /// The evaluator asked the render thread to shut down.
+    ShutdownRequested,
+}
+
+/// Take every command queued on CMD_RX while GPU startup holds command
+/// processing. Clipboard commands need no GPU and go to SERVE_CLIPBOARD now
+/// (Lisp's first redisplay asks for the selection owner); every other command
+/// is pushed on DEFERRED in arrival order. A shutdown stops the drain.
+pub(super) fn hold_commands_during_gpu_startup(
+    cmd_rx: &crossbeam_channel::Receiver<crate::thread_comm::RenderCommand>,
+    deferred: &mut std::collections::VecDeque<crate::thread_comm::RenderCommand>,
+    serve_clipboard: &mut dyn FnMut(crate::thread_comm::ClipboardCommand),
+) -> StartupHold {
+    use crate::thread_comm::{HeldCommandClass, LifecycleCommand, RenderCommand};
+    while let Ok(command) = cmd_rx.try_recv() {
+        if matches!(
+            command,
+            RenderCommand::Lifecycle(LifecycleCommand::Shutdown)
+        ) {
+            return StartupHold::ShutdownRequested;
+        }
+        match command.classify_while_held() {
+            HeldCommandClass::Serviced(clipboard) => serve_clipboard(clipboard),
+            HeldCommandClass::Deferred(command) => deferred.push_back(command),
+        }
+    }
+    StartupHold::Drained
+}
+
+#[cfg(test)]
+#[path = "tests/startup_hold_test.rs"]
+mod startup_hold_tests;
 
 #[cfg(test)]
 mod monitor_mm_tests {

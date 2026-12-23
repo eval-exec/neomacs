@@ -86,7 +86,7 @@ const GUARDED_CRATES: [&str; 4] = [
 /// Mutator-facing blocking wait sites: every call here MUST occur lexically
 /// inside `with_reclaim_suspended_for_os_wait(...)` or
 /// `with_reclaim_suspended_for_wait_backend(...)`.
-const REQUIRED_F6_GUARDED_SITES: [(&str, &str, &str); 15] = [
+const REQUIRED_F6_GUARDED_SITES: [(&str, &str, &str); 14] = [
     (
         "emacs_core/commands/minibuffer/read_entries.rs",
         "read_from_stdin_noninteractive",
@@ -101,11 +101,6 @@ const REQUIRED_F6_GUARDED_SITES: [(&str, &str, &str); 15] = [
         "emacs_core/runtime/eval/keyboard.rs",
         "wait_for_next_host_input_event",
         "channel.recv_timeout",
-    ),
-    (
-        "emacs_core/runtime/eval/keyboard.rs",
-        "read_char_event_with_timeout_policy_inner",
-        "sleep",
     ),
     (
         "emacs_core/runtime/threads/mod.rs",

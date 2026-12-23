@@ -120,6 +120,15 @@ pub enum ScenarioId {
     SearchRegexpBackward,
     SearchPosixForward,
     SearchPosixBackward,
+    /// Regexp work over a whole buffer: many patterns, long scans and a gap in
+    /// the text, where the rows above time one search of a seven-character
+    /// buffer. Excluded from the whole-editor score; gated via
+    /// `SuiteId::RegexBufferGuard`.
+    RegexBufferForward,
+    RegexBufferForwardCasefold,
+    RegexBufferNumbers,
+    RegexBufferBackward,
+    RegexBufferLookingAt,
 
     EditingSimulation,
     Startup,
@@ -177,6 +186,21 @@ pub enum ScenarioId {
     /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
     /// baseline; an unmeasured row would move the board's geometric mean.
     ImagePreview,
+    /// GUI startup from `exec` to the first presented frame, with every
+    /// phase on one clock.
+    ///
+    /// `startup` runs `--batch`, so it never opens a window and never touches
+    /// the renderer; this row is the path a user waits on. The harness stamps
+    /// the launch instant, the fixture records `before-init-time`,
+    /// `after-init-time`, `window-setup-hook` and the first command-loop
+    /// `(redisplay t)`, and Neomacs adds its renderer milestones (native
+    /// window, GPU adapters, device, renderer, first presentation) through
+    /// `NEOMACS_STARTUP_TIMELINE`. GNU Emacs draws synchronously, so its
+    /// first frame is its first forced redisplay.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline; an unmeasured row would move the board's geometric mean.
+    GuiStartup,
     /// GNU ELPA's own Elisp benchmark suite, pinned.
     ///
     /// Every other fixture here was written in this repository, and auditing
@@ -930,6 +954,61 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                 )
             }
         }
+        ScenarioId::RegexBufferForward => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferForward,
+                    "Every match of eleven common Emacs Lisp regexps over a 100 KB buffer with the gap in the middle",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferForwardCasefold => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferForwardCasefold,
+                    "The regex-buffer-forward walk under case-fold-search",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferNumbers => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferNumbers,
+                    "Every match of four number regexps over a 100 KB buffer with as few digits as real source",
+                    Frontend::Batch,
+                    1000,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferBackward => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferBackward,
+                    "The regex-buffer-forward regexps searched backward from the end of the buffer",
+                    Frontend::Batch,
+                    50,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::RegexBufferLookingAt => {
+            &const {
+                spec(
+                    ScenarioId::RegexBufferLookingAt,
+                    "Five looking-at calls, mostly misses, at every line start of the regex-buffer-forward text",
+                    Frontend::Batch,
+                    200,
+                    MetricName::PerOperationWallTime,
+                )
+            }
+        }
         ScenarioId::EditingSimulation => {
             &const {
                 spec(
@@ -1104,6 +1183,17 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     GUI_DEFAULT,
                     6,
                     MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::GuiStartup => {
+            &const {
+                spec(
+                    ScenarioId::GuiStartup,
+                    "GUI startup from exec to the first presented frame, with init, window-setup, first-redisplay and renderer phases on one clock",
+                    GUI_DEFAULT,
+                    1,
+                    MetricName::LaunchToFirstFrame,
                 )
             }
         }

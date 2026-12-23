@@ -15,8 +15,8 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 pub use neovm_display_identity::font::{
-    BackendFontSelector, FontBackendKind, FontOtfCapability, FontSynthesis, FontVariationCoord,
-    FontVariationSet, OtfSideCapability, ResolvedFontIdentity,
+    BackendFontSelector, FontBackendKind, FontFileKey, FontOtfCapability, FontSynthesis,
+    FontVariationCoord, FontVariationSet, OtfSideCapability, PathComparison, ResolvedFontIdentity,
 };
 
 /// Version of the native system-font catalog used to realize one frame.
@@ -145,10 +145,30 @@ pub enum FixedFontSpacing {
 
 /// Durable instructions for reopening one exact resolved font on the render
 /// thread. Process-local font handles never cross the display protocol.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+///
+/// Two assets are equal when they name the same collection face of the same
+/// file under the host's [`PathComparison`], whatever spelling each catalog
+/// reported.
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct FontFileAsset {
     path: String,
     face_index: u32,
+}
+
+impl PartialEq for FontFileAsset {
+    fn eq(&self, other: &Self) -> bool {
+        self.face_index == other.face_index
+            && PathComparison::HOST.same_path(&self.path, &other.path)
+    }
+}
+
+impl Eq for FontFileAsset {}
+
+impl std::hash::Hash for FontFileAsset {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        PathComparison::HOST.hash_path(&self.path, state);
+        self.face_index.hash(state);
+    }
 }
 
 impl<'de> serde::Deserialize<'de> for FontFileAsset {

@@ -230,6 +230,7 @@ impl TaggedValueBytecodeExt for TaggedValue {
     /// pdump stub (once stubs exist): the peek for scanners that only care
     /// about already-live functions — AOT post-insert marking, PGO drains.
     /// Today (pre-stub) it is the same borrow.
+    #[inline]
     fn bytecode_data_if_materialized(self) -> Option<&'static super::ByteCodeFunction> {
         // ONE observed projection for the header and the data, the same shape
         // as `get_bytecode_data`: `veclike_type()` followed by

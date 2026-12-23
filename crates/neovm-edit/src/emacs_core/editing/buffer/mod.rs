@@ -2345,14 +2345,31 @@ pub fn builtin_goto_char_1<H: EditHost>(host: &mut H, arg: Value) -> EvalResult 
             vec![Value::symbol("integer-or-marker-p"), arg],
         ));
     }
+    if let Some(pos) = arg.as_fixnum() {
+        let (edit, vars) = host.edit_and_vars();
+        let buf = edit
+            .buffers
+            .current_buffer_mut()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        let target = LispCharPos1::new(pos);
+        if buf.goto_lisp_char_fast(target) == crate::buffer::FastPointMoveResult::Moved {
+            return Ok(arg);
+        }
+        if super::navigation::point_motion_hooks_skipped(vars, buf)
+            && buf.goto_lisp_char_without_motion_hooks(target)
+                == crate::buffer::FastPointMoveResult::Moved
+        {
+            return Ok(arg);
+        }
+    }
     // GNU returns POSITION itself (a marker stays a marker), so the raw
     // arg survives extraction; the typed position carries the coordinate.
     let pos = {
         let (edit, _) = host.edit_and_vars();
         expect_integer_or_marker_in_buffers(&edit.buffers, &arg).map(LispCharPos1::new)?
     };
-    let (current_id, old_byte, byte_pos) = {
-        let (edit, _) = host.edit_and_vars();
+    let (current_id, old_byte, byte_pos, skip_motion_hooks) = {
+        let (edit, vars) = host.edit_and_vars();
         let current_id = edit
             .buffers
             .current_buffer_id()
@@ -2361,12 +2378,18 @@ pub fn builtin_goto_char_1<H: EditHost>(host: &mut H, arg: Value) -> EvalResult 
             .buffers
             .get(current_id)
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        (
-            current_id,
-            buf.point_emacs_byte_pos(),
-            buf.lisp_pos_to_accessible_emacs_byte_pos(pos),
-        )
+        let old_byte = buf.point_emacs_byte_pos();
+        let byte_pos = buf.lisp_pos_to_accessible_emacs_byte_pos(pos);
+        let skip_motion_hooks = super::navigation::point_motion_hooks_skipped(vars, buf);
+        (current_id, old_byte, byte_pos, skip_motion_hooks)
     };
+    if skip_motion_hooks {
+        let (edit, _) = host.edit_and_vars();
+        let _ = edit
+            .buffers
+            .goto_buffer_emacs_byte_pos(current_id, byte_pos);
+        return Ok(arg);
+    }
     // Adjust for intangible text property
     let direction = if byte_pos >= old_byte { 1 } else { -1 };
     let adjusted = {
@@ -4610,19 +4633,24 @@ pub fn builtin_char_after_1(
     edit_buffers: &mut crate::buffer::BufferManager,
     pos: Value,
 ) -> EvalResult {
-    let args: [Value; 1] = [pos];
-    expect_max_args("char-after", &args, 1)?;
     let buf = edit_buffers.current_buffer().ok_or_else(|| {
         signal(
             LispCondition::Error,
             vec![Value::string("No current buffer")],
         )
     })?;
+    if pos.is_nil() {
+        return Ok(buf
+            .char_code_after_point()
+            .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))));
+    }
+    if let Some(pos_i64) = pos.as_fixnum() {
+        return Ok(buf
+            .char_code_after_lisp_char_pos(LispCharPos1::new(pos_i64))
+            .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))));
+    }
     let accessible = buf.accessible_emacs_byte_region();
-    let byte_pos = if args.is_empty() || args[0].is_nil() {
-        let point = buf.point_emacs_byte_pos();
-        accessible.contains(point).then_some(point)
-    } else if pos.is_marker() {
+    if pos.is_marker() {
         // GNU editfns.c:1052-1057/1085-1090 uses the marker's own byte
         // position even when its buffer differs from the current buffer.
         let location = super::marker::marker_location_or_signal(edit_buffers, pos)?;
@@ -4636,22 +4664,11 @@ pub fn builtin_char_after_1(
             buf.char_code_after_foreign_marker_byte_pos(byte_pos)
         };
         return Ok(code.map_or(Value::NIL, |code| Value::fixnum(i64::from(code))));
-    } else {
-        let pos = expect_integer_or_marker_in_buffers(edit_buffers, &args[0])?;
-        if pos <= 0 {
-            return Ok(Value::NIL);
-        }
-        let point_min = point_char_pos(buf, accessible.start());
-        let point_max = point_char_pos(buf, accessible.end());
-        if pos < point_min || pos >= point_max {
-            return Ok(Value::NIL);
-        }
-        Some(buf.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(pos)))
-    };
-    match byte_pos.and_then(|pos| buf.char_code_after_emacs_byte_pos(pos)) {
-        Some(code) => Ok(Value::fixnum(code as i64)),
-        None => Ok(Value::NIL),
     }
+    let pos_i64 = expect_integer_or_marker_in_buffers(edit_buffers, &pos)?;
+    Ok(buf
+        .char_code_after_lisp_char_pos(LispCharPos1::new(pos_i64))
+        .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))))
 }
 
 /// `char-before` as registered: fixed arity 1, called straight off the bytecode
@@ -4662,21 +4679,19 @@ pub fn builtin_char_before_1(
     edit_buffers: &mut crate::buffer::BufferManager,
     pos: Value,
 ) -> EvalResult {
-    let args: [Value; 1] = [pos];
-    expect_max_args("char-before", &args, 1)?;
     let buf = edit_buffers.current_buffer().ok_or_else(|| {
         signal(
             LispCondition::Error,
             vec![Value::string("No current buffer")],
         )
     })?;
+    if pos.is_nil() {
+        return Ok(buf
+            .char_code_before_point()
+            .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))));
+    }
     let accessible = buf.accessible_emacs_byte_region();
-    let byte_pos = if args.is_empty() || args[0].is_nil() {
-        let point = buf.point_emacs_byte_pos();
-        accessible
-            .contains_preceding_char_boundary(point)
-            .then_some(point)
-    } else if pos.is_marker() {
+    let byte_pos = if pos.is_marker() {
         // GNU editfns.c:1052-1057/1085-1090 uses the marker's own byte
         // position even when its buffer differs from the current buffer.
         let byte_pos = super::marker::marker_location_or_signal(edit_buffers, pos)?.byte_pos();
@@ -4684,7 +4699,7 @@ pub fn builtin_char_before_1(
             .contains_preceding_char_boundary(byte_pos)
             .then_some(byte_pos)
     } else {
-        let pos = expect_integer_or_marker_in_buffers(edit_buffers, &args[0])?;
+        let pos = expect_integer_or_marker_in_buffers(edit_buffers, &pos)?;
         if pos <= 0 {
             return Ok(Value::NIL);
         }

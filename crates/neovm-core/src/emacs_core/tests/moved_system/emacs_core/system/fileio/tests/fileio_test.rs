@@ -666,7 +666,7 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
             Some(dir) => vec![Value::string(name), Value::string(dir)],
             None => vec![Value::string(name)],
         };
-        let out = builtin_expand_file_name(&mut ev, args).expect("expand-file-name");
+        let out = builtin_expand_file_name(&mut ev, &args).expect("expand-file-name");
         assert_eq!(
             out.as_utf8_str(),
             Some(expected),
@@ -2794,7 +2794,7 @@ fn test_builtin_file_truename_counter_validation() {
 #[test]
 fn windows_file_truename_accepts_backslash_drive_paths() {
     crate::test_utils::init_test_tracing();
-    let value = call_fileio_builtin!(builtin_file_truename, vec![Value::string(r"C:\")]).unwrap();
+    let value = call_fileio_builtin!(builtin_file_truename, &[Value::string(r"C:\")]).unwrap();
     // GNU `dostounix_filename` (src/w32.c:2496-2526) lowercases drive letters.
     assert_eq!(value.as_utf8_str(), Some("c:/"));
 }
@@ -2807,7 +2807,7 @@ fn windows_drive_root_is_file_truename_recursion_root() {
     let dirfile = lisp_directory_file_name(&filename);
     assert_eq!(dirfile.as_utf8_str(), Some("d:/"));
 
-    let value = call_fileio_builtin!(builtin_file_truename, vec![Value::string("D:/")]).unwrap();
+    let value = call_fileio_builtin!(builtin_file_truename, &[Value::string("D:/")]).unwrap();
     assert_eq!(value.as_utf8_str(), Some("d:/"));
 }
 

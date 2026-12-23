@@ -24,6 +24,7 @@ callgrind = []
 neomacs-atomic-publish.workspace = true
 neomacs-infra = { path = "../neomacs-infra" }
 neomacs-melpa-test-support.workspace = true
+neomacs-display-protocol.workspace = true
 clap.workspace = true
 linux-perf-data.workspace = true
 rustix = { workspace = true, features = ["event"] }

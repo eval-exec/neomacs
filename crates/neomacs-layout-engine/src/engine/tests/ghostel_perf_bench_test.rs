@@ -2890,3 +2890,856 @@ fn shifted_position_reuse_rejects_wrapped_continuation_forward_scroll() {
         "forward scroll onto a wrapped continuation row must not shift retained snapshot"
     );
 }
+
+#[test]
+fn published_gui_text_extent_reuses_with_face_remapping_and_disjoint_eob_overlay() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+
+    let start_pos = neovm_edit::buffer::LispCharPos1::new(line_starts[1425] as i64);
+    let end_pos = neovm_edit::buffer::LispCharPos1::new(line_starts[1440] as i64);
+    eval.eval_str(&format!(
+        "(progn
+           (set (make-local-variable 'face-remapping-alist)
+                '((default (:foreground \"#cdd6f4\" :background \"#1e1e2e\") default)))
+           (let ((ov (make-overlay (point-max) (point-max))))
+             (overlay-put ov 'priority 100)
+             (overlay-put ov 'after-string (propertize \" \" 'face '(:inverse-video t))))
+           (set-window-start (selected-window) {} t)
+           (goto-char {}))",
+        line_starts[1420], line_starts[1430]
+    ))
+    .expect("setup");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: start_pos,
+        end: end_pos,
+        width: None,
+        height: None,
+    };
+    let fast = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("TextExtentGeometry");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "TextExtentGeometry must reuse published GUI matrix with unchanged face-remapping-alist and disjoint EOB overlay"
+    );
+
+    // Compare against canonical TextExtent.
+    let canonical = engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::TextExtent {
+                buffer: buf_id,
+                start: start_pos,
+                end: end_pos,
+                width: None,
+                height: None,
+            },
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("canonical TextExtent");
+    assert_eq!(fast.end(), canonical.end());
+    let f_rows: Vec<_> = fast
+        .geometry()
+        .expect("fast")
+        .rows
+        .iter()
+        .map(|r| (r.row, r.y, r.height, r.end_x, r.start_buffer_pos))
+        .collect();
+    let c_rows: Vec<_> = canonical
+        .geometry()
+        .expect("canonical")
+        .rows
+        .iter()
+        .map(|r| (r.row, r.y, r.height, r.end_x, r.start_buffer_pos))
+        .collect();
+    assert_eq!(
+        f_rows, c_rows,
+        "reused TextExtentGeometry must match canonical row geometry"
+    );
+
+    // Negative check 1: changing face-remapping-alist without redisplay must fail closed.
+    eval.eval_str("(setq face-remapping-alist '((default (:height 1.5))))")
+        .expect("change remap");
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_none(),
+        "TextExtentGeometry must fail closed when face-remapping-alist changed after publication"
+    );
+
+    // Negative check 1b: direct Buffer::set_buffer_local on non-localized face-remapping-alist
+    // must also invalidate published TextExtentGeometry reuse.
+    eval.eval_str("(kill-local-variable 'face-remapping-alist)")
+        .expect("clear local remap");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_some(),
+        "baseline after clearing local remap should reuse"
+    );
+    let direct_remap = eval
+        .eval_str("'((default (:height 1.5)))")
+        .expect("build remap alist");
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .expect("buf")
+        .set_buffer_local("face-remapping-alist", direct_remap);
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_none(),
+        "TextExtentGeometry must fail closed after direct Buffer::set_buffer_local on face-remapping-alist"
+    );
+
+    // Negative check 2: overlay overlapping [start, end] must fail closed.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    eval.eval_str(&format!(
+        "(let ((ov (make-overlay {} {})))
+           (overlay-put ov 'before-string \">>\"))",
+        start_pos.as_i64(),
+        start_pos.as_i64()
+    ))
+    .expect("add overlapping overlay");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert!(
+        engine
+            .query_published_gui_rows(&eval, frame_id, win_id, scope)
+            .is_none(),
+        "TextExtentGeometry must fail closed when a non-face overlay overlaps [start, end]"
+    );
+}
+
+#[test]
+fn project_shifted_body_preserves_window_metadata_and_test_policy() {
+    let base = neovm_core::window::WindowDisplaySnapshot {
+        window_id: neovm_core::window::WindowId(42),
+        content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
+        regions_materialized: true,
+        text_area_left_offset: 12,
+        line_number_cols: 4,
+        line_number_pixel_width: 32,
+        line_number_row_capacity: 50,
+        buffer_modiff: Some(7),
+        display_when_status: neovm_core::window::SnapshotDisplayWhenStatus::NoSites,
+        test_posn_object_extent_mode: Some(neovm_core::window::PosnObjectExtentMode::On),
+        ..Default::default()
+    };
+    let projected = base.project_shifted_body(neovm_core::window::ShiftedBodyProjection {
+        rows: Vec::new(),
+        body_rows: Vec::new(),
+        points: Vec::new(),
+        point_rows: None,
+        display_strings: Default::default(),
+        invisible_entry_starts: Vec::new(),
+    });
+    assert_eq!(projected.window_id, base.window_id);
+    assert_eq!(projected.content_kind, base.content_kind);
+    assert_eq!(projected.text_area_left_offset, 12);
+    assert_eq!(projected.line_number_cols, 4);
+    assert_eq!(projected.line_number_pixel_width, 32);
+    assert_eq!(projected.line_number_row_capacity, 50);
+    assert_eq!(projected.buffer_modiff, Some(7));
+    assert_eq!(projected.display_when_status, base.display_when_status);
+    assert_eq!(
+        projected.test_posn_object_extent_mode,
+        Some(neovm_core::window::PosnObjectExtentMode::On),
+        "project_shifted_body must preserve test_posn_object_extent_mode instead of zeroing via ..Default::default()"
+    );
+    assert!(projected.logical_cursor.is_none());
+    assert!(projected.layout_freshness.is_none());
+}
+
+#[test]
+fn backward_scroll_position_reuses_cached_text_extent_geometry_prefix() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[1425];
+    let start_bwd = line_starts[1424];
+    let pt_pos = line_starts[1435];
+    let target = neovm_edit::buffer::LispCharPos1::new(pt_pos as i64);
+    let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
+
+    let fast_pt = {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn
+               (set (make-local-variable 'mode-line-format)
+                    '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+               (set-window-start (selected-window) {start0} t)
+               (goto-char {pt_pos}))"
+        ))
+        .expect("setup");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        // Measure the newly exposed line via TextExtentGeometry (as
+        // `window-text-pixel-size` does during `pixel-scroll-precision-scroll-up-page`).
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: neovm_edit::buffer::LispCharPos1::new(start_bwd as i64),
+                    end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                    width: Some(1168),
+                    height: None,
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("TextExtentGeometry prefix");
+
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {start_bwd} t)"
+        ))
+        .expect("bwd start");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 9.0, true, true)
+            .expect("set vscroll");
+
+        let q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("bwd Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Reused,
+            "backward-scroll Position must reuse cached TextExtentGeometry prefix"
+        );
+        q.geometry().expect("geom").point_for_buffer_pos(target)
+    };
+
+    let canonical_pt = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn
+               (set (make-local-variable 'mode-line-format)
+                    '(:eval (format \"[Copy L%d]\" (line-number-at-pos))))
+               (set-window-start (selected-window) {start_bwd} t)
+               (goto-char {pt_pos}))"
+        ))
+        .expect("ref setup");
+        eval.frame_manager_mut()
+            .set_window_vscroll(win_id, 9.0, true, true)
+            .expect("ref vscroll");
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("ref Position");
+        assert_eq!(cold.query_body_cache_state, QueryBodyCacheState::Produced);
+        q.geometry().expect("ref geom").point_for_buffer_pos(target)
+    };
+
+    assert_eq!(
+        fast_pt, canonical_pt,
+        "backward-scroll Position via cached TextExtentGeometry prefix must match canonical"
+    );
+}
+
+#[test]
+fn backward_scroll_position_chains_multi_hop_text_extent_prefixes_and_fails_closed_on_hazards() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[1425];
+    let start1 = line_starts[1424];
+    let start2 = line_starts[1423];
+    let pt_pos = line_starts[1435];
+    let target = neovm_edit::buffer::LispCharPos1::new(pt_pos as i64);
+    let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
+
+    // 1. Clean 2-hop chain (`[start2, start1)` + `[start1, start0)`) reuses and matches canonical.
+    let chained_pt = {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start0} t) (goto-char {pt_pos}))"
+        ))
+        .expect("setup");
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        for (a, b) in [(start1, start0), (start2, start1)] {
+            let _ = warm
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                        buffer: buf_id,
+                        start: neovm_edit::buffer::LispCharPos1::new(a as i64),
+                        end: neovm_edit::buffer::LispCharPos1::new(b as i64),
+                        width: Some(1168),
+                        height: None,
+                    },
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("hop TextExtentGeometry");
+        }
+        eval.eval_str(&format!("(set-window-start (selected-window) {start2} t)"))
+            .expect("set start2");
+        let q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("chained bwd Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Reused,
+            "2-hop clean TextExtentGeometry chain must reuse retained snapshot"
+        );
+        q.geometry().expect("geom").point_for_buffer_pos(target)
+    };
+    let canonical_chained_pt = {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start2} t) (goto-char {pt_pos}))"
+        ))
+        .expect("ref setup");
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("ref chained Position");
+        q.geometry().expect("geom").point_for_buffer_pos(target)
+    };
+    assert_eq!(chained_pt, canonical_chained_pt);
+
+    // 2. Fractional row height (`frame.char_height = 23.3`) must mark
+    //    `QueryTranslationProof::Inexact` and fail closed on cached TextExtentGeometry prefix.
+    {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .char_height = 23.3;
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start0} t) (goto-char {pt_pos}))"
+        ))
+        .expect("setup fractional row height");
+        let mut warm = LayoutEngine::new_without_font_metrics();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: neovm_edit::buffer::LispCharPos1::new(start1 as i64),
+                    end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                    width: Some(1168),
+                    height: None,
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("fractional TextExtentGeometry");
+        eval.eval_str(&format!("(set-window-start (selected-window) {start1} t)"))
+            .expect("set start1");
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("warm fractional Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "fractional row height must fail closed on cached TextExtentGeometry prefix"
+        );
+        let mut cold = LayoutEngine::new_without_font_metrics();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold fractional Position");
+        assert_eq!(
+            warm_q.geometry().expect("w").point_for_buffer_pos(target),
+            cold_q.geometry().expect("c").point_for_buffer_pos(target)
+        );
+    }
+
+    // 3. `bidi-paragraph-direction = 'right-to-left` must fail closed on TextExtentGeometry prefix.
+    {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        eval.eval_str(&format!(
+            "(progn (make-local-variable 'bidi-paragraph-direction) (setq bidi-paragraph-direction 'right-to-left) (set-window-start (selected-window) {start0} t) (goto-char {pt_pos}))"
+        ))
+        .expect("setup rtl");
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: neovm_edit::buffer::LispCharPos1::new(start1 as i64),
+                    end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                    width: Some(1168),
+                    height: None,
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("rtl TextExtentGeometry");
+        eval.eval_str(&format!("(set-window-start (selected-window) {start1} t)"))
+            .expect("set start1");
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("warm rtl Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "bidi-paragraph-direction right-to-left must fail closed on TextExtentGeometry prefix"
+        );
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold rtl Position");
+        assert_eq!(
+            warm_q.geometry().expect("w").point_for_buffer_pos(target),
+            cold_q.geometry().expect("c").point_for_buffer_pos(target)
+        );
+    }
+
+    // 4. Invisible newline at an intermediate multi-hop boundary must fail closed.
+    {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        let nl_pos = start1 - 1;
+        eval.eval_str(&format!(
+            "(progn (setq buffer-invisibility-spec t) (put-text-property {nl_pos} {start1} 'invisible t) (set-window-start (selected-window) {start0} t) (goto-char {pt_pos}))"
+        ))
+        .expect("setup invisible intermediate newline");
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        for (a, b) in [(start1, start0), (start2, start1)] {
+            let _ = warm
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                        buffer: buf_id,
+                        start: neovm_edit::buffer::LispCharPos1::new(a as i64),
+                        end: neovm_edit::buffer::LispCharPos1::new(b as i64),
+                        width: Some(1168),
+                        height: None,
+                    },
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("invisible hop TextExtentGeometry");
+        }
+        eval.eval_str(&format!("(set-window-start (selected-window) {start2} t)"))
+            .expect("set start2");
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("warm invisible boundary Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "invisible intermediate newline must fail closed instead of mis-splitting a collapsed row"
+        );
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold invisible boundary Position");
+        assert_eq!(
+            warm_q.geometry().expect("w").point_for_buffer_pos(target),
+            cold_q.geometry().expect("c").point_for_buffer_pos(target)
+        );
+    }
+
+    // 5. Width-dependent `'display '(space :align-to right)` must fail closed.
+    {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        eval.eval_str(&format!(
+            "(progn (put-text-property {start1} {} 'display '(space :align-to right)) (set-window-start (selected-window) {start0} t) (goto-char {pt_pos}))",
+            start1 + 1
+        ))
+        .expect("setup align-to display");
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: neovm_edit::buffer::LispCharPos1::new(start1 as i64),
+                    end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                    width: None,
+                    height: None,
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("align-to TextExtentGeometry");
+        eval.eval_str(&format!("(set-window-start (selected-window) {start1} t)"))
+            .expect("set start1");
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("warm align-to Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "width-dependent (space :align-to ...) display spec must fail closed"
+        );
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold align-to Position");
+        assert_eq!(
+            warm_q.geometry().expect("w").point_for_buffer_pos(target),
+            cold_q.geometry().expect("c").point_for_buffer_pos(target)
+        );
+    }
+
+    // 6. Invisible fold at `old_window_start` preceded by a tall-face newline
+    //    must fail closed (`CanonicalSourceLineRestart::certify` refuses hidden boundary).
+    {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        let nl_pos = start0 - 1;
+        let fold_end = line_starts[1426];
+        eval.eval_str(&format!(
+            "(progn \
+               (setq buffer-invisibility-spec '((fold . t))) \
+               (put-text-property {nl_pos} {start0} 'face '(:height 3.0)) \
+               (put-text-property {start0} {fold_end} 'invisible 'fold) \
+               (set-window-start (selected-window) {start0} t) \
+               (goto-char {pt_pos}))"
+        ))
+        .expect("setup invisible fold at old_window_start");
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: neovm_edit::buffer::LispCharPos1::new(start1 as i64),
+                    end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                    width: Some(1168),
+                    height: None,
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("fold boundary TextExtentGeometry");
+        eval.eval_str(&format!("(set-window-start (selected-window) {start1} t)"))
+            .expect("set start1");
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("warm fold boundary Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "hidden fold at old_window_start must fail closed via CanonicalSourceLineRestart"
+        );
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold fold boundary Position");
+        assert_eq!(
+            warm_q.geometry().expect("w").point_for_buffer_pos(target),
+            cold_q.geometry().expect("c").point_for_buffer_pos(target)
+        );
+    }
+
+    // 7. `line-prefix` text property on the prefix span must fail closed.
+    {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        eval.eval_str(&format!(
+            "(progn \
+               (put-text-property {start1} {start0} 'line-prefix \"  \") \
+               (set-window-start (selected-window) {start0} t) \
+               (goto-char {pt_pos}))"
+        ))
+        .expect("setup line-prefix");
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: neovm_edit::buffer::LispCharPos1::new(start1 as i64),
+                    end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                    width: Some(1168),
+                    height: None,
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("line-prefix TextExtentGeometry");
+        eval.eval_str(&format!("(set-window-start (selected-window) {start1} t)"))
+            .expect("set start1");
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("warm line-prefix Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "line-prefix on prefix span must fail closed"
+        );
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold line-prefix Position");
+        assert_eq!(
+            warm_q.geometry().expect("w").point_for_buffer_pos(target),
+            cold_q.geometry().expect("c").point_for_buffer_pos(target)
+        );
+    }
+
+    // 8. Active `window-display-table` must fail closed on TextExtentGeometry prefix.
+    {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        eval.eval_str(&format!(
+            "(progn \
+               (let ((dt (make-char-table 'display-table))) \
+                 (aset dt ?a [?b]) \
+                 (set-window-display-table (selected-window) dt)) \
+               (set-window-start (selected-window) {start0} t) \
+               (goto-char {pt_pos}))"
+        ))
+        .expect("setup window-display-table");
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: neovm_edit::buffer::LispCharPos1::new(start1 as i64),
+                    end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                    width: Some(1168),
+                    height: None,
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("window-display-table TextExtentGeometry");
+        eval.eval_str(&format!("(set-window-start (selected-window) {start1} t)"))
+            .expect("set start1");
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("warm window-display-table Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "window-display-table must fail closed on TextExtentGeometry prefix"
+        );
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold window-display-table Position");
+        assert_eq!(
+            warm_q.geometry().expect("w").point_for_buffer_pos(target),
+            cold_q.geometry().expect("c").point_for_buffer_pos(target)
+        );
+    }
+
+    // 9. `EQ` `(min-width ...)` spanning across `'\n'` from the prefix row into
+    //    `old_window_start` must fail closed (`SourceLineRestartRefusal::ActiveMinWidth`).
+    {
+        let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        realize_test_gui_frame(&mut eval, frame_id);
+        let span_start = start1 + 4;
+        let span_end = start0 + 4;
+        eval.eval_str(&format!(
+            "(progn \
+               (let ((mw '(min-width (20)))) \
+                 (put-text-property {span_start} {span_end} 'display mw)) \
+               (set-window-start (selected-window) {start0} t) \
+               (goto-char {pt_pos}))"
+        ))
+        .expect("setup cross-newline min-width");
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+        let _ = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                    buffer: buf_id,
+                    start: neovm_edit::buffer::LispCharPos1::new(start1 as i64),
+                    end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                    width: Some(1168),
+                    height: None,
+                },
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cross-newline min-width TextExtentGeometry");
+        eval.eval_str(&format!("(set-window-start (selected-window) {start1} t)"))
+            .expect("set start1");
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("warm cross-newline min-width Position");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "cross-newline EQ min-width run must fail closed via ActiveMinWidth"
+        );
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                pos_scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold cross-newline min-width Position");
+        assert_eq!(
+            warm_q.geometry().expect("w").point_for_buffer_pos(target),
+            cold_q.geometry().expect("c").point_for_buffer_pos(target)
+        );
+    }
+}

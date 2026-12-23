@@ -412,7 +412,11 @@ impl CommandLoopHost for Context {
                 }
                 let error_msg = self.command_error_message(&sig);
                 let data = self.signal_error_data_value(&sig);
-                self.report_command_error(data, "")?;
+                self.report_command_error(
+                    data,
+                    "",
+                    neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::ResetTopLevel,
+                )?;
                 if cfg!(test) {
                     let last_phase = self
                         .builtin_var_value(NEOVM_STARTUP_LAST_PHASE.id())
@@ -555,7 +559,11 @@ impl CommandLoopHost for Context {
                     self.cancel_key_echo_state();
 
                     let data = self.signal_error_data_value(&sig);
-                    self.report_command_error(data, "")?;
+                    self.report_command_error(
+                        data,
+                        "",
+                        neovm_eval::emacs_core::eval::CommandErrorQuitPolicy::ResetTopLevel,
+                    )?;
 
                     // GNU only ever shows the message; the log is this port's
                     // diagnostic, so it follows GNU's own ranking of signals

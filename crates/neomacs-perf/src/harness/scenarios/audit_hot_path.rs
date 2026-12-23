@@ -84,7 +84,7 @@ pub(crate) fn prepare(
         gui_weston_log: run_directory.join("weston.log"),
         gui_runtime_directory: prepare_gui_runtime_directory(workspace_root)?,
         sandbox,
-        workload: PreparedWorkload::AuditHotPath,
+        workload: PreparedWorkload::FixtureOnly,
     })
 }
 

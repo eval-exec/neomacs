@@ -1663,6 +1663,112 @@ macro_rules! spec_call_body {
                 Value::from_bits($expected as usize)
             };
             let $nargs = $nargs as usize;
+            let mut padded = core::mem::MaybeUninit::<[i64; FAST_PATH_MAX_ARITY]>::uninit();
+            if leaf.pure_nargs_mask.contains($nargs)
+                && leaf.frame_bytes != 0
+                && ctx_ref
+                    .bytecode_stack_position
+                    .checked_add(leaf.frame_bytes)
+                    .is_some_and(|pos| {
+                        pos <= crate::emacs_core::bytecode::vm::BC_STACK_POSITION_LIMIT
+                    })
+            {
+                // Pure, forward-only, allocation-free, call-free leaf for this
+                // `nargs`: nothing inside the callee can observe `specpdl`,
+                // `ctx.depth`, or `bytecode_stack_position`. On any non-OK exit
+                // (e.g. precise deopt on a non-cons `car`), fall back to
+                // `call_spec_slow` which replays from scratch with a full
+                // backtrace frame (sound because zero side effects can precede it).
+                let frame_args: *const i64 = if direct_consts & SpecSlot::KEY_SHORT_CALL == 0 {
+                    $args_ptr
+                } else {
+                    let arity = leaf.arity;
+                    let buf = padded.as_mut_ptr() as *mut i64;
+                    // SAFETY: `leaf.pure_nargs_mask` excludes `&rest` and bounds
+                    // `arity <= FAST_PATH_MAX_ARITY`; `$args_ptr` holds `$nargs` words.
+                    unsafe {
+                        let nil = Value::NIL.bits() as i64;
+                        match ($nargs, arity - $nargs) {
+                            (1, 1) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = nil;
+                            }
+                            (2, 1) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = *$args_ptr.add(1);
+                                *buf.add(2) = nil;
+                            }
+                            (1, 2) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = nil;
+                                *buf.add(2) = nil;
+                            }
+                            (0, 1) => {
+                                *buf = nil;
+                            }
+                            _ => {
+                                for i in 0..$nargs {
+                                    *buf.add(i) = *$args_ptr.add(i);
+                                }
+                                for i in $nargs..arity {
+                                    *buf.add(i) = nil;
+                                }
+                            }
+                        }
+                    }
+                    buf as *const i64
+                };
+                let (pure_status, pure_bits) = if direct_consts & SpecSlot::KEY_REGISTER == 0 {
+                    let consts = (direct_consts & !SpecSlot::KEY_FLAGS) as usize as *const Value;
+                    let mut bits: i64 = 0;
+                    // SAFETY: `frame_args` addresses `leaf.arity` live words of
+                    // a frameless memory-ABI leaf; `ctx_ref` is dormant.
+                    let status = unsafe {
+                        leaf.entry_call_raw_memory(
+                            std::ptr::from_mut(ctx_ref).cast::<u8>(),
+                            consts,
+                            frame_args,
+                            &mut bits,
+                        )
+                    };
+                    (status, bits)
+                } else {
+                    // SAFETY: `frame_args` addresses `leaf.arity` live words of
+                    // a frameless register-ABI leaf; `ctx_ref` is dormant.
+                    let ret = unsafe {
+                        call_spec_register_run(
+                            std::ptr::from_mut(ctx_ref).cast::<u8>(),
+                            frame_args,
+                            leaf,
+                            direct_consts,
+                        )
+                    };
+                    (ret.status, ret.value)
+                };
+                if pure_status == STATUS_OK {
+                    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                    {
+                        SPEC_FAST_CALL_COUNT.fetch_add(1, Ordering::Relaxed);
+                        SPEC_SHIM_FAST_COUNT.fetch_add(1, Ordering::Relaxed);
+                        crate::emacs_core::jit::cache::NATIVE_OK_COUNT
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
+                    if $census {
+                        $crate::emacs_core::jit::compile::call_census::record_spec_fast_for_census(
+                            false,
+                        );
+                    }
+                    // SAFETY: `$out` is the generated code's result stack slot.
+                    unsafe { *$out = pure_bits };
+                    return STATUS_OK;
+                }
+                // SAFETY: zero side effects occurred; replay on full slow path.
+                return unsafe {
+                    call_spec_slow(
+                        $ctx, $sym_bits, $expected, slot_ref, $args_ptr, $nargs, $out,
+                    )
+                };
+            }
             // GNU's bytecode stack (`setup_frame`, src/bytecode.c:496-516):
             // this fast path runs the leaf without the Rust entry, so it
             // charges the callee's DECLARED stack depth here by the same rule
@@ -1726,7 +1832,6 @@ macro_rules! spec_call_body {
             // missing `&optional` slot, in a buffer of this frame (the arming
             // condition bounds the arity; the backtrace entry above still
             // records the call's own arguments). The nils need no rooting.
-            let mut padded = core::mem::MaybeUninit::<[i64; FAST_PATH_MAX_ARITY]>::uninit();
             let frame_args: *const i64 = if direct_consts & SpecSlot::KEY_SHORT_CALL == 0 {
                 $args_ptr
             } else {
@@ -1738,11 +1843,38 @@ macro_rules! spec_call_body {
                     unsafe { spec_rest_frame(ctx_ref, $args_ptr, $nargs, arity - 1, buf) };
                 } else {
                     // SAFETY: nargs < arity <= FAST_PATH_MAX_ARITY (the arming
-                    // condition), and args_ptr addresses `nargs` words.
+                    // condition), and args_ptr addresses `nargs` words. Unroll
+                    // the dominant 1..=2 arg / 1..=2 missing-optional shapes
+                    // (e.g. `(org-element-type node)` with 1 arg + 1 nil) so
+                    // LLVM does not emit PLT `memcpy`/`memset` calls per call.
                     unsafe {
-                        core::ptr::copy_nonoverlapping($args_ptr, buf, $nargs);
-                        for i in $nargs..arity {
-                            *buf.add(i) = Value::NIL.bits() as i64;
+                        let nil = Value::NIL.bits() as i64;
+                        match ($nargs, arity - $nargs) {
+                            (1, 1) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = nil;
+                            }
+                            (2, 1) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = *$args_ptr.add(1);
+                                *buf.add(2) = nil;
+                            }
+                            (1, 2) => {
+                                *buf = *$args_ptr;
+                                *buf.add(1) = nil;
+                                *buf.add(2) = nil;
+                            }
+                            (0, 1) => {
+                                *buf = nil;
+                            }
+                            _ => {
+                                for i in 0..$nargs {
+                                    *buf.add(i) = *$args_ptr.add(i);
+                                }
+                                for i in $nargs..arity {
+                                    *buf.add(i) = nil;
+                                }
+                            }
                         }
                     }
                 }
@@ -2733,6 +2865,9 @@ fn finish_fixed_builtin_from_native(
     bt_count: usize,
     result: neovm_value::error::EvalResult,
 ) -> neovm_value::error::EvalResult {
+    // GNU `Fthrow` (`src/eval.c:1464-1481`) validates the throw target before
+    // unwinding the throwing frame or its dynamic bindings.
+    let result = result.map_err(|flow| ctx.validate_throw(flow));
     let result = ctx.dispatch_signal_result_if_needed(result);
     ctx.pop_bytecode_backtrace_frame_with_result(bt_count, result)
 }
@@ -3723,15 +3858,15 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_spec(
     })
 }
 
-/// The fixed arity of a Tier-A CallBuiltinSym read (all 0-arg except
-/// match-beginning/match-end, which take the group number). The shim bounces to
-/// STATUS_NEED_GENERIC on an arity mismatch so the general path signals
-/// wrong-number-of-arguments identically to the interpreter.
+/// Whether `nargs` is valid for Tier-A CallBuiltinSym read `which`.
+/// `match-beginning`/`match-end` take 1 arg; `char-after` takes 0 or 1 arg
+/// (GNU's `Bchar_after` always passes 1 arg); all other reads are nullary.
 #[inline]
-pub(crate) fn cbsym_read_expected_nargs(which: u8) -> usize {
+pub(crate) fn cbsym_read_accepts_nargs(which: u8, nargs: usize) -> bool {
     match which {
-        CBSYM_A_MATCH_BEGINNING | CBSYM_A_MATCH_END => 1,
-        _ => 0,
+        CBSYM_A_MATCH_BEGINNING | CBSYM_A_MATCH_END => nargs == 1,
+        CBSYM_A_CHAR_AFTER => nargs <= 1,
+        _ => nargs == 0,
     }
 }
 
@@ -3787,7 +3922,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
     // the static entry is no longer a plain builtin, the arity is unexpected,
     // or the harness forces it. Decided once, for both paths below.
     if force_cbsym_generic()
-        || nargs as usize != cbsym_read_expected_nargs(which)
+        || !cbsym_read_accepts_nargs(which, nargs as usize)
         // SAFETY: round-trip of interned ids stored in dispatch descriptors (peer seal N8).
         || !crate::emacs_core::eval::global_subr_is_builtin(unsafe { SymId::from_raw(sym as u32) })
     {
@@ -3847,6 +3982,46 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
         CBSYM_A_EOLP => navigation::builtin_eolp_0(&ctx_ref.edit.buffers).ok(),
         CBSYM_A_BOBP => navigation::builtin_bobp_0(&ctx_ref.edit.buffers).ok(),
         CBSYM_A_EOBP => navigation::builtin_eobp_0(&ctx_ref.edit.buffers).ok(),
+        CBSYM_A_FOLLOWING_CHAR => match ctx_ref.edit.buffers.current_buffer() {
+            Some(buf) => {
+                let code = buf.char_code_after_point().unwrap_or(0);
+                Some(Value::fixnum(i64::from(code)))
+            }
+            None => return STATUS_NEED_GENERIC,
+        },
+        CBSYM_A_PRECEDING_CHAR => match ctx_ref.edit.buffers.current_buffer() {
+            Some(buf) => {
+                let code = buf.char_code_before_point().unwrap_or(0);
+                Some(Value::fixnum(i64::from(code)))
+            }
+            None => return STATUS_NEED_GENERIC,
+        },
+        CBSYM_A_CHAR_AFTER => match ctx_ref.edit.buffers.current_buffer() {
+            Some(buf) => {
+                let arg = if nargs == 0 {
+                    Value::NIL
+                } else {
+                    // SAFETY: generated code stored `nargs == 1` argument word at `args_ptr`.
+                    unsafe { Value::from_bits({ *args_ptr } as usize) }
+                };
+                if arg.is_nil() {
+                    Some(
+                        buf.char_code_after_point()
+                            .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))),
+                    )
+                } else if let Some(pos) = arg.as_fixnum() {
+                    Some(
+                        buf.char_code_after_lisp_char_pos(neovm_edit::buffer::LispCharPos1::new(
+                            pos,
+                        ))
+                        .map_or(Value::NIL, |code| Value::fixnum(i64::from(code))),
+                    )
+                } else {
+                    return STATUS_NEED_GENERIC;
+                }
+            }
+            None => return STATUS_NEED_GENERIC,
+        },
         _ => None,
     };
     if let Some(value) = answered {
@@ -3860,9 +4035,122 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
     unsafe { cbsym_read_contained(ctx, which, args_ptr, out) }
 }
 
-/// The Tier-A reads the fast path above does not answer: the two character
-/// reads, `current-buffer', and any arm that declined. Out of line and panic
-/// contained, as [`neovm_jit_aref`]'s slow path is.
+/// Fast GC-free CallBuiltinSym point-motion shim for `forward-char`,
+/// `backward-char`, and `goto-char`.
+///
+/// Updates point directly in a single buffer borrow when:
+/// - the static subr is still a plain builtin and `force_cbsym_generic()` is off,
+/// - `ctx.maybe_quit_hot_ok()` is clear (no quit/signal/profiler attention),
+/// - the argument is a fixnum (or `nil` for optional count on `forward/backward-char`),
+/// - the current buffer has no text properties, overlays, or indirect-buffer
+///   state markers, and the destination lies inside `[BEGV, ZV]`.
+///
+/// Any other case returns [`STATUS_NEED_GENERIC`] before mutating point, so the
+/// caller's generic fallback roots the residual stack and executes the full
+/// builtin (including hooks, intangible adjustment, boundary errors, markers,
+/// and `maybe_quit`).
+///
+/// # Safety
+/// `args_ptr` points to `nargs` readable words owned by the caller.
+/// `out` points to a writable `i64` slot owned by the calling frame.
+/// Same vmctx contract as [`neovm_jit_call`].
+#[unsafe(no_mangle)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) unsafe extern "C" fn neovm_jit_cbsym_move(
+    ctx: *mut u8,
+    which: i64,
+    sym: i64,
+    args_ptr: *const i64,
+    nargs: i64,
+    out: *mut i64,
+) -> i64 {
+    // SAFETY: see neovm_jit_call's function-level contract.
+    let ctx_ref = unsafe { &mut *(ctx as *mut Context) };
+    let Some(op) = u8::try_from(which)
+        .ok()
+        .and_then(|raw| CbsymMoveOp::try_from(raw).ok())
+    else {
+        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+        CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+        return STATUS_NEED_GENERIC;
+    };
+    let nargs = nargs as usize;
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    CBSYM_SPEC_COUNT.fetch_add(1, Ordering::Relaxed);
+    if force_cbsym_generic()
+        || !op.accepts_nargs(nargs)
+        || !ctx_ref.maybe_quit_hot_ok()
+        // SAFETY: round-trip of interned ids stored in dispatch descriptors (peer seal N8).
+        || !crate::emacs_core::eval::global_subr_is_builtin(unsafe { SymId::from_raw(sym as u32) })
+    {
+        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+        CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+        return STATUS_NEED_GENERIC;
+    }
+    let Some(buf) = ctx_ref.edit.buffers.current_buffer_mut() else {
+        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+        CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+        return STATUS_NEED_GENERIC;
+    };
+    let step_chars = |buf: &mut neovm_edit::buffer::Buffer, sign: i64| -> Option<Value> {
+        let arg = if nargs == 0 {
+            Value::NIL
+        } else {
+            // SAFETY: generated code stored `nargs == 1` argument word at `args_ptr`.
+            unsafe { Value::from_bits({ *args_ptr } as usize) }
+        };
+        let count = if arg.is_nil() { 1i64 } else { arg.as_fixnum()? };
+        // Lisp fixnums are 62-bit signed, so `count * sign` never overflows `i64`.
+        match buf.step_point_by_chars_fast(count * sign) {
+            neovm_edit::buffer::FastPointMoveResult::Moved => Some(Value::NIL),
+            neovm_edit::buffer::FastPointMoveResult::NeedsSlowPath => None,
+        }
+    };
+    let result_val = match op {
+        CbsymMoveOp::ForwardChar => match step_chars(buf, 1) {
+            Some(v) => v,
+            None => {
+                #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+                return STATUS_NEED_GENERIC;
+            }
+        },
+        CbsymMoveOp::BackwardChar => match step_chars(buf, -1) {
+            Some(v) => v,
+            None => {
+                #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+                return STATUS_NEED_GENERIC;
+            }
+        },
+        CbsymMoveOp::GotoChar => {
+            // SAFETY: `CbsymMoveOp::GotoChar.accepts_nargs` verified `nargs == 1`.
+            let arg = unsafe { Value::from_bits({ *args_ptr } as usize) };
+            let Some(pos) = arg.as_fixnum() else {
+                #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+                return STATUS_NEED_GENERIC;
+            };
+            match buf.goto_lisp_char_fast(neovm_edit::buffer::LispCharPos1::new(pos)) {
+                neovm_edit::buffer::FastPointMoveResult::Moved => arg,
+                neovm_edit::buffer::FastPointMoveResult::NeedsSlowPath => {
+                    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+                    CBSYM_SPEC_GENERIC_COUNT.fetch_add(1, Ordering::Relaxed);
+                    return STATUS_NEED_GENERIC;
+                }
+            }
+        }
+    };
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    CBSYM_SPEC_FAST_COUNT.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: `out` is the generated code's result stack slot.
+    unsafe { *out = result_val.bits() as i64 };
+    STATUS_OK
+}
+
+/// The Tier-A reads the fast path above does not answer: `current-buffer`
+/// and any predicate arm that returned `Err` (no current buffer). Out of line
+/// and panic contained, as [`neovm_jit_aref`]'s slow path is.
 /// # Safety
 /// `args_ptr` points to readable words owned by the caller for the duration of the call.
 /// `out` points to a writable `i64` slot owned by the calling frame.
@@ -3918,18 +4206,12 @@ unsafe fn cbsym_read_contained(
         // inline opcodes: like the interpreter's inline tier (`Vm::op_point`,
         // `call_fixed_builtin_direct`) they neither poll for quit nor push a
         // frame.
-        use neovm_edit::emacs_core::{editfns, navigation};
+        use neovm_edit::emacs_core::navigation;
         let res = match which {
             CBSYM_A_BOLP => navigation::builtin_bolp_0(&ctx.edit.buffers),
             CBSYM_A_EOLP => navigation::builtin_eolp_0(&ctx.edit.buffers),
             CBSYM_A_BOBP => navigation::builtin_bobp_0(&ctx.edit.buffers),
             CBSYM_A_EOBP => navigation::builtin_eobp_0(&ctx.edit.buffers),
-            CBSYM_A_FOLLOWING_CHAR => editfns::builtin_following_char_0(ctx),
-            CBSYM_A_PRECEDING_CHAR => editfns::builtin_preceding_char(ctx),
-            CBSYM_A_CHAR_AFTER => neovm_edit::emacs_core::buffer::builtin_char_after_1(
-                &mut ctx.edit.buffers,
-                Value::NIL,
-            ),
             _ => return STATUS_NEED_GENERIC,
         };
         match res {
@@ -4053,10 +4335,16 @@ pub(crate) unsafe extern "C" fn neovm_jit_save_current_buffer(ctx: *mut u8) {
     // typed reborrows; no older-raw callback intervenes before its last use
     // (condition b absent).
     let ctx = unsafe { &mut *(ctx as *mut Context) };
-    if let Some(buffer_id) = ctx.edit.buffers.current_buffer().map(|buffer| buffer.id()) {
-        ctx.jit_bind_stack.push(ctx.specpdl.len());
-        ctx.specpdl
-            .push(SpecBinding::SaveCurrentBuffer { buffer_id });
+    if let Some(buffer_id) = ctx.edit.buffers.current_buffer_id() {
+        let count = ctx.specpdl.len();
+        ctx.jit_bind_stack.push(count);
+        // Reserve and write directly into the final slot to avoid Vec::push's
+        // 32-byte stack temporary and `movups` store-to-load forwarding stall
+        // (matching `Context::record_save_excursion`).
+        ctx.specpdl.reserve(1);
+        ctx.specpdl.spare_capacity_mut()[0].write(SpecBinding::SaveCurrentBuffer { buffer_id });
+        // SAFETY: `reserve(1)` ensured spare capacity and `write` initialized slot `count`.
+        unsafe { ctx.specpdl.set_len(count + 1) };
     }
 }
 
@@ -4090,8 +4378,12 @@ pub(crate) unsafe extern "C" fn neovm_jit_save_restriction(ctx: *mut u8) {
     // (condition b absent).
     let ctx = unsafe { &mut *(ctx as *mut Context) };
     if let Some(saved) = ctx.edit.buffers.save_current_restriction_state() {
-        ctx.jit_bind_stack.push(ctx.specpdl.len());
-        ctx.specpdl.push(SpecBinding::save_restriction(saved));
+        let count = ctx.specpdl.len();
+        ctx.jit_bind_stack.push(count);
+        ctx.specpdl.reserve(1);
+        ctx.specpdl.spare_capacity_mut()[0].write(SpecBinding::save_restriction(saved));
+        // SAFETY: `reserve(1)` ensured spare capacity and `write` initialized slot `count`.
+        unsafe { ctx.specpdl.set_len(count + 1) };
     }
 }
 

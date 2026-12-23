@@ -4464,3 +4464,303 @@ fn interactive_popup_selection_keeps_internal_menu_event_out_of_command_keys() {
         "((down-mouse-3 item) (down-mouse-3 item) (down-mouse-3 item))"
     );
 }
+
+#[test]
+fn deleted_window_in_active_presentation_never_leaks_to_mouse_edge_help_or_glyph() {
+    use crate::window::WindowDisplaySnapshot;
+    use neomacs_display_protocol::frame_glyphs::PresentedWindowRegions;
+    use neomacs_display_protocol::{
+        DisplayWindowId, FrameRect, PresentationId, PresentedHitIndex, PresentedHitQuery,
+        PresentedHitRegion, PresentedRegionKind, PresentedTextPosition, Rect,
+    };
+
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval
+        .buffer_manager_mut()
+        .create_buffer("deleted-presented-window");
+    eval.buffer_manager_mut().set_current(buffer);
+    eval.buffer_manager_mut()
+        .get_mut(buffer)
+        .expect("buf")
+        .insert("hello world");
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(6),
+        Value::symbol("help-echo"),
+        Value::string("stale tip"),
+        Value::NIL,
+    )
+    .expect("put help-echo");
+
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("deleted-presented-window", 400, 200, buffer);
+    let surviving_wid = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    eval.eval_str("(set-window-new-pixel nil 200)")
+        .expect("stage old window new-pixel");
+    let split_val = crate::emacs_core::window_cmds::builtin_split_window_internal(
+        &mut eval,
+        &[
+            Value::NIL,
+            Value::fixnum(200),
+            Value::symbol("right"),
+            Value::NIL,
+        ],
+    )
+    .expect("split right");
+    let deleted_wid = crate::window::WindowId(split_val.as_window_id().expect("window id"));
+    assert_ne!(surviving_wid, deleted_wid);
+
+    let presentation = crate::window::geometry::PresentationId::new(11);
+    let proto_pres = PresentationId::new(11);
+    let left_regions = PresentedWindowRegions {
+        outer: Rect::new(0.0, 0.0, 200.0, 180.0),
+        text_body: Rect::new(0.0, 0.0, 192.0, 160.0),
+        ..Default::default()
+    };
+    let right_regions = PresentedWindowRegions {
+        outer: Rect::new(200.0, 0.0, 200.0, 180.0),
+        text_body: Rect::new(200.0, 0.0, 192.0, 160.0),
+        right_divider: Some(Rect::new(392.0, 0.0, 8.0, 180.0)),
+        ..Default::default()
+    };
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        neovm_display::test_support::authority::prepare_and_activate_display_presentation_for_test(
+            frame,
+            presentation,
+            vec![
+                WindowDisplaySnapshot {
+                    point_rows: None,
+                    window_id: surviving_wid,
+                    regions: left_regions,
+                    regions_materialized: true,
+                    ..Default::default()
+                },
+                WindowDisplaySnapshot {
+                    point_rows: None,
+                    window_id: deleted_wid,
+                    regions: right_regions,
+                    regions_materialized: true,
+                    ..Default::default()
+                },
+            ],
+        )
+        .expect("activate presentation");
+    }
+
+    let deleted_proto = DisplayWindowId::new(deleted_wid.0 as i64);
+    let hit_index = PresentedHitIndex::from_parts(
+        proto_pres,
+        vec![
+            PresentedHitRegion::new(
+                Some(deleted_proto),
+                PresentedRegionKind::TextBody,
+                FrameRect::new(200.0, 0.0, 192.0, 160.0).unwrap(),
+                10,
+            ),
+            PresentedHitRegion::new(
+                Some(deleted_proto),
+                PresentedRegionKind::RightDivider,
+                FrameRect::new(392.0, 0.0, 8.0, 180.0).unwrap(),
+                20,
+            ),
+        ],
+        vec![PresentedTextPosition::new(
+            deleted_proto,
+            FrameRect::new(250.0, 40.0, 13.0, 21.0).unwrap(),
+            2,
+            0,
+            1,
+        )],
+    )
+    .expect("hit index");
+    let body_hit = hit_index
+        .resolve(PresentedHitQuery::new(settled_point(
+            proto_pres, 255.0, 50.0,
+        )))
+        .expect("resolve body")
+        .expect("body hit");
+    let divider_hit = hit_index
+        .resolve(PresentedHitQuery::new(settled_point(
+            proto_pres, 395.0, 50.0,
+        )))
+        .expect("resolve divider")
+        .expect("divider hit");
+
+    // Delete the right window WITHOUT activating a new presentation (inhibit-redisplay).
+    eval.apply(Value::symbol("delete-window-internal"), vec![split_val])
+        .expect("delete right window");
+    assert!(
+        eval.frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .find_window(deleted_wid)
+            .is_none(),
+        "deleted window must no longer exist in frame's live window tree"
+    );
+
+    // 1. Mouse click on the deleted window's old text body must resolve to the
+    //    surviving live window, NEVER the deleted window.
+    eval.command_loop_mut()
+        .keyboard
+        .kboard
+        .presented_mouse_observation = Some(PresentedMouseObservation {
+        presentation: 11,
+        hit: Some(body_hit),
+        x: 255.0,
+        y: 50.0,
+        frame_id: frame_id.0,
+    });
+    let frame_ref = eval.frame_manager().get(frame_id).expect("frame");
+    assert!(
+        crate::emacs_core::Context::make_presented_mouse_position(
+            frame_ref, frame_id.0, 255.0, 50.0, &eval
+        )
+        .is_none(),
+        "make_presented_mouse_position must reject hits on deleted windows"
+    );
+    let posn = crate::emacs_core::Context::make_mouse_position(255.0, 50.0, frame_id.0, &eval);
+    let parts = neovm_value::value::list_to_vec(&posn).expect("posn list");
+    assert_eq!(
+        parts[0],
+        Value::make_window(surviving_wid.0),
+        "fallback mouse posn must resolve to the surviving live window"
+    );
+    assert_ne!(parts[0], split_val);
+
+    // 2. Help-echo on the deleted window's text body must return None.
+    assert!(
+        eval.resolve_text_area_help_echo_event(frame_id, 255, 50)
+            .is_none(),
+        "help-echo must not resolve against a deleted presented window"
+    );
+
+    // 3. Tracked MouseMove on the deleted window's text body must ignore the
+    //    deleted window's 13x21 glyph rect (falling back to the frame cell
+    //    grid) and emit a mouse-movement posn naming the surviving live window.
+    eval.eval_str("(setq track-mouse t)")
+        .expect("enable track-mouse");
+    let move_event = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 255.0,
+                y: 50.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("mouse move result")
+        .expect("mouse-movement event");
+    let move_posn =
+        neovm_value::value::list_to_vec(&move_event.cons_cdr().cons_car()).expect("move posn list");
+    assert_eq!(move_posn[0], Value::make_window(surviving_wid.0));
+    let glyph = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .last_mouse_glyph
+        .expect("recorded cell-grid glyph");
+    assert_ne!(
+        (glyph.x, glyph.y, glyph.width, glyph.height),
+        (250, 40, 13, 21),
+        "last_mouse_glyph must not adopt a deleted window's presented glyph bounds"
+    );
+
+    // 4. MousePress on the deleted window's divider must neither start a
+    //    window-edge drag nor emit the deleted window in down-mouse-1.
+    eval.command_loop_mut()
+        .keyboard
+        .kboard
+        .presented_mouse_observation = Some(PresentedMouseObservation {
+        presentation: 11,
+        hit: Some(divider_hit),
+        x: 395.0,
+        y: 50.0,
+        frame_id: frame_id.0,
+    });
+    let press_event = eval
+        .handle_read_char_input_event(
+            InputEvent::MousePress {
+                button: MouseButton::Left,
+                x: 395.0,
+                y: 50.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("mouse press result")
+        .expect("down-mouse-1 event");
+    let press_parts = neovm_value::value::list_to_vec(&press_event).expect("press event");
+    let press_posn = neovm_value::value::list_to_vec(&press_parts[1]).expect("press posn");
+    assert_eq!(
+        press_posn[0],
+        Value::make_window(surviving_wid.0),
+        "down-mouse-1 on a deleted window's old divider must resolve to the surviving live window"
+    );
+    assert!(
+        !eval.presentation_origin().suppresses_layout_motion(),
+        "grabbed_window_edge must not start an edge drag on a deleted window"
+    );
+}
+
+#[test]
+fn top_level_command_loop_resets_inhibit_quit_after_user_error_and_keyboard_quit() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.set_variable("noninteractive", Value::NIL);
+    eval.eval_str(
+        r#"(progn
+             (defvar test-1271-results nil)
+             (defun test-1271-user-error ()
+               (interactive)
+               (user-error "synthetic command error"))
+             (defun test-1271-check-after-error ()
+               (interactive)
+               (push (list 'after-error inhibit-quit (default-value 'inhibit-quit) quit-flag)
+                     test-1271-results))
+             (defun test-1271-quit ()
+               (interactive)
+               (keyboard-quit))
+             (defun test-1271-check-after-quit ()
+               (interactive)
+               (push (list 'after-quit inhibit-quit (default-value 'inhibit-quit) quit-flag)
+                     test-1271-results)
+               (throw 'exit nil))
+             (global-set-key [f6] #'test-1271-user-error)
+             (global-set-key [f7] #'test-1271-check-after-error)
+             (global-set-key [f8] #'test-1271-quit)
+             (global-set-key [f9] #'test-1271-check-after-quit))"#,
+    )
+    .expect("setup 1271 commands");
+
+    // Queue real key events through the host input channel so `cmd_error`
+    // clearing `unread-command-events` does not drop the follow-up commands.
+    let tx = HostInputPublisher::install(&mut eval);
+    for fnum in [6u8, 7, 8, 9] {
+        tx.send(InputEvent::KeyPress {
+            key: KeyEvent::named(NamedKey::F(fnum)),
+            emacs_frame_id: 0,
+        })
+        .expect("queue test key");
+    }
+    drop(tx);
+    // Run one recursive-edit command loop (calls `command_loop_2` directly).
+    eval.recursive_edit_inner()
+        .expect("recursive-edit exits cleanly");
+    let results = eval
+        .eval_str("(nreverse test-1271-results)")
+        .expect("read results");
+    assert_eq!(
+        crate::emacs_core::print_value(&results),
+        "((after-error nil nil nil) (after-quit nil nil nil))"
+    );
+}

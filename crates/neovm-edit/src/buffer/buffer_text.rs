@@ -413,6 +413,90 @@ impl SingleBytePositionSpan {
             .checked_sub(self.start.emacs_byte_pos().get())?;
         (offset <= self.len.get()).then(|| self.start.char_pos().add_len(CharLen::new(offset)))
     }
+
+    #[inline]
+    fn try_merge(self, other: Self) -> Option<Self> {
+        if self.epoch == 0 || self.epoch != other.epoch {
+            return None;
+        }
+        let a_start = self.start.emacs_byte_pos().get();
+        let a_end = a_start + self.len.get();
+        let b_start = other.start.emacs_byte_pos().get();
+        let b_end = b_start + other.len.get();
+        if a_end < b_start || b_end < a_start {
+            return None;
+        }
+        let a_delta = a_start - self.start.char_pos().get();
+        let b_delta = b_start - other.start.char_pos().get();
+        if a_delta != b_delta {
+            return None;
+        }
+        let merged_start_byte = a_start.min(b_start);
+        let merged_end_byte = a_end.max(b_end);
+        let start = if a_start <= b_start {
+            self.start
+        } else {
+            other.start
+        };
+        Some(Self {
+            epoch: self.epoch,
+            start,
+            len: EmacsByteLen::new(merged_end_byte - merged_start_byte),
+        })
+    }
+}
+
+/// 4-slot interior-mutable cache of verified all-single-byte spans for the
+/// current content epoch. Eliminates `anchor_cache` borrows and binary searches
+/// when jumping across multiple ASCII regions of a mostly-ASCII multibyte file
+/// (e.g. `etc/ORG-NEWS` has 92% of its 329 KB in three giant ASCII spans).
+#[derive(Clone, Default)]
+struct SingleByteSpanRing {
+    slots: [Cell<SingleBytePositionSpan>; 4],
+    cursor: Cell<u8>,
+}
+
+impl SingleByteSpanRing {
+    #[inline]
+    fn clear(&self) {
+        for slot in &self.slots {
+            slot.set(SingleBytePositionSpan::default());
+        }
+        self.cursor.set(0);
+    }
+
+    #[inline]
+    fn char_to_byte(&self, epoch: u64, target: CharPos0) -> Option<EmacsBytePos> {
+        for slot in &self.slots {
+            if let Some(pos) = slot.get().char_to_byte(epoch, target) {
+                return Some(pos);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn byte_to_char(&self, epoch: u64, target: EmacsBytePos) -> Option<CharPos0> {
+        for slot in &self.slots {
+            if let Some(pos) = slot.get().byte_to_char(epoch, target) {
+                return Some(pos);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn remember(&self, span: SingleBytePositionSpan) {
+        for slot in &self.slots {
+            if let Some(merged) = slot.get().try_merge(span) {
+                slot.set(merged);
+                return;
+            }
+        }
+        let idx = (self.cursor.get() as usize) & 3;
+        self.slots[idx].set(span);
+        self.cursor.set(self.cursor.get().wrapping_add(1));
+    }
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -474,7 +558,7 @@ struct BufferTextStorage {
     markers_head: *mut neovm_value::tagged::header::MarkerObj,
     /// Interior-mutable last-query cache for char↔byte conversion.
     pos_cache: Cell<PositionCache>,
-    single_byte_span: Cell<SingleBytePositionSpan>,
+    single_byte_span: SingleByteSpanRing,
     /// Internal (non-Lisp-visible) anchor positions populated on long scans.
     /// Invalidated wholesale when the content epoch advances.
     anchor_cache: RefCell<Vec<TextPositionAnchor>>,
@@ -592,7 +676,7 @@ pub struct BufferTextStorage {
     markers_head: *mut neovm_value::tagged::header::MarkerObj,
     /// Interior-mutable last-query cache for char↔byte conversion.
     pos_cache: Cell<PositionCache>,
-    single_byte_span: Cell<SingleBytePositionSpan>,
+    single_byte_span: SingleByteSpanRing,
     /// Internal (non-Lisp-visible) anchor positions populated on long scans.
     /// Invalidated wholesale when the content epoch advances.
     anchor_cache: RefCell<Vec<TextPositionAnchor>>,
@@ -1056,7 +1140,7 @@ impl BufferText {
                 text_props: Rc::new(TextPropertyTable::new()),
                 markers_head: std::ptr::null_mut(),
                 pos_cache: Cell::new(PositionCache::default()),
-                single_byte_span: Cell::new(SingleBytePositionSpan::default()),
+                single_byte_span: SingleByteSpanRing::default(),
                 anchor_cache: RefCell::new(Vec::new()),
                 anchor_cache_key: Cell::new(0),
                 anchor_cache_cursor: Cell::new(0),
@@ -1116,9 +1200,7 @@ impl BufferText {
         storage.content_epoch = storage.content_epoch.wrapping_add(1).max(1);
         let epoch = storage.content_epoch;
         storage.syntax_cache.note_edit(edit.at_byte.get());
-        storage
-            .single_byte_span
-            .set(SingleBytePositionSpan::default());
+        storage.single_byte_span.clear();
         *storage.syntax_run_memo.borrow_mut() = [SyntaxRunMemoEntry::default(); 4];
         *storage.syntax_byte_run_memo.borrow_mut() = [SyntaxByteRunMemoEntry::default(); 4];
         *storage.syntax_char_run_memo.borrow_mut() = [SyntaxCharRunMemoEntry::default(); 4];
@@ -1197,6 +1279,11 @@ impl BufferText {
         );
     }
 
+    pub(crate) fn note_virtual_gap_identity_replace(&self, replacement: TextReplacement) {
+        let mut storage = self.storage.borrow_mut();
+        Self::note_virtual_gap_replace(&mut storage, replacement);
+    }
+
     fn note_virtual_gap_replace(storage: &mut BufferTextStorage, replacement: TextReplacement) {
         if !storage.uses_virtual_gap_compat_state() {
             return;
@@ -1258,9 +1345,7 @@ impl BufferText {
 
     fn invalidate_position_caches(storage: &mut BufferTextStorage) {
         storage.pos_cache.set(PositionCache::default());
-        storage
-            .single_byte_span
-            .set(SingleBytePositionSpan::default());
+        storage.single_byte_span.clear();
         storage.anchor_cache.borrow_mut().clear();
         storage.anchor_cache_key.set(0);
         // Default entries have epoch 0, which never matches a live epoch.
@@ -1505,6 +1590,225 @@ impl BufferText {
             .char_code_at_emacs_byte_pos(pos)
     }
 
+    /// Single-borrow decode of the character ending at `pos` (`pos > 0`).
+    pub(crate) fn char_code_before_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+        multibyte: bool,
+    ) -> Option<u32> {
+        let storage = self.storage.borrow();
+        let total = storage.metrics.emacs_byte_len().get();
+        if pos.get() == 0 || pos.get() > total {
+            return None;
+        }
+        let mut prior = pos.get() - 1;
+        if multibyte {
+            let mut steps = 0usize;
+            while prior > 0
+                && steps < 4
+                && (storage
+                    .backend
+                    .byte_at_emacs_byte_pos(EmacsBytePos::new(prior))
+                    & 0xC0)
+                    == 0x80
+            {
+                prior -= 1;
+                steps += 1;
+            }
+            storage
+                .backend
+                .char_code_at_emacs_byte_pos(EmacsBytePos::new(prior))
+        } else {
+            Some(u32::from(
+                storage
+                    .backend
+                    .byte_at_emacs_byte_pos(EmacsBytePos::new(prior)),
+            ))
+        }
+    }
+
+    /// Single-borrow decode of the character at 0-based `char_pos` when within
+    /// total buffer bounds.
+    pub(crate) fn char_code_at_char_pos(&self, char_pos: CharPos0, multibyte: bool) -> Option<u32> {
+        {
+            let storage = self.storage.borrow();
+            let char_len = storage.metrics.char_len().get();
+            if char_pos.get() >= char_len {
+                return None;
+            }
+            if char_len == storage.metrics.emacs_byte_len().get() {
+                let byte_pos = EmacsBytePos::new(char_pos.get());
+                return if multibyte {
+                    storage.backend.char_code_at_emacs_byte_pos(byte_pos)
+                } else {
+                    Some(u32::from(storage.backend.byte_at_emacs_byte_pos(byte_pos)))
+                };
+            }
+        }
+        let byte_pos = self.char_pos_to_emacs_byte_pos(char_pos);
+        if multibyte {
+            self.char_code_at_emacs_byte_pos(byte_pos)
+        } else {
+            Some(u32::from(self.byte_at_emacs_byte_pos(byte_pos)))
+        }
+    }
+
+    /// Advance `anchor` by `displacement` characters in a single storage borrow
+    /// when no text-property interval tree is present. Caller guarantees
+    /// `anchor.char_pos() + displacement` is within `[BEGV, ZV]`.
+    pub(crate) fn step_anchor_if_no_text_props(
+        &self,
+        anchor: TextPositionAnchor,
+        displacement: i64,
+        multibyte: bool,
+    ) -> Option<TextPositionAnchor> {
+        let target_char = CharPos0::new((anchor.char_pos().get() as i64 + displacement) as usize);
+        {
+            let storage = self.storage.borrow();
+            if storage.text_props.interval_tree_present() {
+                return None;
+            }
+            if displacement == 0 {
+                return Some(anchor);
+            }
+            let total_chars = storage.metrics.char_len().get();
+            let total_bytes = storage.metrics.emacs_byte_len().get();
+            if total_chars == total_bytes {
+                let target_byte = EmacsBytePos::new(
+                    (anchor.emacs_byte_pos().get() as i64 + displacement) as usize,
+                );
+                return Some(TextPositionAnchor::new(target_char, target_byte));
+            }
+            if displacement == 1 {
+                let pt_byte = anchor.emacs_byte_pos();
+                let lead = storage.backend.byte_at_emacs_byte_pos(pt_byte);
+                let len = if !multibyte || lead < 0x80 {
+                    1
+                } else {
+                    neovm_value::emacs_char::bytes_by_char_head(lead).max(1)
+                };
+                let next_byte = EmacsBytePos::new((pt_byte.get() + len).min(total_bytes));
+                return Some(TextPositionAnchor::new(target_char, next_byte));
+            }
+            if displacement == -1 {
+                let mut prior = anchor.emacs_byte_pos().get().saturating_sub(1);
+                if multibyte {
+                    let mut steps = 0usize;
+                    while prior > 0
+                        && steps < 4
+                        && (storage
+                            .backend
+                            .byte_at_emacs_byte_pos(EmacsBytePos::new(prior))
+                            & 0xC0)
+                            == 0x80
+                    {
+                        prior -= 1;
+                        steps += 1;
+                    }
+                }
+                return Some(TextPositionAnchor::new(
+                    target_char,
+                    EmacsBytePos::new(prior),
+                ));
+            }
+        }
+        // Multi-character jump in a multibyte buffer with non-ASCII text:
+        // still avoids the second `byte->char` round trip.
+        let target_byte = self.char_pos_to_emacs_byte_pos(target_char);
+        Some(TextPositionAnchor::new(target_char, target_byte))
+    }
+
+    /// Resolve `target_char` to a paired `TextPositionAnchor` when no
+    /// text-property interval tree is present.
+    pub(crate) fn anchor_for_char_pos_if_no_text_props(
+        &self,
+        target_char: CharPos0,
+    ) -> Option<TextPositionAnchor> {
+        {
+            let storage = self.storage.borrow();
+            if storage.text_props.interval_tree_present() {
+                return None;
+            }
+            if storage.metrics.char_len().get() == storage.metrics.emacs_byte_len().get() {
+                return Some(TextPositionAnchor::new(
+                    target_char,
+                    EmacsBytePos::new(target_char.get()),
+                ));
+            }
+        }
+        let target_byte = self.char_pos_to_emacs_byte_pos(target_char);
+        Some(TextPositionAnchor::new(target_char, target_byte))
+    }
+
+    /// Resolve `target_char` to a paired `TextPositionAnchor` regardless of
+    /// whether a text-property interval tree is present (caller has already
+    /// proven no point-motion hooks or intangible properties can fire).
+    pub(crate) fn anchor_for_char_pos(&self, target_char: CharPos0) -> TextPositionAnchor {
+        {
+            let storage = self.storage.borrow();
+            if storage.metrics.char_len().get() == storage.metrics.emacs_byte_len().get() {
+                return TextPositionAnchor::new(target_char, EmacsBytePos::new(target_char.get()));
+            }
+        }
+        let target_byte = self.char_pos_to_emacs_byte_pos(target_char);
+        TextPositionAnchor::new(target_char, target_byte)
+    }
+
+    /// Advance `anchor` by `displacement` characters without checking
+    /// text-property presence (caller has already proven no point-motion hooks
+    /// or intangible properties can fire, and that `anchor.char_pos() + displacement`
+    /// lies within `[BEGV, ZV]`).
+    pub(crate) fn step_anchor_without_motion_hooks(
+        &self,
+        anchor: TextPositionAnchor,
+        displacement: i64,
+        multibyte: bool,
+    ) -> TextPositionAnchor {
+        let target_char = CharPos0::new((anchor.char_pos().get() as i64 + displacement) as usize);
+        {
+            let storage = self.storage.borrow();
+            let total_chars = storage.metrics.char_len().get();
+            let total_bytes = storage.metrics.emacs_byte_len().get();
+            if total_chars == total_bytes {
+                let target_byte = EmacsBytePos::new(
+                    (anchor.emacs_byte_pos().get() as i64 + displacement) as usize,
+                );
+                return TextPositionAnchor::new(target_char, target_byte);
+            }
+            if displacement == 1 {
+                let pt_byte = anchor.emacs_byte_pos();
+                let lead = storage.backend.byte_at_emacs_byte_pos(pt_byte);
+                let len = if !multibyte || lead < 0x80 {
+                    1
+                } else {
+                    neovm_value::emacs_char::bytes_by_char_head(lead).max(1)
+                };
+                let next_byte = EmacsBytePos::new((pt_byte.get() + len).min(total_bytes));
+                return TextPositionAnchor::new(target_char, next_byte);
+            }
+            if displacement == -1 {
+                let mut prior = anchor.emacs_byte_pos().get().saturating_sub(1);
+                if multibyte {
+                    let mut steps = 0usize;
+                    while prior > 0
+                        && steps < 4
+                        && (storage
+                            .backend
+                            .byte_at_emacs_byte_pos(EmacsBytePos::new(prior))
+                            & 0xC0)
+                            == 0x80
+                    {
+                        prior -= 1;
+                        steps += 1;
+                    }
+                }
+                return TextPositionAnchor::new(target_char, EmacsBytePos::new(prior));
+            }
+        }
+        let target_byte = self.char_pos_to_emacs_byte_pos(target_char);
+        TextPositionAnchor::new(target_char, target_byte)
+    }
+
     /// See `PhysicalTextBackend::contiguous_window_at`. The returned pointer
     /// outlives the internal borrow taken here and is valid only until the
     /// next text mutation; callers must confine it to a pure-read scan.
@@ -1703,15 +2007,16 @@ impl BufferText {
         (past_last, crossed)
     }
 
-    /// Last `\n` in the logical emacs-byte range `[floor, from)`, or `None`.
-    /// Uses a backward galloping window so the work is O(distance back to the
-    /// newline), not O(from) -- the in-place analog of GNU `find_newline`
-    /// scanning backward with `memrchr`.  Each window is bulk-scanned.
-    #[doc(hidden)]
-    pub fn prev_newline_emacs_byte(
+    /// Byte position of the last line terminator strictly before `from` at or
+    /// after `floor`, honoring `line_end` (`\n` only, or `\n` / `\r` under
+    /// `selective-display`).  Uses a backward galloping window so work is
+    /// O(distance to line end), not O(from) -- the in-place analog of GNU
+    /// `find_newline` scanning backward with `memrchr` / `memrchr2`.
+    pub(crate) fn prev_line_end_emacs_byte(
         &self,
         from: EmacsBytePos,
         floor: EmacsBytePos,
+        line_end: LineEnd,
     ) -> Option<EmacsBytePos> {
         let total = self.emacs_byte_end_pos();
         let from = from.min(total);
@@ -1727,7 +2032,11 @@ impl BufferText {
             let mut last = None;
             let _ =
                 self.for_each_emacs_byte_range_chunk::<()>(EmacsByteRange::new(lo, hi), |chunk| {
-                    if let Some(off) = memchr::memrchr(b'\n', chunk) {
+                    let hit = match line_end {
+                        LineEnd::Newline => memchr::memrchr(b'\n', chunk),
+                        LineEnd::NewlineOrCarriageReturn => memchr::memrchr2(b'\n', b'\r', chunk),
+                    };
+                    if let Some(off) = hit {
                         last = Some(base.add_len(EmacsByteLen::new(off)));
                     }
                     base = base.add_len(EmacsByteLen::new(chunk.len()));
@@ -1743,6 +2052,17 @@ impl BufferText {
             window = window.add_len(window);
         }
         None
+    }
+
+    /// Byte position of the last `\n` strictly before `from` at or after
+    /// `floor`.  Work is O(distance to newline), not O(from).
+    #[doc(hidden)]
+    pub fn prev_newline_emacs_byte(
+        &self,
+        from: EmacsBytePos,
+        floor: EmacsBytePos,
+    ) -> Option<EmacsBytePos> {
+        self.prev_line_end_emacs_byte(from, floor, LineEnd::Newline)
     }
 
     /// Number of `\n` in the logical emacs-byte range `[from, limit)`, counted
@@ -2557,6 +2877,24 @@ impl BufferText {
         })
     }
 
+    pub fn text_props_apply_property_plist_in_emacs_byte_range(
+        &self,
+        byte_range: EmacsByteRange,
+        properties: &[(Value, Value)],
+        application: crate::buffer::text_props::PropertyPlistApplication,
+    ) -> bool {
+        let range = self.byte_range_to_char_range(byte_range);
+        let object_len = self.storage.borrow().metrics.char_len();
+        self.mutate_text_props(range.start(), |props| {
+            props.apply_property_plist_for_object_char_len(
+                range,
+                object_len,
+                properties,
+                application,
+            )
+        })
+    }
+
     pub fn text_props_get_property_at_char_pos(&self, pos: CharPos0, name: Value) -> Option<Value> {
         self.storage
             .borrow()
@@ -2663,6 +3001,40 @@ impl BufferText {
             .text_props
             .interval_plist_run_at_char_pos(pos, total);
         f(plist, start, end)
+    }
+
+    /// Single-descent display-stop probe at `pos` on the buffer's text-property
+    /// interval tree.
+    #[inline]
+    pub fn display_stop_probe_at_char_pos(
+        &self,
+        pos: CharPos0,
+    ) -> neovm_value::value::text_props::DirectDisplayStop {
+        self.storage
+            .borrow()
+            .text_props
+            .display_stop_probe_at_char_pos(pos)
+    }
+
+    /// See [`text_props::TextPropertyTable::run_end_while_property_char_pos`].
+    pub fn run_end_while_property_char_pos(
+        &self,
+        start: CharPos0,
+        limit: CharPos0,
+        name: Value,
+        category_sym: Value,
+        resolve_category: impl FnMut(Value) -> Option<Value>,
+        predicate: impl FnMut(Value) -> bool,
+    ) -> Option<CharPos0> {
+        let storage = self.storage.borrow();
+        storage.text_props.run_end_while_property_char_pos(
+            start,
+            limit,
+            name,
+            category_sym,
+            resolve_category,
+            predicate,
+        )
     }
 
     /// Next char position in `(pos, cap)` where any of `keys` changes value.
@@ -4086,6 +4458,34 @@ impl BufferText {
         let mut cache = storage.anchor_cache.borrow_mut();
         let byte = anchor.emacs_byte_pos().get();
         let idx = cache.partition_point(|a| a.emacs_byte_pos().get() < byte);
+        let anchor_delta = byte - anchor.char_pos().get();
+        let same_prev = idx > 0
+            && cache[idx - 1].emacs_byte_pos().get() - cache[idx - 1].char_pos().get()
+                == anchor_delta;
+        let same_next = idx < cache.len()
+            && cache[idx].emacs_byte_pos().get() - cache[idx].char_pos().get() == anchor_delta;
+        // Redundant interior anchor inside an already-proven pure-ASCII run:
+        // keeping only the two endpoints keeps `anchor_cache` tiny and widens
+        // `SingleByteSpanRing` coverage from 512 B to tens/hundreds of KB.
+        if same_prev && same_next {
+            return;
+        }
+        if same_prev
+            && idx >= 2
+            && cache[idx - 2].emacs_byte_pos().get() - cache[idx - 2].char_pos().get()
+                == anchor_delta
+        {
+            cache[idx - 1] = anchor;
+            return;
+        }
+        if same_next
+            && idx + 1 < cache.len()
+            && cache[idx + 1].emacs_byte_pos().get() - cache[idx + 1].char_pos().get()
+                == anchor_delta
+        {
+            cache[idx] = anchor;
+            return;
+        }
         let near = POSITION_ANCHOR_STRIDE / 2;
         if idx < cache.len() && cache[idx].emacs_byte_pos().get() - byte < near {
             return;
@@ -4113,23 +4513,11 @@ impl BufferText {
         }
     }
 
-    fn char_position_bounds(storage: &BufferTextStorage, target: CharPos0) -> TextPositionBounds {
-        let metrics = storage.metrics;
-        let mut bounds = TextPositionBounds::new(TextPositionAnchor::new(
-            metrics.char_end(),
-            metrics.emacs_byte_end(),
-        ));
-
-        storage
-            .backend
-            .storage_position_hint()
-            .consider_char_anchor(&mut bounds, target);
-
-        let cached = storage.pos_cache.get();
-        if cached.is_valid_for(storage.content_epoch) {
-            bounds.consider_char_anchor(target, cached.anchor);
-        }
-
+    fn refine_char_position_bounds(
+        storage: &BufferTextStorage,
+        target: CharPos0,
+        bounds: &mut TextPositionBounds,
+    ) {
         {
             let cache = storage.anchor_cache.borrow();
             let idx = cache.partition_point(|a| a.char_pos() < target);
@@ -4139,6 +4527,9 @@ impl BufferText {
             if idx > 0 {
                 bounds.consider_char_anchor(target, cache[idx - 1]);
             }
+        }
+        if bounds.interpolate_char(target).is_some() {
+            return;
         }
 
         let mut distance = CharLen::new(POSITION_DISTANCE_BASE);
@@ -4161,30 +4552,13 @@ impl BufferText {
                 curr = data.next_marker_ptr();
             }
         }
-
-        bounds
     }
 
-    fn byte_position_bounds(
+    fn refine_byte_position_bounds(
         storage: &BufferTextStorage,
         target: EmacsBytePos,
-    ) -> TextPositionBounds {
-        let metrics = storage.metrics;
-        let mut bounds = TextPositionBounds::new(TextPositionAnchor::new(
-            metrics.char_end(),
-            metrics.emacs_byte_end(),
-        ));
-
-        storage
-            .backend
-            .storage_position_hint()
-            .consider_byte_anchor(&mut bounds, target);
-
-        let cached = storage.pos_cache.get();
-        if cached.is_valid_for(storage.content_epoch) {
-            bounds.consider_byte_anchor(target, cached.anchor);
-        }
-
+        bounds: &mut TextPositionBounds,
+    ) {
         {
             let cache = storage.anchor_cache.borrow();
             let idx = cache.partition_point(|a| a.emacs_byte_pos() < target);
@@ -4195,10 +4569,13 @@ impl BufferText {
                 bounds.consider_byte_anchor(target, cache[idx - 1]);
             }
         }
+        if bounds.interpolate_byte(target).is_some() {
+            return;
+        }
 
         let mut distance = EmacsByteLen::new(POSITION_DISTANCE_BASE);
         // T7: marker chain walk. See sibling comment in
-        // `char_position_bounds` for the SAFETY rationale.
+        // `refine_char_position_bounds` for the SAFETY rationale.
         let mut curr = storage.markers_head;
         unsafe {
             while !curr.is_null() {
@@ -4211,8 +4588,6 @@ impl BufferText {
                 curr = data.next_marker_ptr();
             }
         }
-
-        bounds
     }
 
     /// Convert a character position to a logical Emacs byte offset using an
@@ -4255,6 +4630,13 @@ impl BufferText {
             return EmacsBytePos::new(target.get());
         }
 
+        // Exact cache hit first: O(1) for every backend (including Rope/PieceTree)
+        // without touching `anchor_cache` or descending a backend index.
+        let cached = storage.pos_cache.get();
+        if cached.is_valid_for(content_epoch) && cached.anchor.char_pos() == target {
+            return cached.anchor.emacs_byte_pos();
+        }
+
         if storage.backend.position_lookup().uses_backend_index() {
             let result = storage.backend.char_pos_to_emacs_byte_pos(target);
             storage.pos_cache.set(PositionCache {
@@ -4264,11 +4646,7 @@ impl BufferText {
             return result;
         }
 
-        if let Some(result) = storage
-            .single_byte_span
-            .get()
-            .char_to_byte(content_epoch, target)
-        {
+        if let Some(result) = storage.single_byte_span.char_to_byte(content_epoch, target) {
             storage.pos_cache.set(PositionCache {
                 epoch: content_epoch,
                 anchor: TextPositionAnchor::new(target, result),
@@ -4278,31 +4656,30 @@ impl BufferText {
 
         Self::ensure_position_anchor_cache_current(&storage, content_epoch);
 
-        // Cheap-first bracket; see the byte->char direction above.
-        {
-            let mut mini = TextPositionBounds::new(TextPositionAnchor::new(
-                storage.metrics.char_end(),
-                storage.metrics.emacs_byte_end(),
-            ));
-            storage
-                .backend
-                .storage_position_hint()
-                .consider_char_anchor(&mut mini, target);
-            let cached = storage.pos_cache.get();
-            if cached.is_valid_for(storage.content_epoch) {
-                mini.consider_char_anchor(target, cached.anchor);
-            }
-            if let Some(result) = mini.interpolate_char(target) {
-                Self::remember_single_byte_span(&storage, mini);
-                storage.pos_cache.set(PositionCache {
-                    epoch: content_epoch,
-                    anchor: TextPositionAnchor::new(target, result),
-                });
-                return result;
-            }
+        // Single-pass progressive bracketing: structural anchors + `pos_cache`
+        // first, then refine the SAME `TextPositionBounds` with `anchor_cache`,
+        // and only walk `markers_head` if neither proves a single-byte span.
+        let mut bounds = TextPositionBounds::new(TextPositionAnchor::new(
+            metrics.char_end(),
+            metrics.emacs_byte_end(),
+        ));
+        storage
+            .backend
+            .storage_position_hint()
+            .consider_char_anchor(&mut bounds, target);
+        if cached.is_valid_for(content_epoch) {
+            bounds.consider_char_anchor(target, cached.anchor);
+        }
+        if let Some(result) = bounds.interpolate_char(target) {
+            Self::remember_single_byte_span(&storage, bounds);
+            storage.pos_cache.set(PositionCache {
+                epoch: content_epoch,
+                anchor: TextPositionAnchor::new(target, result),
+            });
+            return result;
         }
 
-        let bounds = Self::char_position_bounds(&storage, target);
+        Self::refine_char_position_bounds(&storage, target, &mut bounds);
 
         // GNU marker.c CONSIDER: an all-single-byte bracket converts by
         // arithmetic. Worth checking before every scan -- a source file is
@@ -4411,6 +4788,14 @@ impl BufferText {
             return CharPos0::new(target.get());
         }
 
+        // Exact cache hit first: O(1) for every backend without touching
+        // `anchor_cache` or descending a backend index. `pos_cache` only ever
+        // stores valid character-boundary anchors.
+        let cached = storage.pos_cache.get();
+        if cached.is_valid_for(content_epoch) && cached.anchor.emacs_byte_pos() == target {
+            return cached.anchor.char_pos();
+        }
+
         if storage.backend.position_lookup().uses_backend_index()
             && storage
                 .backend
@@ -4425,11 +4810,7 @@ impl BufferText {
             return result;
         }
 
-        if let Some(result) = storage
-            .single_byte_span
-            .get()
-            .byte_to_char(content_epoch, target)
-        {
+        if let Some(result) = storage.single_byte_span.byte_to_char(content_epoch, target) {
             storage.pos_cache.set(PositionCache {
                 epoch: content_epoch,
                 anchor: TextPositionAnchor::new(result, target),
@@ -4439,36 +4820,30 @@ impl BufferText {
 
         Self::ensure_position_anchor_cache_current(&storage, content_epoch);
 
-        // Cheap-first bracket: structural anchors plus the position cache
-        // only. Sequential queries (font-lock walking a buffer) land next to
-        // the cache anchor and interpolate immediately; building the FULL
-        // bounds first walked the stride-anchor vec and the marker chain on
-        // every call, and measured 6 percent self time after the byte-range
-        // reroute made this the single conversion entry.
-        {
-            let mut mini = TextPositionBounds::new(TextPositionAnchor::new(
-                storage.metrics.char_end(),
-                storage.metrics.emacs_byte_end(),
-            ));
-            storage
-                .backend
-                .storage_position_hint()
-                .consider_byte_anchor(&mut mini, target);
-            let cached = storage.pos_cache.get();
-            if cached.is_valid_for(storage.content_epoch) {
-                mini.consider_byte_anchor(target, cached.anchor);
-            }
-            if let Some(result) = mini.interpolate_byte(target) {
-                Self::remember_single_byte_span(&storage, mini);
-                storage.pos_cache.set(PositionCache {
-                    epoch: content_epoch,
-                    anchor: TextPositionAnchor::new(result, target),
-                });
-                return result;
-            }
+        // Single-pass progressive bracketing: structural anchors + `pos_cache`
+        // first, then refine the SAME `TextPositionBounds` with `anchor_cache`,
+        // and only walk `markers_head` if neither proves a single-byte span.
+        let mut bounds = TextPositionBounds::new(TextPositionAnchor::new(
+            metrics.char_end(),
+            metrics.emacs_byte_end(),
+        ));
+        storage
+            .backend
+            .storage_position_hint()
+            .consider_byte_anchor(&mut bounds, target);
+        if cached.is_valid_for(content_epoch) {
+            bounds.consider_byte_anchor(target, cached.anchor);
+        }
+        if let Some(result) = bounds.interpolate_byte(target) {
+            Self::remember_single_byte_span(&storage, bounds);
+            storage.pos_cache.set(PositionCache {
+                epoch: content_epoch,
+                anchor: TextPositionAnchor::new(result, target),
+            });
+            return result;
         }
 
-        let bounds = Self::byte_position_bounds(&storage, target);
+        Self::refine_byte_position_bounds(&storage, target, &mut bounds);
 
         // GNU marker.c CONSIDER, mirrored from the char->byte direction: an
         // all-single-byte bracket converts by arithmetic, no scan. The target
@@ -4519,7 +4894,7 @@ impl BufferText {
 
     fn remember_single_byte_span(storage: &BufferTextStorage, bounds: TextPositionBounds) {
         if let Some(span) = SingleBytePositionSpan::from_bounds(storage.content_epoch, bounds) {
-            storage.single_byte_span.set(span);
+            storage.single_byte_span.remember(span);
         }
     }
 

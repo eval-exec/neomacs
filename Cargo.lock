@@ -3895,6 +3895,7 @@ version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
  "neomacs-infra",
+ "neomacs-test-env",
  "neovm-display-identity",
  "num_enum",
  "nutype",
@@ -3985,6 +3986,8 @@ dependencies = [
  "freetype-rs",
  "neomacs-display-protocol",
  "neomacs-test-fonts",
+ "objc2-core-foundation",
+ "objc2-core-text",
  "resvg",
  "sys-locale",
  "tempfile",
@@ -3992,6 +3995,7 @@ dependencies = [
  "tiny-skia",
  "tracing",
  "ttf-parser",
+ "windows 0.62.2",
  "yeslogic-fontconfig-sys",
 ]
 
@@ -4140,6 +4144,7 @@ dependencies = [
  "gstreamer-pbutils",
  "linux-perf-data",
  "neomacs-atomic-publish",
+ "neomacs-display-protocol",
  "neomacs-infra",
  "neomacs-melpa-test-support",
  "neomacs-test-env",
@@ -4656,6 +4661,7 @@ name = "neovm-text"
 version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
+ "criterion",
  "encoding_rs",
  "enumflags2",
  "flate2",

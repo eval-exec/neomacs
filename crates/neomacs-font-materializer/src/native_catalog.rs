@@ -1,0 +1,285 @@
+//! The process's native font catalog: one monitor, one change publication,
+//! one discovered snapshot per publication.
+//!
+//! Discovering the catalog opens every font file the native configuration
+//! approves and parses its faces. On a typical Linux desktop that is about
+//! 1,700 files and 25-35 ms of startup per discovery. Layout measurement,
+//! shaping, the glyph atlas and SVG each own a `fontdb::Database`. They share
+//! one discovery per change publication through [`NativeCatalog`].
+//!
+//! [`native_catalog`] is the only way in, and its first call starts the
+//! platform monitor. Every snapshot and every [`CatalogObserver`] therefore
+//! exists under a running monitor, and only the monitor publishes changes:
+//!
+//! - Linux: a background thread owns Fontconfig's rescans. GNU Emacs reaches
+//!   Fontconfig through `FcFontList (NULL, ...)`, whose `FcInitBringUptoDate`
+//!   rebuilds the configuration at most once per `rescanInterval` (fonts.conf
+//!   `<rescan>`, 30 s by default). The monitor takes over that duty. It
+//!   disables the implicit rescan, runs the same check on the same schedule
+//!   off the redisplay path, and publishes whenever the current configuration
+//!   object is replaced, whoever replaced it.
+//! - Windows: a background thread waits on the DirectWrite system font set's
+//!   expiration event, which DirectWrite sets when fonts are installed,
+//!   removed or updated.
+//! - macOS: CoreText's registered-fonts notification, observed on the local
+//!   center (process scope) and the distributed center (session and user
+//!   scopes), publishes directly.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+#[cfg(any(target_os = "linux", windows, test))]
+mod tracker;
+
+#[cfg(target_os = "linux")]
+#[path = "native_catalog/fontconfig_monitor.rs"]
+mod platform;
+
+#[cfg(windows)]
+#[path = "native_catalog/directwrite_monitor.rs"]
+mod platform;
+
+#[cfg(target_os = "macos")]
+#[path = "native_catalog/coretext_monitor.rs"]
+mod platform;
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+#[path = "native_catalog/unmonitored.rs"]
+mod platform;
+
+#[must_use]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FontCatalogChange {
+    Unchanged,
+    Changed,
+}
+
+/// One value of the process's change counter: which publication a snapshot
+/// or observer has seen. `0` is the counter's value before any native change
+/// has been published.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Publication(u64);
+
+impl Publication {
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// Publication point for native catalog-change events. Only this module's
+/// monitors publish.
+///
+/// The counter never carries cache-owning pointers across an OS callback or
+/// thread. Each consumer keeps its own [`FontCatalogChangeCursor`], so one
+/// consumer observing an event cannot consume it before another sees it. Any
+/// number of notifications between two polls still becomes one typed change.
+#[derive(Debug, Default)]
+pub(crate) struct FontCatalogChangeCounter(AtomicU64);
+
+impl FontCatalogChangeCounter {
+    pub(crate) const fn new() -> Self {
+        Self(AtomicU64::new(0))
+    }
+
+    pub(crate) fn mark_changed(&self) {
+        self.0.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn current(&self) -> Publication {
+        Publication(self.0.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn cursor(&self) -> FontCatalogChangeCursor {
+        FontCatalogChangeCursor {
+            observed: self.current(),
+        }
+    }
+}
+
+/// One consumer's position in a change counter.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FontCatalogChangeCursor {
+    observed: Publication,
+}
+
+impl FontCatalogChangeCursor {
+    pub(crate) fn poll(&mut self, counter: &FontCatalogChangeCounter) -> FontCatalogChange {
+        let current = counter.current();
+        if current == self.observed {
+            return FontCatalogChange::Unchanged;
+        }
+        self.observed = current;
+        FontCatalogChange::Changed
+    }
+}
+
+enum SnapshotSlot {
+    Unbuilt,
+    Built {
+        publication: Publication,
+        database: Arc<fontdb::Database>,
+    },
+}
+
+/// One discovered catalog per change publication.
+///
+/// Discovery runs under the slot lock, so concurrent first users wait for one
+/// discovery instead of repeating it. The publication is read before
+/// discovery starts: a change published while discovery runs labels the
+/// result with the older publication, and the next user discovers again.
+/// A failed discovery is not stored, so the next user retries.
+pub(crate) struct CatalogSnapshots<'a> {
+    changes: &'a FontCatalogChangeCounter,
+    slot: Mutex<SnapshotSlot>,
+}
+
+impl<'a> CatalogSnapshots<'a> {
+    pub(crate) const fn new(changes: &'a FontCatalogChangeCounter) -> Self {
+        Self {
+            changes,
+            slot: Mutex::new(SnapshotSlot::Unbuilt),
+        }
+    }
+
+    /// The catalog of the current publication, discovering it at most once.
+    pub(crate) fn database<E>(
+        &self,
+        discover: impl FnOnce() -> Result<fontdb::Database, E>,
+    ) -> Result<Arc<fontdb::Database>, E> {
+        let mut slot = self.lock();
+        let publication = self.changes.current();
+        match &*slot {
+            SnapshotSlot::Built {
+                publication: built,
+                database,
+            } if *built == publication => return Ok(Arc::clone(database)),
+            SnapshotSlot::Built { .. } | SnapshotSlot::Unbuilt => {}
+        }
+        let database = Arc::new(discover()?);
+        *slot = SnapshotSlot::Built {
+            publication,
+            database: Arc::clone(&database),
+        };
+        Ok(database)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, SnapshotSlot> {
+        // A panicking discovery stores nothing, so the slot stays coherent.
+        self.slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// The process's change counter. Its only publisher is the monitor inside
+/// [`NativeCatalog`].
+static CHANGES: FontCatalogChangeCounter = FontCatalogChangeCounter::new();
+static SNAPSHOTS: CatalogSnapshots<'static> = CatalogSnapshots::new(&CHANGES);
+static CATALOG: OnceLock<NativeCatalog> = OnceLock::new();
+
+/// The process's native font catalog under its running monitor.
+///
+/// The only value lives in a process static and is reachable only through
+/// [`native_catalog`], so holding a `&NativeCatalog` proves that the monitor
+/// was started before the caller read a publication.
+pub struct NativeCatalog {
+    monitor: platform::Monitor,
+}
+
+/// The process's native catalog, starting its monitor on first use.
+///
+/// The monitor records its baseline before this returns, so a change made
+/// after any caller's first publication read is always published.
+pub fn native_catalog() -> &'static NativeCatalog {
+    CATALOG.get_or_init(|| NativeCatalog {
+        monitor: platform::Monitor::start(&CHANGES),
+    })
+}
+
+impl NativeCatalog {
+    /// A new observer positioned at the current publication.
+    #[must_use]
+    pub fn observer(&'static self) -> CatalogObserver {
+        CatalogObserver {
+            catalog: self,
+            cursor: CHANGES.cursor(),
+        }
+    }
+
+    #[must_use]
+    pub fn publication(&self) -> Publication {
+        CHANGES.current()
+    }
+
+    /// The current publication's catalog, discovered at most once per
+    /// publication for the whole process.
+    pub(crate) fn database<E>(
+        &self,
+        discover: impl FnOnce() -> Result<fontdb::Database, E>,
+    ) -> Result<Arc<fontdb::Database>, E> {
+        SNAPSHOTS.database(discover)
+    }
+
+    /// Check the native catalog now instead of at the monitor's next
+    /// scheduled rescan. Desktop components that watch font directories
+    /// call this: GNOME's portal bumps `org.gnome.fontconfig` `serial`, and
+    /// GTK answers it with the same check. A change it finds is published.
+    #[cfg(target_os = "linux")]
+    pub fn request_rescan(&self) {
+        self.monitor.request_rescan();
+    }
+
+    fn refresh(&self) {
+        self.monitor.refresh();
+    }
+}
+
+/// One consumer's view of the native catalog's change publications.
+///
+/// Polling is one atomic load. All native freshness work happens in the
+/// monitor, off the caller's thread.
+#[derive(Debug)]
+pub struct CatalogObserver {
+    catalog: &'static NativeCatalog,
+    cursor: FontCatalogChangeCursor,
+}
+
+impl Default for CatalogObserver {
+    fn default() -> Self {
+        native_catalog().observer()
+    }
+}
+
+impl CatalogObserver {
+    /// Whether a change was published since this observer last looked.
+    pub fn poll(&mut self) -> FontCatalogChange {
+        self.cursor.poll(&CHANGES)
+    }
+
+    /// Rebuild the native catalog now and publish one change, for explicit
+    /// cache clears such as Lisp `(clear-font-cache)`. The change is consumed
+    /// here and is still seen by every other observer.
+    pub fn refresh(&mut self) -> FontCatalogChange {
+        self.catalog.refresh();
+        self.poll()
+    }
+
+    #[must_use]
+    pub fn publication(&self) -> Publication {
+        self.catalog.publication()
+    }
+}
+
+impl std::fmt::Debug for NativeCatalog {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NativeCatalog")
+            .field("publication", &CHANGES.current())
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/native_catalog_test.rs"]
+mod tests;

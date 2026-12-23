@@ -30,8 +30,8 @@ fn safe_metrics(font_size: f32, line_height: f32) -> cosmic_text::Metrics {
     cosmic_text::Metrics::new(font_size.max(1.0), line_height.max(1.0))
 }
 use neomacs_display_protocol::font::{
-    FontBackendKind, FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, ResolvedFont,
-    ResolvedFontAdvance, ResolvedFontId, ResolvedFontIdentity, ResolvedGlyph,
+    FontBackendKind, FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, PathComparison,
+    ResolvedFont, ResolvedFontAdvance, ResolvedFontId, ResolvedFontIdentity, ResolvedGlyph,
 };
 #[cfg(test)]
 #[cfg(target_os = "linux")]
@@ -3920,8 +3920,9 @@ impl FontMetricsService {
                 fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => path,
                 fontdb::Source::Binary(_) => return None,
             };
-            (face.index == face_index && source_path.as_os_str() == std::ffi::OsStr::new(path))
-                .then_some(PlatformFontDbFace::FileBacked(face.id))
+            (face.index == face_index
+                && PathComparison::HOST.same_path(&source_path.to_string_lossy(), path))
+            .then_some(PlatformFontDbFace::FileBacked(face.id))
         })
     }
 
@@ -3940,7 +3941,11 @@ impl FontMetricsService {
         // GNU's platform font backend is authoritative for the complete
         // primary identity.  A matching path is insufficient: named variable
         // instances and collection faces commonly share one file.
-        if cosmic.file == platform_file && cosmic.face_index == platform_index {
+        // Two catalogs can spell one file differently (DirectWrite and the
+        // directory walk on Windows); the file system decides sameness.
+        if cosmic.face_index == platform_index
+            && PathComparison::HOST.same_path(&cosmic.file, &platform_file)
+        {
             return None;
         }
         tracing::debug!(
@@ -6771,11 +6776,10 @@ impl FontMetricsService {
         self.font_resolver.clear_caches();
     }
 
-    /// Explicit Lisp `(clear-font-cache)` invalidation: force an immediate
-    /// native catalog freshness check (bypassing the 1s poll rate limit and
-    /// publishing a generation edge to secondary `FontMetricsService`
-    /// instances), reload system fontdb state, and drop all measurement,
-    /// resolver, and fallback caches.
+    /// Explicit Lisp `(clear-font-cache)` invalidation: rebuild the native
+    /// catalog now (publishing one change, which secondary
+    /// `FontMetricsService` instances also observe), reload system fontdb
+    /// state, and drop all measurement, resolver, and fallback caches.
     pub fn clear_font_cache_and_refresh_catalog(&mut self) {
         self.clear_face_cache_count = 0;
         let change = self.font_resolver.force_refresh_catalog();
@@ -7922,6 +7926,10 @@ mod coretext_glyph_metrics_tests;
 #[cfg(all(test, windows))]
 #[path = "metrics/tests/directwrite_glyph_metrics_test.rs"]
 mod directwrite_glyph_metrics_tests;
+
+#[cfg(all(test, windows))]
+#[path = "metrics/tests/windows_primary_pin_test.rs"]
+mod windows_primary_pin_tests;
 
 #[cfg(test)]
 #[path = "metrics/tests/opened_font_display_test.rs"]

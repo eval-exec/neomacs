@@ -10,8 +10,9 @@ use neomacs_melpa_test_support::{MelpaSandbox, PreparedPackageSet};
 
 use crate::catalog::{
     BoundedSearchScenario, BuiltinCallScenario, EditorWorkloadScenario, FirstEntryLoop,
-    GreenThreadScenario, MxTabMode, OrgJournalScenario, RustLspScale, ScaleStressScenario,
-    ScenarioTarget, ScrollingScenario, SearchShapeScenario, SteadyVmLoop, VmLoopScenario,
+    GreenThreadScenario, MxTabMode, OrgJournalScenario, RegexBufferScenario, RustLspScale,
+    ScaleStressScenario, ScenarioTarget, ScrollingScenario, SearchShapeScenario, SteadyVmLoop,
+    VmLoopScenario,
 };
 use crate::native_video::{NativeVideoExecutionIdentity, NativeVideoPresentationTarget};
 use crate::{ArtifactFile, ArtifactKind, Measurement, RunVerdict, ScenarioId};
@@ -46,12 +47,8 @@ pub(super) enum PreparedWorkload {
     },
     MxTab(MxTabMode),
     Scrolling,
-    BytecodeCallLoop,
-    GreenThread,
-    VmLoop,
-    BuiltinCall,
-    SearchShape,
-    AuditHotPath,
+    /// The fixture is the whole input: no extra artifact, argument or variable.
+    FixtureOnly,
     BoundedSearch(scenarios::bounded_search::Settings),
     ElispBenchmarks {
         package_dir: PathBuf,
@@ -73,6 +70,7 @@ pub(super) enum PreparedWorkload {
         external_journal: Option<ExternalJournalInput>,
         packages: Box<PreparedPackageSet>,
     },
+    GuiStartup(scenarios::gui_startup::StartupProbe),
     ImagePreview {
         image_directory: PathBuf,
         manifest: PathBuf,
@@ -224,14 +222,10 @@ impl PreparedScenario {
             }
             PreparedWorkload::MxTab(_)
             | PreparedWorkload::Scrolling
-            | PreparedWorkload::BytecodeCallLoop
-            | PreparedWorkload::GreenThread
-            | PreparedWorkload::VmLoop
-            | PreparedWorkload::BuiltinCall
-            | PreparedWorkload::SearchShape
-            | PreparedWorkload::AuditHotPath
+            | PreparedWorkload::FixtureOnly
             | PreparedWorkload::BoundedSearch(_)
             | PreparedWorkload::ElispBenchmarks { .. }
+            | PreparedWorkload::GuiStartup(_)
             | PreparedWorkload::NativeVideo { .. } => {}
         }
         artifacts
@@ -250,15 +244,11 @@ impl PreparedScenario {
             PreparedWorkload::EditorWorkload { startup: None, .. }
             | PreparedWorkload::MxTab(_)
             | PreparedWorkload::Scrolling
-            | PreparedWorkload::BytecodeCallLoop
-            | PreparedWorkload::GreenThread
-            | PreparedWorkload::VmLoop
-            | PreparedWorkload::BuiltinCall
-            | PreparedWorkload::SearchShape
-            | PreparedWorkload::AuditHotPath
+            | PreparedWorkload::FixtureOnly
             | PreparedWorkload::BoundedSearch(_)
             | PreparedWorkload::ElispBenchmarks { .. }
             | PreparedWorkload::ScaleStress { .. }
+            | PreparedWorkload::GuiStartup(_)
             | PreparedWorkload::ImagePreview { .. }
             | PreparedWorkload::NativeVideo { .. } => {}
         }
@@ -331,6 +321,7 @@ impl PreparedScenario {
                     .env("NEOMACS_PERF_JOURNAL_DIR", journal_directory)
                     .env("NEOMACS_PERF_JOURNAL_DATE", journal_date);
             }
+            PreparedWorkload::GuiStartup(probe) => probe.add_environment(command),
             PreparedWorkload::ImagePreview {
                 image_directory,
                 manifest,
@@ -361,20 +352,20 @@ impl PreparedScenario {
             }
             PreparedWorkload::MxTab(MxTabMode::Cold)
             | PreparedWorkload::Scrolling
-            | PreparedWorkload::BytecodeCallLoop
-            | PreparedWorkload::GreenThread
-            | PreparedWorkload::VmLoop
-            | PreparedWorkload::BuiltinCall
-            | PreparedWorkload::SearchShape
-            | PreparedWorkload::AuditHotPath => {}
+            | PreparedWorkload::FixtureOnly => {}
         }
     }
-
+    /// Per-attempt launch preparation, run immediately before each spawn.
+    pub(super) fn prepare_launch(&self, command: &mut Command) -> Result<(), String> {
+        let PreparedWorkload::GuiStartup(probe) = &self.workload else {
+            return Ok(());
+        };
+        probe.prepare_launch(command)
+    }
     pub(super) const fn uses_native_display(&self) -> bool {
         matches!(&self.workload, PreparedWorkload::NativeVideo { .. })
     }
 }
-
 pub(super) fn prepare_scenario(
     workspace_root: &Path,
     request: &RunRequest,
@@ -405,6 +396,9 @@ pub(super) fn prepare_scenario(
         ScenarioTarget::SearchShape(_) => {
             scenarios::search_shape::prepare(workspace_root, request, run_directory)
         }
+        ScenarioTarget::RegexBuffer(_) => {
+            scenarios::regex_buffer::prepare(workspace_root, request, run_directory)
+        }
         ScenarioTarget::GreenThread(variant) => {
             scenarios::green_thread::prepare(workspace_root, request, variant, run_directory)
         }
@@ -423,6 +417,9 @@ pub(super) fn prepare_scenario(
         ScenarioTarget::OrgJournal(journal) => {
             scenarios::org_journal::prepare(workspace_root, request, journal, run_directory)
         }
+        ScenarioTarget::GuiStartup => {
+            scenarios::gui_startup::prepare(workspace_root, request, run_directory)
+        }
         ScenarioTarget::ImagePreview => {
             scenarios::image_preview::prepare(workspace_root, request, run_directory)
         }
@@ -431,7 +428,6 @@ pub(super) fn prepare_scenario(
         }
     }
 }
-
 pub(super) enum ScenarioResult {
     RustLspTyping(RustLspScale, scenarios::rust_lsp::RustLspTypingResult),
     MxTabCompletion(scenarios::mx_tab::MxTabCompletionResult),
@@ -447,6 +443,10 @@ pub(super) enum ScenarioResult {
     SearchShape(
         SearchShapeScenario,
         scenarios::search_shape::SearchShapeResult,
+    ),
+    RegexBuffer(
+        RegexBufferScenario,
+        scenarios::regex_buffer::RegexBufferResult,
     ),
     FirstHotLoop(
         FirstEntryLoop,
@@ -467,6 +467,7 @@ pub(super) enum ScenarioResult {
         scenarios::editor_workload::EditorWorkloadResult,
     ),
     OrgJournal(OrgJournalScenario, scenarios::org_journal::OrgJournalResult),
+    GuiStartup(scenarios::gui_startup::GuiStartupResult),
     ImagePreview(scenarios::image_preview::ImagePreviewResult),
     SustainedNativeVideo(scenarios::sustained_native_video::SustainedNativeVideoResult),
 }
@@ -479,7 +480,6 @@ impl ScenarioResult {
         }
     }
 }
-
 pub(super) fn parse_scenario_result(
     scenario: ScenarioId,
     raw: &str,
@@ -509,6 +509,9 @@ pub(super) fn parse_scenario_result(
         ScenarioTarget::SearchShape(shape) => {
             serde_json::from_str(raw).map(|result| ScenarioResult::SearchShape(shape, result))
         }
+        ScenarioTarget::RegexBuffer(pass) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::RegexBuffer(pass, result))
+        }
         ScenarioTarget::VmLoop(VmLoopScenario::FirstEntry(first_entry)) => {
             serde_json::from_str(raw)
                 .map(|result| ScenarioResult::FirstHotLoop(first_entry, result))
@@ -532,13 +535,13 @@ pub(super) fn parse_scenario_result(
         ScenarioTarget::OrgJournal(journal) => {
             serde_json::from_str(raw).map(|result| ScenarioResult::OrgJournal(journal, result))
         }
+        ScenarioTarget::GuiStartup => serde_json::from_str(raw).map(ScenarioResult::GuiStartup),
         ScenarioTarget::ImagePreview => serde_json::from_str(raw).map(ScenarioResult::ImagePreview),
         ScenarioTarget::SustainedNativeVideo => {
             serde_json::from_str(raw).map(ScenarioResult::SustainedNativeVideo)
         }
     }
 }
-
 pub(super) fn result_verdict(
     request: &RunRequest,
     result: &ScenarioResult,
@@ -556,6 +559,9 @@ pub(super) fn result_verdict(
         }
         ScenarioResult::AuditHotPath(result) => {
             scenarios::audit_hot_path::validate(request, result)
+        }
+        ScenarioResult::RegexBuffer(pass, result) => {
+            scenarios::regex_buffer::validate(request, *pass, result)
         }
         ScenarioResult::FirstHotLoop(first_entry, result) => {
             scenarios::vm_loop::first_entry::validate(request, *first_entry, result)
@@ -593,6 +599,7 @@ pub(super) fn result_verdict(
         ScenarioResult::OrgJournal(journal, result) => {
             scenarios::org_journal::validate_org_journal_result(request, *journal, result)
         }
+        ScenarioResult::GuiStartup(result) => scenarios::gui_startup::validate(request, result),
         ScenarioResult::ImagePreview(result) => {
             scenarios::image_preview::validate_image_preview_result(request, result)
         }
@@ -610,7 +617,6 @@ pub(super) fn result_verdict(
         RunVerdict::CorrectnessMismatch { mismatches }
     }
 }
-
 pub(super) fn valid_measurements(
     result: &ScenarioResult,
     wall_elapsed_us: u128,
@@ -624,6 +630,9 @@ pub(super) fn valid_measurements(
         }
         ScenarioResult::SearchShape(_, result) => {
             scenarios::search_shape::measurements(result, wall_elapsed_us)
+        }
+        ScenarioResult::RegexBuffer(_, result) => {
+            scenarios::regex_buffer::measurements(result, wall_elapsed_us)
         }
         ScenarioResult::FirstHotLoop(_, result) => {
             scenarios::vm_loop::first_entry::measurements(result, wall_elapsed_us)
@@ -674,6 +683,9 @@ pub(super) fn valid_measurements(
                 result,
                 wall_elapsed_us,
             )
+        }
+        ScenarioResult::GuiStartup(result) => {
+            scenarios::gui_startup::measurements(result, wall_elapsed_us)
         }
         ScenarioResult::ImagePreview(result) => {
             scenarios::image_preview::valid_image_preview_measurements(result, wall_elapsed_us)

@@ -389,3 +389,109 @@ fn streamed_classification_agrees_with_the_slice_classifier() {
         );
     }
 }
+
+/// Faces, in catalog order, by what identifies them across a database copy.
+fn face_identities(database: &fontdb::Database) -> Vec<(fontdb::ID, String, u32)> {
+    database
+        .faces()
+        .map(|face| {
+            let source = match &face.source {
+                fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
+                    path.display().to_string()
+                }
+                fontdb::Source::Binary(_) => String::from("<binary>"),
+            };
+            (face.id, source, face.index)
+        })
+        .collect()
+}
+
+#[test]
+fn a_system_font_system_holds_the_shared_catalog_with_the_platform_generics() {
+    let shared = shared_system_font_database();
+    let system = system_font_system();
+    assert_eq!(face_identities(system.db()), face_identities(&shared));
+    let generics = [
+        fontdb::Family::Monospace,
+        fontdb::Family::SansSerif,
+        fontdb::Family::Serif,
+    ]
+    .map(|family| system.db().family_name(&family).to_owned());
+    match platform_generic_families() {
+        FontSystemGenerics::Catalog => assert_eq!(
+            generics,
+            [
+                fontdb::Family::Monospace,
+                fontdb::Family::SansSerif,
+                fontdb::Family::Serif,
+            ]
+            .map(|family| shared.family_name(&family).to_owned())
+        ),
+        FontSystemGenerics::CosmicText => {
+            assert_eq!(generics, ["Noto Sans Mono", "Open Sans", "DejaVu Serif"]);
+        }
+    }
+}
+
+/// Production code builds font systems from the shared catalog only: one
+/// directory discovery per publication, in `discover_system_font_database`.
+#[test]
+fn production_code_discovers_system_fonts_in_one_place() {
+    fn production_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read source directory") {
+            let path = entry.expect("read source entry").path();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            if path.is_dir() {
+                if name != "tests" {
+                    production_sources(&path, out);
+                }
+            } else if name.ends_with(".rs") && !name.ends_with("_test.rs") {
+                out.push(path);
+            }
+        }
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut sources = Vec::new();
+    for owner in [
+        "neomacs-font-materializer",
+        "neomacs-layout-engine",
+        "neomacs-renderer-wgpu",
+    ] {
+        production_sources(&crates.join(owner).join("src"), &mut sources);
+    }
+    let mut scans = Vec::new();
+    for path in &sources {
+        let text = std::fs::read_to_string(path).expect("read source file");
+        for (line, code) in text.lines().enumerate() {
+            let code = code.split("//").next().unwrap_or("");
+            if [
+                "FontSystem::new()",
+                "FontSystem::new_with_fonts(",
+                "load_system_fonts(",
+            ]
+            .iter()
+            .any(|scan| code.contains(scan))
+            {
+                scans.push((path.clone(), line + 1));
+            }
+        }
+    }
+    let discovery = crates
+        .join("neomacs-font-materializer")
+        .join("src")
+        .join("fontdb.rs");
+    assert!(
+        matches!(scans.as_slice(), [(path, _)] if *path == discovery),
+        "system font directories are scanned outside `discover_system_font_database`: {:?}",
+        scans
+            .iter()
+            .map(|(path, line)| format!(
+                "{}:{line}",
+                path.strip_prefix(&crates).unwrap_or(path).display()
+            ))
+            .collect::<Vec<_>>()
+    );
+}

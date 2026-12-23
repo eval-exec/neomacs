@@ -17,6 +17,9 @@ perf-probes = []
 # Narrow typed regexp differential-checking API for the independent fuzz
 # package. This is opt-in and does not enable the broader test-support surface.
 fuzzing = []
+# Narrow engine API for `benches/regex_engine.rs`. Separate from test-support,
+# whose matcher probes would distort the timings.
+regex-bench = []
 # TEST-SUPPORT-DESIGN rev 2 rule 5/7: the consumer above value forwards the
 # provider's feature and gates the variant matches it introduces.
 test-support = ["neovm-value/test-support", "neovm-edit/test-support", "dep:visibility"]
@@ -52,6 +55,12 @@ visibility = { version = "0.1.1", optional = true }
 # (downward only; never a product feature).
 neovm-value = { path = "../neovm-value", default-features = false, features = ["test-support", "test-thread-fallback-heap"] }
 neovm-edit = { path = "../neovm-edit", default-features = false, features = ["test-support"] }
+criterion = { version = "0.8", default-features = false, features = ["plotters", "cargo_bench_support"] }
+
+[[bench]]
+name = "regex_engine"
+harness = false
+required-features = ["regex-bench"]
 
 [lints.rust]
 # Split-wave class guard (LEAD 11:5xZ): deny accidental self-recursion.

@@ -352,11 +352,23 @@ struct StartingApp<F> {
     outcome: Rc<RefCell<Outcome>>,
     evaluator: Option<Receiver<Result<InitialWindowPreparation, String>>>,
     gpu_cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// GPU bring-up started before the first window, handed to the app.
+    gpu_prelude: super::gpu_prelude::GpuPreludeSlot,
 }
 
 impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingApp<F> {
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.can_create_surfaces = true;
+        // Instance creation, adapter enumeration and a predicted device need
+        // only the display connection: overlap them with Lisp startup.
+        if matches!(self.phase, Phase::Preparing { .. }) {
+            self.gpu_prelude.start_once(
+                || crate::wgpu_instance_descriptor_with_display(event_loop.owned_display_handle()),
+                || event_loop.create_proxy(),
+                &self.gpu_cancelled,
+                neomacs_display_protocol::frame_time::observe_platform_now(),
+            );
+        }
         if let Phase::Running(app) = &mut self.phase {
             app.can_create_surfaces(event_loop);
         }
@@ -505,6 +517,7 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
                 app.frame_windows
                     .set_primary_override_redirect(preparation.override_redirect);
                 app.gpu_startup_cancelled = self.gpu_cancelled.clone();
+                app.gpu_prelude = self.gpu_prelude.release();
                 app.monitor_refresh_gate = std::mem::replace(
                     &mut self.monitor_refresh_gate,
                     super::monitor_tracker::MonitorRefreshGate::for_platform(),
@@ -590,6 +603,7 @@ pub(super) fn run(
         outcome: Rc::clone(&outcome),
         evaluator: None,
         gpu_cancelled: gpu_cancelled.clone(),
+        gpu_prelude: super::gpu_prelude::GpuPreludeSlot::Unstarted,
     }));
     std::mem::take(&mut *outcome.borrow_mut()).finish(
         result,

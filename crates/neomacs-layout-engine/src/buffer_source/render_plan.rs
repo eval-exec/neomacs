@@ -1194,6 +1194,10 @@ impl BufferSourceOutputSetup {
             // Seed the emitter's point-independent body half, then publish the
             // (unchanged) redisplay positions for the mode-line chrome.
             output_emitter.note_window_line_number_cols(i64::from(line_number_field.columns()));
+            if replay.reused_line_number_pixel_width > 0 {
+                output_emitter
+                    .note_window_line_number_pixels(replay.reused_line_number_pixel_width as f32);
+            }
             output_emitter
                 .note_window_line_number_row_capacity(line_number_field.row_capacity() as i64);
             output_emitter.seed_cursor_only_body(
@@ -1356,7 +1360,8 @@ impl BufferSourceOutputSetup {
             );
             return BufferSourceRenderAttemptOutcome::Finished {
                 redisplay_positions,
-                query_restart_rows: Vec::new(),
+                query_translation_proof:
+                    crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
                 query_row_coverage:
                     crate::buffer_source::render_attempt::QueryRowCoverage::Complete,
                 query_target_prefix_policy: params.wrap_mode
@@ -1866,6 +1871,10 @@ impl BufferSourceOutputSetup {
                 }
             }
             output_emitter.note_window_line_number_cols(i64::from(line_number_field.columns()));
+            if scroll.reused_line_number_pixel_width > 0 {
+                output_emitter
+                    .note_window_line_number_pixels(scroll.reused_line_number_pixel_width as f32);
+            }
             output_emitter
                 .note_window_line_number_row_capacity(line_number_field.row_capacity() as i64);
             output_emitter.push_reused_body(
@@ -2143,7 +2152,8 @@ impl BufferSourceOutputSetup {
             }
             return BufferSourceRenderAttemptOutcome::Finished {
                 redisplay_positions,
-                query_restart_rows: Vec::new(),
+                query_translation_proof:
+                    crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
                 query_row_coverage:
                     crate::buffer_source::render_attempt::QueryRowCoverage::Complete,
                 query_target_prefix_policy: params.wrap_mode
@@ -2647,7 +2657,7 @@ impl BufferSourceOutputSetup {
             Ok(metrics) => metrics,
             Err(changed) => return changed.into(),
         };
-        let query_restart_rows = output_emitter.take_query_restart_rows();
+        let query_translation_proof = output_emitter.take_query_translation_proof();
         let query_row_coverage = if output_emitter.query_target_reached() {
             crate::buffer_source::render_attempt::QueryRowCoverage::TargetPrefix
         } else {
@@ -2660,7 +2670,7 @@ impl BufferSourceOutputSetup {
         );
         BufferSourceRenderAttemptOutcome::Finished {
             redisplay_positions,
-            query_restart_rows,
+            query_translation_proof,
             query_row_coverage,
             query_target_prefix_policy: params.wrap_mode == crate::types::LineWrapMode::Truncate
                 && !params.word_wrap,

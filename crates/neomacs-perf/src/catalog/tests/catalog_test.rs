@@ -1070,3 +1070,35 @@ fn image_preview_is_an_opt_in_gui_workload_over_generated_images() {
         "binary image fixtures must not be tracked in the performance fixture directory"
     );
 }
+
+#[test]
+fn gui_startup_is_an_opt_in_one_shot_gui_row_gated_on_the_first_frame() {
+    let id = ScenarioId::GuiStartup;
+    assert_eq!(ScenarioId::from_str("gui-startup"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert!(matches!(spec.default_frontend, Frontend::Gui { .. }));
+    assert_eq!(
+        spec.default_iterations,
+        NonZeroU32::new(1).expect("non-zero default")
+    );
+    assert_eq!(spec.primary_metric, MetricName::LaunchToFirstFrame);
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "an unmeasured gui-startup row must not enter the board's geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture = std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/gui-startup.el"))
+        .expect("gui-startup fixture");
+    assert!(fixture.contains("(scenario . \"gui-startup\")"));
+    assert!(
+        fixture.contains("(add-hook 'window-setup-hook"),
+        "the fixture must stamp window setup from the hook startup.el runs last"
+    );
+    assert!(fixture.contains("NEOMACS_STARTUP_TIMELINE"));
+    assert!(fixture.contains("NEOMACS_PERF_LAUNCH_UNIX_US"));
+}

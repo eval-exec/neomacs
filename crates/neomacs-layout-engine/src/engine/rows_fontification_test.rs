@@ -49,7 +49,8 @@ fn canonical(
     // Match the actual public query's canonical-miss setup. Skip its cache
     // lookup deliberately: these tests target the producer, never admission.
     engine.query_body_cache_state = crate::engine::QueryBodyCacheState::Produced;
-    engine.query_restart_rows.clear();
+    engine.query_translation_proof =
+        crate::buffer_source::render_attempt::QueryTranslationProof::Inexact;
     engine.query_row_coverage = crate::buffer_source::render_attempt::QueryRowCoverage::Complete;
     engine.query_target_prefix_policy = false;
     engine.mini_preparation_height = None;

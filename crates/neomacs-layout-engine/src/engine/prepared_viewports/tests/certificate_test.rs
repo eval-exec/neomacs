@@ -237,6 +237,7 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         sync: None,
         edit: false,
         face_generation: arena.generation(),
+        reused_line_number_pixel_width: 0,
     };
     let joined = prepared.complete_forward_scroll(
         frame,
@@ -323,6 +324,7 @@ fn capacity_key(window_start: i64, point: i64) -> RetainedWindowKey {
         face_change_count: 5,
         display_vars: neovm_core::window::DisplayVarFingerprint::Cached(5),
         window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
+        face_remapping_alist: neovm_core::window::DisplayVarFingerprint::Cached(0),
     }
 }
 

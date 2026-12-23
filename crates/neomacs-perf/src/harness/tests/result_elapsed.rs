@@ -13,6 +13,7 @@ impl ScenarioResult {
             Self::VmLoop(_, result) => result.elapsed_us(),
             Self::BuiltinCall(_, result) => result.elapsed_us(),
             Self::SearchShape(_, result) => result.elapsed_us(),
+            Self::RegexBuffer(_, result) => result.elapsed_us(),
             Self::FirstHotLoop(_, result) => result.elapsed_us(),
             Self::AuditHotPath(result) => result.elapsed_us(),
             Self::BoundedSearch(_, result) => result.elapsed_us(),
@@ -20,6 +21,7 @@ impl ScenarioResult {
             Self::ScaleStress(_, result) => result.elapsed_us,
             Self::EditorWorkload(_, result) => result.elapsed_us,
             Self::OrgJournal(_, result) => result.elapsed_us,
+            Self::GuiStartup(result) => result.elapsed_us(),
             Self::ImagePreview(result) => result.elapsed_us,
             Self::SustainedNativeVideo(result) => result.elapsed_cpu_us,
         }

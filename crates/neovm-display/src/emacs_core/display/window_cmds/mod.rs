@@ -9,6 +9,7 @@
 
 mod frame_minibuffer;
 mod split_request;
+mod window_cycle;
 pub(crate) use frame_minibuffer::{
     FrameMinibuffer, hand_over_default_minibuffer_frame, register_default_minibuffer_frame,
     resolve_gui_frame_minibuffer, store_minibuffer_parameter,
@@ -1774,16 +1775,21 @@ pub(crate) fn window_line_wrap(
             &symbol,
         )
     };
-    // GNU's wrapping method when the window does not truncate.  The buffer
-    // asks for word wrapping; the engine decides whether that request can be
-    // honoured at all.
-    let wrapped = engine.continuation_wrap(
-        read(neovm_value::intern::WellKnown::WordWrap).is_some_and(|value| !value.is_nil()),
-    );
-
+    // Check `truncate-lines` first (direct buffer slot): when non-nil, we
+    // immediately know the row truncates without reading `word-wrap` or
+    // checking hscroll/partial-width windows. Under `MotionEngine::ComputeMotion`
+    // (`--batch`), `continuation_wrap` always returns `WindowWrap`, so skip the
+    // `word-wrap` lookup there too.
     if read(neovm_value::intern::WellKnown::TruncateLines).is_some_and(|value| !value.is_nil()) {
         return LineWrap::Truncate;
     }
+    let wrapped = if engine == MotionEngine::ComputeMotion {
+        LineWrap::WindowWrap
+    } else {
+        engine.continuation_wrap(
+            read(neovm_value::intern::WellKnown::WordWrap).is_some_and(|value| !value.is_nil()),
+        )
+    };
     let hscroll_nonzero = eval
         .frame_manager()
         .get(fid)
@@ -4847,8 +4853,9 @@ pub fn builtin_window_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-list", &args, 3)?;
+    let innermost_depth = neovm_edit::buffer::MinibufferDepth::new(eval.minibuffers().depth());
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let selected_fid = ensure_selected_frame_id_in_state(frames, &mut buffers);
     // GNU validates WINDOW before FRAME mismatch checks.
     let requested_start_window = if args.get(2).is_none_or(|v| v.is_nil()) {
@@ -4918,7 +4925,6 @@ pub fn builtin_window_list(
             }
         }
     };
-    let include_minibuffer = args.get(1).is_some_and(|v| *v == Value::T);
     let frame = frames
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
@@ -4933,15 +4939,15 @@ pub fn builtin_window_list(
     } else {
         frame.selected_window
     };
-    let mut window_ids = frame.window_list();
-    if let Some(pos) = window_ids.iter().position(|wid| *wid == start_wid) {
-        window_ids.rotate_left(pos);
-    }
-    let mut ids: Vec<Value> = window_ids.into_iter().map(window_value).collect();
-    if include_minibuffer && let Some(minibuffer_wid) = frame.minibuffer_window {
-        ids.push(window_value(minibuffer_wid));
-    }
-    Ok(Value::list(ids))
+    Ok(window_cycle::window_list_for_validated_frame(
+        frames,
+        &buffers,
+        innermost_depth,
+        selected_fid,
+        fid,
+        start_wid,
+        args.get(1).copied(),
+    ))
 }
 /// `(window-list-1 &optional WINDOW MINIBUF ALL-FRAMES)` -> list of live windows.
 #[doc(hidden)]
@@ -4949,89 +4955,8 @@ pub fn builtin_window_list_1(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    let active_minibuffer_window = active_minibuffer_window_id(eval);
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-list-1", &args, 3)?;
-    let _ = ensure_selected_frame_id_in_state(frames, &mut buffers);
-    let (fid, start_wid) = if args.first().is_none_or(|v| v.is_nil()) {
-        resolve_window_id_with_pred_in_state(frames, &mut buffers, None, WindowDomain::Live)?
-    } else {
-        let val = args.first().unwrap();
-        if let Some(raw_id) = val.as_window_id() {
-            let wid = WindowId(raw_id);
-            if let Some(fid) = frames.find_window_frame_id(wid) {
-                (fid, wid)
-            } else {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("window-live-p"), args[0]],
-                ));
-            }
-        } else {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("window-live-p"), *val],
-            ));
-        }
-    };
-
-    let scope = decode_all_frames_scope(frames, args.get(2).copied())?;
-    let mut frame_ids = frame_ids_for_all_frames_scope(frames, fid, scope);
-    if frame_ids.is_empty() {
-        frame_ids.push(fid);
-    }
-
-    #[derive(Clone, Copy)]
-    enum MinibufferListMode {
-        None,
-        Active(WindowId),
-        All,
-    }
-
-    let minibuffer_list_mode = match args.get(1).copied() {
-        Some(value) if value == Value::T => MinibufferListMode::All,
-        Some(value) if !value.is_nil() => MinibufferListMode::None,
-        _ => active_minibuffer_window
-            .map(MinibufferListMode::Active)
-            .unwrap_or(MinibufferListMode::None),
-    };
-    let mut seen_window_ids: HashSet<u64> = HashSet::new();
-    let mut windows: Vec<Value> = Vec::new();
-
-    for frame_id in frame_ids {
-        let Some(frame) = frames.get(frame_id) else {
-            continue;
-        };
-
-        // GNU Emacs starts traversal at WINDOW when it appears in the returned list.
-        let mut window_ids = frame.window_list();
-        if frame_id == fid
-            && let Some(start_index) = window_ids.iter().position(|wid| *wid == start_wid)
-        {
-            window_ids.rotate_left(start_index);
-        }
-
-        for window_id in window_ids {
-            if seen_window_ids.insert(window_id.0) {
-                windows.push(window_value(window_id));
-            }
-        }
-
-        let minibuffer_wid = match minibuffer_list_mode {
-            MinibufferListMode::None => None,
-            MinibufferListMode::Active(wid) => {
-                (frame.minibuffer_window == Some(wid)).then_some(wid)
-            }
-            MinibufferListMode::All => frame.minibuffer_window,
-        };
-        if let Some(minibuffer_wid) = minibuffer_wid
-            && seen_window_ids.insert(minibuffer_wid.0)
-        {
-            windows.push(window_value(minibuffer_wid));
-        }
-    }
-
-    Ok(Value::list(windows))
+    window_cycle::window_list_1(eval, args)
 }
 
 /// `(get-buffer-window &optional BUFFER-OR-NAME ALL-FRAMES)` -> window or nil.
@@ -5977,19 +5902,8 @@ pub fn builtin_next_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("next-window", &args, 3)?;
-    let (fid, wid) = resolve_window_id_in_state(frames, &mut buffers, args.first())?;
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    let list = frame.window_list();
-    if list.is_empty() {
-        return Ok(Value::NIL);
-    }
-    let idx = list.iter().position(|w| *w == wid).unwrap_or(0);
-    let next = (idx + 1) % list.len();
-    Ok(window_value(list[next]))
+    window_cycle::cycle_window(eval, args, window_cycle::WindowCycleDirection::Next)
 }
 /// `(previous-window &optional WINDOW MINIBUF ALL-FRAMES)` -> window object.
 #[doc(hidden)]
@@ -5997,19 +5911,8 @@ pub fn builtin_previous_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("previous-window", &args, 3)?;
-    let (fid, wid) = resolve_window_id_in_state(frames, &mut buffers, args.first())?;
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    let list = frame.window_list();
-    if list.is_empty() {
-        return Ok(Value::NIL);
-    }
-    let idx = list.iter().position(|w| *w == wid).unwrap_or(0);
-    let prev = if idx == 0 { list.len() - 1 } else { idx - 1 };
-    Ok(window_value(list[prev]))
+    window_cycle::cycle_window(eval, args, window_cycle::WindowCycleDirection::Previous)
 }
 /// Redisplay obligations produced by one successful `set-window-buffer`.
 ///

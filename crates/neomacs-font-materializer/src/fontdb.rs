@@ -19,38 +19,97 @@ use crate::raster_sources::{SfntFaceRasterSources, classify_sfnt_face, classify_
 
 /// Discover one configured system catalog. Linux Fontconfig is authoritative:
 /// its empty result or failure never falls through to fontdb directory walks.
-fn system_font_database() -> fontdb::Database {
+#[cfg(target_os = "linux")]
+fn discover_system_font_database() -> Result<fontdb::Database, crate::fontconfig::FontCatalogError>
+{
+    crate::fontconfig::FontconfigContext::system()
+        .ok_or(crate::fontconfig::FontCatalogError::Unavailable)
+        .and_then(|context| context.font_database())
+}
+
+/// fontdb's directory scan, then the files the native font system serves
+/// from elsewhere (see [`crate::native_files`]).
+#[cfg(not(target_os = "linux"))]
+fn discover_system_font_database() -> Result<fontdb::Database, std::convert::Infallible> {
+    let mut database = fontdb::Database::new();
+    database.load_system_fonts();
+    crate::native_files::add_registered_font_files(&mut database);
+    Ok(database)
+}
+
+/// The current publication's system catalog, shared rather than copied, for
+/// read-only consumers such as SVG rendering. It is discovered at most once
+/// per native change for the whole process (see [`crate::native_catalog`]),
+/// so a consumer that asks again after a change receives the new catalog.
+pub fn shared_system_font_database() -> Arc<fontdb::Database> {
+    let shared = crate::native_catalog::native_catalog().database(discover_system_font_database);
     #[cfg(target_os = "linux")]
     {
-        let result = crate::fontconfig::FontconfigContext::system()
-            .ok_or(crate::fontconfig::FontCatalogError::Unavailable)
-            .and_then(|context| context.font_database());
-        font_database_from_native_result(result)
+        font_database_from_native_result(shared)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let mut database = fontdb::Database::new();
-        database.load_system_fonts();
+        let Ok(database) = shared;
         database
     }
 }
 
-/// Preserve cosmic-text's locale discovery while supplying the authoritative
-/// database explicitly, bypassing its implicit Linux directory discovery.
+/// An owned copy of [`shared_system_font_database`] for owners that add
+/// faces of their own. The copy shares the mapped font sources.
+fn system_font_database() -> fontdb::Database {
+    fontdb::Database::clone(&shared_system_font_database())
+}
+
+/// A font system over a copy of the current publication's catalog, with
+/// cosmic-text's locale discovery.
+///
+/// `FontSystem::new` would walk the font directories again on every call;
+/// the shared catalog was discovered once for this publication, so every
+/// owner (layout, renderer, secondary services) sees the same faces.
 fn system_font_system() -> FontSystem {
-    #[cfg(target_os = "linux")]
-    {
-        let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
-        FontSystem::new_with_locale_and_db(locale, system_font_database())
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        FontSystem::new()
+    let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
+    let mut database = system_font_database();
+    platform_generic_families().apply(&mut database);
+    FontSystem::new_with_locale_and_db(locale, database)
+}
+
+/// Generic family names a font system resolves `Family::Monospace` and its
+/// siblings through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FontSystemGenerics {
+    /// Fontconfig published the generics with the catalog.
+    Catalog,
+    /// The names `FontSystem::new` sets, which these owners have always
+    /// used. The shared catalog keeps fontdb's own names for its read-only
+    /// consumers.
+    CosmicText,
+}
+
+impl FontSystemGenerics {
+    fn apply(self, database: &mut fontdb::Database) {
+        match self {
+            Self::Catalog => {}
+            // cosmic-text `FontSystem::new_with_fonts`.
+            Self::CosmicText => {
+                database.set_monospace_family("Noto Sans Mono");
+                database.set_sans_serif_family("Open Sans");
+                database.set_serif_family("DejaVu Serif");
+            }
+        }
     }
 }
 
-/// Replace an owner's catalog, including clearing its old faces when the
-/// configured native catalog is empty or unavailable. No raw backing escapes.
+const fn platform_generic_families() -> FontSystemGenerics {
+    if cfg!(target_os = "linux") {
+        FontSystemGenerics::Catalog
+    } else {
+        FontSystemGenerics::CosmicText
+    }
+}
+
+/// Replace an owner's catalog with the current publication's, including
+/// clearing its old faces when the configured native catalog is empty or
+/// unavailable. No raw backing escapes.
 pub fn reset_system_font_database(database: &mut fontdb::Database) {
     *database = system_font_database();
 }
@@ -62,11 +121,11 @@ pub fn reset_system_font_system(system: &mut FontSystem) {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn font_database_from_native_result(
-    result: Result<fontdb::Database, crate::fontconfig::FontCatalogError>,
-) -> fontdb::Database {
+    result: Result<Arc<fontdb::Database>, crate::fontconfig::FontCatalogError>,
+) -> Arc<fontdb::Database> {
     result.unwrap_or_else(|error| {
         tracing::warn!(%error, "native font catalog unavailable; retaining an empty database");
-        fontdb::Database::new()
+        Arc::new(fontdb::Database::new())
     })
 }
 
@@ -262,17 +321,16 @@ impl PinnedFontFace {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum ExactFaceKey {
-    File { file_path: String, face_index: u32 },
+    /// Compared under the host's path rules, so two catalogs' spellings of
+    /// one file share one pin.
+    File(FontFileAsset),
     Memory(FontMemoryAsset),
 }
 
 impl ExactFaceKey {
     fn from_asset(asset: &FontOutlineAsset) -> Self {
         match asset {
-            FontOutlineAsset::File(asset) => Self::File {
-                file_path: asset.path().to_owned(),
-                face_index: asset.face_index(),
-            },
+            FontOutlineAsset::File(asset) => Self::File(asset.clone()),
             FontOutlineAsset::Memory(asset) => Self::Memory(asset.clone()),
         }
     }

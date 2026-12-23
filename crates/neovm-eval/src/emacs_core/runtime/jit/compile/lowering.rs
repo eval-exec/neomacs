@@ -20,6 +20,9 @@ mod rootwin_census;
 pub(crate) use rootwin_census::RootWinCounterScope;
 use rootwin_census::RootWinCounts;
 
+#[path = "lowering/pure_inline.rs"]
+pub(super) mod pure_inline;
+
 #[cfg(test)]
 #[path = "tests/rootwin_census_scope.rs"]
 mod rootwin_census_scope_tests;
@@ -3202,6 +3205,27 @@ pub(super) fn lower_mir_with_plan(
                         &mut reloc_vals,
                         &mut reloc_index,
                     );
+                    if let Op::Call(n) = *op
+                        && let Some(site) = plan.spec_sites.get(&inst.pc)
+                        && site.kind == super::SpecCalleeKind::Bytecode
+                        // SAFETY: `site.expected_bits` was captured from the live obarray binding.
+                        && unsafe {
+                            pure_inline::PureBytecodeInlinePlan::try_build(
+                                site.expected_bits,
+                                n as usize,
+                            )
+                        }
+                        .is_some()
+                    {
+                        let v = unsafe {
+                            /* SAFETY: JIT constant-pool word */
+                            Value::from_bits(site.expected_bits as usize)
+                        };
+                        if !reloc_index.contains_key(&v.bits()) {
+                            reloc_index.insert(v.bits(), reloc_vals.len() as u32);
+                            reloc_vals.push(v);
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -3293,6 +3317,7 @@ pub(super) fn lower_mir_with_plan(
         frame_bytes: 0,
         required: m.arity,
         has_rest: false,
+        pure_nargs_mask: super::leaf::PureNargsMask::EMPTY,
         has_binds: false,
         has_handlers: false,
         needs_vmctx: super::heap_inline::inline_heap_sites() > 0,
@@ -8165,6 +8190,33 @@ fn lower_simple_op_arms(
                     deopt_sites,
                 );
             }
+            // Inline lowering for small, warm, proven-pure lexical bytecode
+            // callees (including omitted `&optional` args, e.g. `org-element-type`):
+            // behind the same entry guards as `neovm_jit_call_spec`, with the
+            // unchanged shim as its `miss` fallback.
+            if let Some((sym, expected, slot_ptr, _, SpecCalleeKind::Bytecode)) = spec
+                && guarded_sym.is_none()
+                && !aot
+                // SAFETY: `expected` is a valid tagged constant word from the compiled bytecode binding.
+                && let Some(plan) = unsafe { pure_inline::PureBytecodeInlinePlan::try_build(expected, n) }
+            {
+                let sym_v = materialize_op_sym_value(fb, reloc_base, reloc_index, sym);
+                return pure_inline::lower_pure_bytecode_inline_site(
+                    fb,
+                    pc,
+                    rt,
+                    &plan,
+                    sym_v,
+                    expected,
+                    slot_ptr,
+                    stack,
+                    reps,
+                    signal_exit,
+                    handlers,
+                    pending,
+                    deopt_sites,
+                );
+            }
             // `NEOVM_JIT_DIRECT_CALL` (JIT only): a speculated call of a
             // byte-code callee whose leaf takes exactly these arguments in
             // registers calls it from the site, the shim being its slow path
@@ -9019,6 +9071,18 @@ fn lower_simple_op_arms(
             } else {
                 None
             };
+            // Fast point-motion shim (`neovm_jit_cbsym_move`): its OK path
+            // returns an immediate and never allocates or calls Lisp, so the
+            // fast path skips residual-stack rooting; NEED_GENERIC routes to
+            // `generic_fallback` (which roots before calling `NamedBuiltin`).
+            let cbsym_m_op: Option<CbsymMoveOp> = if matches!(op, Op::CallBuiltinSym(..)) {
+                match spec {
+                    Some((_, _, _, _, SpecCalleeKind::CbsymFastMove { op })) => Some(op),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let at = stack.len() - nargs;
             for (i, &v) in stack[at..].iter().enumerate() {
                 fb.ins()
@@ -9026,10 +9090,11 @@ fn lower_simple_op_arms(
             }
             stack.truncate(at);
             // Root remaining live values (arbitrary lisp may run; the shim roots
-            // the operands themselves). The Tier-A read shim is GC-free by
-            // contract, so its fast path needs NO residual rooting; its
-            // NEED_GENERIC fallback block re-roots for the general call.
-            let saved = if stack.is_empty() || cbsym_a_which.is_some() {
+            // the operands themselves). Both the Tier-A read shim and fast
+            // point-motion shim are GC-free on their OK paths, so they skip
+            // residual rooting; their NEED_GENERIC fallback block re-roots for
+            // the general call.
+            let saved = if stack.is_empty() || cbsym_a_which.is_some() || cbsym_m_op.is_some() {
                 CondRoots::NONE
             } else {
                 emit_model_roots_pre(fb, rt, stack, reps)
@@ -9076,7 +9141,7 @@ fn lower_simple_op_arms(
             if let Some(which) = cbsym_a_which
                 && !aot
                 && !super::force_cbsym_generic()
-                && nargs == super::dispatch::cbsym_read_expected_nargs(which)
+                && super::dispatch::cbsym_read_accepts_nargs(which, nargs)
             {
                 inline_status = emit_inline_cbsym_read(fb, rt, which, sym);
                 if inline_status.is_some() {
@@ -9092,6 +9157,17 @@ fn lower_simple_op_arms(
                     .try_get(fb.func, Shim::CbsymRead)
                     .ok_or(CompileError::UnsupportedOp("cbsym-read-refs"))?;
                 let which_v = fb.ins().iconst(types::I64, which as i64);
+                Some(
+                    fb.ins()
+                        .call(f, &[vmctx, which_v, sym_v, args_addr, n_val, out_addr]),
+                )
+            } else if let Some(move_op) = cbsym_m_op {
+                generic_fallback = Some(fb.create_block());
+                let f = rt
+                    .refs
+                    .try_get(fb.func, Shim::CbsymMove)
+                    .ok_or(CompileError::UnsupportedOp("cbsym-move-refs"))?;
+                let which_v = fb.ins().iconst(types::I64, u8::from(move_op) as i64);
                 Some(
                     fb.ins()
                         .call(f, &[vmctx, which_v, sym_v, args_addr, n_val, out_addr]),

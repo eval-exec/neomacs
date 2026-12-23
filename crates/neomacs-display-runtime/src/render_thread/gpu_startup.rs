@@ -2,6 +2,7 @@
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use neomacs_display_protocol::frame_time::EventTime;
+use neomacs_renderer_wgpu::RenderPipelineSet;
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use winit::{
@@ -11,6 +12,10 @@ use winit::{
 };
 
 type Reply<T, E> = Receiver<Result<T, E>>;
+
+use super::gpu_prelude::{
+    DetachableReply, DeviceAdoption, GpuPrelude, PreludeStage, SpeculativeDevice, adopt_speculative,
+};
 
 struct WorkerReply<T, E> {
     sender: Option<Sender<Result<T, E>>>,
@@ -25,7 +30,7 @@ impl<T, E> Drop for WorkerReply<T, E> {
     }
 }
 
-fn spawn<T, E>(
+pub(super) fn spawn<T, E>(
     name: &str,
     proxy: EventLoopProxy,
     work: impl FnOnce() -> Result<T, E> + Send + 'static,
@@ -122,8 +127,44 @@ impl StartupInputReplay {
 }
 
 pub(super) struct PendingGpuAttempt {
-    gpu: PendingGpu,
+    stage: AttemptStage,
     input: StartupInputReplay,
+}
+
+/// Where one window's GPU startup is.
+enum AttemptStage {
+    /// Opening a backend and requesting a device, with adapter fallback.
+    Acquiring(PendingGpu),
+    /// The device is acquired and the renderer's pipelines compile for it on
+    /// a worker, so the render thread keeps serving its event loop and the
+    /// commands that need no GPU.
+    Compiling {
+        gpu: PreparedGpu,
+        choice: StartupAdapterChoice,
+        pipelines: Reply<RenderPipelineSet, std::convert::Infallible>,
+    },
+}
+
+/// The surface format a renderer for CAPS targets: the first sRGB format,
+/// else the surface's preferred one.
+pub(super) fn surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
+    caps.formats
+        .iter()
+        .copied()
+        .find(|format| format.is_srgb())
+        .unwrap_or(caps.formats[0])
+}
+
+/// Compile the renderer's pipelines for GPU's device and surface on a worker.
+fn spawn_pipeline_compile(
+    gpu: &PreparedGpu,
+    proxy: &EventLoopProxy,
+) -> Result<Reply<RenderPipelineSet, std::convert::Infallible>, GpuStartupKind> {
+    let format = surface_format(&gpu.surface.get_capabilities(&gpu.adapter));
+    let device = gpu.device.clone();
+    spawn("gpu-pipelines", proxy.clone(), move || {
+        Ok(RenderPipelineSet::compile(&device, format))
+    })
 }
 
 /// A backend the startup plan actually opened. The list is the probes that
@@ -171,6 +212,9 @@ pub enum GpuStartupKind {
     NoAdapterSupportsSurface,
     /// A worker thread disconnected before sending a result.
     WorkerExited { phase: StartupWorkerPhase },
+    /// The pipeline compile worker disconnected before sending its set: a
+    /// pipeline failed wgpu validation and panicked the worker.
+    PipelineWorkerExited,
     /// A device request finished but the machine had no active stage.
     NoActiveStage { phase: StartupWorkerPhase },
     /// The OS refused to spawn a startup worker.
@@ -207,6 +251,9 @@ impl std::fmt::Display for GpuStartupKind {
             | Self::WindowCreateFailed { detail } => formatter.write_str(detail),
             Self::NoAdapterSupportsSurface => {
                 formatter.write_str("no GPU adapter supports the native surface")
+            }
+            Self::PipelineWorkerExited => {
+                formatter.write_str("GPU pipeline compile worker exited without a result")
             }
             Self::WorkerExited { phase } => formatter.write_str(match phase {
                 StartupWorkerPhase::Adapter => "GPU adapter worker exited without a result",
@@ -414,6 +461,7 @@ pub(super) enum GpuAttemptPoll {
     Pending(PendingGpuAttempt),
     Ready {
         gpu: PreparedGpu,
+        pipelines: RenderPipelineSet,
         input: StartupInputReplay,
         choice: StartupAdapterChoice,
     },
@@ -422,13 +470,13 @@ pub(super) enum GpuAttemptPoll {
 impl PendingGpuAttempt {
     pub(super) fn start(
         window: Arc<dyn Window>,
-        descriptor: wgpu::InstanceDescriptor,
+        source: GpuStartupSource,
         proxy: EventLoopProxy,
         started: EventTime,
     ) -> Result<Self, GpuStartupKind> {
         let input = StartupInputReplay::new(window.id());
         Ok(Self {
-            gpu: PendingGpu::start(window, descriptor, proxy, started)?,
+            stage: AttemptStage::Acquiring(PendingGpu::start(window, source, proxy, started)?),
             input,
         })
     }
@@ -438,7 +486,10 @@ impl PendingGpuAttempt {
     }
 
     pub(super) fn window(&self) -> &dyn Window {
-        self.gpu.window()
+        match &self.stage {
+            AttemptStage::Acquiring(gpu) => gpu.window(),
+            AttemptStage::Compiling { gpu, .. } => gpu.window.as_ref(),
+        }
     }
 
     pub(super) fn retain_input(&mut self, event: WindowEvent) {
@@ -451,19 +502,93 @@ impl PendingGpuAttempt {
         proxy: &EventLoopProxy,
         now: EventTime,
     ) -> Result<GpuAttemptPoll, GpuStartupError> {
-        let Self { gpu, input } = self;
-        match gpu.poll(proxy, now)? {
-            GpuPoll::Pending(gpu) => Ok(GpuAttemptPoll::Pending(Self { gpu, input })),
-            GpuPoll::Ready { gpu, choice } => Ok(GpuAttemptPoll::Ready { gpu, input, choice }),
-        }
+        let Self { stage, input } = self;
+        let stage = match stage {
+            AttemptStage::Acquiring(gpu) => match gpu.poll(proxy, now)? {
+                GpuPoll::Pending(gpu) => AttemptStage::Acquiring(gpu),
+                GpuPoll::Ready { gpu, choice } => match spawn_pipeline_compile(&gpu, proxy) {
+                    Ok(pipelines) => AttemptStage::Compiling {
+                        gpu,
+                        choice,
+                        pipelines,
+                    },
+                    Err(kind) => return Err(startup_err(choice, kind)),
+                },
+            },
+            AttemptStage::Compiling {
+                gpu,
+                choice,
+                pipelines,
+            } => match pipelines.try_recv() {
+                Ok(Ok(pipelines)) => {
+                    return Ok(GpuAttemptPoll::Ready {
+                        gpu,
+                        pipelines,
+                        input,
+                        choice,
+                    });
+                }
+                Ok(Err(never)) => match never {},
+                Err(TryRecvError::Empty) => AttemptStage::Compiling {
+                    gpu,
+                    choice,
+                    pipelines,
+                },
+                Err(TryRecvError::Disconnected) => {
+                    return Err(startup_err(choice, GpuStartupKind::PipelineWorkerExited));
+                }
+            },
+        };
+        Ok(GpuAttemptPoll::Pending(Self { stage, input }))
     }
 
     pub(super) fn watch_deadline(&self) -> Option<EventTime> {
-        self.gpu.watch_deadline()
+        match &self.stage {
+            AttemptStage::Acquiring(gpu) => gpu.watch_deadline(),
+            // Compiling has no driver-enumeration hang to warn about.
+            AttemptStage::Compiling { .. } => None,
+        }
     }
 
     pub(super) fn adapter_choice(&self) -> &StartupAdapterChoice {
-        self.gpu.adapter_choice()
+        match &self.stage {
+            AttemptStage::Acquiring(gpu) => gpu.adapter_choice(),
+            AttemptStage::Compiling { choice, .. } => choice,
+        }
+    }
+}
+
+/// Where a window's startup attempt gets its first backend stage.
+pub(super) enum GpuStartupSource {
+    /// Opened (or still opening) before the window existed.
+    Prelude(GpuPrelude),
+    /// Open it now for this window.
+    Cold(Box<wgpu::InstanceDescriptor>),
+}
+
+/// The reply carrying the attempt's next opened backend stage.
+pub(super) enum StageReply {
+    Cold(Reply<OpenedStartupStage, GpuStartupKind>),
+    /// The prelude's first stage, with the device it speculated.
+    Prelude(DetachableReply<PreludeStage, GpuStartupKind>),
+}
+
+/// An opened stage and, for the prelude's, the device it speculated.
+type StageAnswer = Result<(OpenedStartupStage, Option<SpeculativeDevice>), GpuStartupKind>;
+
+impl StageReply {
+    /// The opened stage, or this reply back with why there is none yet.
+    fn try_recv(self) -> Result<StageAnswer, (Self, TryRecvError)> {
+        match self {
+            Self::Cold(reply) => match reply.try_recv() {
+                Ok(answer) => Ok(answer.map(|opened| (opened, None))),
+                Err(error) => Err((Self::Cold(reply), error)),
+            },
+            Self::Prelude(reply) => match reply.try_recv() {
+                Ok(answer) => Ok(answer.map(|stage| (stage.opened, stage.speculative))),
+                Err((reply, error)) => Err((Self::Prelude(reply), error)),
+            },
+        }
     }
 }
 
@@ -475,7 +600,7 @@ pub(super) enum PendingGpu {
     Adapters {
         window: Arc<dyn Window>,
         machine: StagedFallbackMachine<WgpuStageOps>,
-        reply: Reply<OpenedStartupStage, GpuStartupKind>,
+        reply: StageReply,
         /// One 10s budget from [`PendingGpu::start`], shared with the device phase.
         watch_started: EventTime,
         watch_warned: bool,
@@ -501,23 +626,33 @@ pub(super) enum GpuPoll {
 }
 
 impl PendingGpu {
+    /// The 10s watch runs from when the stage started opening: the
+    /// prelude's start, or `started` for a cold attempt.
     pub(super) fn start(
         window: Arc<dyn Window>,
-        descriptor: wgpu::InstanceDescriptor,
+        source: GpuStartupSource,
         proxy: EventLoopProxy,
         started: EventTime,
     ) -> Result<Self, GpuStartupKind> {
-        let stages = PendingBackendStages::from_descriptor(descriptor);
         let machine = StagedFallbackMachine::new(StartupAdapterChoice::Ranked);
-        let worker_choice = machine.choice().clone();
-        let reply = spawn("gpu-adapters", proxy, move || {
-            stages.open_next(&worker_choice)
-        })?;
+        let (reply, watch_started) = match source {
+            GpuStartupSource::Prelude(prelude) => {
+                (StageReply::Prelude(prelude.stage), prelude.started)
+            }
+            GpuStartupSource::Cold(descriptor) => {
+                let stages = PendingBackendStages::from_descriptor(*descriptor);
+                let worker_choice = machine.choice().clone();
+                let reply = spawn("gpu-adapters", proxy, move || {
+                    stages.open_next(&worker_choice)
+                })?;
+                (StageReply::Cold(reply), started)
+            }
+        };
         Ok(Self::Adapters {
             window,
             machine,
             reply,
-            watch_started: started,
+            watch_started,
             watch_warned: false,
         })
     }
@@ -570,7 +705,7 @@ impl PendingGpu {
             } => {
                 let result = match reply.try_recv() {
                     Ok(result) => result,
-                    Err(TryRecvError::Empty) => {
+                    Err((reply, TryRecvError::Empty)) => {
                         let step = drive_startup_watch(
                             watch_started,
                             watch_warned,
@@ -587,7 +722,7 @@ impl PendingGpu {
                             watch_warned: step.warned,
                         }));
                     }
-                    Err(TryRecvError::Disconnected) => {
+                    Err((_, TryRecvError::Disconnected)) => {
                         return Err(startup_err(
                             machine.into_choice(),
                             GpuStartupKind::WorkerExited {
@@ -596,16 +731,24 @@ impl PendingGpu {
                         ));
                     }
                 };
+                let (result, speculative) = match result {
+                    Ok((opened, speculative)) => (Ok(opened), speculative),
+                    Err(error) => (Err(error), None),
+                };
                 let mut ops = WgpuStageOps::new(window.clone());
                 let action = advance_async_adapters_reply(&mut machine, result, &mut ops);
                 Self::apply_action(
                     proxy,
+                    now,
                     window,
                     machine,
                     action,
-                    watch_started,
-                    watch_warned,
-                    false,
+                    speculative,
+                    StartupWatch {
+                        started: watch_started,
+                        warned: watch_warned,
+                        device_named: false,
+                    },
                 )
             }
             Self::Device {
@@ -623,12 +766,16 @@ impl PendingGpu {
                         let action = advance_async_device_error(&mut machine, error, &mut ops);
                         return Self::apply_action(
                             proxy,
+                            now,
                             window,
                             machine,
                             action,
-                            watch_started,
-                            watch_warned,
-                            device_named,
+                            None,
+                            StartupWatch {
+                                started: watch_started,
+                                warned: watch_warned,
+                                device_named,
+                            },
                         );
                     }
                     Err(TryRecvError::Empty) => {
@@ -680,6 +827,9 @@ impl PendingGpu {
                     }
                 };
                 let (device, queue) = ready;
+                neomacs_display_protocol::startup_timeline::record(
+                    neomacs_display_protocol::startup_timeline::StartupMilestone::GpuDeviceReady,
+                );
                 let (active, choice) = match machine.finish_active() {
                     Ok(active) => active,
                     Err((choice, _)) => {
@@ -708,15 +858,21 @@ impl PendingGpu {
 
     fn apply_action(
         proxy: &EventLoopProxy,
+        now: EventTime,
         window: Arc<dyn Window>,
         machine: StagedFallbackMachine<WgpuStageOps>,
         action: AsyncStepAction<WgpuStageOps>,
-        watch_started: EventTime,
-        watch_warned: bool,
-        device_named: bool,
+        speculative: Option<SpeculativeDevice>,
+        watch: StartupWatch,
     ) -> Result<GpuPoll, GpuStartupError> {
         match action {
             AsyncStepAction::SpawnAdapters { stages, choice } => {
+                if let Some(speculative) = speculative {
+                    tracing::info!(
+                        predicted = %speculative.adapter.get_info().name,
+                        "discarding the GPU device requested before the window: its backend stage cannot present"
+                    );
+                }
                 let reply = match spawn("gpu-adapters", proxy.clone(), move || {
                     stages.open_next(&choice)
                 }) {
@@ -726,33 +882,59 @@ impl PendingGpu {
                 Ok(GpuPoll::Pending(Self::Adapters {
                     window,
                     machine,
-                    reply,
-                    watch_started,
-                    watch_warned,
+                    reply: StageReply::Cold(reply),
+                    watch_started: watch.started,
+                    watch_warned: watch.warned,
                 }))
             }
             AsyncStepAction::SpawnDevice { adapter } => {
-                let reply = match spawn("gpu-device", proxy.clone(), move || {
-                    pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
-                        &adapter,
-                        "Neomacs Render Thread Device",
-                    ))
-                    .map_err(|error| error.to_string())
-                }) {
-                    Ok(reply) => reply,
-                    Err(kind) => return Err(startup_err(machine.into_choice(), kind)),
+                let (reply, adopted) = match adopt_speculative(speculative, &adapter) {
+                    DeviceAdoption::Adopted(device) => {
+                        tracing::info!(
+                            adapter = %adapter.get_info().name,
+                            "adopting the GPU device requested before the window existed"
+                        );
+                        (device.into_reply(), true)
+                    }
+                    DeviceAdoption::Discarded { predicted } => {
+                        tracing::info!(
+                            predicted = %predicted.get_info().name,
+                            selected = %adapter.get_info().name,
+                            "discarding the GPU device requested before the window: the surface selected another adapter"
+                        );
+                        (Self::request_device(proxy, &machine, adapter)?, false)
+                    }
+                    DeviceAdoption::NotSpeculated => {
+                        (Self::request_device(proxy, &machine, adapter)?, false)
+                    }
                 };
-                Ok(GpuPoll::Pending(Self::Device {
+                let pending = Self::Device {
                     window,
                     machine,
                     reply,
-                    watch_started,
-                    watch_warned,
-                    device_named,
-                }))
+                    watch_started: watch.started,
+                    watch_warned: watch.warned,
+                    device_named: watch.device_named,
+                };
+                if adopted {
+                    // The adopted worker may have answered long ago, and its
+                    // one wake was spent then: look now rather than wait.
+                    pending.poll(proxy, now)
+                } else {
+                    Ok(GpuPoll::Pending(pending))
+                }
             }
             AsyncStepAction::Fail { error, choice } => Err(startup_err(choice, error)),
         }
+    }
+
+    fn request_device(
+        proxy: &EventLoopProxy,
+        machine: &StagedFallbackMachine<WgpuStageOps>,
+        adapter: wgpu::Adapter,
+    ) -> Result<Reply<(wgpu::Device, wgpu::Queue), String>, GpuStartupError> {
+        spawn_device_request(proxy.clone(), adapter)
+            .map_err(|kind| startup_err(machine.choice().clone(), kind))
     }
 
     fn when_sized(prepared: PreparedGpu, choice: StartupAdapterChoice) -> GpuPoll {
@@ -768,6 +950,28 @@ impl PendingGpu {
     }
 }
 
+/// The startup watch state carried from one pending phase to the next.
+#[derive(Debug, Clone, Copy)]
+struct StartupWatch {
+    started: EventTime,
+    warned: bool,
+    device_named: bool,
+}
+
+/// Request the renderer's device from `adapter` on a `gpu-device` worker.
+pub(super) fn spawn_device_request(
+    proxy: EventLoopProxy,
+    adapter: wgpu::Adapter,
+) -> Result<Reply<(wgpu::Device, wgpu::Queue), String>, GpuStartupKind> {
+    spawn("gpu-device", proxy, move || {
+        pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
+            &adapter,
+            "Neomacs Render Thread Device",
+        ))
+        .map_err(|error| error.to_string())
+    })
+}
+
 /// The adapter `request_adapter` would pick for `surface`, except that an
 /// adapter known to present nothing to this window gives way to the next one.
 /// The pinned desktop HALs do not use enumeration's surface hint, so this
@@ -779,45 +983,34 @@ pub(super) fn select_adapter(
     window: &dyn Window,
     choice: &StartupAdapterChoice,
 ) -> Option<wgpu::Adapter> {
-    let preference = crate::gpu_power_preference();
-    let mut candidates: Vec<StartupAdapterCandidate> = adapters
+    let infos: Vec<wgpu::AdapterInfo> = adapters.iter().map(wgpu::Adapter::get_info).collect();
+    let compatible: Vec<bool> = adapters
         .iter()
-        .map(|adapter| {
-            let info = adapter.get_info();
-            StartupAdapterCandidate {
-                identity: AdapterIdentity::from_info(&info),
-                device_type: info.device_type,
-                surface_compatible: adapter.is_surface_supported(surface),
-            }
-        })
+        .map(|adapter| adapter.is_surface_supported(surface))
         .collect();
-    let decision = integrated_startup_scope(&candidates, startup_gpu_scope());
-    if decision.restored_discrete {
+    let os = host_startup_os();
+    let backends = startup_backend_policy();
+    let decision = decide_startup_adapter(
+        &infos,
+        &compatible,
+        is_x11(window),
+        choice,
+        StartupSelectionPolicy::current(os, backends),
+    );
+    if decision.scope.restored_discrete {
         tracing::warn!(
-            skipped = ?decision.skipped_names,
+            skipped = ?decision.scope.skipped_names,
             "NEOMACS_GPU=integrated left no surface-capable adapter; restoring discrete adapters"
         );
     } else {
-        for name in &decision.skipped_names {
+        for name in &decision.scope.skipped_names {
             tracing::info!(
                 adapter = %name,
                 "NEOMACS_GPU=integrated skipping discrete adapter"
             );
         }
     }
-    let mut allowed = vec![false; candidates.len()];
-    for index in decision.indexes {
-        allowed[index] = true;
-    }
-    for (index, candidate) in candidates.iter_mut().enumerate() {
-        if !allowed[index] {
-            candidate.surface_compatible = false;
-        }
-    }
-    let os = host_startup_os();
-    let backends = startup_backend_policy();
-    let Some(pick) = choose_startup_adapter_on(&candidates, preference, choice, os, backends)
-    else {
+    let Some(chosen) = decision.chosen else {
         if let StartupAdapterChoice::SkipFailed { excluded } = choice {
             tracing::error!(
                 adapters = %excluded.iter().map(|id| id.name.as_str()).collect::<Vec<_>>().join(", "),
@@ -826,17 +1019,11 @@ pub(super) fn select_adapter(
         }
         return None;
     };
-    let mut chosen = pick.index;
-    if is_x11(window) && lavapipe_drops_x11_frames(&adapters[chosen].get_info()) {
-        if let Some(other) = (0..adapters.len()).find(|&index| {
-            index != chosen
-                && candidates[index].surface_compatible
-                && backend_allowed(backends, candidates[index].identity.backend)
-                && !choice.excludes(&candidates[index].identity)
-                && !lavapipe_drops_x11_frames(&adapters[index].get_info())
-        }) {
-            let from = adapters[chosen].get_info();
-            let to = adapters[other].get_info();
+    match chosen.x11_lavapipe {
+        X11LavapipeRule::NotApplicable => {}
+        X11LavapipeRule::Swapped { from } => {
+            let from = &infos[from];
+            let to = &infos[chosen.index];
             tracing::warn!(
                 "skipping {} ({}): it presents nothing to X11 windows before Mesa 24.0.2; using {} ({:?})",
                 from.name,
@@ -844,9 +1031,9 @@ pub(super) fn select_adapter(
                 to.name,
                 to.backend
             );
-            chosen = other;
-        } else {
-            let info = adapters[chosen].get_info();
+        }
+        X11LavapipeRule::NoAlternative => {
+            let info = &infos[chosen.index];
             tracing::warn!(
                 "{} ({}) presents nothing to X11 windows before Mesa 24.0.2, and no other adapter supports the window",
                 info.name,
@@ -854,20 +1041,17 @@ pub(super) fn select_adapter(
             );
         }
     }
-    if chosen == pick.index
-        && let Some(warning) = pick.warning
-    {
+    if let Some(warning) = &chosen.software_warning {
         tracing::warn!("{warning}");
     }
     if let StartupAdapterChoice::SkipFailed { excluded } = choice {
-        let using = adapters[chosen].get_info();
         tracing::warn!(
             skipped = %excluded.iter().map(|id| id.name.as_str()).collect::<Vec<_>>().join(", "),
-            using = %using.name,
+            using = %infos[chosen.index].name,
             "skipping adapters that failed before the first present"
         );
     }
-    let chosen_info = adapters[chosen].get_info();
+    let chosen_info = &infos[chosen.index];
     let why = match (os, backends) {
         (_, StartupBackendPolicy::Explicit(backend)) => {
             format!("WGPU_BACKEND={}", backend.to_str())
@@ -888,7 +1072,142 @@ pub(super) fn select_adapter(
         adapter = %chosen_info.name,
         "{why}"
     );
-    Some(adapters[chosen].clone())
+    Some(adapters[chosen.index].clone())
+}
+
+/// The adapter [`select_adapter`] picks when the surface supports every
+/// enumerated adapter: the same [`decide_startup_adapter`], with the one
+/// window-dependent input assumed. Silent, because the real selection logs.
+///
+/// The prediction only lets device creation start before the window exists;
+/// the real selection still decides, and a different pick discards it.
+pub(super) fn predict_startup_adapter(
+    adapters: &[wgpu::Adapter],
+    display_is_x11: bool,
+    choice: &StartupAdapterChoice,
+) -> Option<wgpu::Adapter> {
+    let infos: Vec<wgpu::AdapterInfo> = adapters.iter().map(wgpu::Adapter::get_info).collect();
+    let compatible = vec![true; adapters.len()];
+    let policy = StartupSelectionPolicy::current(host_startup_os(), startup_backend_policy());
+    decide_startup_adapter(&infos, &compatible, display_is_x11, choice, policy)
+        .chosen
+        .map(|chosen| adapters[chosen.index].clone())
+}
+
+/// The environment-derived inputs of adapter selection, read once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct StartupSelectionPolicy {
+    pub preference: wgpu::PowerPreference,
+    pub scope: StartupGpuScope,
+    pub os: StartupOs,
+    pub backends: StartupBackendPolicy,
+}
+
+impl StartupSelectionPolicy {
+    fn current(os: StartupOs, backends: StartupBackendPolicy) -> Self {
+        Self {
+            preference: crate::gpu_power_preference(),
+            scope: startup_gpu_scope(),
+            os,
+            backends,
+        }
+    }
+}
+
+/// How the X11 lavapipe rule changed the ranked pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum X11LavapipeRule {
+    NotApplicable,
+    /// The ranked pick `from` presents nothing to X11; `index` replaced it.
+    Swapped {
+        from: usize,
+    },
+    /// The ranked pick presents nothing to X11 and nothing else qualifies.
+    NoAlternative,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StartupAdapterChosen {
+    pub index: usize,
+    pub x11_lavapipe: X11LavapipeRule,
+    /// The software-last-resort warning, when the ranked pick survived.
+    pub software_warning: Option<String>,
+}
+
+/// Every decision [`select_adapter`] makes, as data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StartupAdapterDecision {
+    pub scope: IntegratedScopeDecision,
+    pub chosen: Option<StartupAdapterChosen>,
+}
+
+/// Adapter selection without wgpu objects or logging: `compatible[i]` is
+/// whether adapter `i` supports the window's surface.
+pub(super) fn decide_startup_adapter(
+    infos: &[wgpu::AdapterInfo],
+    compatible: &[bool],
+    is_x11: bool,
+    choice: &StartupAdapterChoice,
+    policy: StartupSelectionPolicy,
+) -> StartupAdapterDecision {
+    let mut candidates: Vec<StartupAdapterCandidate> = infos
+        .iter()
+        .zip(compatible)
+        .map(|(info, &surface_compatible)| StartupAdapterCandidate {
+            identity: AdapterIdentity::from_info(info),
+            device_type: info.device_type,
+            surface_compatible,
+        })
+        .collect();
+    let scope = integrated_startup_scope(&candidates, policy.scope);
+    let mut allowed = vec![false; candidates.len()];
+    for &index in &scope.indexes {
+        allowed[index] = true;
+    }
+    for (index, candidate) in candidates.iter_mut().enumerate() {
+        if !allowed[index] {
+            candidate.surface_compatible = false;
+        }
+    }
+    let Some(pick) = choose_startup_adapter_on(
+        &candidates,
+        policy.preference,
+        choice,
+        policy.os,
+        policy.backends,
+    ) else {
+        return StartupAdapterDecision {
+            scope,
+            chosen: None,
+        };
+    };
+    let (index, x11_lavapipe) = if is_x11 && lavapipe_drops_x11_frames(&infos[pick.index]) {
+        match (0..infos.len()).find(|&index| {
+            index != pick.index
+                && candidates[index].surface_compatible
+                && backend_allowed(policy.backends, candidates[index].identity.backend)
+                && !choice.excludes(&candidates[index].identity)
+                && !lavapipe_drops_x11_frames(&infos[index])
+        }) {
+            Some(other) => (other, X11LavapipeRule::Swapped { from: pick.index }),
+            None => (pick.index, X11LavapipeRule::NoAlternative),
+        }
+    } else {
+        (pick.index, X11LavapipeRule::NotApplicable)
+    };
+    let software_warning = if index == pick.index {
+        pick.warning
+    } else {
+        None
+    };
+    StartupAdapterDecision {
+        scope,
+        chosen: Some(StartupAdapterChosen {
+            index,
+            x11_lavapipe,
+            software_warning,
+        }),
+    }
 }
 
 pub(super) fn is_x11(window: &dyn Window) -> bool {
@@ -2035,6 +2354,9 @@ where
         }));
         match probed {
             Ok((instance, adapters)) => {
+                neomacs_display_protocol::startup_timeline::record(
+                    neomacs_display_protocol::startup_timeline::StartupMilestone::GpuAdaptersEnumerated,
+                );
                 let tier = classify(&adapters);
                 match tier {
                     StartupAttemptTier::Hardware => {
@@ -2195,6 +2517,10 @@ impl PendingBackendStages {
 
     pub(super) fn is_empty(&self) -> bool {
         self.attempts.is_empty()
+    }
+
+    pub(super) fn display_is_x11(&self) -> bool {
+        self.display_is_x11
     }
 
     /// Open the next stage(s) in the plan, skipping any adapters already

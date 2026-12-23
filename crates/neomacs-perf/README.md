@@ -72,6 +72,7 @@ cargo xtask perf run startup
 cargo xtask perf run sustained-editing
 cargo xtask perf run gui-input-latency
 cargo xtask perf run image-preview
+cargo xtask perf run gui-startup
 cargo xtask perf run org-editing
 cargo xtask perf run magit-status
 cargo xtask perf run magit-log-doubling
@@ -81,6 +82,7 @@ cargo xtask perf run regex-search
 cargo xtask perf run get-file-buffer-many-buffers
 cargo xtask perf run find-composition-long-ascii-line
 cargo xtask perf run find-composition-combining-repeat
+cargo xtask perf run regex-buffer-looking-at
 cargo xtask perf run sustained-native-video \
   --video-file target/perf-inputs/4k60.mp4
 # The sustained-native-video scenario additionally needs GStreamer discovery
@@ -369,6 +371,13 @@ phases. Narrower workflows emit their applicable subset.
   read, and the harness re-verifies its hash after the run.
 - `large-file-editing`, `indentation`, and `regex-search` isolate their named
   workloads over committed or deterministically generated source.
+- `regex-buffer-forward`, `regex-buffer-forward-casefold`,
+  `regex-buffer-numbers`, `regex-buffer-backward`, and
+  `regex-buffer-looking-at` run common Emacs Lisp or number regexps over a generated 100 KB buffer with the gap in the middle. Match
+  counts and positions are pinned to the GNU Emacs 31.1 oracle. They stay out
+  of `standard`; `cargo xtask perf suite regex-buffer-guard` gates them on
+  instructions with a fixed +2.0% budget. For the engine alone, use
+  `cargo bench -p neovm-text --features regex-bench --bench regex_engine`.
 
 ## Harness layout
 
@@ -780,6 +789,42 @@ image, and the sample counts match `--iterations`.
 
 This row is not in the standard suite. It has no measured baseline, and an
 unmeasured row would move the board's geometric mean.
+
+## `gui-startup`
+
+GUI startup from `exec` to the first presented frame. `startup` runs
+`--batch`, so it never opens a window or touches the renderer; this row is the
+path a user waits on. Every phase is reported from one launch instant the
+harness stamps (wall-clock microseconds, `NEOMACS_PERF_LAUNCH_UNIX_US`)
+immediately before it spawns the editor:
+
+| Metric | Both editors | Source |
+|---|---|---|
+| `launch-to-before-init` | yes | `before-init-time` |
+| `launch-to-after-init` | yes | `after-init-time` |
+| `launch-to-window-setup` | yes | `window-setup-hook` |
+| `launch-to-first-redisplay` | yes | return of the first command-loop `(redisplay t)` |
+| `launch-to-process-entered` .. `launch-to-renderer-ready` | Neomacs | `NEOMACS_STARTUP_TIMELINE` |
+| `launch-to-first-frame` (primary) | yes | see below |
+
+Neomacs redisplay hands frames to a render thread, so its first frame is the
+`first-frame-presented` milestone that thread appends to the timeline file
+the harness names in `NEOMACS_STARTUP_TIMELINE`; the fixture waits for it and
+returns the file's text. GNU Emacs draws synchronously, so its first frame is
+its first forced redisplay. The editor kind decides which, before launch; an
+editor of unknown kind is refused. A Neomacs timeline must be complete and
+causal (a device after an adapter, a renderer after its device and window,
+the first frame after the renderer and the evaluator). The row runs one
+startup per process, so use `--samples` for repetitions:
+
+```bash
+cargo xtask perf compare gui-startup --baseline-editor "$GNU" \
+  --candidate-editor target/release/neomacs --samples 10
+```
+
+The compositor's own latency after the frame is handed over is outside both
+editors' numbers. This row is not in the standard suite until it has a
+measured baseline.
 
 ## `process-output-carryover`
 

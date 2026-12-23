@@ -249,6 +249,13 @@ impl Buffer {
         MeasuredReplaceEdit::new(self.replace_measured_region_lisp_string(old_range, text))
     }
 
+    fn replace_measured_region_identity_edit(
+        &mut self,
+        old_range: TextEditRange,
+    ) -> MeasuredReplaceEdit {
+        MeasuredReplaceEdit::new(self.execute_identity_replace_text_range(old_range))
+    }
+
     /// Delete an Emacs-byte range.
     ///
     /// Adjusts point, mark, markers, and the narrowing boundary.
@@ -779,6 +786,23 @@ impl BufferManager {
         // DIVERGENCES.md 47.
         self.execute_shared_text_edit(id, |buffer| {
             let edit = buffer.replace_measured_region_lisp_string_edit(range, text);
+            Some(SharedTextEditOutcome::edited(
+                edit.new_extent(),
+                SharedTextEditMetadata::Replace(edit),
+            ))
+        })
+    }
+
+    pub(in crate::buffer) fn replace_buffer_measured_region_identity_raw(
+        &mut self,
+        id: BufferId,
+        range: TextEditRange,
+    ) -> Option<TextExtent> {
+        if range.is_empty() {
+            return Some(TextExtent::ZERO);
+        }
+        self.execute_shared_text_edit(id, |buffer| {
+            let edit = buffer.replace_measured_region_identity_edit(range);
             Some(SharedTextEditOutcome::edited(
                 edit.new_extent(),
                 SharedTextEditMetadata::Replace(edit),

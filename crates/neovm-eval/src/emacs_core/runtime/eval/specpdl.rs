@@ -2256,7 +2256,7 @@ impl Context {
                             guard.context().sf_progn_value(cleanup)
                         } else {
                             // VM path: callable (bytecode function)
-                            guard.context().apply(cleanup, vec![])
+                            guard.context().apply(cleanup, super::LispArgVec::new())
                         }
                     };
                     self.lexenv = saved_lexenv;

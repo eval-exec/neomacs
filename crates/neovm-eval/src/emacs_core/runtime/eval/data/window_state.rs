@@ -5700,7 +5700,138 @@ impl WindowDisplaySnapshotFreshness {
     }
 }
 
+/// Shifted body geometry projected from an accepted [`WindowDisplaySnapshot`]
+/// without re-running layout. Passed to
+/// [`WindowDisplaySnapshot::project_shifted_body`].
+#[derive(Clone, Debug)]
+pub struct ShiftedBodyProjection {
+    pub rows: Vec<DisplayRowSnapshot>,
+    pub body_rows: Vec<PresentedBodyRowSnapshot>,
+    pub points: Vec<DisplayPointSnapshot>,
+    pub point_rows: Option<DisplayPointRows>,
+    pub display_strings: PresentedWindowDisplayStrings,
+    pub invisible_entry_starts: Vec<LispCharPos1>,
+}
+
 impl WindowDisplaySnapshot {
+    /// Construct a `GUI_ROW_GEOMETRY_ONLY` snapshot for `window_id` and `rows`,
+    /// exhaustively naming every field so adding a field to
+    /// [`WindowDisplaySnapshot`] forces an explicit decision at compile time.
+    pub fn gui_row_geometry_only(window_id: WindowId, rows: Vec<DisplayRowSnapshot>) -> Self {
+        Self {
+            window_id,
+            content_kind: SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY,
+            cell_origin: Default::default(),
+            regions: Default::default(),
+            regions_materialized: false,
+            body_rows: Vec::new(),
+            text_area_left_offset: 0,
+            mode_line_height: 0,
+            header_line_height: 0,
+            tab_line_height: 0,
+            chrome_strings: Default::default(),
+            display_strings: Default::default(),
+            logical_cursor: None,
+            logical_cursor_dimensions: None,
+            phys_cursor: None,
+            points: Vec::new(),
+            point_rows: None,
+            rows,
+            eob_overlay_motion: Default::default(),
+            trailing_newline_ascent: None,
+            line_number_cols: 0,
+            line_number_pixel_width: 0,
+            line_number_row_capacity: 0,
+            buffer_modiff: None,
+            layout_freshness: None,
+            display_when_status: Default::default(),
+            fontified_span_memo: Default::default(),
+            invisible_entry_starts: Vec::new(),
+            full_points_from_row: None,
+            posn_matrix: None,
+            #[cfg(any(test, feature = "redisplay-test-policy"))]
+            test_posn_object_extent_mode: None,
+            window_end_record: None,
+        }
+    }
+
+    /// Project a shifted body view from this snapshot, exhaustively naming
+    /// every field so adding a field to [`WindowDisplaySnapshot`] forces an
+    /// explicit preserve-vs-reset decision at compile time.
+    pub fn project_shifted_body(&self, projected: ShiftedBodyProjection) -> Self {
+        let Self {
+            window_id,
+            content_kind,
+            cell_origin,
+            regions,
+            regions_materialized,
+            body_rows: _,
+            text_area_left_offset,
+            mode_line_height,
+            header_line_height,
+            tab_line_height,
+            chrome_strings: _,
+            display_strings: _,
+            logical_cursor: _,
+            logical_cursor_dimensions: _,
+            phys_cursor: _,
+            points: _,
+            point_rows: _,
+            rows: _,
+            eob_overlay_motion: _,
+            trailing_newline_ascent: _,
+            line_number_cols,
+            line_number_pixel_width,
+            line_number_row_capacity,
+            buffer_modiff,
+            layout_freshness: _,
+            display_when_status,
+            fontified_span_memo: _,
+            invisible_entry_starts: _,
+            full_points_from_row: _,
+            posn_matrix: _,
+            #[cfg(any(test, feature = "redisplay-test-policy"))]
+            test_posn_object_extent_mode,
+            window_end_record: _,
+        } = self;
+
+        Self {
+            window_id: *window_id,
+            content_kind: *content_kind,
+            cell_origin: *cell_origin,
+            regions: *regions,
+            regions_materialized: *regions_materialized,
+            body_rows: projected.body_rows,
+            text_area_left_offset: *text_area_left_offset,
+            mode_line_height: *mode_line_height,
+            header_line_height: *header_line_height,
+            tab_line_height: *tab_line_height,
+            chrome_strings: Default::default(),
+            display_strings: projected.display_strings,
+            logical_cursor: None,
+            logical_cursor_dimensions: None,
+            phys_cursor: None,
+            points: projected.points,
+            point_rows: projected.point_rows,
+            rows: projected.rows,
+            eob_overlay_motion: Default::default(),
+            trailing_newline_ascent: None,
+            line_number_cols: *line_number_cols,
+            line_number_pixel_width: *line_number_pixel_width,
+            line_number_row_capacity: *line_number_row_capacity,
+            buffer_modiff: *buffer_modiff,
+            layout_freshness: None,
+            display_when_status: *display_when_status,
+            fontified_span_memo: Default::default(),
+            invisible_entry_starts: projected.invisible_entry_starts,
+            full_points_from_row: None,
+            posn_matrix: None,
+            #[cfg(any(test, feature = "redisplay-test-policy"))]
+            test_posn_object_extent_mode: *test_posn_object_extent_mode,
+            window_end_record: None,
+        }
+    }
+
     /// Look up the cumulative source-position span through `target_row` in
     /// $O(\log R)$ time after one lazy $O(R)$ build for this snapshot's `rows`.
     #[doc(hidden)]

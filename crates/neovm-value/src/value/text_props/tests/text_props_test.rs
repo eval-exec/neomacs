@@ -3627,3 +3627,99 @@ fn admitted_syntax_run_end_keeps_the_neutral_exposure_checks() {
     );
     assert_ne!(admitted, SyntaxPropertyRunEnd::Private(cap));
 }
+
+#[test]
+fn apply_property_plist_single_pass_matches_sequential_and_preserves_invariants() {
+    let a = Value::symbol("dired-filename");
+    let b = Value::symbol("mouse-face");
+    let c = Value::symbol("help-echo");
+    let syn = Value::symbol("syntax-table");
+    let props = [
+        (a, Value::T),
+        (b, Value::symbol("highlight")),
+        (c, Value::string("visit")),
+    ];
+
+    for application in [
+        PropertyPlistApplication::AddProperties,
+        PropertyPlistApplication::PreserveSuppliedOrder,
+    ] {
+        let mut batched = TextPropertyTable::new();
+        let mut sequential = TextPropertyTable::new();
+        let object_len = CharLen::new(20);
+        let range = CharRange::from_usize(4, 14);
+
+        let changed = batched.apply_property_plist_for_object_char_len(
+            range,
+            object_len,
+            &props,
+            application,
+        );
+        assert!(changed);
+        match application {
+            PropertyPlistApplication::AddProperties => {
+                for &(name, value) in &props {
+                    sequential.put_property_for_object_char_len(range, object_len, name, value);
+                }
+            }
+            PropertyPlistApplication::PreserveSuppliedOrder => {
+                for &(name, value) in props.iter().rev() {
+                    sequential.put_property_for_object_char_len(range, object_len, name, value);
+                }
+            }
+        }
+
+        for pos in 0..20 {
+            let p = CharPos0::new(pos);
+            let got = plist_pairs(batched.expose_properties_plist_at_char_pos(p));
+            let want = plist_pairs(sequential.expose_properties_plist_at_char_pos(p));
+            assert_eq!(got, want, "pos={pos} application={application:?}");
+        }
+
+        // Re-applying an identical distinct plist inside [6, 10) must not split
+        // the existing [4, 14) interval or report a change.
+        let runs_before = batched.intervals.runs().len();
+        let changed_again = batched.apply_property_plist_for_object_char_len(
+            CharRange::from_usize(6, 10),
+            object_len,
+            &props,
+            application,
+        );
+        assert!(!changed_again);
+        assert_eq!(batched.intervals.runs().len(), runs_before);
+    }
+
+    // Duplicate keys fall back cleanly to sequential semantics.
+    let dup_props = [(a, Value::fixnum(1)), (b, Value::T), (a, Value::fixnum(2))];
+    let mut dup_table = TextPropertyTable::new();
+    dup_table.apply_property_plist_for_object_char_len(
+        CharRange::from_usize(2, 8),
+        CharLen::new(10),
+        &dup_props,
+        PropertyPlistApplication::AddProperties,
+    );
+    assert_eq!(
+        dup_table.get_property_at_char_pos(CharPos0::new(4), a),
+        Some(Value::fixnum(2))
+    );
+    assert_eq!(
+        dup_table.get_property_at_char_pos(CharPos0::new(4), b),
+        Some(Value::T)
+    );
+
+    // Syntax-relevant property inside a distinct batch updates syntax_prop_tick
+    // and syntax_prop_run_end truthfully.
+    let mut syn_table = TextPropertyTable::new();
+    let tick_before = syn_table.syntax_prop_tick;
+    syn_table.apply_property_plist_for_object_char_len(
+        CharRange::from_usize(5, 9),
+        CharLen::new(15),
+        &[(a, Value::T), (syn, Value::T)],
+        PropertyPlistApplication::AddProperties,
+    );
+    assert!(syn_table.syntax_prop_tick > tick_before);
+    assert_eq!(
+        syn_table.syntax_prop_run_end(CharPos0::new(0), CharPos0::new(15)),
+        SyntaxPropertyRunEnd::Private(CharPos0::new(5))
+    );
+}

@@ -1795,6 +1795,25 @@ impl<'a> LoadDecoder<'a> {
         let ptr = header as *const ByteCodeObj;
         if slot == ByteCodeSlotObject::Constants {
             neovm_value::tagged::mutate::mark_vector_as_bytecode_constants(object);
+            // If a dumped bytecode object's constants vector was already
+            // mutated before dump (or differs from `data.constants()`), mark
+            // the mutation epoch dirty so interpreter fast paths consult the
+            // live `slot_objects.constants` vector.
+            let differs = unsafe {
+                let obj_ref = &*ptr;
+                object
+                    .as_veclike_ptr()
+                    .is_some_and(|h| (*h).has_mutated_bytecode_constants())
+                    || (!obj_ref.data.is_pdump_stub()
+                        && object.as_vector_data().is_some_and(|items| {
+                            let pool = obj_ref.data.constants().as_slice();
+                            items.len() != pool.len()
+                                || items.iter().zip(pool).any(|(a, b)| a.bits() != b.bits())
+                        }))
+            };
+            if differs {
+                neovm_value::tagged::mutate::note_bytecode_constants_epoch_dirty();
+            }
         }
         // SAFETY: the type test established a live byte-code object. The
         // slot words are atomics. Caller guarantees this runs pre-publish.
@@ -3169,11 +3188,9 @@ pub(crate) unsafe fn materialize_bytecode_from_extras_at(value: Value) -> ByteCo
         } else {
             header.docstring_size as usize
         };
-        load_lisp_string(&super::types::DumpLispString {
-            data: bytes[cursor..cursor + doc_len].to_vec(),
-            size: header.docstring_size as usize,
-            size_byte,
-        })
+        let mut data = Vec::with_capacity(doc_len + 1);
+        data.extend_from_slice(&bytes[cursor..cursor + doc_len]);
+        LispString::from_dump(data, header.docstring_size as usize, size_byte)
     });
 
     let gnu_bytecode_bytes = (flags & BC_FLAG_HAS_GNU != 0).then(|| {

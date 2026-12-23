@@ -132,6 +132,9 @@ const NEOVM_JIT_SHIM_NAMES: &[&str] = &[
     // `.so` may import it: appended AFTER the frozen ABI26 prefix and the
     // ABI31 collection block so no existing index moves.
     "neovm_jit_fboundp_spec",
+    // Fast GC-free CallBuiltinSym point-motion shim (`forward-char`,
+    // `backward-char`, `goto-char`): appended AFTER ABI52 so no existing index moves.
+    "neovm_jit_cbsym_move",
 ];
 
 // The AOT selections below are indices into the one name list above, so a
@@ -244,3 +247,6 @@ const fn aot_shim_index(name: &str) -> usize {
 
 #[allow(dead_code)] // this file is also included by build scripts
 const NEOVM_JIT_AOT_FBOUNDP_SHIM_INDEX: usize = aot_shim_index("neovm_jit_fboundp_spec");
+
+#[allow(dead_code)] // this file is also included by build scripts
+const NEOVM_JIT_AOT_CBSYM_MOVE_SHIM_INDEX: usize = aot_shim_index("neovm_jit_cbsym_move");

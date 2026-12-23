@@ -835,15 +835,7 @@ fn directory_files_with_decoder(
         ctx.maybe_quit().map_err(DirectoryFilesError::Flow)?;
         if let Some(pattern) = match_regex {
             let matched = syntax
-                .search(
-                    ctx.variables(),
-                    &ctx.edit.buffers,
-                    pattern,
-                    &name,
-                    neovm_text::emacs_core::regex::SearchedString::Owned(name.clone()),
-                    0,
-                    false,
-                )
+                .search_start(ctx.variables(), &ctx.edit.buffers, pattern, &name, 0, false)
                 .map_err(|error| match error {
                     neovm_eval::emacs_core::builtins::search::FastStringMatchError::Regexp(msg) => {
                         DirectoryFilesError::InvalidRegexp(format!(

@@ -31,9 +31,10 @@ pub struct WindowLayoutQuery {
     /// source buffer. Keeping this conversion inside the layout transaction
     /// prevents a caller from combining a new end record with an old buffer Z.
     end: LispCharPos1,
-    /// Boxed so the query stays pointer-sized: a snapshot is over a kilobyte
-    /// and would otherwise dominate every enum that carries this query.
-    geometry: Option<Box<WindowDisplaySnapshot>>,
+    /// Shared via `Arc` so published-snapshot and `QueryCache` hits return the
+    /// snapshot in O(1) without deep-cloning per-character `DisplayPoint`s,
+    /// while keeping `WindowLayoutQuery` pointer-sized.
+    geometry: Option<std::sync::Arc<WindowDisplaySnapshot>>,
 }
 
 /// The display walk's extent, independent of the live viewport. Measurement
@@ -205,7 +206,14 @@ impl WindowLayoutQuery {
     pub fn new(end: LispCharPos1, geometry: Option<WindowDisplaySnapshot>) -> Self {
         Self {
             end,
-            geometry: geometry.map(Box::new),
+            geometry: geometry.map(std::sync::Arc::new),
+        }
+    }
+
+    pub fn new_shared(end: LispCharPos1, geometry: std::sync::Arc<WindowDisplaySnapshot>) -> Self {
+        Self {
+            end,
+            geometry: Some(geometry),
         }
     }
 
@@ -217,8 +225,12 @@ impl WindowLayoutQuery {
         self.geometry.as_deref()
     }
 
+    pub fn into_geometry_shared(self) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
+        self.geometry
+    }
+
     pub fn into_geometry(self) -> Option<WindowDisplaySnapshot> {
-        self.geometry.map(|geometry| *geometry)
+        self.geometry.map(std::sync::Arc::unwrap_or_clone)
     }
 }
 

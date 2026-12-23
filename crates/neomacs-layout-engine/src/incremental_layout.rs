@@ -415,6 +415,10 @@ pub struct RetainedWindowKey {
     /// Per-window fail-closed structural fingerprint of `window.display_table`
     /// (`set-window-display-table` + in-place `aset` / glyph-vector edits).
     pub window_display_table: neovm_core::window::DisplayVarFingerprint,
+    /// Per-buffer fail-closed structural fingerprint of `face-remapping-alist`
+    /// (catches both rebindings and in-place `setcar`/`setcdr` without storing
+    /// raw unrooted `Value::bits()`).
+    pub face_remapping_alist: neovm_core::window::DisplayVarFingerprint,
 }
 
 /// GNU `gui_set_line_spacing` (`src/frame.c:5516-5570`): convert a frame's
@@ -531,6 +535,7 @@ impl RetainedWindowKey {
         };
         if !same_fp(self.display_vars, other.display_vars)
             || !same_fp(self.window_display_table, other.window_display_table)
+            || !same_fp(self.face_remapping_alist, other.face_remapping_alist)
         {
             return false;
         }
@@ -540,6 +545,8 @@ impl RetainedWindowKey {
         rhs.display_vars = DisplayVarFingerprint::Cached(0);
         lhs.window_display_table = DisplayVarFingerprint::Cached(0);
         rhs.window_display_table = DisplayVarFingerprint::Cached(0);
+        lhs.face_remapping_alist = DisplayVarFingerprint::Cached(0);
+        rhs.face_remapping_alist = DisplayVarFingerprint::Cached(0);
         lhs == rhs
     }
 
@@ -683,6 +690,8 @@ impl RetainedWindowKey {
             window_display_table: evaluator.window_display_table_fingerprint_by_window(
                 neovm_core::window::WindowId(p.window_id as u64),
             ),
+            face_remapping_alist: evaluator
+                .buffer_face_remapping_alist_fingerprint(neovm_core::buffer::BufferId(p.buffer_id)),
         }
     }
 
@@ -758,6 +767,7 @@ impl RetainedWindowKey {
             && prev.overlay_modified_tick == curr.overlay_modified_tick
             && prev.overlay_arrows == curr.overlay_arrows
             && prev.window_display_table == curr.window_display_table
+            && prev.face_remapping_alist == curr.face_remapping_alist
     }
 
     /// Whether a window may take the pure-scroll fast path: every layout input is
@@ -878,6 +888,7 @@ impl RetainedWindowKey {
             face_change_count,
             display_vars,
             window_display_table,
+            face_remapping_alist,
         )
     }
 }
@@ -1082,6 +1093,10 @@ pub struct CursorOnlyReplay {
     pub(crate) window_start: i64,
     /// Sealed frame-face generation that owns every ID in `body_rows`.
     pub(crate) face_generation: FrameFaceGeneration,
+    /// Realized line-number gutter pixel width from the retained snapshot so
+    /// `CursorOnlyReplay` preserves `line_number_pixel_width` across unchanged
+    /// frames.
+    pub(crate) reused_line_number_pixel_width: i64,
 }
 
 /// Accepted semantic cursor authority, including a measured extent when known.
@@ -1203,6 +1218,10 @@ pub struct ScrollReplay {
     pub(crate) edit: bool,
     /// Sealed frame-face generation that owns every ID in `reused_rows`.
     pub(crate) face_generation: FrameFaceGeneration,
+    /// Realized line-number prefix pixel width (`WindowDisplaySnapshot::line_number_pixel_width`)
+    /// carried from the retained snapshot so pure-reuse replays preserve it even
+    /// when zero exposed rows are walked.
+    pub(crate) reused_line_number_pixel_width: i64,
 }
 
 /// Exact matrix-row identities reused by one accepted incremental replay.
@@ -2391,6 +2410,7 @@ impl RetainedWindowMatrix {
             ordinary_cursor_source: None,
             window_start: self.key.window_start,
             face_generation: self.face_generation,
+            reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
         })
     }
 
@@ -2460,14 +2480,30 @@ impl RetainedWindowMatrix {
             // A damage bound is supplied only by the checked face-overlay
             // entry point above; ordinary scrolling keeps its existing
             // eligibility rules. Changing `vscroll` requires a guaranteed GUI
-            // non-minibuffer `VscrollChange::ContentShift`, materialized window
-            // regions so bottom clipping is exact, and no line numbers in
-            // `GlyphArea::Text` (GNU `src/xdisp.c:21830`).
+            // non-minibuffer `VscrollChange::ContentShift` and materialized
+            // window regions so bottom clipping is exact. With
+            // `display-line-numbers` enabled (GNU `src/xdisp.c:21830`,
+            // `25559-25605`), only pure `vscroll` shifts in `Absolute` mode
+            // with unchanged `window_start` and `point` are eligible: the
+            // line-number width, current-line face, and every retained row's
+            // prefix glyphs are invariant, and any newly exposed bottom row
+            // initializes its logical line number from `walk_start`.
+            let vscroll_line_numbers_ok = match curr.display_line_numbers {
+                crate::types::DisplayLineNumbersMode::Off => true,
+                crate::types::DisplayLineNumbersMode::Absolute => {
+                    curr.window_start == self.key.window_start
+                        && curr.point == self.key.point
+                        && (curr.smallest_opened_font_height.is_none()
+                            || curr.glyph_matrix_rows.is_some())
+                }
+                crate::types::DisplayLineNumbersMode::Relative
+                | crate::types::DisplayLineNumbersMode::Visual => false,
+            };
             (face_damage.is_some() || RetainedWindowKey::scroll_eligible(&self.key, curr))
                 && (vscroll_change.is_unchanged()
                     || (vscroll_shift.is_some()
                         && self.display_snapshot.regions_materialized
-                        && !curr.display_line_numbers.enabled()))
+                        && vscroll_line_numbers_ok))
         };
         if !eligible {
             return None;
@@ -2562,6 +2598,7 @@ impl RetainedWindowMatrix {
                 sync: Some(preparation),
                 edit: false,
                 face_generation: self.face_generation,
+                reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
             });
         }
         let s = body.iter().position(|(_, row)| {
@@ -2766,6 +2803,7 @@ impl RetainedWindowMatrix {
             sync: None,
             edit: false,
             face_generation: self.face_generation,
+            reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
         })
     }
 
@@ -3116,6 +3154,7 @@ impl RetainedWindowMatrix {
                 sync: Some(plan.into()),
                 edit: true,
                 face_generation: self.face_generation,
+                reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
             });
         }
 
@@ -3352,6 +3391,7 @@ impl RetainedWindowMatrix {
                     sync: None,
                     edit: true,
                     face_generation: self.face_generation,
+                    reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
                 });
             }
         }
@@ -3382,6 +3422,7 @@ impl RetainedWindowMatrix {
             sync: None,
             edit: true,
             face_generation: self.face_generation,
+            reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
         })
     }
 }

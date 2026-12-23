@@ -179,7 +179,7 @@ fn bytecode_lazy_set_env_keeps_the_cell_and_drops_the_stale_entry_proof() {
 }
 
 #[test]
-fn bytecode_lazy_iterative_admission_refuses_unverified_oversized_and_rest_code() {
+fn bytecode_lazy_iterative_admission_refuses_unverified_oversized_and_underallocated_rest_code() {
     // An empty Return intentionally returns nil; Pop at entry really underflows.
     let unverified = admission_function(0, 1, vec![136, 135]);
     assert_eq!(unverified.lazy_iterative_admission(0), Some(false));
@@ -190,9 +190,11 @@ fn bytecode_lazy_iterative_admission_refuses_unverified_oversized_and_rest_code(
         vec![192, 135],
     );
     assert_eq!(oversized.lazy_iterative_admission(0), Some(false));
-    let rest = admission_function(128, 2, vec![192, 135]);
-    assert_eq!(rest.lazy_iterative_admission(0), Some(false));
-    for func in [&unverified, &oversized, &rest] {
+    // `&rest` requires an entry slot (`entry_depth = nonrest + 1 = 1`);
+    // a malformed `max_stack = 0` must still be refused permanently.
+    let rest_underallocated = admission_function(128, 0, vec![192, 135]);
+    assert_eq!(rest_underallocated.lazy_iterative_admission(0), Some(false));
+    for func in [&unverified, &oversized, &rest_underallocated] {
         assert!(
             func.lazy_gnu_code()
                 .as_ref()
@@ -202,6 +204,26 @@ fn bytecode_lazy_iterative_admission_refuses_unverified_oversized_and_rest_code(
                 .is_none()
         );
     }
+}
+
+#[test]
+fn bytecode_lazy_iterative_admission_admits_empty_rest_and_defers_nonempty_rest() {
+    // (a &optional b &rest c): required=1, nonrest=2, rest=true -> entry_depth=3.
+    let rest = admission_function((2 << 8) | 128 | 1, 4, vec![192, 135]);
+    let lazy = rest.lazy_gnu_code().as_ref().unwrap();
+    // Calls with extra &rest args (`nargs > nonrest`) bypass iterative entry
+    // without poisoning or eagerly decoding the cell.
+    assert_eq!(rest.lazy_iterative_admission(3), Some(false));
+    assert!(lazy.decoded().is_none());
+    assert!(lazy.iterative_admission().is_none());
+    // Calls within `required..=nonrest` have an empty `nil` &rest slot and are admitted.
+    assert_eq!(rest.lazy_iterative_admission(1), Some(true));
+    assert_eq!(rest.lazy_iterative_admission(2), Some(true));
+    // Calls outside `required..=nonrest` (too few or non-empty &rest) stay refused.
+    assert_eq!(rest.lazy_iterative_admission(0), Some(false));
+    assert_eq!(rest.lazy_iterative_admission(3), Some(false));
+    let range = lazy.iterative_admission().unwrap().unwrap();
+    assert_eq!(range.bounds_for_test(), (1, 2));
 }
 
 #[test]

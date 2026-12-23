@@ -693,6 +693,11 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "LAST_CLIF_SIZE",
         TlsClass::MustReset,
     ),
+    (
+        "neovm-eval/src/emacs_core/runtime/jit/cache.rs",
+        "LAST_CONSTANTS_MUTATION_EPOCH",
+        TlsClass::MustReset,
+    ),
     (BINARY_CENSUS, "LAST_INSTANT", TlsClass::CarrierIntrinsic),
     (
         "neovm-eval/src/emacs_core/runtime/jit/compile/lowering.rs",
@@ -1580,7 +1585,7 @@ const ENCLOSING_TEST_GATES: &[EnclosingTestGate] = &[
     EnclosingTestGate {
         root_file: "neovm-eval/src/lib.rs",
         file: "neovm-eval/src/emacs_core/runtime/jit/aot.rs",
-        line: 5976,
+        line: 5987,
         cfg: "#[cfg(any(test, feature = \"test-support\"))]",
         module: "emacs_core::jit::aot::test_support",
         resolved_files: &[

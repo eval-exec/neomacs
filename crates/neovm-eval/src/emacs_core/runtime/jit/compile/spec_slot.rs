@@ -74,6 +74,7 @@ impl SpecCalleeKind {
             // CallBuiltinSym sites own no slot; their kind never reaches a
             // slot, and would be a builtin's if it did.
             | SpecCalleeKind::CbsymTierA { .. }
+            | SpecCalleeKind::CbsymFastMove { .. }
             | SpecCalleeKind::CbsymTierB => SpecSlotKind::Subr,
             SpecCalleeKind::Source | SpecCalleeKind::Constant => SpecSlotKind::Source,
         }

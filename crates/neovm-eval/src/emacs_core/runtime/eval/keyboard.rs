@@ -3315,6 +3315,48 @@ struct MousePosnMetrics {
     anchor_y: Option<i64>,
 }
 
+/// Coordinate comparison precision for matching a cached
+/// `PresentedMouseObservation` against an incoming pointer event.
+#[derive(Clone, Copy, Debug)]
+enum PresentedCoordMatch {
+    /// Bit-exact `f32` match (pointer press, drag edge, glyph bounds).
+    ExactF32(f32, f32),
+    /// Rounded integer pixel match (`help-echo` lookup).
+    RoundedI64(i64, i64),
+}
+
+/// Result of validating `kboard.presented_mouse_observation` against a frame's
+/// active presentation AND live window tree (`Window::is_leaf`).
+enum PresentedHitLookup {
+    /// No active-presentation observation matches `(frame, coords)`, or `hit` is `None`.
+    Absent,
+    /// Active presentation hit a frame-level region (`region.window().is_none()`).
+    FrameRegion {
+        presentation: u64,
+        hit: neomacs_display_protocol::PresentedHit,
+    },
+    /// Active presentation hit a window that is still a live leaf on `frame`.
+    LiveWindow {
+        presentation: u64,
+        hit: neomacs_display_protocol::PresentedHit,
+        window_id: neovm_edit::emacs_core::display_metrics::WindowId,
+    },
+    /// Active presentation hit a window that has been deleted (or is no longer
+    /// a live leaf) on `frame`.
+    DeletedWindow,
+}
+
+/// Outcome of resolving a mouse position from the active presentation.
+enum PresentedMousePosition {
+    /// Resolved against a live window or frame-level region in the active presentation.
+    Resolved(Value),
+    /// The active presentation hit a window deleted from `frame`'s live tree;
+    /// fall through to live `frame.coordinate_hit` (matching GNU `window_from_coordinates`).
+    StaleDeletedWindow,
+    /// No matching active presentation observation for `(frame_id, x, y)`.
+    NoObservation,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct MousePosnDescriptor {
     window_or_frame: Value,
@@ -8303,11 +8345,45 @@ impl crate::emacs_core::eval::Context {
             // GNU starts the idle epoch only for an unbounded read. A timed
             // Lisp `read-char` must not recursively activate idle timers, but
             // the command loop's unbounded read does (`keyboard.c:2869-2875`).
-            // Even without host input, watches, or live processes (e.g. batch
-            // mode with `/dev/null` stdin), GNU enters
-            // `wait_reading_process_output` with no timeout (`keyboard.c:4149`)
-            // and blocks for input/timers rather than returning synthetic EOF.
+            // In `HostInputMode::BatchBlocking` (real CLI `--batch` process),
+            // GNU enters `wait_reading_process_output` with no timeout
+            // (`keyboard.c:4149`) and blocks for input/timers rather than
+            // returning synthetic EOF. In `HostInputMode::DetachedEof`
+            // (embedded/unit `Context` with no host channel, or after terminal
+            // disconnect), service pending timers via the unified QSBR-safe
+            // wait path and return EOF (`Ok(None)`) once no wake source remains.
             idle_policy.start_idle(self);
+
+            let detached_eof_timer_deadline = if deadline.is_none()
+                && self.host_input_mode() == super::host_input::HostInputMode::DetachedEof
+                && !crate::emacs_core::builtins::has_active_file_notify_watches()
+                && !crate::emacs_core::eval::lifecycle::dbusbind_has_active_watches()
+                && self.processes.live_process_ids().is_empty()
+            {
+                let next_timer_timeout = [
+                    crate::emacs_core::eval::hooks_proof::timer::next_ordinary_gnu_timer_timeout_before(self),
+                    crate::emacs_core::eval::hooks_proof::timer::next_idle_gnu_timer_timeout(self),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
+                match next_timer_timeout {
+                    None => {
+                        idle_policy.stop_idle(self);
+                        return Ok(None);
+                    }
+                    Some(timer_timeout) if timer_timeout.is_zero() => {
+                        crate::emacs_core::eval::hooks_proof::wait::service_timers_without_redisplay(
+                            self,
+                        )?;
+                        continue;
+                    }
+                    Some(timer_timeout) => std::time::Instant::now()
+                        .checked_add(timer_timeout.min(std::time::Duration::from_millis(50))),
+                }
+            } else {
+                None
+            };
 
             // `auto-save-timeout` is not a Lisp idle timer. GNU computes it
             // inside `read_char`, then folds the resulting `sit_for` deadline
@@ -8323,6 +8399,7 @@ impl crate::emacs_core::eval::Context {
                 self.display_idle_maintenance_deadline(command_input, timeout.is_some())?;
             let wait_deadline = [
                 deadline,
+                detached_eof_timer_deadline,
                 idle_auto_save_deadline,
                 key_echo_deadline,
                 display_idle_deadline,
@@ -8590,31 +8667,23 @@ impl crate::emacs_core::eval::Context {
         y: i64,
     ) -> Option<Value> {
         let frame = self.frames.get(frame_id)?;
-        let observation = self
-            .command_loop
-            .keyboard
-            .kboard
-            .presented_mouse_observation
-            .filter(|observation| {
-                observation.frame_id == frame_id.0
-                    && observation.x.round() as i64 == x
-                    && observation.y.round() as i64 == y
-                    && frame.active_presentation().map(|id| id.get())
-                        == Some(observation.presentation)
-            });
-        let (window_id, buffer_position) = if let Some(observation) = observation {
-            let hit = observation.hit?;
-            match hit.region().kind() {
+        let (window_id, buffer_position, presented_generation) = match Self::lookup_presented_hit(
+            frame,
+            PresentedCoordMatch::RoundedI64(x, y),
+            self,
+        ) {
+            PresentedHitLookup::LiveWindow {
+                presentation,
+                hit,
+                window_id,
+            } => match hit.region().kind() {
                 neomacs_display_protocol::PresentedRegionKind::TextBody => {
-                    let window = hit.region().window()?;
-                    let window_id =
-                        neovm_edit::emacs_core::display_metrics::WindowId(window.get() as u64);
                     match frame.active_window_presentation(window_id)? {
                         crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
                         crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
                     }
                     let position = hit.text_position()?;
-                    (window_id, position.buffer_position())
+                    (window_id, position.buffer_position(), Some(presentation))
                 }
                 neomacs_display_protocol::PresentedRegionKind::HeaderLine
                 | neomacs_display_protocol::PresentedRegionKind::ModeLine
@@ -8625,9 +8694,6 @@ impl crate::emacs_core::eval::Context {
                     // and stretches carrying `'help-echo`), clamping the lookup index to
                     // `min(charpos, SCHARS(string) - 1)` while preserving `charpos` in
                     // the emitted `help-echo` event.
-                    let window = hit.region().window()?;
-                    let window_id =
-                        neovm_edit::emacs_core::display_metrics::WindowId(window.get() as u64);
                     match frame.active_window_presentation(window_id)? {
                         crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_) => {}
                         crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::GeometryOnly(_) => return None,
@@ -8636,7 +8702,7 @@ impl crate::emacs_core::eval::Context {
                     if window_ref
                         .display()
                         .and_then(|display| display.redisplay_output())
-                        .is_some_and(|output| output.generation.get() != observation.presentation)
+                        .is_some_and(|output| output.generation.get() != presentation)
                     {
                         return None;
                     }
@@ -8675,38 +8741,45 @@ impl crate::emacs_core::eval::Context {
                     ));
                 }
                 _ => return None,
-            }
-        } else if frame.effective_window_system().is_some() && frame.active_presentation().is_some()
-        {
-            // GUI pointer observations are delivered from the renderer's exact
-            // presentation. Missing/mismatched observations must not silently
-            // fall back to mutable live-window arithmetic.
-            return None;
-        } else {
-            // GNU's `note_mouse_highlight` asks `window_from_coordinates` for
-            // the window and the part before it looks anything up
-            // (src/xdisp.c), and a mode-line or header-line `help-echo` comes
-            // from `mode_line_string`'s glyph rather than from a buffer
-            // position. Only a coordinate the classifier placed outside the
-            // chrome lines has a position to read a text property at.
-            let hit = frame.coordinate_hit(x, y)?;
-            let crate::emacs_core::eval::data::window_state::WindowCoordinate::Buffer {
-                at, ..
-            } = hit.coordinate
-            else {
+            },
+            PresentedHitLookup::FrameRegion { .. } | PresentedHitLookup::DeletedWindow => {
                 return None;
-            };
-            let snapshot = frame.redisplay_snapshot(hit.window)?;
-            let point = snapshot.point_at_coords(at)?;
-            (hit.window, point.buffer_pos.as_i64())
+            }
+            PresentedHitLookup::Absent => {
+                if frame.effective_window_system().is_some()
+                    && frame.active_presentation().is_some()
+                {
+                    // GUI pointer observations are delivered from the renderer's exact
+                    // presentation. Missing/mismatched observations must not silently
+                    // fall back to mutable live-window arithmetic.
+                    return None;
+                }
+                // GNU's `note_mouse_highlight` asks `window_from_coordinates` for
+                // the window and the part before it looks anything up
+                // (src/xdisp.c), and a mode-line or header-line `help-echo` comes
+                // from `mode_line_string`'s glyph rather than from a buffer
+                // position. Only a coordinate the classifier placed outside the
+                // chrome lines has a position to read a text property at.
+                let hit = frame.coordinate_hit(x, y)?;
+                let crate::emacs_core::eval::data::window_state::WindowCoordinate::Buffer {
+                    at,
+                    ..
+                } = hit.coordinate
+                else {
+                    return None;
+                };
+                let snapshot = frame.redisplay_snapshot(hit.window)?;
+                let point = snapshot.point_at_coords(at)?;
+                (hit.window, point.buffer_pos.as_i64(), None)
+            }
         };
         let window = frame.find_window(window_id)?;
         let buffer_id = window.buffer_id()?;
-        if let Some(observation) = observation
+        if let Some(presented_gen) = presented_generation
             && window
                 .display()
                 .and_then(|display| display.redisplay_output())
-                .is_some_and(|output| output.generation.get() != observation.presentation)
+                .is_some_and(|output| output.generation.get() != presented_gen)
         {
             // A newer prepared output can be accurate without being visible.
             // Its source stamp cannot authorize an older renderer-active hit.
@@ -8905,7 +8978,6 @@ impl crate::emacs_core::eval::Context {
         };
         let px = x.round() as i64;
         let py = y.round() as i64;
-        let presentation_id = frame.active_presentation().map(|id| id.get());
         let fine_grained = self.mouse_fine_grained_tracking_enabled();
 
         if let Some(prev) = frame.last_mouse_glyph
@@ -8919,31 +8991,29 @@ impl crate::emacs_core::eval::Context {
         let (rx, ry, rw, rh) = if fine_grained {
             (px, py, 1, 1)
         } else {
-            let presented_rect = self
-                .command_loop
-                .keyboard
-                .kboard
-                .presented_mouse_observation
-                .filter(|obs| {
-                    obs.frame_id == frame_id.0
-                        && obs.x.to_bits() == x.to_bits()
-                        && obs.y.to_bits() == y.to_bits()
-                        && presentation_id == Some(obs.presentation)
-                })
-                .and_then(|obs| obs.hit)
-                .and_then(|hit| hit.text_position())
-                .and_then(|point| {
-                    let bounds = point.bounds();
-                    let bx = bounds.x().floor() as i64;
-                    let by = bounds.y().floor() as i64;
-                    let bw = bounds.width().ceil().max(1.0) as i64;
-                    let bh = bounds.height().ceil().max(1.0) as i64;
-                    (px >= bx
-                        && px < bx.saturating_add(bw)
-                        && py >= by
-                        && py < by.saturating_add(bh))
-                    .then_some((bx, by, bw, bh))
-                });
+            let presented_rect = match Self::lookup_presented_hit(
+                frame,
+                PresentedCoordMatch::ExactF32(x, y),
+                self,
+            ) {
+                PresentedHitLookup::LiveWindow { hit, .. } => {
+                    hit.text_position().and_then(|point| {
+                        let bounds = point.bounds();
+                        let bx = bounds.x().floor() as i64;
+                        let by = bounds.y().floor() as i64;
+                        let bw = bounds.width().ceil().max(1.0) as i64;
+                        let bh = bounds.height().ceil().max(1.0) as i64;
+                        (px >= bx
+                            && px < bx.saturating_add(bw)
+                            && py >= by
+                            && py < by.saturating_add(bh))
+                        .then_some((bx, by, bw, bh))
+                    })
+                }
+                PresentedHitLookup::Absent
+                | PresentedHitLookup::FrameRegion { .. }
+                | PresentedHitLookup::DeletedWindow => None,
+            };
             presented_rect.unwrap_or_else(|| {
                 let cw = frame.char_width.max(1.0).round() as i64;
                 let ch = frame.char_height.max(1.0).round() as i64;
@@ -9817,13 +9887,19 @@ impl crate::emacs_core::eval::Context {
             });
         };
 
-        if let Some(position) = Self::make_presented_mouse_position(frame, frame_id, x, y, eval) {
-            return position;
-        }
+        let stale_deleted_window =
+            match Self::resolve_presented_mouse_position(frame, frame_id, x, y, eval) {
+                PresentedMousePosition::Resolved(position) => return position,
+                PresentedMousePosition::StaleDeletedWindow => true,
+                PresentedMousePosition::NoObservation => false,
+            };
 
         let frame_x = x.round() as i64;
         let frame_y = y.round() as i64;
-        if frame.effective_window_system().is_some() && frame.active_presentation().is_some() {
+        if !stale_deleted_window
+            && frame.effective_window_system().is_some()
+            && frame.active_presentation().is_some()
+        {
             return Self::make_frame_mouse_position(frame, frame_x, frame_y, None);
         }
         let frame_height = frame.height as i64;
@@ -9833,10 +9909,21 @@ impl crate::emacs_core::eval::Context {
         let tool_bar_height = i64::from(frame.reserved_tool_bar_height());
         let tab_bar_height = frame.tab_bar_height as i64;
 
+        let is_gui = frame.effective_window_system().is_some();
+        let bar_window_or_frame = if is_gui {
+            Value::make_frame(frame.id.0)
+        } else {
+            Value::NIL
+        };
+
         if menu_bar_height > 0 && frame_y < menu_bar_height {
-            let menu_bar_x = (x / frame.char_width.max(1.0)).floor() as i64;
+            let menu_bar_x = if is_gui {
+                frame_x
+            } else {
+                (x / frame.char_width.max(1.0)).floor() as i64
+            };
             return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::NIL,
+                window_or_frame: bar_window_or_frame,
                 area: Some("menu-bar"),
                 x: menu_bar_x,
                 y: frame_y,
@@ -9853,7 +9940,7 @@ impl crate::emacs_core::eval::Context {
         }
         if tool_bar_height > 0 && frame_y < menu_bar_height + tool_bar_height {
             return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::NIL,
+                window_or_frame: bar_window_or_frame,
                 area: Some("tool-bar"),
                 x: frame_x,
                 y: frame_y - menu_bar_height,
@@ -9870,7 +9957,7 @@ impl crate::emacs_core::eval::Context {
         }
         if tab_bar_height > 0 && frame_y < menu_bar_height + tool_bar_height + tab_bar_height {
             return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::NIL,
+                window_or_frame: bar_window_or_frame,
                 area: Some("tab-bar"),
                 x: frame_x,
                 y: frame_y - menu_bar_height - tool_bar_height,
@@ -10024,13 +10111,78 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
+    /// Validate `kboard.presented_mouse_observation` against `frame`'s active
+    /// presentation AND live window tree (`Window::is_leaf`).
+    ///
+    /// Every consumer of renderer-presented pointer observations routes through
+    /// this single gate so a window deleted on the evaluator side before the
+    /// next frame swap can never leak into mouse event posns, window-edge
+    /// drags, `help-echo` events, or `last_mouse_glyph`.
+    fn lookup_presented_hit(
+        frame: &crate::emacs_core::eval::data::window_state::Frame,
+        coords: PresentedCoordMatch,
+        eval: &Self,
+    ) -> PresentedHitLookup {
+        let Some(observation) = eval
+            .command_loop
+            .keyboard
+            .kboard
+            .presented_mouse_observation
+        else {
+            return PresentedHitLookup::Absent;
+        };
+        let coords_match = match coords {
+            PresentedCoordMatch::ExactF32(x, y) => {
+                observation.x.to_bits() == x.to_bits() && observation.y.to_bits() == y.to_bits()
+            }
+            PresentedCoordMatch::RoundedI64(x, y) => {
+                observation.x.round() as i64 == x && observation.y.round() as i64 == y
+            }
+        };
+        if observation.frame_id != frame.id.0
+            || !coords_match
+            || frame.active_presentation().map(|id| id.get()) != Some(observation.presentation)
+        {
+            return PresentedHitLookup::Absent;
+        }
+        let Some(hit) = observation.hit else {
+            return PresentedHitLookup::Absent;
+        };
+        match hit.region().window() {
+            None => PresentedHitLookup::FrameRegion {
+                presentation: observation.presentation,
+                hit,
+            },
+            Some(raw_window_id) => {
+                let Some(raw_u64) = u64::try_from(raw_window_id.get())
+                    .ok()
+                    .filter(|&id| id != 0)
+                else {
+                    return PresentedHitLookup::DeletedWindow;
+                };
+                let window_id = neovm_edit::emacs_core::display_metrics::WindowId(raw_u64);
+                if frame
+                    .find_window(window_id)
+                    .is_some_and(crate::emacs_core::eval::data::window_state::Window::is_leaf)
+                {
+                    PresentedHitLookup::LiveWindow {
+                        presentation: observation.presentation,
+                        hit,
+                        window_id,
+                    }
+                } else {
+                    PresentedHitLookup::DeletedWindow
+                }
+            }
+        }
+    }
+
     /// The window edge this press took hold of, if it landed on one.
     ///
-    /// Guarded exactly as `make_presented_mouse_position` guards: an
-    /// observation belongs to this press only if it names the same frame, the
-    /// same coordinates and the presentation still on screen. Without that a
-    /// stale observation left by an earlier pointer event would open a drag on
-    /// a press that landed in the text body.
+    /// Guarded by [`Self::lookup_presented_hit`]: an observation belongs to
+    /// this press only if it names the same frame, the same coordinates, the
+    /// presentation still on screen, and a window that is still a live leaf on
+    /// `frame`.
     #[doc(hidden)]
     pub(crate) fn grabbed_window_edge(
         &self,
@@ -10039,23 +10191,18 @@ impl crate::emacs_core::eval::Context {
         y: f32,
         target_frame_id: u64,
     ) -> Option<crate::emacs_core::eval::data::window_edge_drag::WindowEdgeGrab> {
-        let observation = self
-            .command_loop
-            .keyboard
-            .kboard
-            .presented_mouse_observation?;
         let frame_id = self.event_frame_id(target_frame_id)?;
         let frame = self.frames.get(frame_id)?;
-        if observation.frame_id != frame_id.0
-            || observation.x.to_bits() != x.to_bits()
-            || observation.y.to_bits() != y.to_bits()
-            || frame.active_presentation().map(|id| id.get()) != Some(observation.presentation)
+        let hit = match Self::lookup_presented_hit(frame, PresentedCoordMatch::ExactF32(x, y), self)
         {
-            return None;
-        }
+            PresentedHitLookup::LiveWindow { hit, .. } => hit,
+            PresentedHitLookup::FrameRegion { .. }
+            | PresentedHitLookup::Absent
+            | PresentedHitLookup::DeletedWindow => return None,
+        };
         crate::emacs_core::eval::data::window_edge_drag::WindowEdgeGrab::of(
             button,
-            observation.hit?.region().kind(),
+            hit.region().kind(),
         )
     }
 
@@ -10067,19 +10214,37 @@ impl crate::emacs_core::eval::Context {
         y: f32,
         eval: &Self,
     ) -> Option<Value> {
-        let observation = eval
-            .command_loop
-            .keyboard
-            .kboard
-            .presented_mouse_observation?;
-        if observation.frame_id != frame_id
-            || observation.x.to_bits() != x.to_bits()
-            || observation.y.to_bits() != y.to_bits()
-            || frame.active_presentation().map(|id| id.get()) != Some(observation.presentation)
-        {
-            return None;
+        match Self::resolve_presented_mouse_position(frame, frame_id, x, y, eval) {
+            PresentedMousePosition::Resolved(position) => Some(position),
+            PresentedMousePosition::StaleDeletedWindow | PresentedMousePosition::NoObservation => {
+                None
+            }
         }
-        let hit = observation.hit?;
+    }
+
+    fn resolve_presented_mouse_position(
+        frame: &crate::emacs_core::eval::data::window_state::Frame,
+        frame_id: u64,
+        x: f32,
+        y: f32,
+        eval: &Self,
+    ) -> PresentedMousePosition {
+        if frame.id.0 != frame_id {
+            return PresentedMousePosition::NoObservation;
+        }
+        let (presentation, hit, window_id) =
+            match Self::lookup_presented_hit(frame, PresentedCoordMatch::ExactF32(x, y), eval) {
+                PresentedHitLookup::Absent => return PresentedMousePosition::NoObservation,
+                PresentedHitLookup::DeletedWindow => {
+                    return PresentedMousePosition::StaleDeletedWindow;
+                }
+                PresentedHitLookup::FrameRegion { presentation, hit } => (presentation, hit, None),
+                PresentedHitLookup::LiveWindow {
+                    presentation,
+                    hit,
+                    window_id,
+                } => (presentation, hit, Some(window_id)),
+            };
         let region = hit.region();
         // Delegated, not re-derived: `WindowPart::posn` is GNU's own table
         // (src/keyboard.c:5900-5990), and the hand-written copy that used to
@@ -10100,40 +10265,43 @@ impl crate::emacs_core::eval::Context {
                 _ => None,
             },
         };
-        let Some(window_id) = region.window() else {
+        let Some(window_id) = window_id else {
             if area.is_none() {
-                return Some(Self::make_frame_mouse_position(
+                return PresentedMousePosition::Resolved(Self::make_frame_mouse_position(
                     frame,
                     x.round() as i64,
                     y.round() as i64,
                     None,
                 ));
             }
-            return Some(Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::make_frame(frame.id.0),
-                area,
-                x: x.round() as i64,
-                y: y.round() as i64,
-                metrics: MousePosnMetrics {
-                    point: None,
-                    col: None,
-                    row: None,
-                    width: None,
-                    height: None,
-                    anchor_x: None,
-                    anchor_y: None,
+            return PresentedMousePosition::Resolved(Self::mouse_posn_descriptor_value(
+                MousePosnDescriptor {
+                    window_or_frame: Value::make_frame(frame.id.0),
+                    area,
+                    x: x.round() as i64,
+                    y: y.round() as i64,
+                    metrics: MousePosnMetrics {
+                        point: None,
+                        col: None,
+                        row: None,
+                        width: None,
+                        height: None,
+                        anchor_x: None,
+                        anchor_y: None,
+                    },
                 },
-            }));
+            ));
         };
-        let window_id = neovm_edit::emacs_core::display_metrics::WindowId(window_id.get() as u64);
-        let publication = frame.active_presentation_geometry()?;
-        let regions = crate::emacs_core::eval::display_query_hooks::window_regions_at(
+        let Some(publication) = frame.active_presentation_geometry() else {
+            return PresentedMousePosition::NoObservation;
+        };
+        let Some(regions) = crate::emacs_core::eval::display_query_hooks::window_regions_at(
             &publication,
-            crate::emacs_core::eval::data::window_state::PresentationId::new(
-                observation.presentation,
-            ),
+            crate::emacs_core::eval::data::window_state::PresentationId::new(presentation),
             window_id,
-        )?;
+        ) else {
+            return PresentedMousePosition::NoObservation;
+        };
         let outer = regions.outer();
         let origins =
             crate::emacs_core::eval::data::window_state::PosnOrigins::from_regions(&regions);
@@ -10152,11 +10320,16 @@ impl crate::emacs_core::eval::Context {
         // geometry describes an echo buffer, not `w->contents`; matching the
         // publication enum keeps that semantic permission attached to the
         // snapshot instead of reconstructing it with a separate boolean.
-        let metrics = match (
-            frame.active_window_presentation(window_id)?,
-            hit.text_position(),
-        ) {
-            (crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(_), Some(point)) => {
+        let Some(active_window_presentation) = frame.active_window_presentation(window_id) else {
+            return PresentedMousePosition::NoObservation;
+        };
+        let metrics = match (active_window_presentation, hit.text_position()) {
+            (
+                crate::emacs_core::eval::data::window_state::WindowPresentationSnapshot::LiveWindow(
+                    snapshot,
+                ),
+                Some(point),
+            ) => {
                 let bounds = point.bounds();
                 let mut object_dimensions = (
                     bounds.width().round().max(1.0) as i64,
@@ -10166,9 +10339,6 @@ impl crate::emacs_core::eval::Context {
                     && frame.effective_window_system().is_none()
                     && frame.posn_object_extent_mode().enabled()
                 {
-                    let snapshot = frame
-                        .active_window_presentation(window_id)?
-                        .display_snapshot();
                     let output_row = snapshot
                         .body_rows
                         .iter()
@@ -10260,9 +10430,7 @@ impl crate::emacs_core::eval::Context {
                     return None;
                 }
                 let point = hit.text_position()?;
-                let snapshot = frame
-                    .active_window_presentation(window_id)?
-                    .display_snapshot();
+                let snapshot = active_window_presentation.display_snapshot();
                 let output_row = snapshot
                     .body_rows
                     .iter()
@@ -10281,13 +10449,13 @@ impl crate::emacs_core::eval::Context {
                 Some(Value::cons(object, Value::fixnum(i64::from(charpos))))
             });
         let Some(posn_string) = posn_string else {
-            return Some(position);
+            return PresentedMousePosition::Resolved(position);
         };
         let Some(mut parts) = neovm_value::value::list_to_vec(&position) else {
-            return Some(position);
+            return PresentedMousePosition::Resolved(position);
         };
         parts[4] = posn_string;
-        Some(Value::list(parts))
+        PresentedMousePosition::Resolved(Value::list(parts))
     }
 
     #[doc(hidden)]

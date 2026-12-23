@@ -518,37 +518,55 @@ impl VideoSamplingResources {
         packed_bind_group_layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
     ) -> Self {
-        let bi_planar_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Neomacs bi-planar video bind group layout"),
-                entries: &[
-                    texture_layout_entry(0),
-                    texture_layout_entry(1),
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 3,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(
-                                size_of::<VideoColorTransform>() as u64,
-                            ),
-                        },
-                        count: None,
-                    },
-                ],
-            });
+        Self::with_layouts(
+            packed_bind_group_layout,
+            Self::create_bi_planar_bind_group_layout(device),
+            sampler,
+        )
+    }
+
+    /// Sampling resources over layouts the caller made: PACKED for packed
+    /// frames, and BI_PLANAR from [`Self::create_bi_planar_bind_group_layout`].
+    /// A renderer compiles its video pipelines against these same layouts.
+    pub fn with_layouts(
+        packed_bind_group_layout: &wgpu::BindGroupLayout,
+        bi_planar_bind_group_layout: wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) -> Self {
         Self {
             packed_bind_group_layout: packed_bind_group_layout.clone(),
             bi_planar_bind_group_layout,
             sampler: sampler.clone(),
         }
+    }
+
+    /// The bind group layout of a bi-planar (luma + chroma) frame.
+    pub fn create_bi_planar_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Neomacs bi-planar video bind group layout"),
+            entries: &[
+                texture_layout_entry(0),
+                texture_layout_entry(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            size_of::<VideoColorTransform>() as u64
+                        ),
+                    },
+                    count: None,
+                },
+            ],
+        })
     }
 
     pub fn bi_planar_bind_group_layout(&self) -> &wgpu::BindGroupLayout {

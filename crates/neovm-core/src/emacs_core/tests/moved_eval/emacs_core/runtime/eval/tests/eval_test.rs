@@ -1191,6 +1191,102 @@ fn recursive_edit_without_input_receiver_still_runs_noninteractive_top_level() {
 }
 
 #[test]
+fn host_input_mode_batch_blocking_waits_while_detached_returns_eof() {
+    crate::test_utils::init_test_tracing();
+
+    // Default embedded Context starts in DetachedEof: with no pending timers,
+    // unbounded `(read-event)` returns synthetic EOF (`nil`) immediately
+    // without entering the wait loop or yielding to a runnable Lisp thread.
+    let mut ev = crate::test_utils::new_context();
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::DetachedEof
+    );
+    assert_eq!(
+        format_eval_result(&ev.eval_str(
+            r#"(let ((main (current-thread)))
+                 (setq detached-eof-thread-ran nil)
+                 (setq detached-eof-thread
+                       (make-thread
+                        (lambda ()
+                          (setq detached-eof-thread-ran t)
+                          (thread-signal main 'error '("unexpected-detached-wake")))))
+                 (list (read-event) detached-eof-thread-ran))"#
+        )),
+        "OK (nil nil)"
+    );
+    drop(ev);
+
+    // Opting into BatchBlocking (as CLI `--batch` does) mirrors GNU 31.1:
+    // even with an empty `timer-list` and no live processes at entry,
+    // unbounded `(read-event)` enters `wait_for_command_input_with_idle_policy`
+    // rather than returning synthetic EOF. That yields to the runnable Lisp
+    // thread, which spawns a short-lived process whose output wakes the poller
+    // and whose filter throws `'waited` (proving `BatchBlocking` did not
+    // short-circuit to synthetic EOF `nil`).
+    let mut ev = crate::test_utils::new_context();
+    ev.enable_batch_blocking_input();
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::BatchBlocking
+    );
+    let wake_cmd = if cfg!(windows) {
+        r#"("cmd" "/C" "echo x")"#
+    } else {
+        r#"("/bin/sh" "-c" "printf x")"#
+    };
+    assert_eq!(
+        format_eval_result(&ev.eval_str(&format!(
+            r#"(progn
+                 (setq batch-blocking-thread-woke nil)
+                 (setq batch-blocking-thread
+                       (make-thread
+                        (lambda ()
+                          (setq batch-blocking-thread-woke t)
+                          (make-process
+                           :name "batch-blocking-wake"
+                           :command '{wake_cmd}
+                           :filter (lambda (proc _chunk)
+                                     (delete-process proc)
+                                     (throw 'batch-blocking-done 'waited))))))
+                 (catch 'batch-blocking-done
+                   (read-event)))"#
+        ))),
+        "OK waited"
+    );
+    assert_eq!(
+        format_eval_result(
+            &ev.eval_str("(progn (thread-join batch-blocking-thread) batch-blocking-thread-woke)")
+        ),
+        "OK t"
+    );
+    // Verify a host channel transitions BatchBlocking -> Attached, and retract
+    // returns to DetachedEof.
+    let publisher = crate::host_input::HostInputPublisher::install(&mut ev);
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::Attached
+    );
+    drop(publisher);
+    ev.enable_batch_blocking_input();
+    // Still Attached because the receiver slot is still occupied until retracted.
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::Attached
+    );
+    // Reading after sender disconnect triggers display terminal disconnect
+    // (signalling `quit` and retracting the host input channel `Attached -> DetachedEof`).
+    assert_eq!(
+        format_eval_result(&ev.eval_str("(read-event)")),
+        "ERR (quit nil)"
+    );
+    assert_eq!(
+        ev.host_input_mode(),
+        neovm_eval::emacs_core::eval::host_input::HostInputMode::DetachedEof
+    );
+}
+
+#[test]
 fn outer_command_loop_leaves_exit_unmatched_inside_keyboard_macro() {
     crate::test_utils::init_test_tracing();
 
@@ -19147,7 +19243,7 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
     let cold = jit_subr_spec_caller("neo-fixed-return-probe", 1, false);
     #[cfg(debug_assertions)]
     let (_, fast0, _) = jit_subr_spec_counters();
-    for mode in 0..5 {
+    for mode in 0..6 {
         let mut observations = Vec::new();
         for caller in [hot, cold] {
             ev.eval_str(
@@ -19165,10 +19261,20 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
             .expect("return protocol setup");
             let count = ev.specpdl().len();
             let depth = ev.depth_for_test();
-            let result = ev.funcall_general_untraced(caller, vec![Value::fixnum(mode)]);
+            // Mode 4 exercises a genuine caught throw (`catch 'neo-return-tag`);
+            // mode 5 exercises an uncaught throw (GNU `Fthrow` signals `no-catch`
+            // before unwinding, so `signal-hook-function` observes live binding 42).
+            let result = if mode == 4 {
+                ev.set_variable("neo-fixed-caller", caller);
+                ev.eval_str("(catch 'neo-return-tag (funcall neo-fixed-caller 4))")
+            } else {
+                let probe_mode = if mode == 5 { 4 } else { mode };
+                ev.funcall_general_untraced(caller, vec![Value::fixnum(probe_mode)])
+                    .map_err(crate::emacs_core::print::map_flow)
+            };
             assert_eq!(ev.specpdl().len(), count, "mode {mode}: frame cleanup");
             assert_eq!(ev.depth_for_test(), depth, "mode {mode}: depth cleanup");
-            if mode < 2 {
+            if mode < 2 || mode == 4 {
                 assert_eq!(
                     result.as_ref().unwrap().as_utf8_str(),
                     Some("native-result")
@@ -19178,7 +19284,7 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
             } else {
                 assert!(result.is_err(), "non-local return must propagate");
             }
-            let result = format_eval_result(&result.map_err(crate::emacs_core::print::map_flow));
+            let result = format_eval_result(&result);
             let state = ev
                 .eval_str("(list neo-return-binding neo-return-debug neo-return-hook)")
                 .expect("return protocol state");
@@ -19186,6 +19292,7 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
             let expected = match mode {
                 2 => "(7 (exit \"native-result\") nil)",
                 3 => "(7 nil (error (\"native-result\") 42))",
+                5 => "(7 nil (no-catch (neo-return-tag \"native-result\") 42))",
                 _ => "(7 nil nil)",
             };
             assert_eq!(state, expected, "mode {mode}: hooks and restored binding");
@@ -19195,7 +19302,7 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
     }
     #[cfg(debug_assertions)]
     assert!(
-        jit_subr_spec_counters().1 >= fast0 + 5,
+        jit_subr_spec_counters().1 >= fast0 + 6,
         "fixed native calls engaged"
     );
 }

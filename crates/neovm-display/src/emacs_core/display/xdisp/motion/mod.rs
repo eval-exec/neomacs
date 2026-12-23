@@ -1075,7 +1075,8 @@ fn resolve_with_source_projection(
     };
     let outcome = eval.query_window_layout_scope(frame_id, window_id, scope)?;
     let snapshot = match outcome {
-        crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry() {
+        crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry_shared()
+        {
             Some(snapshot) => snapshot,
             None => return Ok(None),
         },

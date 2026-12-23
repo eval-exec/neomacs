@@ -98,10 +98,12 @@ fn folded_scan_kind_matches_the_pattern_shape() {
         FoldedScan::Sparse(Two(b'K', b'k'))
     ));
     // Six bytes: one table load per byte.
-    let FoldedScan::Table(accept) = multibyte("[a-c]x") else {
+    let FoldedScan::Table(table) = multibyte("[a-c]x") else {
         panic!("[a-c]x should scan with a table");
     };
-    let accepted: Vec<u8> = (0..=u8::MAX).filter(|&b| accept[b as usize]).collect();
+    let accepted: Vec<u8> = (0..=u8::MAX)
+        .filter(|&b| table.accept[b as usize])
+        .collect();
     assert_eq!(accepted, b"ABCabc");
     // A leading non-ASCII character needs the decoded character.
     assert!(matches!(multibyte("é"), FoldedScan::PerChar));
@@ -480,9 +482,9 @@ fn lisp_case_folded_search_engages_the_fast_scans() {
                       (list (re-search-forward "(defun \\([a-z]+\\)" nil t)
                             (match-beginning 1)
                             (progn (goto-char (point-max))
-                                   (re-search-backward "(defun" nil t))
+                                   (re-search-backward "(defun\\(?:\\)" nil t))
                             (progn (goto-char (point-min))
-                                   (re-search-forward "(key" nil t))
+                                   (re-search-forward "(key\\(?:\\)" nil t))
                             (string-match "σ" "ς")
                             (string-match "k" (string #x212A)))))"#;
     let eval = |form: &str| {

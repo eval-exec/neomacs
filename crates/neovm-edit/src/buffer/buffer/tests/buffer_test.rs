@@ -440,3 +440,171 @@ fn saved_labeled_markers_track_edits_while_temporarily_widened() {
         "shared saved markers must remain chained and move with the insertion"
     );
 }
+
+#[test]
+fn fast_point_motion_and_char_reads_cover_ascii_multibyte_unibyte_narrow_and_fallbacks() {
+    crate::test_utils::init_test_tracing();
+    let mut mgr = BufferManager::new();
+
+    // 1. Multibyte buffer with ASCII + 2/3/4-byte UTF-8 characters.
+    let id = mgr.create_buffer("fast-move-mb");
+    mgr.set_current(id);
+    mgr.insert_into_buffer(id, "aé中😀z").unwrap();
+    let buf = mgr.current_buffer_mut().unwrap();
+    assert_eq!(
+        buf.goto_lisp_char_fast(LispCharPos1::new(1)),
+        FastPointMoveResult::Moved
+    );
+    assert_eq!(buf.point_lisp_char_pos(), LispCharPos1::new(1));
+    assert_eq!(buf.char_code_after_point(), Some('a' as u32));
+    assert_eq!(buf.char_code_before_point(), None);
+
+    let expected_chars = ['a', 'é', '中', '😀', 'z'];
+    for (idx, &ch) in expected_chars.iter().enumerate() {
+        assert_eq!(buf.char_code_after_point(), Some(ch as u32));
+        assert_eq!(
+            buf.char_code_after_lisp_char_pos(LispCharPos1::new((idx + 1) as i64)),
+            Some(ch as u32)
+        );
+        assert_eq!(buf.step_point_by_chars_fast(1), FastPointMoveResult::Moved);
+        assert_eq!(buf.char_code_before_point(), Some(ch as u32));
+    }
+    assert_eq!(buf.char_code_after_point(), None);
+    // Out-of-bounds forward step must NOT mutate point and must request slow path.
+    let at_end = buf.point_anchor();
+    assert_eq!(
+        buf.step_point_by_chars_fast(1),
+        FastPointMoveResult::NeedsSlowPath
+    );
+    assert_eq!(buf.point_anchor(), at_end);
+
+    // Walk back char-by-char and verify paired (char, byte) anchors stay exact.
+    for &ch in expected_chars.iter().rev() {
+        assert_eq!(buf.step_point_by_chars_fast(-1), FastPointMoveResult::Moved);
+        assert_eq!(buf.char_code_after_point(), Some(ch as u32));
+    }
+    // Out-of-bounds backward step leaves point untouched.
+    let at_beg = buf.point_anchor();
+    assert_eq!(
+        buf.step_point_by_chars_fast(-1),
+        FastPointMoveResult::NeedsSlowPath
+    );
+    assert_eq!(buf.point_anchor(), at_beg);
+
+    // Narrow to middle 3 chars ("é中😀"): byte range [1, 10).
+    buf.narrow_to_emacs_byte_range(EmacsByteRange::from_usize(1, 10));
+    assert_eq!(
+        buf.goto_lisp_char_fast(LispCharPos1::new(1)),
+        FastPointMoveResult::Moved
+    );
+    assert_eq!(buf.point_lisp_char_pos(), LispCharPos1::new(2));
+    assert_eq!(buf.char_code_after_point(), Some('é' as u32));
+    assert_eq!(buf.char_code_before_point(), None);
+    assert_eq!(
+        buf.char_code_after_lisp_char_pos(LispCharPos1::new(1)),
+        None
+    );
+    assert_eq!(
+        buf.char_code_after_lisp_char_pos(LispCharPos1::new(5)),
+        None
+    );
+    assert_eq!(buf.step_point_by_chars_fast(2), FastPointMoveResult::Moved);
+    assert_eq!(buf.char_code_after_point(), Some('😀' as u32));
+
+    // Presence of text properties forces slow path without mutating point.
+    buf.text_props_put_property_in_emacs_byte_range(
+        EmacsByteRange::from_usize(1, 3),
+        Value::symbol("face"),
+        Value::symbol("bold"),
+    );
+    let saved_anchor = buf.point_anchor();
+    assert_eq!(
+        buf.step_point_by_chars_fast(-1),
+        FastPointMoveResult::NeedsSlowPath
+    );
+    assert_eq!(
+        buf.goto_lisp_char_fast(LispCharPos1::new(2)),
+        FastPointMoveResult::NeedsSlowPath
+    );
+    assert_eq!(buf.point_anchor(), saved_anchor);
+
+    // 2. Unibyte buffer with raw bytes >= 0x80.
+    let uni = mgr.create_buffer("fast-move-uni");
+    mgr.set_current(uni);
+    mgr.get_mut(uni).unwrap().set_multibyte_value(false);
+    mgr.get_mut(uni).unwrap().insert_lisp_string(
+        &neovm_value::heap_types::LispString::from_unibyte(vec![b'x', 0x80, 0xFF, b'y']),
+    );
+    let ubuf = mgr.current_buffer_mut().unwrap();
+    assert_eq!(
+        ubuf.goto_lisp_char_fast(LispCharPos1::new(1)),
+        FastPointMoveResult::Moved
+    );
+    for expected in [b'x' as u32, 0x80, 0xFF, b'y' as u32] {
+        assert_eq!(ubuf.char_code_after_point(), Some(expected));
+        assert_eq!(ubuf.step_point_by_chars_fast(1), FastPointMoveResult::Moved);
+        assert_eq!(ubuf.char_code_before_point(), Some(expected));
+    }
+
+    // Overflow displacement (`i64::MIN`) safely declines without mutating point.
+    let saved = ubuf.point_anchor();
+    assert_eq!(
+        ubuf.step_point_by_chars_fast(i64::MIN),
+        FastPointMoveResult::NeedsSlowPath
+    );
+    assert_eq!(ubuf.point_anchor(), saved);
+
+    // 3. Multibyte raw 8-bit bytes (0x3FFF80, 0x3FFFFF) and 5-byte Emacs char (0x3FFF7F).
+    let raw_mb = mgr.create_buffer("fast-move-raw-mb");
+    mgr.set_current(raw_mb);
+    let mut raw_bytes = Vec::new();
+    let expected_codes = [b'a' as u32, 0x3FFF80, 0x3FFFFF, 0x3FFF7F, b'z' as u32];
+    for &code in &expected_codes {
+        let mut enc = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
+        let len = neovm_value::emacs_char::char_string(code, &mut enc);
+        raw_bytes.extend_from_slice(&enc[..len]);
+    }
+    mgr.get_mut(raw_mb).unwrap().insert_lisp_string(
+        &neovm_value::heap_types::LispString::from_emacs_bytes(raw_bytes),
+    );
+    let rbuf = mgr.current_buffer_mut().unwrap();
+    assert_eq!(
+        rbuf.goto_lisp_char_fast(LispCharPos1::new(1)),
+        FastPointMoveResult::Moved
+    );
+    for &code in &expected_codes {
+        assert_eq!(rbuf.char_code_after_point(), Some(code));
+        assert_eq!(rbuf.step_point_by_chars_fast(1), FastPointMoveResult::Moved);
+        assert_eq!(rbuf.char_code_before_point(), Some(code));
+    }
+    for &code in expected_codes.iter().rev() {
+        assert_eq!(rbuf.char_code_before_point(), Some(code));
+        assert_eq!(
+            rbuf.step_point_by_chars_fast(-1),
+            FastPointMoveResult::Moved
+        );
+        assert_eq!(rbuf.char_code_after_point(), Some(code));
+    }
+
+    // Presence of an overlay forces slow path without mutating point.
+    let ov = Value::make_overlay(neovm_value::heap_types::OverlayDataInit {
+        serial: neovm_value::heap_types::OverlaySerialSource::Mint,
+        plist: Value::NIL,
+        buffer: Some(raw_mb),
+        start: 0,
+        end: 1,
+        front_advance: false,
+        rear_advance: false,
+    });
+    rbuf.overlays.insert_overlay(ov);
+    let saved = rbuf.point_anchor();
+    assert_eq!(
+        rbuf.step_point_by_chars_fast(1),
+        FastPointMoveResult::NeedsSlowPath
+    );
+    assert_eq!(
+        rbuf.goto_lisp_char_fast(LispCharPos1::new(3)),
+        FastPointMoveResult::NeedsSlowPath
+    );
+    assert_eq!(rbuf.point_anchor(), saved);
+}

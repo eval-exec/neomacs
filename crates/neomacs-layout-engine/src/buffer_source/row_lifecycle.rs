@@ -3168,6 +3168,7 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
                 next,
                 row_carryover.line_numbers,
                 row_build.box_face,
+                row_build.min_width,
             )
         {
             if query_restarts {

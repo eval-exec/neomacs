@@ -447,17 +447,35 @@ impl TextMeasurement {
                 (limit.ceil().max(1.0) as usize).saturating_add(prefix_height as usize),
             )
         });
-        // When measuring from the walk's own start with no overlays that could
-        // push `from` onto a later row via a multi-line `before-string`, we
-        // need only row geometry (`height`, `end_x`, `start_buffer_pos`) —
-        // matching GNU `window_text_pixel_size`'s `it.glyph_row = NULL`.
+        // When measuring from the walk's own start with no overlay touching
+        // `from` (which could push `from` onto a later row via a multi-line
+        // `before-string`), `origin_row` is guaranteed to be 0 and we need only
+        // row geometry (`height`, `end_x`, `start_buffer_pos`) — matching GNU
+        // `window_text_pixel_size`'s `it.glyph_row = NULL`.
         let rows_only_extent = from == start
             && end > from
-            && eval
-                .edit
-                .buffers
-                .get(buffer)
-                .is_some_and(|buf| buf.overlays().is_empty());
+            && eval.edit.buffers.get(buffer).is_some_and(|buf| {
+                let overlays = buf.overlays();
+                if overlays.is_empty() {
+                    return true;
+                }
+                if overlays.len() > 32 {
+                    return false;
+                }
+                let from_byte = buf.lisp_pos_to_emacs_byte_pos(from);
+                overlays
+                    .overlays_in_gnu_lists_order()
+                    .into_iter()
+                    .all(|ov| {
+                        let Some(ov_start) = overlays.overlay_start_emacs_byte_pos(ov) else {
+                            return false;
+                        };
+                        let Some(ov_end) = overlays.overlay_end_emacs_byte_pos(ov) else {
+                            return false;
+                        };
+                        ov_end < from_byte || ov_start > from_byte
+                    })
+            });
         let query_scope = if rows_only_extent {
             WindowLayoutQueryScope::TextExtentGeometry {
                 buffer,
@@ -604,14 +622,14 @@ fn origin_has_replacing_display(
 
 fn query_geometry(
     outcome: WindowLayoutQueryOutcome,
-) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+) -> Result<Option<std::sync::Arc<WindowDisplaySnapshot>>, Flow> {
     match outcome {
         WindowLayoutQueryOutcome::Unavailable | WindowLayoutQueryOutcome::LayoutBusy => Ok(None),
         WindowLayoutQueryOutcome::Failed(error) => {
             Err(signal("error", vec![Value::string(error.message())]))
         }
         WindowLayoutQueryOutcome::Ready(query) => {
-            query.into_geometry().map(Some).ok_or_else(|| {
+            query.into_geometry_shared().map(Some).ok_or_else(|| {
                 signal(
                     "error",
                     vec![Value::string("Text measurement produced no geometry")],

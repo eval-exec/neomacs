@@ -374,6 +374,10 @@ pub struct ThreadManager {
     before_issuer: layout::BeforeIssuerReservation,
     ids: ThreadIds,
     current_thread: CurrentThreadOrdinal,
+    /// Direct cached handle to the permanent main-thread object (also rooted
+    /// in `threads`), avoiding SipHash lookups in `get_thread`/`live_value`
+    /// on the dominant single-threaded path.
+    main_thread_value: Value,
     tail: layout::TailReservation,
 }
 
@@ -407,8 +411,10 @@ impl GcTrace for ThreadManager {
             before_issuer: _,
             ids: _,
             current_thread: _,
+            main_thread_value,
             tail: _,
         } = self;
+        roots.push(*main_thread_value);
         roots.extend(threads.values().copied());
         if let Some(error) = last_error {
             roots.push(*error);

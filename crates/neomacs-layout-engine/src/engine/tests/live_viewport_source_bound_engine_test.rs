@@ -148,7 +148,7 @@ fn legacy_rows_cache_declines_live_plists_only_within_its_covered_source() {
         scope,
         &query,
         reads.unwrap(),
-        Vec::new(),
+        crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
         QueryRowCoverage::Complete,
         false,
     );

@@ -6396,6 +6396,9 @@ fn prepare_gui_host(
     }
     load_neomacs_gui_term_layer(evaluator);
     tracing::info!("GUI evaluator context initialized");
+    neomacs_display_protocol::startup_timeline::record(
+        neomacs_display_protocol::startup_timeline::StartupMilestone::EvaluatorReady,
+    );
 
     let (resources, preferred_font) = startup.gui.prepare(&invocation_name());
     let native_startup = startup_frame::InitialWindowOwner::new(startup_reply);
@@ -7161,6 +7164,9 @@ fn should_configure_webview_before_threads(mode: RuntimeMode, startup: &StartupO
 /// `std::env::remove_var` / `libc::fork`).
 pub unsafe fn run(mode: RuntimeMode) {
     let process_started_at = Instant::now();
+    neomacs_display_protocol::startup_timeline::record(
+        neomacs_display_protocol::startup_timeline::StartupMilestone::ProcessEntered,
+    );
     let process_args = std::env::args_os().collect::<Vec<_>>();
 
     // Always enable full backtraces for debugging low-level runtime crashes.
@@ -7724,6 +7730,7 @@ pub unsafe fn run(mode: RuntimeMode) {
             install_diagnostics_eval_hooks(&mut evaluator);
         }
         TtyInputConnection::Noninteractive => {
+            evaluator.enable_batch_blocking_input();
             if neovm_core::face::realization::enabled() {
                 // GNU allows an explicit make-terminal-frame even in --batch
                 // (frame.c:1754-1823). Install the deferred auxiliary-device factory
@@ -8011,6 +8018,7 @@ pub(crate) fn bootstrap_tty_batch_evaluator(evaluator: &mut Context) {
     let (width, height) = startup_dimensions_for_tty(true, false);
 
     evaluator.setup_thread_locals();
+    evaluator.enable_batch_blocking_input();
     reset_terminal_host();
     reset_terminal_runtime();
     // GNU Emacs does NOT disable GC during startup — GC runs normally.
