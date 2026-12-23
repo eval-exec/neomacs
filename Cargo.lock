@@ -4192,6 +4192,7 @@ dependencies = [
  "resvg",
  "rustc-hash 2.1.3",
  "simplecss",
+ "strum",
  "svgtypes",
  "swash",
  "tempfile",
@@ -8633,7 +8634,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/neomacs-deps/wgpu?rev=d530b8adff7949b25674db58ec3fb8aab6ea8a96#d530b8adff7949b25674db58ec3fb8aab6ea8a96"
+source = "git+https://github.com/neomacs-deps/wgpu?rev=a215b8637d11abe6ae582314a0397b4b7c01cac2#a215b8637d11abe6ae582314a0397b4b7c01cac2"
 dependencies = [
  "android_system_properties",
  "arrayvec",
