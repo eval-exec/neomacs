@@ -27,15 +27,18 @@ impl PopupSurface {
         if cfg!(any(target_os = "android", target_arch = "wasm32")) {
             return Err("native popup presentation is not implemented on this platform".into());
         }
-        let scale = crate::render_thread::surface_resize::observe_live_window_scale(parent.as_ref())
-            .raw_scale
-            .max(f64::EPSILON) as f32;
-        let max_dimension = device.limits().max_texture_dimension_2d;
-        let gpu_limit = super::super::limits::logical_limit(max_dimension, scale);
+        let raw_scale = super::super::limits::sanitize_scale(
+            crate::render_thread::surface_resize::observe_live_window_scale(parent.as_ref())
+                .raw_scale,
+        );
+        let surface_limit = super::super::limits::PopupSurfaceLimit::from_device(device);
+        let gpu_limit = surface_limit.logical_ceiling(raw_scale);
         let screen_height = parent
             .current_monitor()
             .and_then(|monitor| monitor.current_video_mode())
-            .map_or(gpu_limit, |mode| mode.size().height as f32 / scale);
+            .map_or(gpu_limit, |mode| {
+                (f64::from(mode.size().height) / raw_scale) as f32
+            });
         // A long menu gets a scrollable native viewport, not an oversized GPU
         // allocation. This limit is the output/device extent, never the editor.
         let extent = (
@@ -47,7 +50,7 @@ impl PopupSurface {
                 super::super::PopupRole::Menu => "Neomacs menu",
                 super::super::PopupRole::Tooltip => "Neomacs tooltip",
             })
-            .with_surface_size(LogicalSize::new(extent.0.max(1.0), extent.1.max(1.0)))
+            .with_surface_size(LogicalSize::new(extent.0, extent.1))
             .with_decorations(false)
             .with_active(role == super::super::PopupRole::Menu)
             .with_window_type(WindowType::Popup)
@@ -70,14 +73,24 @@ impl PopupSurface {
             return Err("menu surface does not support the renderer's texture format".into());
         }
         let size = window.surface_size();
-        let (width, height) =
-            super::super::limits::surface_size(size.width, size.height, max_dimension);
+        let live_scale =
+            crate::render_thread::surface_resize::observe_live_window_scale(window.as_ref())
+                .raw_scale;
+        let mut clamp_guard = super::super::limits::ClampedResizeGuard::default();
+        let bounded = super::super::limits::align_native_popup_surface(
+            surface_limit,
+            size.width,
+            size.height,
+            live_scale,
+            &mut clamp_guard,
+            |requested| window.request_surface_size(requested),
+        );
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             color_space: wgpu::SurfaceColorSpace::Auto,
-            width,
-            height,
+            width: bounded.width(),
+            height: bounded.height(),
             present_mode: crate::presentation::pacing::present_mode(&caps.present_modes),
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
@@ -96,6 +109,7 @@ impl PopupSurface {
             _parent: parent,
             config,
             submitted: false,
+            clamp_guard,
         })
     }
 }
