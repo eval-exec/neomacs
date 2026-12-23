@@ -2708,6 +2708,7 @@ impl GuiFrameWindowState {
             native.chrome.transparent_titlebar,
             native.chrome.appearance,
             background,
+            native.chrome.backdrop_blur,
         );
         native.refresh_content_geometry();
         self.render.set_surface_state(native.surface_state());
@@ -4412,6 +4413,7 @@ impl GuiFrameWindowManager {
                             native.chrome.transparent_titlebar,
                             native.chrome.appearance,
                             None,
+                            native.chrome.backdrop_blur,
                         );
                         native.refresh_content_geometry();
                         state.render.set_surface_state(native.surface_state());
@@ -4707,6 +4709,20 @@ impl GuiFrameWindowManager {
         self.chrome_defaults.corner_radius = radius;
         self.for_each_top_level_window_mut(|window_state| {
             window_state.chrome_mut().corner_radius = radius;
+            window_state.render.compositor.dirty = true;
+        });
+    }
+
+    /// Apply OS behind-window blur to every live top-level native window and
+    /// record it as the default for newly opened top-level frames.
+    pub(super) fn set_top_level_backdrop_blur(
+        &mut self,
+        backdrop_blur: neomacs_display_protocol::OsBackdropBlur,
+    ) {
+        self.chrome_defaults.backdrop_blur = backdrop_blur;
+        self.for_each_top_level_window_mut(|window_state| {
+            window_state.chrome_mut().backdrop_blur = backdrop_blur;
+            let _ = window_state.synchronize_window_chrome();
             window_state.render.compositor.dirty = true;
         });
     }

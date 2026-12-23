@@ -192,7 +192,21 @@ pub(super) fn through_composition_ring(
     if render.compositor.transitions.has_active() {
         render.mark_dirty();
     }
-    super::chrome::render_frame_window_overlays_with_toolbar_resources(
+    // Root backdrop blur (inactive windows + frosted mode-lines) samples the
+    // stationary composed root picture; while panes are sliding or a frame
+    // transition is blending, defer root backdrop blur so blurred regions do
+    // not snap over mid-motion panes.
+    if pane_blits.is_empty() && !render.compositor.transitions.has_active() {
+        apply_root_backdrop_blur(
+            renderer,
+            render,
+            composition,
+            composition_view,
+            frame,
+            inputs.present_mapping,
+        );
+    }
+    super::chrome::render_frame_window_overlays_with_backdrop(
         renderer,
         native,
         render,
@@ -203,8 +217,122 @@ pub(super) fn through_composition_ring(
         inputs.child_frame_style,
         inputs.scroll_indicators_enabled,
         inputs.toolbar,
+        Some((composition.view(), composition.size())),
     )?;
     Ok(())
+}
+
+/// Apply in-renderer GPU Dual Kawase blur for unfocused split windows
+/// (depth-of-field) and frosted-glass mode-lines using the composed root
+/// snapshot as the live backdrop source.
+fn apply_root_backdrop_blur(
+    renderer: &mut WgpuRenderer,
+    render: &mut GuiFrameRenderState,
+    composition: &SnapshotLease,
+    composition_view: &wgpu::TextureView,
+    frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
+    present_mapping: neomacs_display_protocol::PresentMapping,
+) {
+    use neomacs_display_protocol::{FrameRect, SurfaceBackdropBlur};
+    use neomacs_renderer_wgpu::BackdropBlurRegion;
+
+    if let SurfaceBackdropBlur::Enabled(material) =
+        renderer.effects.backdrop_blur.inactive_window_material()
+    {
+        let inactive_regions: Vec<BackdropBlurRegion> = frame
+            .window_infos
+            .iter()
+            .filter(|info| !info.selected && !info.is_minibuffer)
+            .filter_map(|info| {
+                let b = &info.bounds;
+                let rect = FrameRect::new(
+                    b.x.max(0.0),
+                    b.y.max(0.0),
+                    b.width.max(0.0),
+                    b.height.max(0.0),
+                )
+                .ok()?;
+                Some(BackdropBlurRegion {
+                    rect,
+                    clip: None,
+                    corner_radius: 0.0,
+                    material,
+                    opacity: 1.0,
+                    glass_edge_opacity: 0.0,
+                })
+            })
+            .collect();
+        if !inactive_regions.is_empty() {
+            renderer.render_backdrop_blur_regions(
+                composition.view(),
+                composition_view,
+                composition.size(),
+                &inactive_regions,
+            );
+        }
+    }
+
+    if let SurfaceBackdropBlur::Enabled(material) = renderer
+        .effects
+        .backdrop_blur
+        .mode_line_material(&renderer.effects.frosted_glass)
+    {
+        let glass_edge_opacity =
+            if renderer.effects.backdrop_blur.enabled && renderer.effects.backdrop_blur.mode_line {
+                renderer.effects.backdrop_blur.tint_opacity.clamp(0.05, 1.0)
+            } else {
+                renderer.effects.frosted_glass.opacity.clamp(0.0, 1.0)
+            };
+        let mut mode_line_rects: Vec<FrameRect> = Vec::new();
+        let mode_line_regions: Vec<BackdropBlurRegion> = frame
+            .window_infos
+            .iter()
+            .filter(|info| info.mode_line_height > 0.0 && !info.is_minibuffer)
+            .filter_map(|info| {
+                let b = &info.bounds;
+                let ml_y = (b.y + b.height - info.mode_line_height).max(0.0);
+                let rect = FrameRect::new(
+                    b.x.max(0.0),
+                    ml_y,
+                    b.width.max(0.0),
+                    info.mode_line_height.max(0.0),
+                )
+                .ok()?;
+                mode_line_rects.push(rect);
+                Some(BackdropBlurRegion {
+                    rect,
+                    clip: None,
+                    corner_radius: 0.0,
+                    material,
+                    opacity: 1.0,
+                    glass_edge_opacity,
+                })
+            })
+            .collect();
+        if !mode_line_regions.is_empty() {
+            renderer.render_backdrop_blur_regions(
+                composition.view(),
+                composition_view,
+                composition.size(),
+                &mode_line_regions,
+            );
+            // Re-draw crisp mode-line text and decorations strictly inside
+            // each mode-line scissor rect so labels stay razor-sharp over the
+            // frosted glass backdrop without double-drawing header/tab bars.
+            let pointer_selection = render.pointer_selection_for(frame);
+            if let Some(atlas) = render.compositor.glyph_atlas.as_mut() {
+                atlas.set_current_frame_fonts(frame.font_bindings());
+                renderer.render_chrome_text_overlay(
+                    composition_view,
+                    frame,
+                    atlas,
+                    present_mapping,
+                    pointer_selection,
+                    &mode_line_rects,
+                );
+            }
+        }
+    }
 }
 
 /// Place and pin a pane picture using the content-local geometry supplied by

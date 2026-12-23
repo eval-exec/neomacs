@@ -241,8 +241,23 @@ pub(super) fn prepare_frame_targets_for_scene(
         .layout
         .planned_sample(sample, grid)
         .map_or_else(Vec::new, |sample| sample.pane_blits());
+    let root_backdrop_blur_active = renderer
+        .effects
+        .backdrop_blur
+        .mode_line_material(&renderer.effects.frosted_glass)
+        .is_enabled()
+        || renderer
+            .effects
+            .backdrop_blur
+            .inactive_window_material()
+            .is_enabled();
     if !super::retained_static::is_valid(render, size)
-        || !super::retained_static::is_eligible(compositor_only_hint, &panes, render)
+        || !super::retained_static::is_eligible(
+            compositor_only_hint,
+            &panes,
+            render,
+            root_backdrop_blur_active,
+        )
     {
         render.compositor.retained_static = None;
     }

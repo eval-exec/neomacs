@@ -1,13 +1,84 @@
 use neomacs_display_protocol::{
-    Color, ContentInsets, NativeTitlebarStyle, NativeWindowAppearance, WindowChromePolicy,
+    Color, ContentInsets, NativeTitlebarStyle, NativeWindowAppearance, OsBackdropBlur,
+    WindowChromePolicy,
 };
 use winit::dpi::PhysicalSize;
 use winit::window::{Window, WindowAttributes};
+
+/// Tracks whether OS behind-window blur has been explicitly programmed on this
+/// native window so disabled windows pay zero OS IPC calls across theme/color
+/// updates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum AppliedBackdropBlur {
+    /// OS window is at its default disabled state; no blur call was made.
+    #[default]
+    UnsetDisabled,
+    /// Explicitly applied to the OS window.
+    Applied(OsBackdropBlur),
+    /// Previously enabled and invalidated by an external native style reset.
+    Invalidated,
+}
+
+impl AppliedBackdropBlur {
+    fn sync_action(self, desired: OsBackdropBlur) -> BackdropBlurSync {
+        match self {
+            Self::UnsetDisabled => {
+                if desired.is_enabled() {
+                    BackdropBlurSync::Apply(desired)
+                } else {
+                    BackdropBlurSync::Unchanged(OsBackdropBlur::Disabled)
+                }
+            }
+            Self::Applied(current) => {
+                if current == desired {
+                    BackdropBlurSync::Unchanged(current)
+                } else {
+                    BackdropBlurSync::Apply(desired)
+                }
+            }
+            Self::Invalidated => BackdropBlurSync::Apply(desired),
+        }
+    }
+
+    const fn record_applied(desired: OsBackdropBlur) -> Self {
+        if desired.is_enabled() {
+            Self::Applied(desired)
+        } else {
+            Self::UnsetDisabled
+        }
+    }
+
+    const fn invalidate(self) -> Self {
+        match self {
+            Self::UnsetDisabled => Self::UnsetDisabled,
+            Self::Applied(blur) if !blur.is_enabled() => Self::UnsetDisabled,
+            Self::Applied(_) | Self::Invalidated => Self::Invalidated,
+        }
+    }
+}
+
+/// Strongly-typed instruction handed to the platform chrome adapter so OS
+/// behind-window blur APIs are invoked only on actual transitions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BackdropBlurSync {
+    Unchanged(OsBackdropBlur),
+    Apply(OsBackdropBlur),
+}
+
+impl BackdropBlurSync {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) const fn active_blur(self) -> OsBackdropBlur {
+        match self {
+            Self::Unchanged(blur) | Self::Apply(blur) => blur,
+        }
+    }
+}
 
 /// Native state is owned per window, never per renderer or process.
 #[derive(Default)]
 pub(crate) struct WindowChromeController {
     applied: Option<NativeAppearance>,
+    applied_backdrop_blur: AppliedBackdropBlur,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +86,7 @@ pub(super) struct NativeAppearance {
     pub policy: WindowChromePolicy,
     pub appearance: NativeWindowAppearance,
     pub background: Option<Color>,
+    pub backdrop_blur: OsBackdropBlur,
 }
 
 impl WindowChromeController {
@@ -50,6 +122,7 @@ impl WindowChromeController {
     /// An external native-style operation may invalidate the cached appearance.
     pub fn invalidate(&mut self) {
         self.applied = None;
+        self.applied_backdrop_blur = self.applied_backdrop_blur.invalidate();
     }
 
     pub fn synchronize(
@@ -59,14 +132,22 @@ impl WindowChromeController {
         transparent_titlebar: Option<bool>,
         appearance: NativeWindowAppearance,
         background: Option<Color>,
+        backdrop_blur: OsBackdropBlur,
     ) {
         let desired = NativeAppearance {
             policy: Self::policy(decorated, transparent_titlebar),
             appearance,
             background,
+            backdrop_blur,
         };
-        if let Err(error) = self.apply(desired, |state| {
-            super::platform::apply(window, state.policy, state.appearance, state.background)
+        if let Err(error) = self.apply_with_blur_sync(desired, |state, blur_sync| {
+            super::platform::apply(
+                window,
+                state.policy,
+                state.appearance,
+                state.background,
+                blur_sync,
+            )
         }) {
             tracing::error!(?error, "could not apply native frame chrome");
         }
@@ -74,14 +155,27 @@ impl WindowChromeController {
 
     /// The effect is the OS adapter seam. Only successful native application
     /// acknowledges a request; failure remains retryable on the next event.
+    #[cfg(test)]
     pub(super) fn apply<E>(
         &mut self,
         desired: NativeAppearance,
         native: impl FnOnce(NativeAppearance) -> Result<(), E>,
     ) -> Result<(), E> {
-        if self.applied != Some(desired) {
-            native(desired)?;
+        self.apply_with_blur_sync(desired, |state, _| native(state))
+    }
+
+    pub(super) fn apply_with_blur_sync<E>(
+        &mut self,
+        desired: NativeAppearance,
+        native: impl FnOnce(NativeAppearance, BackdropBlurSync) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let blur_sync = self
+            .applied_backdrop_blur
+            .sync_action(desired.backdrop_blur);
+        if self.applied != Some(desired) || matches!(blur_sync, BackdropBlurSync::Apply(_)) {
+            native(desired, blur_sync)?;
             self.applied = Some(desired);
+            self.applied_backdrop_blur = AppliedBackdropBlur::record_applied(desired.backdrop_blur);
         }
         Ok(())
     }

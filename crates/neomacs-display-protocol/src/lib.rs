@@ -7,6 +7,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod animated_visual;
+pub mod backdrop_blur;
 pub mod child_frame_animation;
 pub mod clipboard;
 pub mod cursor;
@@ -67,6 +68,7 @@ pub use glyph_matrix::*;
 pub use glyph_matrix_capacity::*;
 pub mod tty_capabilities;
 
+pub use backdrop_blur::*;
 pub use clipboard::*;
 pub use display_debug::*;
 pub use display_identity::*;

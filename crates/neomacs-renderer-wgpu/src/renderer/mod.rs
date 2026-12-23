@@ -14,6 +14,8 @@ use super::video_cache::VideoCache;
 #[cfg(all(feature = "webview", target_os = "linux"))]
 use super::webview_cache::WgpuWebViewCache;
 
+mod backdrop_blur;
+pub use backdrop_blur::BackdropBlurRegion;
 mod box_tessellation;
 mod child_frames;
 pub use child_frames::{ChildPreparationError, ChildResizePicture, PreparedChildFrame};
@@ -214,6 +216,8 @@ pub struct WgpuRenderer {
     pub(super) scale_factor: f32,
     /// User full-frame post shader (docs/display-engine/SHADER_SURFACES.md).
     pub(super) frame_post: Option<crate::frame_post::FramePost>,
+    /// Lazy GPU Dual Kawase backdrop blur pass (zero cost when disabled).
+    pub(super) backdrop_blur: backdrop_blur::BackdropBlurPass,
     /// Unified media memory accounting + surface eviction (media_budget.rs).
     pub(super) media_budget: crate::media_budget::MediaBudget,
     /// The single owner of every pooled full-frame texture, and the one
@@ -268,6 +272,35 @@ impl WgpuRenderer {
     /// frame that requested the pipelines and the frame it reads.
     pub fn wait_for_pending_pipelines(&mut self) {
         self.styled_borders.wait();
+    }
+
+    /// Run the GPU Dual Kawase blur pyramid over `source_view` and composite
+    /// every [`BackdropBlurRegion`] onto `destination_view`.
+    ///
+    /// Zero-cost when `regions` is empty. Pipelines and mip-pyramid textures
+    /// are allocated lazily on first active blur.
+    pub fn render_backdrop_blur_regions(
+        &mut self,
+        source_view: &wgpu::TextureView,
+        destination_view: &wgpu::TextureView,
+        surface_size: SnapshotSize,
+        regions: &[BackdropBlurRegion],
+    ) {
+        if let Some(cmd) = self.backdrop_blur.render_regions(
+            &self.device,
+            source_view,
+            destination_view,
+            surface_size,
+            self.scale_factor,
+            regions,
+        ) {
+            self.submit_command_buffers([cmd]);
+        }
+    }
+
+    /// Free mip-pyramid GPU textures when no blurred surfaces are active.
+    pub fn release_backdrop_blur_targets(&mut self) {
+        self.backdrop_blur.release_targets();
     }
 
     /// Prepare a box-border batch's draw, and decide whether it asks for
@@ -536,6 +569,7 @@ impl WgpuRenderer {
             gpu_frame_timer,
             arenas: VertexArenas::new(),
             frame_post: None,
+            backdrop_blur: backdrop_blur::BackdropBlurPass::new(target_format),
             media_budget: crate::media_budget::MediaBudget::new(),
             snapshots: SnapshotPool::new(GpuBudget::new()),
             surface_recreatable: std::collections::HashMap::new(),

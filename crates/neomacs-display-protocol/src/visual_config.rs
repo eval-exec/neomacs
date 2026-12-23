@@ -5,6 +5,7 @@
 //! subsystems.  Keeping that distinction behind `VisualConfig` gives Elisp a
 //! single named, typed, atomic interface without flattening the runtime model.
 
+use crate::backdrop_blur::WindowBackdropBlurConfig;
 use crate::child_frame_animation::{
     ChildFrameAnimation, ChildFrameAnimationsConfig, default_child_frame_close,
     default_child_frame_movement, default_child_frame_open, default_child_frame_resize,
@@ -183,6 +184,9 @@ pub struct VisualConfig {
     /// A child frame whose size changes. Reserved for content crossfades.
     #[serde(default = "default_child_frame_resize")]
     pub child_frame_resize: ChildFrameAnimation,
+    /// Native OS behind-window blur behind translucent top-level frames.
+    #[serde(default)]
+    pub window_backdrop_blur: WindowBackdropBlurConfig,
     /// Product opt-out for Neomacs-only animation and decoration.
     ///
     /// Missing on older snapshots, which means on: those snapshots were saved
@@ -210,6 +214,7 @@ impl Default for VisualConfig {
             child_frame_close: default_child_frame_close(),
             child_frame_movement: default_child_frame_movement(),
             child_frame_resize: default_child_frame_resize(),
+            window_backdrop_blur: WindowBackdropBlurConfig::default(),
             visual_effects: VisualEffectsConfig::default(),
         }
     }
@@ -265,6 +270,7 @@ impl VisualConfig {
             "child-frame-close".to_owned(),
             "child-frame-movement".to_owned(),
             "child-frame-resize".to_owned(),
+            "window-backdrop-blur".to_owned(),
         ]);
         names
     }
@@ -336,6 +342,11 @@ impl VisualConfig {
                         effect.as_str(),
                         properties,
                     ),
+                    "window_backdrop_blur" => apply_record_properties(
+                        &mut self.window_backdrop_blur,
+                        effect.as_str(),
+                        properties,
+                    ),
                     _ => self.effects.apply_effect_operation_in_place(operation),
                 }
             }
@@ -390,6 +401,10 @@ impl VisualConfig {
                         self.child_frame_resize = default_child_frame_resize();
                         Ok(())
                     }
+                    "window_backdrop_blur" => {
+                        self.window_backdrop_blur = WindowBackdropBlurConfig::default();
+                        Ok(())
+                    }
                     _ => self.effects.apply_effect_operation_in_place(operation),
                 }
             }
@@ -418,6 +433,7 @@ impl VisualConfig {
             "child_frame_close" => Ok(self.child_frame_close.get_effect_values()),
             "child_frame_movement" => Ok(self.child_frame_movement.get_effect_values()),
             "child_frame_resize" => Ok(self.child_frame_resize.get_effect_values()),
+            "window_backdrop_blur" => Ok(self.window_backdrop_blur.get_effect_values()),
             _ => self.effects.effect_values_typed(effect),
         }
     }
@@ -439,6 +455,7 @@ impl VisualConfig {
         effective.scroll_transition.enabled = false;
         effective.window_animations.enabled = false;
         effective.child_frame_animations.enabled = false;
+        effective.window_backdrop_blur.enabled = false;
         effective.effects = effective.effects.with_catalog_disabled();
         effective
     }

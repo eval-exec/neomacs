@@ -98,6 +98,7 @@ pub(super) fn render_frame_root_glyphs(
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_frame_content_overlays(
     renderer: &mut WgpuRenderer,
@@ -109,6 +110,33 @@ pub(super) fn render_frame_content_overlays(
     animated_cursor: Option<crate::core::types::AnimatedCursor>,
     child_frame_style: &ChildFrameStyle,
     scroll_indicators_enabled: bool,
+) -> Result<(), super::surface::FrameRenderFailure> {
+    render_frame_content_overlays_with_backdrop(
+        renderer,
+        content_size,
+        render,
+        surface_view,
+        frame,
+        cursor_visible,
+        animated_cursor,
+        child_frame_style,
+        scroll_indicators_enabled,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_frame_content_overlays_with_backdrop(
+    renderer: &mut WgpuRenderer,
+    content_size: (u32, u32),
+    render: &mut GuiFrameRenderState,
+    surface_view: &wgpu::TextureView,
+    frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
+    cursor_visible: bool,
+    animated_cursor: Option<crate::core::types::AnimatedCursor>,
+    child_frame_style: &ChildFrameStyle,
+    scroll_indicators_enabled: bool,
+    backdrop_source: Option<(&wgpu::TextureView, neomacs_renderer_wgpu::SnapshotSize)>,
 ) -> Result<(), super::surface::FrameRenderFailure> {
     let pointer_appearance = render.pointer_appearance;
     // One sample drives every child-frame lifecycle animation on this
@@ -388,6 +416,39 @@ pub(super) fn render_frame_content_overlays(
             }
             if crossfade_layer.is_some() {
                 frame_stats::count(&frame_stats::CHILD_FRAME_CROSSFADE_QUADS);
+            }
+            if (child_frame.background_alpha < 1.0 || alpha < 1.0)
+                && let Some((backdrop_view, backdrop_size)) = backdrop_source
+                && let neomacs_display_protocol::SurfaceBackdropBlur::Enabled(material) =
+                    renderer.effects.backdrop_blur.child_frame_material()
+            {
+                let child_y = base_y + offset_y;
+                let scaled_w = child_frame.width * scale;
+                let scaled_h = child_frame.height * scale;
+                if let (Ok(rect), Ok(clip)) = (
+                    neomacs_display_protocol::FrameRect::new(base_x, child_y, scaled_w, scaled_h),
+                    neomacs_display_protocol::FrameRect::new(
+                        clip_in_root.x(),
+                        clip_in_root.y(),
+                        clip_in_root.width(),
+                        clip_in_root.height(),
+                    ),
+                ) {
+                    let blur_region = neomacs_renderer_wgpu::BackdropBlurRegion {
+                        rect,
+                        clip: Some(clip),
+                        corner_radius: (child_frame_style.corner_radius * scale).max(0.0),
+                        material,
+                        opacity: alpha,
+                        glass_edge_opacity: 0.0,
+                    };
+                    renderer.render_backdrop_blur_regions(
+                        backdrop_view,
+                        surface_view,
+                        backdrop_size,
+                        &[blur_region],
+                    );
+                }
             }
             renderer.render_child_frame_prepared(
                 surface_view,

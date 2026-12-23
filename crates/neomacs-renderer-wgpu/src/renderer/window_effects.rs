@@ -1060,69 +1060,14 @@ pub(super) fn emit_border_transition(
     (verts, needs_redraw)
 }
 
-/// Frosted glass effect on mode-lines.
-pub(super) fn emit_frosted_glass(ctx: &EffectCtx) -> Vec<RectVertex> {
-    if !ctx.effects.frosted_glass.enabled {
-        return Vec::new();
-    }
-    let frost_opacity = ctx.effects.frosted_glass.opacity.clamp(0.0, 1.0);
-    let blur_r = ctx.effects.frosted_glass.blur.max(1.0);
-    let mut verts: Vec<RectVertex> = Vec::new();
-
-    for info in &ctx.frame_glyphs.window_infos {
-        if info.mode_line_height <= 0.0 || info.is_minibuffer {
-            continue;
-        }
-        let b = &info.bounds;
-        let ml_y = b.y + b.height - info.mode_line_height;
-        let ml_h = info.mode_line_height;
-
-        // Layer 1: Base frosted overlay
-        let base_color = Color::new(1.0, 1.0, 1.0, frost_opacity * 0.15);
-        push_rect(&mut verts, b.x, ml_y, b.width, ml_h, &base_color);
-
-        // Layer 2-5: Offset blur layers
-        let offsets = [
-            (-blur_r, 0.0),
-            (blur_r, 0.0),
-            (0.0, -blur_r * 0.5),
-            (0.0, blur_r * 0.5),
-        ];
-        let layer_alpha = frost_opacity * 0.06;
-        for (dx, dy) in offsets {
-            let c = Color::new(1.0, 1.0, 1.0, layer_alpha);
-            let rx = (b.x + dx).max(b.x);
-            let ry = (ml_y + dy).max(ml_y);
-            let rw = b.width.min(b.x + b.width - rx);
-            let rh = ml_h.min(ml_y + ml_h - ry);
-            if rw > 0.0 && rh > 0.0 {
-                push_rect(&mut verts, rx, ry, rw, rh, &c);
-            }
-        }
-
-        // Layer 6: Grain/noise pattern
-        let grain_size = 2.0_f32;
-        let grain_alpha = frost_opacity * 0.04;
-        let cols = (b.width / grain_size) as i32;
-        let rows = (ml_h / grain_size) as i32;
-        for row in 0..rows {
-            for col in 0..cols {
-                let hash =
-                    ((row as u64).wrapping_mul(7919) + (col as u64).wrapping_mul(104729)) % 5;
-                if hash == 0 {
-                    let gx = b.x + col as f32 * grain_size;
-                    let gy = ml_y + row as f32 * grain_size;
-                    let c = Color::new(1.0, 1.0, 1.0, grain_alpha);
-                    push_rect(&mut verts, gx, gy, grain_size, grain_size, &c);
-                }
-            }
-        }
-
-        // Top edge: bright line for glass edge highlight
-        let edge_c = Color::new(1.0, 1.0, 1.0, frost_opacity * 0.3);
-        push_rect(&mut verts, b.x, ml_y, b.width, 1.0, &edge_c);
-    }
-    verts
+/// Frosted-glass mode-line effect hook.
+///
+/// The GPU Dual Kawase backdrop blur, linear-light saturation boost, theme tint,
+/// anti-banding dither grain, and crisp 1px top/bottom glass edge hairlines are
+/// all rendered post-blur by `BackdropBlurPass` (`backdrop_composite.wgsl`), so
+/// no pre-blur flat rectangles are emitted into the root content pass.
+pub(super) fn emit_frosted_glass(_ctx: &EffectCtx) -> Vec<RectVertex> {
+    Vec::new()
 }
 
 /// Noise/film grain texture overlay.

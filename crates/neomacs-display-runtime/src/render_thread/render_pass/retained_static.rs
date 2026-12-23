@@ -66,8 +66,9 @@ pub(super) fn is_eligible(
     compositor_only_hint: bool,
     pane_placements: &[neomacs_renderer_wgpu::PaneBlit],
     render: &GuiFrameRenderState,
+    root_backdrop_blur_active: bool,
 ) -> bool {
-    compositor_only_hint && is_scene_eligible(pane_placements, render)
+    compositor_only_hint && !root_backdrop_blur_active && is_scene_eligible(pane_placements, render)
 }
 
 /// Whether a commit (`full_render`) frame can render its root scene cursorless

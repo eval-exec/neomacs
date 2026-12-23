@@ -2076,6 +2076,7 @@ pub struct EffectsConfig {
     pub accent_strip: AccentStripConfig,
     pub argyle_pattern: ArgylePatternConfig,
     pub aurora: AuroraConfig,
+    pub backdrop_blur: crate::backdrop_blur::BackdropBlurConfig,
     pub basket_weave: BasketWeaveConfig,
     pub bg_gradient: BgGradientConfig,
     pub bg_pattern: BgPatternConfig,
@@ -2325,6 +2326,9 @@ macro_rules! effect_schema_table {
                 | "child_frame_resize" => {
                     Some(crate::child_frame_animation::ChildFrameAnimation::PROPERTIES)
                 }
+                "window_backdrop_blur" => {
+                    Some(crate::backdrop_blur::WindowBackdropBlurConfig::PROPERTIES)
+                }
                 _ => None,
             }
         }
@@ -2335,6 +2339,7 @@ effect_schema_table! {
     accent_strip => AccentStripConfig,
     argyle_pattern => ArgylePatternConfig,
     aurora => AuroraConfig,
+    backdrop_blur => crate::backdrop_blur::BackdropBlurConfig,
     basket_weave => BasketWeaveConfig,
     bg_gradient => BgGradientConfig,
     bg_pattern => BgPatternConfig,
