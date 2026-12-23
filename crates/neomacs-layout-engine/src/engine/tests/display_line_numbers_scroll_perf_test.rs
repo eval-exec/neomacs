@@ -94,8 +94,10 @@ fn measure_ordinary_buffer_case(dln_value: &str) {
     for i in 0..iters {
         let shifted_start = line_starts[start_line + 1 + (i % 5)];
         let target_pos = line_starts[start_line + 30];
-        eval.eval_str(&format!("(set-window-start (selected-window) {shifted_start})"))
-            .expect("set window start");
+        eval.eval_str(&format!(
+            "(set-window-start (selected-window) {shifted_start})"
+        ))
+        .expect("set window start");
         let _ = engine
             .query_window_layout(
                 &mut eval,
@@ -323,10 +325,8 @@ fn display_line_numbers_shifted_position_and_vscroll_replay_match_canonical() {
 
     // 3. Pixel-scroll redisplay (vscroll 0 -> 7 -> 2) hits scroll_replay (0 full layouts)
     //    and produces identical rows + line_number_pixel_width to a fresh full layout.
-    eval.eval_str(&format!(
-        "(set-window-start (selected-window) {start_pos})"
-    ))
-    .expect("restore window-start");
+    eval.eval_str(&format!("(set-window-start (selected-window) {start_pos})"))
+        .expect("restore window-start");
     warm.layout_frame_rust(&mut eval, frame_id);
 
     for vscroll in [7.0, 2.0] {
@@ -429,4 +429,125 @@ fn display_line_numbers_fast_paths_fail_closed_when_point_moves_or_width_grows()
     let stats = warm.last_layout_stats();
     assert_eq!(stats.scroll_windows, 0);
     assert_eq!(stats.full_windows, 1);
+}
+
+#[test]
+fn display_line_numbers_cursor_only_replay_preserves_line_number_pixel_width() {
+    let (text, line_starts) = build_ordinary_1500_line_source_buffer();
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    realize_test_gui_frame(&mut eval, frame_id);
+
+    let start_pos = line_starts[1200];
+    let mid_pos = line_starts[1210];
+    let end_pos = line_starts[1225];
+    eval.eval_str(&format!(
+        "(progn (make-local-variable 'display-line-numbers) (setq display-line-numbers t) (set-window-start (selected-window) {start_pos}) (goto-char {mid_pos}))"
+    ))
+    .expect("setup buffer");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let initial_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("initial snapshot")
+        .clone();
+    assert!(initial_snap.line_number_cols > 0);
+    assert!(initial_snap.line_number_pixel_width > 0);
+
+    // Move point horizontally within the same line: triggers `CursorOnlyReplay`
+    // (line numbers are unchanged when staying on the same line in absolute mode,
+    // or unchanged point on a re-layout). Re-layout at unchanged point must
+    // hit `CursorOnlyReplay` (or unchanged replay) and preserve
+    // `line_number_pixel_width`.
+    eval.eval_str(&format!("(goto-char {})", mid_pos + 3))
+        .expect("move point within same line");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        engine.last_layout_stats().cursor_only_windows,
+        1,
+        "same-line point motion in absolute mode must take CursorOnlyReplay"
+    );
+    let after_cursor_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("after cursor-only snapshot")
+        .clone();
+    assert_eq!(
+        after_cursor_snap.line_number_pixel_width, initial_snap.line_number_pixel_width,
+        "CursorOnlyReplay must preserve realized line_number_pixel_width"
+    );
+    assert_eq!(
+        after_cursor_snap.line_number_cols,
+        initial_snap.line_number_cols
+    );
+
+    // Subsequent TextExtentGeometry must still reuse the retained rows and match canonical.
+    let extent_scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: neovm_core::buffer::LispCharPos1::new(start_pos as i64),
+        end: neovm_core::buffer::LispCharPos1::new(end_pos as i64),
+        width: None,
+        height: None,
+    };
+    let warm_ext = engine
+        .query_window_layout(&mut eval, frame_id, win_id, extent_scope)
+        .expect("warm extent after cursor-only");
+    assert_eq!(engine.query_body_cache_state, QueryBodyCacheState::Reused);
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    let cold_ext = cold
+        .query_window_layout(&mut eval, frame_id, win_id, extent_scope)
+        .expect("cold extent");
+    assert_eq!(
+        warm_ext.geometry().expect("warm snap").rows,
+        cold_ext.geometry().expect("cold snap").rows
+    );
+}
+
+#[test]
+fn display_line_numbers_narrow_window_min_width_unbounded_text_extent_matches_canonical() {
+    let text = "abc\ndef\nghi\njkl\n";
+    // Narrow frame (~15 cols) where `display-line-numbers-width = 20` is clamped
+    // during full frame layout (`canonical_columns - 7`), but unclamped during
+    // unbounded `TextExtentGeometry { width: None }`.
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(text, 140, 200);
+    realize_test_gui_frame(&mut eval, frame_id);
+    eval.eval_str(
+        "(progn (make-local-variable 'display-line-numbers) (setq display-line-numbers t) (make-local-variable 'display-line-numbers-width) (setq display-line-numbers-width 20) (goto-char 1))",
+    )
+    .expect("setup narrow window");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    let extent_scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: neovm_core::buffer::LispCharPos1::new(1),
+        end: neovm_core::buffer::LispCharPos1::new(9),
+        width: None,
+        height: None,
+    };
+    let warm_ext = warm
+        .query_window_layout(&mut eval, frame_id, win_id, extent_scope)
+        .expect("warm narrow extent");
+    assert_eq!(
+        warm.query_body_cache_state,
+        QueryBodyCacheState::Produced,
+        "TextExtentGeometry with width: None and display-line-numbers-width set must fail closed"
+    );
+
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    let cold_ext = cold
+        .query_window_layout(&mut eval, frame_id, win_id, extent_scope)
+        .expect("cold narrow extent");
+    let warm_snap = warm_ext.geometry().expect("warm snap");
+    let cold_snap = cold_ext.geometry().expect("cold snap");
+    assert_eq!(warm_snap.rows, cold_snap.rows);
+    assert_eq!(warm_snap.line_number_cols, cold_snap.line_number_cols);
+    assert_eq!(
+        warm_snap.line_number_pixel_width,
+        cold_snap.line_number_pixel_width
+    );
 }

@@ -528,13 +528,25 @@ impl LayoutEngine {
                 // `display-line-numbers-width` in canonical layout; fail closed.
                 return None;
             }
-            if accepted.line_number_cols > 0 && accepted.line_number_pixel_width <= 0 {
+            if request.width.is_none()
+                && crate::neovm_bridge::resolve_single_layout_var(
+                    buffer,
+                    evaluator.variables(),
+                    crate::neovm_bridge::LayoutVar::DisplayLineNumbersWidth,
+                )
+                .and_then(|value| value.as_fixnum())
+                .is_some_and(|width| width >= 0)
+            {
+                // Canonical `TextExtentGeometry` with `width: None` measures
+                // with `measurement_width = Some(i32::MAX)`, which can unclamp
+                // a `display-line-numbers-width` that full layout clamped to
+                // `canonical_columns - 7` on a narrow window; fail closed.
                 return None;
             }
-            let old_window_start = accepted
-                .rows
-                .iter()
-                .find_map(|row| row.start_buffer_pos)?;
+            if accepted.line_number_cols <= 0 || accepted.line_number_pixel_width <= 0 {
+                return None;
+            }
+            let old_window_start = accepted.rows.iter().find_map(|row| row.start_buffer_pos)?;
             let same_start = start == old_window_start;
             if !same_start
                 && !(start > old_window_start
@@ -679,6 +691,13 @@ impl LayoutEngine {
         {
             return None;
         }
+        if retained.key.display_line_numbers.enabled()
+            && selected
+                .iter()
+                .any(|row| row.start_x != accepted.line_number_pixel_width)
+        {
+            return None;
+        }
         if !layout_query_plists_are_current(evaluator, buffer, accepted, start, reached_end) {
             return None;
         }
@@ -703,12 +722,17 @@ impl LayoutEngine {
             let default_h = retained.key.default_line_pixel_height.max(1);
             if retained.key.display_line_numbers.enabled() {
                 // With line numbers enabled, verify the published row at `end`
-                // itself has height == `default_h` so a taller `line-number`
-                // face cannot diverge from the synthesized empty row.
+                // itself has height == `default_h` and matching line-number
+                // gutter metrics so a taller `line-number` face or differing
+                // gutter width cannot diverge from the synthesized empty row.
                 let Some(next_row) = available.get(count) else {
                     return None;
                 };
-                if next_row.start_buffer_pos != Some(end) || next_row.height != default_h {
+                if next_row.start_buffer_pos != Some(end)
+                    || next_row.height != default_h
+                    || next_row.start_x != accepted.line_number_pixel_width
+                    || next_row.start_col != accepted.line_number_cols
+                {
                     return None;
                 }
             }
@@ -1353,9 +1377,12 @@ fn absolute_line_number_width_invariant_on_forward_shift(
     evaluator: &Context,
     published: &neovm_core::window::WindowDisplaySnapshot,
 ) -> bool {
-    let offset_zero = neovm_core::emacs_core::intern::lookup_interned("display-line-numbers-offset")
-        .and_then(|sym| evaluator.variable_value_in_buffer_inline(Some(buffer), sym))
-        .is_none_or(|val| val.is_nil() || val.as_fixnum() == Some(0));
+    let offset_zero = crate::neovm_bridge::resolve_single_layout_var(
+        buffer,
+        evaluator.variables(),
+        crate::neovm_bridge::LayoutVar::DisplayLineNumbersOffset,
+    )
+    .is_none_or(|val| val.is_nil() || val.as_fixnum() == Some(0));
     if !offset_zero {
         return false;
     }
@@ -1366,9 +1393,12 @@ fn absolute_line_number_width_invariant_on_forward_shift(
     let Some(upper_exclusive) = 10i64.checked_pow(digits as u32) else {
         return false;
     };
-    let widen = neovm_core::emacs_core::intern::lookup_interned("display-line-numbers-widen")
-        .and_then(|sym| evaluator.variable_value_in_buffer_inline(Some(buffer), sym))
-        .is_some_and(|val| !val.is_nil());
+    let widen = crate::neovm_bridge::resolve_single_layout_var(
+        buffer,
+        evaluator.variables(),
+        crate::neovm_bridge::LayoutVar::DisplayLineNumbersWiden,
+    )
+    .is_some_and(|val| !val.is_nil());
     let accessible = buffer.accessible_emacs_byte_region();
     let range = if widen {
         neovm_core::buffer::EmacsByteRange::new(

@@ -1093,6 +1093,10 @@ pub struct CursorOnlyReplay {
     pub(crate) window_start: i64,
     /// Sealed frame-face generation that owns every ID in `body_rows`.
     pub(crate) face_generation: FrameFaceGeneration,
+    /// Realized line-number gutter pixel width from the retained snapshot so
+    /// `CursorOnlyReplay` preserves `line_number_pixel_width` across unchanged
+    /// frames.
+    pub(crate) reused_line_number_pixel_width: i64,
 }
 
 /// Accepted semantic cursor authority, including a measured extent when known.
@@ -2406,6 +2410,7 @@ impl RetainedWindowMatrix {
             ordinary_cursor_source: None,
             window_start: self.key.window_start,
             face_generation: self.face_generation,
+            reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
         })
     }
 
@@ -2486,7 +2491,10 @@ impl RetainedWindowMatrix {
             let vscroll_line_numbers_ok = match curr.display_line_numbers {
                 crate::types::DisplayLineNumbersMode::Off => true,
                 crate::types::DisplayLineNumbersMode::Absolute => {
-                    curr.window_start == self.key.window_start && curr.point == self.key.point
+                    curr.window_start == self.key.window_start
+                        && curr.point == self.key.point
+                        && (curr.smallest_opened_font_height.is_none()
+                            || curr.glyph_matrix_rows.is_some())
                 }
                 crate::types::DisplayLineNumbersMode::Relative
                 | crate::types::DisplayLineNumbersMode::Visual => false,
