@@ -300,7 +300,9 @@ fn the_probe_follows_the_editor_kind_and_refuses_an_unknown_one() {
 fn launch_preparation_clears_a_previous_attempts_timeline_and_stamps_the_launch() {
     let scratch =
         neomacs_test_env::TestScratchDir::bounded("gui-startup-launch").expect("create scratch");
-    let path = scratch.path().join(TIMELINE_FILE);
+    let path = scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(TIMELINE_FILE).expect("relative timeline path"),
+    );
     #[expect(clippy::disallowed_methods, reason = "test scratch input")]
     fs::write(&path, "stale\n").expect("seed stale timeline");
     let probe = StartupProbe::RendererTimeline(path.clone());

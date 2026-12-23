@@ -170,7 +170,10 @@ fn run_nbody(mode: FlonumMode, probe_name: &'static str) -> (u64, lowering::Flon
     for step in 0..1_000 {
         if step == 3 {
             // Warmed on the interpreter: every site has recorded Float.
-            bc.jit_runtime().set_hot_for_test();
+            // Use the size-scaled threshold because `applyforces` exceeds
+            // `RuntimeState::SIZE_UNIT` (32 ops).
+            bc.jit_runtime()
+                .set_hot_for_ops_for_test(bc.executable_ops().len());
         }
         for i in 0..jit_system.len() {
             for j in i + 1..jit_system.len() {

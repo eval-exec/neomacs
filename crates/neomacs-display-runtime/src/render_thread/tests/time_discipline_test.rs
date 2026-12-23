@@ -47,6 +47,13 @@ fn allowlist() -> BTreeMap<&'static str, &'static str> {
              that span, so it cannot measure it.",
         ),
         (
+            "src/render_thread/gpu_startup.rs",
+            "compile_pipeline_set runs during GPU startup or on a background \
+             pipeline-compilation worker before the render loop exists; it \
+             measures shader-compilation wall time for a tracing::debug! log \
+             where no FrameSample, EventTime, or FutureDeadline exists.",
+        ),
+        (
             "src/render_thread/macos_menu_bar_slots.rs",
             "wait_for_deep_fill is a modal hang bound on the AppKit thread \
              (menuNeedsUpdate: blocks in a crossbeam select until the evaluator \

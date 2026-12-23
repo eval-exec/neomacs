@@ -1964,16 +1964,26 @@ fn owner_entry_refusal_not_byte_code_runs_whole_under_the_ticket() {
     ctx.green_teardown();
 }
 
-/// PVM step 4: a byte-code thread function with a `&rest` parameter
-/// (arglist 128: no required, no optional, `&rest`) is a frame the
-/// iterative admission refuses, so it runs whole under the owner's ticket.
-/// `(lambda (&rest _) (p4-ref-count 1000))`, hand-assembled.
+/// PVM step 4: a dynamic-binding byte-code thread function (list arglist
+/// `'(&optional _)`) requires `specpdl` parameter binding, so iterative
+/// admission refuses it and it runs whole under the owner's ticket.
+/// `(lambda (&optional _) (p4-ref-count 1000))`, hand-assembled.
 #[test]
 fn owner_entry_refusal_frame_not_admitted_runs_whole_under_the_ticket() {
     let mut ctx = with_prelude();
+    // Empty `&rest` (fixnum arglist 128) is iteratively admitted when called
+    // with 0 args; dynamic list arglists remain `FrameNotAdmitted`.
+    let empty_rest = ctx
+        .eval_str("(p4-bc 128 '(192 193 33 135) [p4-ref-count 1000] 3)")
+        .expect("empty rest thunk");
+    assert_eq!(
+        super::owner_local::entry_refusal_for_test(empty_rest),
+        None,
+        "empty &rest thunk is iteratively admitted"
+    );
     assert_owner_runs_whole_under_its_ticket(
         &mut ctx,
-        "(p4-bc 128 '(192 193 33 135) [p4-ref-count 1000] 3)",
+        "(p4-bc '(&optional _) '(192 193 33 135) [p4-ref-count 1000] 3)",
         OwnerEntryRefusal::FrameNotAdmitted,
     );
     ctx.green_teardown();
