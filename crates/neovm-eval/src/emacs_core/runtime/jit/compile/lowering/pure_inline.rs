@@ -70,101 +70,6 @@ pub(in super::super) struct PureBytecodeInlinePlan<'a> {
     max_depth: usize,
 }
 
-#[deny(clippy::wildcard_enum_match_arm)]
-fn op_is_pure_inlineable(op: &Op) -> bool {
-    match op {
-        Op::Constant(_)
-        | Op::Nil
-        | Op::True
-        | Op::Pop
-        | Op::Dup
-        | Op::StackRef(_)
-        | Op::StackSet(_)
-        | Op::DiscardN(_)
-        | Op::Goto(_)
-        | Op::GotoIfNil(_)
-        | Op::GotoIfNotNil(_)
-        | Op::GotoIfNilElsePop(_)
-        | Op::GotoIfNotNilElsePop(_)
-        | Op::Return
-        | Op::Null
-        | Op::Not
-        | Op::Consp
-        | Op::Listp
-        | Op::Symbolp
-        | Op::Stringp
-        | Op::Integerp
-        | Op::Numberp
-        | Op::Eq
-        | Op::Car
-        | Op::Cdr
-        | Op::CarSafe
-        | Op::CdrSafe => true,
-        Op::Add
-        | Op::Sub
-        | Op::Mul
-        | Op::Div
-        | Op::Rem
-        | Op::Add1
-        | Op::Sub1
-        | Op::Negate
-        | Op::Eqlsign
-        | Op::Lss
-        | Op::Gtr
-        | Op::Leq
-        | Op::Geq
-        | Op::Max
-        | Op::Min
-        | Op::VarRef(..)
-        | Op::VarSet(..)
-        | Op::VarBind(..)
-        | Op::Unbind(..)
-        | Op::Call(..)
-        | Op::Apply(..)
-        | Op::Switch
-        | Op::Cons
-        | Op::List(..)
-        | Op::Length
-        | Op::Nth
-        | Op::Nthcdr
-        | Op::Setcar
-        | Op::Setcdr
-        | Op::Elt
-        | Op::Nconc
-        | Op::Nreverse
-        | Op::Member
-        | Op::Memq
-        | Op::Assq
-        | Op::Equal
-        | Op::Concat(..)
-        | Op::Substring
-        | Op::StringEqual
-        | Op::StringLessp
-        | Op::Aref
-        | Op::Aset
-        | Op::SymbolValue
-        | Op::SymbolFunction
-        | Op::Set
-        | Op::Fset
-        | Op::Get
-        | Op::Put
-        | Op::PushConditionCase(..)
-        | Op::PushConditionCaseRaw(..)
-        | Op::PushCatch(..)
-        | Op::PopHandler
-        | Op::UnwindProtectPop
-        | Op::Throw
-        | Op::SaveCurrentBuffer
-        | Op::SaveExcursion
-        | Op::SaveRestriction
-        | Op::SaveWindowExcursion
-        | Op::MakeClosure(..)
-        | Op::CallBuiltin(..)
-        | Op::CallBuiltinSym(..)
-        | Op::TrapOutOfRangeConstant(..) => false,
-    }
-}
-
 impl PureBytecodeInlinePlan<'static> {
     /// Attempt to build a pure inline plan for speculated callee `expected_bits`
     /// called with `nargs` arguments.
@@ -256,7 +161,7 @@ impl PureBytecodeInlinePlan<'static> {
 
         while let Some(pc) = work.pop() {
             let op = &ops[pc];
-            if !op_is_pure_inlineable(op) {
+            if !super::super::classify_op_purity(op).is_pure_inlineable() {
                 return None;
             }
             let mut stack = states[pc].clone()?;

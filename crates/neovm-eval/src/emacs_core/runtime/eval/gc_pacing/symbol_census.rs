@@ -60,6 +60,8 @@ impl Context {
         let obarray = &mut self.obarray;
         let watchers = &mut self.watchers;
         let named_call_cache = &mut self.named_call_cache;
+        let form_head_cache = &self.form_head_cache;
+        let symbol_bytecode_call_cache = &mut self.symbol_bytecode_call_cache;
         let participant = self.reclaim_participant.as_deref_mut();
         self.tagged_heap
             .release_unreached_symbols_with_qsbr(participant, |id| {
@@ -67,7 +69,13 @@ impl Context {
                     return false;
                 }
                 watchers.clear_watchers(id);
-                named_call_cache.remove(id);
+                // Evict every per-Context direct-mapped symbol dispatch cache
+                // uniformly so stale entries (including void/nil entries where
+                // clearing the symbol did not bump `function_epoch`) can never
+                // survive `SymId` retirement or recycling.
+                named_call_cache.evict(id);
+                form_head_cache.evict(id);
+                symbol_bytecode_call_cache.evict(id);
                 #[cfg(feature = "jit")]
                 crate::emacs_core::jit::cache::evict_released_symbol(id);
                 neovm_value::symbol::SymbolPropertyRevision::evict(id);

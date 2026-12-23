@@ -65,7 +65,7 @@ fn resolved_generically(ctx: &Context, name: &str) -> bool {
 }
 
 fn forget_resolution(ctx: &mut Context, name: &str) {
-    ctx.named_call_cache.remove(intern(name));
+    ctx.named_call_cache.evict(intern(name));
 }
 
 /// Collect, then reuse whatever the sweep freed: a value the test still
