@@ -8026,8 +8026,15 @@ fn gui_scroll_down_and_burst_use_gui_row_geometry_only_and_bound_work() {
     // `position_query_fixture` starts from `new_context()`'s TTY `"default"`
     // sentinel, which falls back to a proportional font on macOS where bold
     // lines are wider than regular lines so pixel-preserving scroll changes col.
+    // The family is `fixed-pitch`'s "Monospace" with the alternatives
+    // `faces.el` installs for it: a w32 font driver gives a generic family
+    // no font of its own (`fill_in_logfont`, `src/w32font.c`), so on Windows
+    // the alternatives are what make it a monospace font.
     eval.eval_str(
-        "(internal-set-lisp-face-attribute 'default :family \"monospace\" (selected-frame))",
+        r#"(progn
+             (internal-set-alternative-font-family-alist
+              '(("Monospace" "Cascadia Code" "Lucida Console" "courier" "fixed")))
+             (internal-set-lisp-face-attribute 'default :family "Monospace" (selected-frame)))"#,
     )
     .expect("set monospace default family");
     eval.eval_str(

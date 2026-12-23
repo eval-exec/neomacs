@@ -1021,3 +1021,67 @@ fn the_backend_remembers_the_font_find_font_finds() {
     backend.advance_catalog_generation();
     assert_eq!(places(&backend), 0, "a new generation forgets every place");
 }
+
+/// GNU 31.1's w32 driver gives no family name an alias, and it was checked
+/// against the `windows-w32` oracle. `fixed-pitch`'s family "Monospace"
+/// names no GDI face, so its `face-font-family-alternatives` entry makes it
+/// Cascadia Code. A w32 generic name such as "sans" or "mono" names no face
+/// either, and becomes what an unknown family becomes.
+#[test]
+fn a_windows_family_is_matched_as_written() {
+    use crate::font::policy::CapturedFontFamilyPolicy;
+    use crate::font::resolver::FontResolver;
+    use crate::font_backend::FontSelectionSize;
+    use neomacs_display_protocol::DeviceScale;
+
+    let backend = DirectWriteBackend::default();
+    let resolver = FontResolver::new(Box::new(DirectWriteBackend::default()));
+    let size = FontSelectionSize::new(13.0, DeviceScale::new(1.0).expect("unit scale"));
+    let resolve = |families: &[&str]| {
+        resolver
+            .resolve_face_policy(
+                &CapturedFontFamilyPolicy::Inherited(
+                    families.iter().map(|family| (*family).to_owned()).collect(),
+                ),
+                None,
+                400,
+                FontSlant::Normal,
+                FontWidth::Normal,
+                size,
+            )
+            .map(|matched| matched.family().to_owned())
+    };
+
+    // `face-font-family-alternatives` in lisp/faces.el.
+    let monospace = [
+        "Monospace",
+        "Cascadia Code",
+        "Lucida Console",
+        "courier",
+        "fixed",
+    ];
+    if FontCollection::system()
+        .font_family_by_name("Cascadia Code")
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        assert_eq!(resolve(&monospace).as_deref(), Some("Cascadia Code"));
+    }
+
+    let unknown = resolve(&["Neomacs No Such Family"]);
+    assert!(unknown.is_some(), "the family-less pass finds a font");
+    for generic in [
+        "Monospace",
+        "monospace",
+        "mono",
+        "fixed",
+        "sans",
+        "sans-serif",
+        "Sans Serif",
+        "serif",
+    ] {
+        assert_eq!(backend.resolve_family(generic), generic);
+        assert_eq!(resolve(&[generic]), unknown, "{generic}");
+    }
+}

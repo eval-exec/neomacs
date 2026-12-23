@@ -195,8 +195,16 @@ impl FontBackend for DirectWriteBackend {
         family_list::frame_family_list()
     }
 
+    /// GNU's w32 driver gives no family name an alias. `w32_generic_family`
+    /// (`src/w32font.c`) only sets `lfPitchAndFamily` for the lowercase
+    /// symbols `monospace`, `mono`, `sans`, `sans_serif`, `sansserif`,
+    /// `serif`, `decorative` and `script`, and no GDI face carries those
+    /// names. A family is therefore matched as written, and
+    /// `face-font-family-alternatives` and the family-less pass decide
+    /// what a missing one becomes: `Monospace` is Cascadia Code through
+    /// its alternatives, `sans` is the family-less font.
     fn resolve_family(&self, family: &str) -> String {
-        resolve_generic_family(family).unwrap_or_else(|| family.to_string())
+        family.to_string()
     }
 
     fn family_prefers_monospace(&self, family: &str) -> bool {
@@ -662,29 +670,6 @@ pub(super) fn open_font_face_from_identity(identity: &ResolvedFontIdentity) -> O
     font_file
         .create_face(identity.file_face_index(), DWRITE_FONT_SIMULATIONS_NONE)
         .ok()
-}
-
-fn resolve_generic_family(family: &str) -> Option<String> {
-    let candidates: &[&str] = match family.trim().to_ascii_lowercase().as_str() {
-        "fixed" | "mono" | "monospace" => &[
-            "Cascadia Mono",
-            "Cascadia Code",
-            "Consolas",
-            "Lucida Console",
-            "Courier New",
-        ],
-        "sans" | "sans-serif" | "sans serif" => &["Segoe UI", "Arial"],
-        "serif" => &["Times New Roman", "Georgia"],
-        _ => return None,
-    };
-    let collection = FontCollection::system();
-    candidates.iter().find_map(|candidate| {
-        collection
-            .font_family_by_name(candidate)
-            .ok()
-            .flatten()
-            .map(|_| (*candidate).to_string())
-    })
 }
 
 fn to_directwrite_weight(weight: u16) -> FontWeight {

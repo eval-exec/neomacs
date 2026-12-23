@@ -1021,8 +1021,7 @@ fn directwrite_opened_font_has_char_matches_list_candidates_for_identity() {
     use super::FontBackend as _;
 
     let mut backend = super::DirectWriteBackend::default();
-    let family = super::FontFamilyName::new(backend.resolve_family("monospace"))
-        .expect("resolved Windows monospace family");
+    let family = super::FontFamilyName::new("Courier New").expect("Windows ships Courier New");
     let candidates = backend.list_candidates(&super::FontCandidateQuery {
         scope: super::FontCandidateScope::Family(family),
         required: super::RequiredFontCoverage::Character('A'),
