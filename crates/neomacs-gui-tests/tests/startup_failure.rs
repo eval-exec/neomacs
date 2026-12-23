@@ -326,21 +326,57 @@ fn check_pending_gpu(action: GpuStartupAction) {
                     return Err("GPU acquisition completed before image-size witness".into());
                 }
             } else {
-                let mut search = Command::new("xdotool");
-                search.arg("search");
-                if matches!(action, GpuStartupAction::KeyboardAndComplete) {
-                    search.arg("--onlyvisible");
+                // GPU prelude starts driver discovery before the first native
+                // window exists, so `CloseWindow` can observe `wait_for_partner`
+                // before `can_create_surfaces` finishes creating and sizing the
+                // X11 window. Wait for window setup to finish before sending
+                // `xdotool windowclose`, otherwise `windowclose` can destroy
+                // the drawable between `create_window` and `surface_size()`.
+                if matches!(action, GpuStartupAction::CloseWindow) {
+                    let created_deadline = neomacs_gui_tests::HangCap::from_secs(10);
+                    while !fs::read_to_string(artifacts.join("stdout.log"))
+                        .is_ok_and(|log| log.contains("Render thread: window created"))
+                    {
+                        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+                            return Err(format!(
+                                "child exited before finishing native window setup: {status}"
+                            ));
+                        }
+                        if created_deadline.is_expired() {
+                            return Err("native window setup did not complete".into());
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
                 }
-                search.args(["--pid", &child.id().to_string()]);
-                for (key, value) in session.env() {
-                    search.env(key, value);
-                }
-                let found = search.output().map_err(|error| error.to_string())?;
-                let found = String::from_utf8_lossy(&found.stdout);
-                let window = found
-                    .lines()
-                    .next()
-                    .ok_or("no native window owned by test child")?;
+                let window_deadline = neomacs_gui_tests::HangCap::from_secs(10);
+                let window = loop {
+                    let mut search = Command::new("xdotool");
+                    // `--onlyvisible` filters out unmapped helper/selection
+                    // windows (such as `ClipboardService` or invisible child
+                    // frames) so actions target the mapped primary window.
+                    search.args(["search", "--onlyvisible", "--pid", &child.id().to_string()]);
+                    for (key, value) in session.env() {
+                        search.env(key, value);
+                    }
+                    let found = search.output().map_err(|error| error.to_string())?;
+                    if let Some(window) = String::from_utf8_lossy(&found.stdout)
+                        .lines()
+                        .next()
+                        .filter(|line| !line.is_empty())
+                    {
+                        break window.to_owned();
+                    }
+                    if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+                        return Err(format!(
+                            "child exited before creating a native window: {status}"
+                        ));
+                    }
+                    if window_deadline.is_expired() {
+                        return Err("no native window owned by test child".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                };
+                let window = window.as_str();
                 if matches!(action, GpuStartupAction::KeyboardAndComplete) {
                     let mut input = Command::new("xdotool");
                     input.args([
@@ -367,6 +403,18 @@ fn check_pending_gpu(action: GpuStartupAction) {
                         Duration::from_millis(10),
                         || artifacts.join("key-observed").is_file(),
                     );
+                }
+                if matches!(action, GpuStartupAction::CloseWindow) {
+                    let still_blocked = fs::read_dir(&tasks)
+                        .map_err(|error| error.to_string())?
+                        .filter_map(Result::ok)
+                        .any(|task| {
+                            fs::read_to_string(task.path().join("wchan"))
+                                .is_ok_and(|channel| channel.trim() == "wait_for_partner")
+                        });
+                    if !still_blocked {
+                        return Err("GPU discovery was no longer blocked before windowclose".into());
+                    }
                 }
                 let mut change = Command::new("xdotool");
                 match action {

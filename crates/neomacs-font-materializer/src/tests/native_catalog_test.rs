@@ -165,9 +165,10 @@ fn an_owner_adopts_the_discovery_run_ahead_of_it() {
     let discoveries = Arc::new(AtomicU32::new(0));
 
     let counted = Arc::clone(&discoveries);
-    let ahead = super::spawn_discovery_ahead(snapshots, move || {
-        Ok::<_, ()>(discovered(counted.fetch_add(1, Ordering::Relaxed) + 1))
-    })
+    let ahead = super::spawn_discovery_ahead(
+        move || snapshots,
+        move || Ok::<_, ()>(discovered(counted.fetch_add(1, Ordering::Relaxed) + 1)),
+    )
     .expect("discovery thread")
     .join()
     .expect("discovery thread finished")
@@ -191,12 +192,15 @@ fn an_owner_arriving_during_the_discovery_ahead_waits_for_it() {
     let (release_tx, release_rx) = mpsc::channel::<()>();
 
     let counted = Arc::clone(&discoveries);
-    let ahead = super::spawn_discovery_ahead(snapshots, move || {
-        counted.fetch_add(1, Ordering::Relaxed);
-        started_tx.send(()).expect("test waits for the start");
-        release_rx.recv().expect("test releases the discovery");
-        Ok::<_, ()>(discovered(1))
-    })
+    let ahead = super::spawn_discovery_ahead(
+        move || snapshots,
+        move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+            started_tx.send(()).expect("test waits for the start");
+            release_rx.recv().expect("test releases the discovery");
+            Ok::<_, ()>(discovered(1))
+        },
+    )
     .expect("discovery thread");
     started_rx.recv().expect("discovery started");
 
@@ -220,11 +224,13 @@ fn an_owner_arriving_during_the_discovery_ahead_waits_for_it() {
 #[test]
 fn a_failed_discovery_ahead_leaves_the_first_owner_to_retry() {
     let snapshots = leaked_snapshots();
-    let ahead =
-        super::spawn_discovery_ahead(snapshots, || Err::<fontdb::Database, _>("unavailable"))
-            .expect("discovery thread")
-            .join()
-            .expect("discovery thread finished");
+    let ahead = super::spawn_discovery_ahead(
+        move || snapshots,
+        || Err::<fontdb::Database, _>("unavailable"),
+    )
+    .expect("discovery thread")
+    .join()
+    .expect("discovery thread finished");
     assert_eq!(ahead.err(), Some("unavailable"));
 
     let owner = snapshots
@@ -295,4 +301,45 @@ fn a_publication_s_owners_share_one_reading_of_its_weight_axes() {
         !Arc::ptr_eq(&first.weight_axes, &next.weight_axes),
         "a new catalog has new face ids, so it reads its own axes"
     );
+}
+
+#[test]
+fn discovery_ahead_returns_before_monitor_initialization_completes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    let snapshots = leaked_snapshots();
+    let monitor_ready = Arc::new(AtomicBool::new(false));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+
+    let ready_in_acquire = Arc::clone(&monitor_ready);
+    let ready_in_discover = Arc::clone(&monitor_ready);
+    let handle = super::spawn_discovery_ahead(
+        move || {
+            entered_tx.send(()).expect("worker entered acquire");
+            release_rx.recv().expect("test releases monitor init");
+            ready_in_acquire.store(true, Ordering::Release);
+            snapshots
+        },
+        move || {
+            assert!(
+                ready_in_discover.load(Ordering::Acquire),
+                "monitor initialization must finish before discovery runs"
+            );
+            Ok::<_, ()>(discovered(9))
+        },
+    )
+    .expect("spawn discovery ahead");
+
+    // Reaching here proves `spawn_discovery_ahead` returned without waiting
+    // for the blocked monitor initialization closure.
+    entered_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("worker started blocked monitor initialization");
+    assert!(!monitor_ready.load(Ordering::Acquire));
+
+    release_tx.send(()).expect("unblock monitor init");
+    let database = handle.join().expect("worker finished").expect("discovered");
+    assert_eq!(serif(&database), "9");
 }

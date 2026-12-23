@@ -255,21 +255,27 @@ impl<'a> CatalogSnapshots<'a> {
     }
 }
 
-/// Discover the current publication into SNAPSHOTS on a new thread.
-///
-/// The thread takes the slot like any owner, so an owner that arrives while
-/// it runs waits for this discovery instead of starting its own, and every
-/// later owner of the same publication shares the result. The handle yields
-/// what [`CatalogSnapshots::database`] returned; dropping it detaches the
+/// Discover the current publication into the snapshots acquired on the worker
 /// thread.
+///
+/// Acquiring the snapshots inside the worker guarantees the caller's thread
+/// never blocks on native font-monitor initialization (such as Fontconfig's
+/// `FcConfigReference` or DirectWrite's system font collection), while still
+/// requiring the caller to prove the monitor started before reading the
+/// publication counter. The worker takes the slot like any owner, so an owner
+/// that arrives while it runs waits for this discovery instead of starting its
+/// own, and every later owner of the same publication shares the result. The
+/// handle yields what [`CatalogSnapshots::database`] returned; dropping it
+/// detaches the thread.
 pub(crate) fn spawn_discovery_ahead<E: Send + 'static>(
-    snapshots: &'static CatalogSnapshots<'static>,
+    acquire_snapshots: impl FnOnce() -> &'static CatalogSnapshots<'static> + Send + 'static,
     discover: impl FnOnce() -> Result<fontdb::Database, E> + Send + 'static,
 ) -> std::io::Result<std::thread::JoinHandle<Result<Arc<fontdb::Database>, E>>> {
     std::thread::Builder::new()
         .name("font-catalog-ahead".into())
         .spawn(move || {
             let started = std::time::Instant::now();
+            let snapshots = acquire_snapshots();
             let database = snapshots.database(discover);
             tracing::debug!(
                 target: "font_catalog",
@@ -284,16 +290,17 @@ pub(crate) fn spawn_discovery_ahead<E: Send + 'static>(
 /// The process's change counter. Its only publisher is the monitor inside
 /// [`NativeCatalog`].
 static CHANGES: FontCatalogChangeCounter = FontCatalogChangeCounter::new();
-static SNAPSHOTS: CatalogSnapshots<'static> = CatalogSnapshots::new(&CHANGES);
 static CATALOG: OnceLock<NativeCatalog> = OnceLock::new();
 
 /// The process's native font catalog under its running monitor.
 ///
 /// The only value lives in a process static and is reachable only through
-/// [`native_catalog`], so holding a `&NativeCatalog` proves that the monitor
-/// was started before the caller read a publication.
+/// [`native_catalog`], and it owns the process's [`CatalogSnapshots`], so
+/// reading or discovering a snapshot without first starting the monitor is
+/// unrepresentable.
 pub struct NativeCatalog {
     monitor: platform::Monitor,
+    snapshots: CatalogSnapshots<'static>,
 }
 
 /// The process's native catalog, starting its monitor on first use.
@@ -303,6 +310,7 @@ pub struct NativeCatalog {
 pub fn native_catalog() -> &'static NativeCatalog {
     CATALOG.get_or_init(|| NativeCatalog {
         monitor: platform::Monitor::start(&CHANGES),
+        snapshots: CatalogSnapshots::new(&CHANGES),
     })
 }
 
@@ -321,22 +329,28 @@ impl NativeCatalog {
         CHANGES.current()
     }
 
+    /// Snapshot storage owned by `NativeCatalog`, proving the monitor started
+    /// before any publication is read.
+    fn snapshots(&'static self) -> &'static CatalogSnapshots<'static> {
+        &self.snapshots
+    }
+
     /// The current publication's snapshot, discovered at most once per
     /// publication for the whole process.
     pub(crate) fn snapshot<E>(
         &self,
         discover: impl FnOnce() -> Result<fontdb::Database, E>,
     ) -> Result<CatalogSnapshot, E> {
-        SNAPSHOTS.snapshot(discover)
+        self.snapshots.snapshot(discover)
     }
 
     /// Start discovering the current publication's catalog on a background
-    /// thread; see [`spawn_discovery_ahead`].
+    /// thread without initializing the native monitor on the caller's thread;
+    /// see [`spawn_discovery_ahead`].
     pub(crate) fn discover_ahead<E: Send + 'static>(
-        &self,
         discover: impl FnOnce() -> Result<fontdb::Database, E> + Send + 'static,
     ) -> std::io::Result<std::thread::JoinHandle<Result<Arc<fontdb::Database>, E>>> {
-        spawn_discovery_ahead(&SNAPSHOTS, discover)
+        spawn_discovery_ahead(|| native_catalog().snapshots(), discover)
     }
 
     /// Check the native catalog now instead of at the monitor's next

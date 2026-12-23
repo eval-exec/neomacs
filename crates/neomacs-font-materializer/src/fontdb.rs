@@ -73,17 +73,14 @@ fn shared_system_font_snapshot() -> CatalogSnapshot {
 /// Discover the current publication's system catalog on a background thread,
 /// ahead of its first owner.
 ///
-/// Discovery parses every font file the native configuration approves: on
-/// Windows about 13 ms, on a Linux desktop 25-35 ms. A GUI start's first owner
-/// is the evaluator thread's layout measurement, well after process entry, so
-/// starting here takes that discovery off the evaluator. An owner that arrives
-/// while this thread is still discovering waits for it rather than
-/// discovering again. A discovery that fails stores nothing, and the first
-/// owner retries it.
+/// Both native monitor initialization (e.g., Fontconfig config loading or
+/// DirectWrite system-collection lookup) and font-file parsing run on the
+/// background thread, so the caller returns immediately without blocking on
+/// native font configuration I/O. An owner that arrives while this thread is
+/// still discovering waits for it rather than discovering again. A discovery
+/// that fails stores nothing, and the first owner retries it.
 pub fn discover_system_font_catalog_ahead() -> std::io::Result<()> {
-    crate::native_catalog::native_catalog()
-        .discover_ahead(discover_system_font_database)
-        .map(drop)
+    crate::native_catalog::NativeCatalog::discover_ahead(discover_system_font_database).map(drop)
 }
 
 /// An owned copy of [`shared_system_font_database`] for owners that add
