@@ -4,6 +4,9 @@
 //! Single canonical Lisp-level face-reference merger shared by:
 //! - `face-attributes-as-vector` (`src/xfaces.c:5363-5373`)
 //! - `display-supports-face-attributes-p` (`src/xfaces.c:5710-5789`)
+//! - `FrameFaceView` (`xfaces/mod.rs`), which shares `MAX_FACE_REF_DEPTH`,
+//!   `MergePointGuard`, `FaceRefKind` / `classify_face_ref`,
+//!   `inspect_filtered_wrapper`, and `collect_face_ref_list`.
 //!
 //! A face reference (`face_ref`) may be any of the five GNU shapes:
 //! 1. `nil` (empty — merges nothing),
@@ -22,6 +25,7 @@ use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::intern::{SymId, WellKnown, intern};
 use neovm_value::tagged::SymbolMode;
 use neovm_value::value::{Value, ValueKind};
+use smallvec::SmallVec;
 use strum::{EnumString, IntoStaticStr};
 
 use crate::emacs_core::font::{
@@ -45,7 +49,7 @@ use super::{
 
 /// Upper bound on recursive nesting depth (protects against pathological
 /// nested list / `:filtered` cycles; flat lists are walked iteratively).
-const MAX_FACE_REF_DEPTH: usize = 128;
+pub(super) const MAX_FACE_REF_DEPTH: usize = 128;
 
 fn filtered_kw_id() -> SymId {
     static ID: OnceLock<SymId> = OnceLock::new();
@@ -121,11 +125,36 @@ impl LispFaceAttrVector {
     }
 }
 
+/// The two legacy `(ATTR . COLOR)` face-ref attributes (`foreground-color` and
+/// `background-color`, `src/xfaces.c:2727-2745`). Using a two-variant enum
+/// makes all other `LFaceAttr` variants unrepresentable in `FaceRefKind::LegacyColor`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LegacyColorAttr {
+    Foreground,
+    Background,
+}
+
+impl LegacyColorAttr {
+    pub(super) const fn lface_attr(self) -> LFaceAttr {
+        match self {
+            Self::Foreground => LFaceAttr::Foreground,
+            Self::Background => LFaceAttr::Background,
+        }
+    }
+
+    pub(super) fn plist_keyword(self) -> Value {
+        match self {
+            Self::Foreground => Value::keyword("foreground-color"),
+            Self::Background => Value::keyword("background-color"),
+        }
+    }
+}
+
 /// Exhaustive syntactic classification of a filtered GNU face reference
 /// (`src/xfaces.c:2720-3023`).
-enum FaceRefKind {
+pub(super) enum FaceRefKind {
     Empty,
-    LegacyColor { attr: LFaceAttr, color: Value },
+    LegacyColor { attr: LegacyColorAttr, color: Value },
     Plist(Value),
     List(Value),
     Named(Value),
@@ -133,7 +162,7 @@ enum FaceRefKind {
 
 /// Result of unwrapping `(:filtered FILTER SPEC)` wrappers
 /// (`src/xfaces.c:2621-2659`).
-enum FilterResult {
+pub(super) enum FilterResult {
     Spec(Value),
     Invalid,
 }
@@ -179,12 +208,12 @@ impl Drop for RootedContext<'_> {
 
 /// RAII guard for a pushed [`MergeStack`] entry that unconditionally pops on
 /// drop while forwarding `&mut MergeStack` via `DerefMut`.
-struct MergePointGuard<'a> {
+pub(super) struct MergePointGuard<'a> {
     stack: &'a mut MergeStack,
 }
 
 impl<'a> MergePointGuard<'a> {
-    fn enter(
+    pub(super) fn enter(
         stack: &'a mut MergeStack,
         key: Value,
         kind: MergePointKind,
@@ -229,89 +258,143 @@ pub(crate) fn merge_face_ref_for_frame(
     Ok(target)
 }
 
-fn unwrap_filtered_face_ref(eval: &mut Context, mut face_ref: Value) -> Result<FilterResult, Flow> {
+/// Structural step returned by inspecting one `(:filtered FILTER SPEC)` wrapper
+/// without mutating `eval`.
+enum FilteredWrapperStep {
+    /// `face_ref` is not a `(:filtered ...)` cons.
+    NotFiltered,
+    /// `filter` matched (`nil` or `face-filters-always-match`); continue with inner spec.
+    Unwrap(Value),
+    /// Syntactically valid `(:window PARAM VALUE)` filter (does not match when `w == NULL`).
+    WindowFilter { parameter: Value },
+    /// Malformed `(:filtered ...)` wrapper or unrecognized filter form.
+    Invalid,
+}
+
+fn inspect_filtered_wrapper(eval: &Context, face_ref: Value) -> FilteredWrapperStep {
     let filtered_id = filtered_kw_id();
     let window_id = window_kw_id();
+    let symbol_mode = eval.symbol_mode();
+
+    if !face_ref.is_cons() {
+        return FilteredWrapperStep::NotFiltered;
+    }
+    let head = face_ref.cons_car();
+    if !face_id_eq(head, filtered_id, symbol_mode) {
+        return FilteredWrapperStep::NotFiltered;
+    }
+    let rest = face_ref.cons_cdr();
+    if !rest.is_cons() {
+        return FilteredWrapperStep::Invalid;
+    }
+    let filter = rest.cons_car();
+    let rest = rest.cons_cdr();
+    if !rest.is_cons() {
+        return FilteredWrapperStep::Invalid;
+    }
+    let filtered_spec = rest.cons_car();
+    if !rest.cons_cdr().is_nil() {
+        return FilteredWrapperStep::Invalid;
+    }
+
+    // GNU `evaluate_face_filter` (`src/xfaces.c:2556-2606`) with `w == NULL`:
+    // 1. `nil` always matches.
+    // 2. `face-filters-always-match` non-nil always matches (before
+    //    validating `filter`).
+    // 3. `(:window PARAM VALUE)`: marks `(put PARAM :filtered t)` if absent
+    //    (performed by `unwrap_filtered_face_ref`, signaling
+    //    `wrong-type-argument symbolp` if `PARAM` is not a symbol), and never
+    //    matches when `w == NULL`.
+    // 4. Anything else is an invalid filter.
+    let always_match = eval
+        .builtin_var_value_by_name("face-filters-always-match")
+        .is_some_and(|v| !v.is_nil());
+    if filter.is_nil() || always_match {
+        return FilteredWrapperStep::Unwrap(filtered_spec);
+    }
+    if !filter.is_cons() || !face_id_eq(filter.cons_car(), window_id, symbol_mode) {
+        return FilteredWrapperStep::Invalid;
+    }
+    let filter_rest = filter.cons_cdr();
+    if !filter_rest.is_cons() {
+        return FilteredWrapperStep::Invalid;
+    }
+    let parameter = filter_rest.cons_car();
+    let value_cons = filter_rest.cons_cdr();
+    if !value_cons.is_cons() || !value_cons.cons_cdr().is_nil() {
+        return FilteredWrapperStep::Invalid;
+    }
+
+    FilteredWrapperStep::WindowFilter { parameter }
+}
+
+fn unwrap_filtered_face_ref(eval: &mut Context, mut face_ref: Value) -> Result<FilterResult, Flow> {
+    let filtered_id = filtered_kw_id();
 
     for _ in 0..MAX_FACE_REF_DEPTH {
         let symbol_mode = eval.symbol_mode();
-        if !face_ref.is_cons() {
-            return Ok(FilterResult::Spec(face_ref));
-        }
-        let head = face_ref.cons_car();
-        if !face_id_eq(head, filtered_id, symbol_mode) {
-            return Ok(FilterResult::Spec(face_ref));
-        }
-        let rest = face_ref.cons_cdr();
-        if !rest.is_cons() {
-            return Ok(FilterResult::Invalid);
-        }
-        let filter = rest.cons_car();
-        let rest = rest.cons_cdr();
-        if !rest.is_cons() {
-            return Ok(FilterResult::Invalid);
-        }
-        let filtered_spec = rest.cons_car();
-        if !rest.cons_cdr().is_nil() {
-            return Ok(FilterResult::Invalid);
-        }
-
-        // GNU `evaluate_face_filter` (`src/xfaces.c:2556-2606`) with `w == NULL`:
-        // 1. `nil` always matches.
-        // 2. `face-filters-always-match` non-nil always matches (before
-        //    validating `filter`).
-        // 3. `(:window PARAM VALUE)`: marks `(put PARAM :filtered t)` if absent
-        //    (signaling `wrong-type-argument symbolp` if `PARAM` is not a
-        //    symbol), and never matches when `w == NULL`.
-        // 4. Anything else is an invalid filter.
-        let always_match = eval
-            .builtin_var_value_by_name("face-filters-always-match")
-            .is_some_and(|v| !v.is_nil());
-        if filter.is_nil() || always_match {
-            if filtered_spec == face_ref {
-                return Ok(FilterResult::Spec(filtered_spec));
+        match inspect_filtered_wrapper(eval, face_ref) {
+            FilteredWrapperStep::NotFiltered => return Ok(FilterResult::Spec(face_ref)),
+            FilteredWrapperStep::Unwrap(filtered_spec) => {
+                if filtered_spec == face_ref {
+                    return Ok(FilterResult::Spec(filtered_spec));
+                }
+                face_ref = filtered_spec;
             }
-            face_ref = filtered_spec;
-            continue;
+            FilteredWrapperStep::WindowFilter { parameter } => {
+                // GNU `xfaces.c:2587-2588`: `if (NILP (Fget (parameter, QCfiltered)))
+                // Fput (parameter, QCfiltered, Qt);`.
+                let Some(param_sym) = parameter.as_symbol_id(symbol_mode) else {
+                    return Err(signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("symbolp"), parameter],
+                    ));
+                };
+                if eval
+                    .obarray()
+                    .get_property_id(param_sym, filtered_id)
+                    .is_none_or(|v| v.is_nil())
+                {
+                    eval.obarray_mut()
+                        .put_property_id(param_sym, filtered_id, Value::T)?;
+                }
+                // Valid `:window` filter does not match when `w == NULL`.
+                return Ok(FilterResult::Spec(Value::NIL));
+            }
+            FilteredWrapperStep::Invalid => return Ok(FilterResult::Invalid),
         }
-        if !filter.is_cons() || !face_id_eq(filter.cons_car(), window_id, symbol_mode) {
-            return Ok(FilterResult::Invalid);
-        }
-        let filter_rest = filter.cons_cdr();
-        if !filter_rest.is_cons() {
-            return Ok(FilterResult::Invalid);
-        }
-        let parameter = filter_rest.cons_car();
-        let value_cons = filter_rest.cons_cdr();
-        if !value_cons.is_cons() || !value_cons.cons_cdr().is_nil() {
-            return Ok(FilterResult::Invalid);
-        }
-
-        // GNU `xfaces.c:2587-2588`: `if (NILP (Fget (parameter, QCfiltered)))
-        // Fput (parameter, QCfiltered, Qt);`.
-        let Some(param_sym) = parameter.as_symbol_id(symbol_mode) else {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("symbolp"), parameter],
-            ));
-        };
-        if eval
-            .obarray()
-            .get_property_id(param_sym, filtered_id)
-            .is_none_or(|v| v.is_nil())
-        {
-            eval.obarray_mut()
-                .put_property_id(param_sym, filtered_id, Value::T)?;
-        }
-
-        // Valid `:window` filter does not match when `w == NULL`.
-        return Ok(FilterResult::Spec(Value::NIL));
     }
 
     Ok(FilterResult::Invalid)
 }
 
-fn classify_face_ref(face_ref: Value, symbol_mode: SymbolMode) -> FaceRefKind {
+/// Pure read-only variant of [`unwrap_filtered_face_ref`] for callers that only
+/// borrow `&Context` (such as `FrameFaceView`). Unwraps matching `(:filtered nil
+/// SPEC)` and `face-filters-always-match` wrappers, rejects malformed filters,
+/// and evaluates `(:window ...)` as non-matching (`nil`) without mutating
+/// `obarray` symbol properties.
+pub(super) fn unwrap_filtered_face_ref_readonly(
+    eval: &Context,
+    mut face_ref: Value,
+) -> FilterResult {
+    for _ in 0..MAX_FACE_REF_DEPTH {
+        match inspect_filtered_wrapper(eval, face_ref) {
+            FilteredWrapperStep::NotFiltered => return FilterResult::Spec(face_ref),
+            FilteredWrapperStep::Unwrap(filtered_spec) => {
+                if filtered_spec == face_ref {
+                    return FilterResult::Spec(filtered_spec);
+                }
+                face_ref = filtered_spec;
+            }
+            FilteredWrapperStep::WindowFilter { .. } => return FilterResult::Spec(Value::NIL),
+            FilteredWrapperStep::Invalid => return FilterResult::Invalid,
+        }
+    }
+
+    FilterResult::Invalid
+}
+
+pub(super) fn classify_face_ref(face_ref: Value, symbol_mode: SymbolMode) -> FaceRefKind {
     if face_ref.is_nil() {
         return FaceRefKind::Empty;
     }
@@ -323,13 +406,13 @@ fn classify_face_ref(face_ref: Value, symbol_mode: SymbolMode) -> FaceRefKind {
     let tail = face_ref.cons_cdr();
     if face_id_eq(first, WellKnown::ForegroundColor.id(), symbol_mode) {
         return FaceRefKind::LegacyColor {
-            attr: LFaceAttr::Foreground,
+            attr: LegacyColorAttr::Foreground,
             color: tail,
         };
     }
     if face_id_eq(first, WellKnown::BackgroundColor.id(), symbol_mode) {
         return FaceRefKind::LegacyColor {
-            attr: LFaceAttr::Background,
+            attr: LegacyColorAttr::Background,
             color: tail,
         };
     }
@@ -344,59 +427,24 @@ fn classify_face_ref(face_ref: Value, symbol_mode: SymbolMode) -> FaceRefKind {
     FaceRefKind::List(face_ref)
 }
 
-fn merge_face_ref_inner(
-    eval: &mut Context,
-    frame_id: Option<FrameId>,
-    face_ref: Value,
-    to: LispFaceAttrVector,
-    stack: &mut MergeStack,
-    depth: usize,
-) -> Result<bool, Flow> {
-    if depth >= MAX_FACE_REF_DEPTH {
-        return Ok(false);
-    }
-
-    let face_ref = match unwrap_filtered_face_ref(eval, face_ref)? {
-        FilterResult::Spec(spec) => spec,
-        FilterResult::Invalid => return Ok(false),
-    };
-
-    let symbol_mode = eval.symbol_mode();
-    match classify_face_ref(face_ref, symbol_mode) {
-        FaceRefKind::Empty => Ok(true),
-        FaceRefKind::LegacyColor { attr, color } => {
-            if color.is_string() {
-                to.set(attr, color);
-                Ok(true)
-            } else {
-                Ok(false)
-            }
-        }
-        FaceRefKind::Plist(plist) => merge_face_plist(eval, frame_id, plist, to, stack, depth),
-        FaceRefKind::List(list) => merge_face_ref_list(eval, frame_id, list, to, stack, depth),
-        FaceRefKind::Named(name) => merge_named_face(eval, frame_id, name, to, stack, depth),
-    }
+/// Elements collected iteratively from a face-reference list (`src/xfaces.c:3002-3014`)
+/// with Floyd cycle detection and mixed-tail boundary preservation.
+pub(super) struct CollectedFaceRefList {
+    pub(super) elements: SmallVec<[Value; 8]>,
+    pub(super) cyclic: bool,
 }
 
-/// Iteratively walk a list of face references (including improper dotted tails
-/// and arbitrarily long lists beyond `MAX_FACE_REF_DEPTH`), root every
-/// element against Lisp `:height` callbacks, and merge tail-first so earlier
-/// entries take precedence (`src/xfaces.c:3002-3014`).
-fn merge_face_ref_list(
-    eval: &mut Context,
-    frame_id: Option<FrameId>,
-    list: Value,
-    to: LispFaceAttrVector,
-    stack: &mut MergeStack,
-    depth: usize,
-) -> Result<bool, Flow> {
-    let mut elements = Vec::new();
+/// Iteratively collect elements of a face-reference list, stopping on a cycle
+/// or whenever a `cdr` begins a non-list face-ref cons (`(:attr ...)`,
+/// `(foreground-color . ...)`, `(:filtered ...)`), and preserving any non-nil
+/// tail intact so callers merge tail-first.
+pub(super) fn collect_face_ref_list(list: Value, symbol_mode: SymbolMode) -> CollectedFaceRefList {
+    let mut elements = SmallVec::new();
     let mut cur = list;
     let mut tortoise = list;
     let mut advance_tortoise = false;
     let mut cyclic = false;
     let filtered_id = filtered_kw_id();
-    let symbol_mode = eval.symbol_mode();
 
     while cur.is_cons() {
         elements.push(cur.cons_car());
@@ -425,14 +473,95 @@ fn merge_face_ref_list(
         }
     }
     // Push any remaining non-nil tail (a non-list face-ref cons or an improper
-    // dotted tail `(a . b)`) intact so it is merged first via `merge_face_ref_inner`.
+    // dotted tail `(a . b)`) intact so it is merged first.
     if !cyclic && !cur.is_nil() {
         elements.push(cur);
     }
 
-    let mut eval = RootedContext::enter(eval, &elements);
-    let mut ok = !cyclic;
-    for &elem in elements.iter().rev() {
+    CollectedFaceRefList { elements, cyclic }
+}
+
+/// Collect key/value pairs from an inline face plist with Floyd cycle
+/// detection, stopping cleanly at any odd/improper tail (`src/xfaces.c:2806`).
+///
+/// Read-only/non-callback counterpart to `merge_face_plist` (which streams
+/// in-place so `:height` Lisp callbacks can observe cdr mutations mid-walk).
+pub(super) fn collect_plist_pairs(plist: Value) -> SmallVec<[Value; 16]> {
+    let mut items = SmallVec::new();
+    let mut cur = plist;
+    let mut tortoise = plist;
+    let mut advance_tortoise = false;
+
+    while cur.is_cons() && cur.cons_cdr().is_cons() {
+        let next_cdr = cur.cons_cdr();
+        items.push(cur.cons_car());
+        items.push(next_cdr.cons_car());
+        cur = next_cdr.cons_cdr();
+
+        if advance_tortoise {
+            if tortoise.is_cons() && tortoise.cons_cdr().is_cons() {
+                tortoise = tortoise.cons_cdr().cons_cdr();
+            }
+            if cur == tortoise {
+                break;
+            }
+        }
+        advance_tortoise = !advance_tortoise;
+    }
+
+    items
+}
+
+fn merge_face_ref_inner(
+    eval: &mut Context,
+    frame_id: Option<FrameId>,
+    face_ref: Value,
+    to: LispFaceAttrVector,
+    stack: &mut MergeStack,
+    depth: usize,
+) -> Result<bool, Flow> {
+    if depth >= MAX_FACE_REF_DEPTH {
+        return Ok(false);
+    }
+
+    let face_ref = match unwrap_filtered_face_ref(eval, face_ref)? {
+        FilterResult::Spec(spec) => spec,
+        FilterResult::Invalid => return Ok(false),
+    };
+
+    let symbol_mode = eval.symbol_mode();
+    match classify_face_ref(face_ref, symbol_mode) {
+        FaceRefKind::Empty => Ok(true),
+        FaceRefKind::LegacyColor { attr, color } => {
+            if color.is_string() {
+                to.set(attr.lface_attr(), color);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+        FaceRefKind::Plist(plist) => merge_face_plist(eval, frame_id, plist, to, stack, depth),
+        FaceRefKind::List(list) => merge_face_ref_list(eval, frame_id, list, to, stack, depth),
+        FaceRefKind::Named(name) => merge_named_face(eval, frame_id, name, to, stack, depth),
+    }
+}
+
+/// Iteratively walk a list of face references (including improper dotted tails
+/// and arbitrarily long lists beyond `MAX_FACE_REF_DEPTH`), root every
+/// element against Lisp `:height` callbacks, and merge tail-first so earlier
+/// entries take precedence (`src/xfaces.c:3002-3014`).
+fn merge_face_ref_list(
+    eval: &mut Context,
+    frame_id: Option<FrameId>,
+    list: Value,
+    to: LispFaceAttrVector,
+    stack: &mut MergeStack,
+    depth: usize,
+) -> Result<bool, Flow> {
+    let collected = collect_face_ref_list(list, eval.symbol_mode());
+    let mut eval = RootedContext::enter(eval, &collected.elements);
+    let mut ok = !collected.cyclic;
+    for &elem in collected.elements.iter().rev() {
         if !merge_face_ref_inner(&mut eval, frame_id, elem, to, stack, depth + 1)? {
             ok = false;
         }

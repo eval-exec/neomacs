@@ -2893,7 +2893,14 @@ impl<'a> FrameFaceView<'a> {
         if !remapping.is_empty() {
             let default_key = Value::symbol(&WellKnown::Default);
             let mut stack = MergeStack::new();
-            self.merge_named_face_value(default_key, "default", &mut target, remapping, &mut stack);
+            self.merge_named_face_value(
+                default_key,
+                "default",
+                &mut target,
+                remapping,
+                &mut stack,
+                0,
+            );
         }
         target
     }
@@ -2911,7 +2918,7 @@ impl<'a> FrameFaceView<'a> {
             return target;
         }
         let mut stack = MergeStack::new();
-        self.merge_face_ref(face_ref, &mut target, remapping, &mut stack);
+        self.merge_face_ref(face_ref, &mut target, remapping, &mut stack, 0);
         target
     }
 
@@ -2926,7 +2933,7 @@ impl<'a> FrameFaceView<'a> {
         let mut target = self.resolve_default(remapping);
         let mut stack = MergeStack::new();
         for &face_val in face_values {
-            self.merge_face_ref(face_val, &mut target, remapping, &mut stack);
+            self.merge_face_ref(face_val, &mut target, remapping, &mut stack, 0);
         }
         target
     }
@@ -2938,27 +2945,35 @@ impl<'a> FrameFaceView<'a> {
         target: &mut RuntimeFace,
         remapping: &FaceRemapping,
         stack: &mut MergeStack,
+        depth: usize,
     ) {
-        let mode = self.eval.symbol_mode();
-        if !stack.push(key, MergePointKind::Normal, mode) {
+        if depth >= face_ref::MAX_FACE_REF_DEPTH {
             return;
         }
+        let mode = self.eval.symbol_mode();
+        let Some(mut normal_guard) =
+            face_ref::MergePointGuard::enter(stack, key, MergePointKind::Normal, mode)
+        else {
+            return;
+        };
         if let Some(remap_spec) = remapping.raw_spec_by_key(key)
-            && stack.push(key, MergePointKind::Remap, mode)
+            && let Some(mut remap_guard) = face_ref::MergePointGuard::enter(
+                &mut normal_guard,
+                key,
+                MergePointKind::Remap,
+                mode,
+            )
         {
-            self.merge_face_ref(remap_spec, target, remapping, stack);
-            stack.pop();
-            stack.pop();
+            self.merge_face_ref(remap_spec, target, remapping, &mut remap_guard, depth + 1);
             return;
         }
         if let Some(mut raw) = self.raw_face_by_key(key, name) {
             let inherit_ref = raw.inherit.take();
             if let Some(inherit_ref) = inherit_ref {
-                self.merge_face_ref(inherit_ref, target, remapping, stack);
+                self.merge_face_ref(inherit_ref, target, remapping, &mut normal_guard, depth + 1);
             }
             *target = target.merge(&raw);
         }
-        stack.pop();
     }
 
     fn merge_face_ref(
@@ -2967,79 +2982,71 @@ impl<'a> FrameFaceView<'a> {
         target: &mut RuntimeFace,
         remapping: &FaceRemapping,
         stack: &mut MergeStack,
+        depth: usize,
     ) {
-        if face_ref.is_nil() {
+        if depth >= face_ref::MAX_FACE_REF_DEPTH {
             return;
         }
-        if !face_ref.is_cons() {
-            if let Ok(resolved) =
-                resolve_face_designator(self.eval, face_ref, FaceAliasCyclePolicy::UseDefault)
-                && let Some(resolved_name) = resolved.name()
-            {
-                self.merge_named_face_value(
-                    resolved_name.symbol(),
-                    resolved_name.name(),
-                    target,
-                    remapping,
-                    stack,
-                );
-            }
-            return;
-        }
+
+        let face_ref = match face_ref::unwrap_filtered_face_ref_readonly(self.eval, face_ref) {
+            face_ref::FilterResult::Spec(spec) => spec,
+            face_ref::FilterResult::Invalid => return,
+        };
 
         let symbol_mode = self.eval.symbol_mode();
-        let first = face_ref.cons_car();
-        if face_id_eq(first, WellKnown::ForegroundColor.id(), symbol_mode) {
-            let color_val = face_ref.cons_cdr();
-            if color_val.is_string() {
-                let inline = RuntimeFace::from_plist_realized_with_platform(
-                    "--inline--",
-                    &[Value::keyword("foreground-color"), color_val],
-                    self.tty_palette(),
-                    self.eval.platform_colors(),
-                );
-                *target = target.merge(&inline);
-            }
-            return;
-        }
-        if face_id_eq(first, WellKnown::BackgroundColor.id(), symbol_mode) {
-            let color_val = face_ref.cons_cdr();
-            if color_val.is_string() {
-                let inline = RuntimeFace::from_plist_realized_with_platform(
-                    "--inline--",
-                    &[Value::keyword("background-color"), color_val],
-                    self.tty_palette(),
-                    self.eval.platform_colors(),
-                );
-                *target = target.merge(&inline);
-            }
-            return;
-        }
-
-        if first
-            .as_symbol_name(symbol_mode)
-            .is_some_and(|name| name.starts_with(':'))
-        {
-            if let Some(items) = list_to_vec(&face_ref) {
-                let mut inline = RuntimeFace::from_plist_realized_with_platform(
-                    "--inline--",
-                    &items,
-                    self.tty_palette(),
-                    self.eval.platform_colors(),
-                );
-                let inherit_ref = inline.inherit.take();
-                if let Some(inherit_ref) = inherit_ref {
-                    self.merge_face_ref(inherit_ref, target, remapping, stack);
+        match face_ref::classify_face_ref(face_ref, symbol_mode) {
+            face_ref::FaceRefKind::Empty => {}
+            face_ref::FaceRefKind::Named(name) => {
+                if let Ok(resolved) =
+                    resolve_face_designator(self.eval, name, FaceAliasCyclePolicy::UseDefault)
+                    && let Some(resolved_name) = resolved.name()
+                {
+                    self.merge_named_face_value(
+                        resolved_name.symbol(),
+                        resolved_name.name(),
+                        target,
+                        remapping,
+                        stack,
+                        depth,
+                    );
                 }
-                *target = target.merge(&inline);
             }
-            return;
+            face_ref::FaceRefKind::LegacyColor { attr, color } => {
+                if color.is_string() {
+                    let inline = RuntimeFace::from_plist_realized_with_platform(
+                        "--inline--",
+                        &[attr.plist_keyword(), color],
+                        self.tty_palette(),
+                        self.eval.platform_colors(),
+                    );
+                    *target = target.merge(&inline);
+                }
+            }
+            face_ref::FaceRefKind::Plist(plist) => {
+                let items = face_ref::collect_plist_pairs(plist);
+                if !items.is_empty() {
+                    let mut inline = RuntimeFace::from_plist_realized_with_platform(
+                        "--inline--",
+                        &items,
+                        self.tty_palette(),
+                        self.eval.platform_colors(),
+                    );
+                    let inherit_ref = inline.inherit.take();
+                    if let Some(inherit_ref) = inherit_ref {
+                        self.merge_face_ref(inherit_ref, target, remapping, stack, depth + 1);
+                    }
+                    *target = target.merge(&inline);
+                }
+            }
+            face_ref::FaceRefKind::List(list) => {
+                // GNU `merge_face_ref` (`src/xfaces.c:3005-3014`): merge tail
+                // first so earlier entries take precedence over later ones.
+                let collected = face_ref::collect_face_ref_list(list, symbol_mode);
+                for &elem in collected.elements.iter().rev() {
+                    self.merge_face_ref(elem, target, remapping, stack, depth + 1);
+                }
+            }
         }
-
-        // GNU `merge_face_ref` (`src/xfaces.c:3005-3014`): merge CDR first,
-        // then CAR so earlier entries take precedence over later ones.
-        self.merge_face_ref(face_ref.cons_cdr(), target, remapping, stack);
-        self.merge_face_ref(first, target, remapping, stack);
     }
 }
 
