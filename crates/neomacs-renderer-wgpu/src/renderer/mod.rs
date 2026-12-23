@@ -29,7 +29,7 @@ pub use draw::{DeviceLost, DrawContext};
 mod paint;
 mod pipeline_set;
 mod styled_borders;
-pub use pipeline_set::RenderPipelineSet;
+pub use pipeline_set::{CompileUrgency, RenderPipelineSet};
 mod target;
 pub use target::{NativeContentPlacement, NativePlacementError, RenderTarget, SnapshotRegion};
 mod effect_common;

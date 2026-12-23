@@ -76,7 +76,11 @@ impl RenderApp {
                 let format = super::gpu_startup::surface_format(
                     &active.surface.get_capabilities(&active.adapter),
                 );
-                let pipelines = super::gpu_startup::compile_pipeline_set(&device, format);
+                let pipelines = super::gpu_startup::compile_pipeline_set(
+                    &device,
+                    format,
+                    neomacs_renderer_wgpu::CompileUrgency::Blocking,
+                );
                 self.install_wgpu(
                     super::gpu_startup::PreparedGpu {
                         window,

@@ -2,7 +2,7 @@
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use neomacs_display_protocol::frame_time::EventTime;
-use neomacs_renderer_wgpu::RenderPipelineSet;
+use neomacs_renderer_wgpu::{CompileUrgency, RenderPipelineSet};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use winit::{
@@ -186,17 +186,23 @@ fn start_pipelines(
         ),
         None => {}
     }
-    spawn_pipeline_compile(gpu.device.clone(), format, proxy.clone())
+    spawn_pipeline_compile(
+        gpu.device.clone(),
+        format,
+        CompileUrgency::Blocking,
+        proxy.clone(),
+    )
 }
 
 /// Compile the renderer's pipelines for DEVICE and FORMAT on a worker.
 fn spawn_pipeline_compile(
     device: wgpu::Device,
     format: wgpu::TextureFormat,
+    urgency: CompileUrgency,
     proxy: EventLoopProxy,
 ) -> Result<Reply<RenderPipelineSet, std::convert::Infallible>, GpuStartupKind> {
     spawn("gpu-pipelines", proxy, move || {
-        Ok(compile_pipeline_set(&device, format))
+        Ok(compile_pipeline_set(&device, format, urgency))
     })
 }
 
@@ -205,15 +211,26 @@ fn spawn_pipeline_compile(
 pub(super) fn compile_pipeline_set(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
+    urgency: CompileUrgency,
 ) -> RenderPipelineSet {
+    let started = std::time::Instant::now();
     let cache = neomacs_renderer_wgpu::shader_blob_cache::attach(device);
-    let set = RenderPipelineSet::compile(device, format);
-    if let neomacs_renderer_wgpu::shader_blob_cache::Attach::Attached(blobs) = &cache {
-        tracing::debug!(
+    let set = RenderPipelineSet::compile_with(device, format, urgency);
+    let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    match &cache {
+        neomacs_renderer_wgpu::shader_blob_cache::Attach::Attached(blobs) => tracing::debug!(
+            ?urgency,
+            elapsed_us,
             dir = %blobs.dir().display(),
             stats = ?blobs.stats(),
             "pipeline set compiled with the shader blob cache"
-        );
+        ),
+        neomacs_renderer_wgpu::shader_blob_cache::Attach::NotDx12
+        | neomacs_renderer_wgpu::shader_blob_cache::Attach::Disabled
+        | neomacs_renderer_wgpu::shader_blob_cache::Attach::NoLocation
+        | neomacs_renderer_wgpu::shader_blob_cache::Attach::AlreadyAttached => {
+            tracing::debug!(?urgency, elapsed_us, "pipeline set compiled")
+        }
     }
     set
 }
@@ -1053,7 +1070,12 @@ pub(super) fn spawn_device_request(
             PipelinePlan::AfterSurface => None,
             PipelinePlan::Predicted { cancelled } => {
                 let format = predicted_surface_format(adapter.get_info().backend);
-                match spawn_pipeline_compile(device.clone(), format, pipelines_proxy) {
+                match spawn_pipeline_compile(
+                    device.clone(),
+                    format,
+                    CompileUrgency::Ahead,
+                    pipelines_proxy,
+                ) {
                     Ok(reply) => Some(FormatBuild::new(
                         format,
                         DetachableReply::new(reply, cancelled),

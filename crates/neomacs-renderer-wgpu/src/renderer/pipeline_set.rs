@@ -41,13 +41,49 @@ const _: () = {
 /// creation, so threads past this mostly wait.
 const MAX_COMPILE_THREADS: usize = 8;
 
+/// The threads a compile that nobody waits for uses.
+const AHEAD_COMPILE_THREADS: usize = 2;
+
+/// Whether something waits for a compile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompileUrgency {
+    /// Something waits for the set: use up to [`MAX_COMPILE_THREADS`].
+    Blocking,
+    /// The set is built ahead of when it is needed (before the window
+    /// exists), next to work that is on the critical path: use
+    /// [`AHEAD_COMPILE_THREADS`] and leave the other cores to that work.
+    Ahead,
+}
+
+impl CompileUrgency {
+    /// The threads a compile with this urgency uses when AVAILABLE threads
+    /// can run at once.
+    pub fn threads(self, available: usize) -> usize {
+        let most = match self {
+            Self::Blocking => MAX_COMPILE_THREADS,
+            Self::Ahead => AHEAD_COMPILE_THREADS,
+        };
+        available.clamp(1, most.min(PipelineSlot::COUNT))
+    }
+}
+
 impl RenderPipelineSet {
-    /// Compile every pipeline for SURFACE_FORMAT on DEVICE, in parallel.
+    /// Compile every pipeline for SURFACE_FORMAT on DEVICE, in parallel, for
+    /// a caller that waits for the set.
     pub fn compile(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
+        Self::compile_with(device, surface_format, CompileUrgency::Blocking)
+    }
+
+    /// Compile every pipeline for SURFACE_FORMAT on DEVICE with as many
+    /// threads as URGENCY allows.
+    pub fn compile_with(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        urgency: CompileUrgency,
+    ) -> Self {
         let inputs = PipelineInputs::new(device, surface_format);
-        let threads = std::thread::available_parallelism()
-            .map_or(1, NonZeroUsize::get)
-            .clamp(1, MAX_COMPILE_THREADS.min(PipelineSlot::COUNT));
+        let threads =
+            urgency.threads(std::thread::available_parallelism().map_or(1, NonZeroUsize::get));
         let mut compiled = inputs.compile_all(threads);
         let styled_borders = inputs.styled_border_inputs();
         let mut take = |slot: PipelineSlot| {
