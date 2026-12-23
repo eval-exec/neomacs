@@ -14,6 +14,8 @@
 use std::sync::Arc;
 
 use neomacs_display_protocol::face::BoxVerticalEdges;
+#[path = "offscreen_frame/backdrop_blur_test.rs"]
+mod backdrop_blur_test;
 #[path = "offscreen_frame/fade_edges_test.rs"]
 mod fade_edges_test;
 #[path = "offscreen_frame/menu_test.rs"]

@@ -1,6 +1,10 @@
-use super::{WindowChromeController, controller::NativeAppearance};
+use super::{
+    WindowChromeController,
+    controller::{BackdropBlurSync, NativeAppearance},
+};
 use neomacs_display_protocol::{
-    Color, NativeTitlebarStyle, NativeWindowAppearance, WindowChromePolicy,
+    Color, NativeTitlebarStyle, NativeWindowAppearance, OsBackdropBlur, OsBackdropMaterial,
+    WindowChromePolicy,
 };
 
 #[test]
@@ -10,6 +14,7 @@ fn native_background_is_restored_after_an_external_style_reset() {
         policy: WindowChromePolicy::Native(NativeTitlebarStyle::FrameBackground),
         appearance: NativeWindowAppearance::System,
         background: Some(Color::rgb(1.0, 0.0, 1.0)),
+        backdrop_blur: OsBackdropBlur::Disabled,
     };
     let mut native_background = Some(Color::BLACK);
     chrome
@@ -37,6 +42,7 @@ fn failed_native_application_remains_retryable_and_frames_are_independent() {
         policy: WindowChromePolicy::Native(NativeTitlebarStyle::Overlay),
         appearance: NativeWindowAppearance::System,
         background: Some(Color::rgb(1.0, 0.0, 1.0)),
+        backdrop_blur: OsBackdropBlur::Disabled,
     };
     let mut primary = WindowChromeController::default();
     let mut secondary = WindowChromeController::default();
@@ -92,6 +98,7 @@ fn appearance_and_titlebar_policy_changes_reapply_native_state() {
         policy: initial_policy,
         appearance: NativeWindowAppearance::System,
         background: None,
+        backdrop_blur: OsBackdropBlur::Disabled,
     };
     chrome
         .apply(initial, |state| {
@@ -189,4 +196,150 @@ fn policy_respects_decorations_and_transparent_titlebar_override() {
             WindowChromePolicy::Native(NativeTitlebarStyle::System)
         );
     }
+}
+
+#[test]
+fn backdrop_blur_changes_trigger_native_reapplication_and_deduplicate_when_unchanged() {
+    let mut chrome = WindowChromeController::default();
+    let mut applied = Vec::new();
+    let base = NativeAppearance {
+        policy: WindowChromePolicy::Native(NativeTitlebarStyle::System),
+        appearance: NativeWindowAppearance::System,
+        background: None,
+        backdrop_blur: OsBackdropBlur::Disabled,
+    };
+    chrome
+        .apply(base, |state| {
+            applied.push(state.backdrop_blur);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    let acrylic = NativeAppearance {
+        backdrop_blur: OsBackdropBlur::Material(OsBackdropMaterial::Acrylic),
+        ..base
+    };
+    chrome
+        .apply(acrylic, |state| {
+            applied.push(state.backdrop_blur);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    // Same state is skipped without re-invoking the native OS hook.
+    chrome
+        .apply(acrylic, |_| {
+            panic!("unchanged backdrop blur must not re-invoke platform apply")
+        })
+        .unwrap_or_else(|_: ()| unreachable!());
+    chrome
+        .apply(base, |state| {
+            applied.push(state.backdrop_blur);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert_eq!(
+        applied,
+        vec![
+            OsBackdropBlur::Disabled,
+            OsBackdropBlur::Material(OsBackdropMaterial::Acrylic),
+            OsBackdropBlur::Disabled,
+        ]
+    );
+}
+
+#[test]
+fn disabled_backdrop_blur_emits_zero_os_blur_apply_calls_across_theme_changes_and_invalidation() {
+    let mut chrome = WindowChromeController::default();
+    let mut sync_log = Vec::new();
+    let base = NativeAppearance {
+        policy: WindowChromePolicy::Native(NativeTitlebarStyle::System),
+        appearance: NativeWindowAppearance::System,
+        background: Some(Color::BLACK),
+        backdrop_blur: OsBackdropBlur::Disabled,
+    };
+
+    chrome
+        .apply_with_blur_sync(base, |_state, blur_sync| {
+            sync_log.push(blur_sync);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    chrome
+        .apply_with_blur_sync(
+            NativeAppearance {
+                background: Some(Color::WHITE),
+                appearance: NativeWindowAppearance::Dark,
+                ..base
+            },
+            |_state, blur_sync| {
+                sync_log.push(blur_sync);
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+    chrome.invalidate();
+    chrome
+        .apply_with_blur_sync(base, |_state, blur_sync| {
+            sync_log.push(blur_sync);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+
+    // Never asked the OS to touch behind-window blur while remaining Disabled.
+    assert_eq!(
+        sync_log,
+        vec![
+            BackdropBlurSync::Unchanged(OsBackdropBlur::Disabled),
+            BackdropBlurSync::Unchanged(OsBackdropBlur::Disabled),
+            BackdropBlurSync::Unchanged(OsBackdropBlur::Disabled),
+        ]
+    );
+
+    // Enabling triggers Apply; theme change while enabled keeps Unchanged;
+    // invalidate while enabled re-Applies; disabling triggers Apply(Disabled).
+    sync_log.clear();
+    let acrylic = NativeAppearance {
+        backdrop_blur: OsBackdropBlur::Material(OsBackdropMaterial::Acrylic),
+        ..base
+    };
+    chrome
+        .apply_with_blur_sync(acrylic, |_state, blur_sync| {
+            sync_log.push(blur_sync);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    chrome
+        .apply_with_blur_sync(
+            NativeAppearance {
+                background: Some(Color::WHITE),
+                ..acrylic
+            },
+            |_state, blur_sync| {
+                sync_log.push(blur_sync);
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+    chrome.invalidate();
+    chrome
+        .apply_with_blur_sync(acrylic, |_state, blur_sync| {
+            sync_log.push(blur_sync);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    chrome
+        .apply_with_blur_sync(base, |_state, blur_sync| {
+            sync_log.push(blur_sync);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+
+    assert_eq!(
+        sync_log,
+        vec![
+            BackdropBlurSync::Apply(OsBackdropBlur::Material(OsBackdropMaterial::Acrylic)),
+            BackdropBlurSync::Unchanged(OsBackdropBlur::Material(OsBackdropMaterial::Acrylic)),
+            BackdropBlurSync::Apply(OsBackdropBlur::Material(OsBackdropMaterial::Acrylic)),
+            BackdropBlurSync::Apply(OsBackdropBlur::Disabled),
+        ]
+    );
 }

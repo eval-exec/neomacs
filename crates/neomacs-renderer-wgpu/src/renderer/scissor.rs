@@ -29,7 +29,29 @@ impl SurfaceScissor {
         })
     }
 
+    pub(super) fn from_logical_rect(
+        rect: neomacs_display_protocol::FrameRect,
+        scale: f32,
+        surface_width: u32,
+        surface_height: u32,
+    ) -> Option<Self> {
+        let raw = rect.raw();
+        let x0 = (raw.x * scale).floor().max(0.0) as u32;
+        let y0 = (raw.y * scale).floor().max(0.0) as u32;
+        let x1 = ((raw.x + raw.width) * scale).ceil().max(0.0) as u32;
+        let y1 = ((raw.y + raw.height) * scale).ceil().max(0.0) as u32;
+        Self::intersect(
+            (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)),
+            surface_width,
+            surface_height,
+        )
+    }
+
     pub(super) fn apply(self, pass: &mut super::frame_pass::FrameRenderPass<'_>) {
+        pass.set_scissor_rect(self.x, self.y, self.width.get(), self.height.get());
+    }
+
+    pub(super) fn apply_raw(self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_scissor_rect(self.x, self.y, self.width.get(), self.height.get());
     }
 }

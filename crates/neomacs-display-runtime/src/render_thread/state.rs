@@ -956,6 +956,8 @@ pub(super) struct WindowChrome {
     pub(super) last_titlebar_click: Option<EventTime>,
     pub(super) is_fullscreen: bool,
     pub(super) corner_radius: f32,
+    /// Native OS behind-window blur applied to this top-level window.
+    pub(super) backdrop_blur: neomacs_display_protocol::OsBackdropBlur,
 }
 
 impl Default for WindowChrome {
@@ -974,6 +976,7 @@ impl Default for WindowChrome {
             last_titlebar_click: None,
             is_fullscreen: false,
             corner_radius: 0.0,
+            backdrop_blur: neomacs_display_protocol::OsBackdropBlur::Disabled,
         }
     }
 }
@@ -1633,6 +1636,8 @@ impl RenderApp {
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.effects = self.effects.clone();
         }
+        self.frame_windows
+            .set_top_level_backdrop_blur(effective.window_backdrop_blur.resolve());
         self.frame_windows
             .sync_top_level_cursor_config(&self.cursor_defaults, true);
         if !self.cursor_defaults.blink_enabled {

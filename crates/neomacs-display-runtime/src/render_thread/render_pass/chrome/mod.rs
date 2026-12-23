@@ -54,12 +54,41 @@ pub(super) fn render_frame_window_overlays_with_toolbar_resources(
     scroll_indicators_enabled: bool,
     toolbar: &ToolbarResources,
 ) -> Result<(), super::surface::FrameRenderFailure> {
+    render_frame_window_overlays_with_backdrop(
+        renderer,
+        native,
+        render,
+        surface_view,
+        frame,
+        cursor_visible,
+        animated_cursor,
+        child_frame_style,
+        scroll_indicators_enabled,
+        toolbar,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_frame_window_overlays_with_backdrop(
+    renderer: &mut WgpuRenderer,
+    native: NativeDrawContext<'_>,
+    render: &mut GuiFrameRenderState,
+    surface_view: &wgpu::TextureView,
+    frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
+    cursor_visible: bool,
+    animated_cursor: Option<crate::core::types::AnimatedCursor>,
+    child_frame_style: &ChildFrameStyle,
+    scroll_indicators_enabled: bool,
+    toolbar: &ToolbarResources,
+    backdrop_source: Option<(&wgpu::TextureView, neomacs_renderer_wgpu::SnapshotSize)>,
+) -> Result<(), super::surface::FrameRenderFailure> {
     // Content overlays are the *editor's* picture — child frames, breadcrumbs,
     // scroll indicators, watermarks — and belong to `scene`, which is where
     // they are drawn. They open this pass rather than closing `scene` because
     // both composition strategies call straight from their glyph pass into
     // this one; moving the call up to them is a change to those two files.
-    super::scene::render_frame_content_overlays(
+    super::scene::render_frame_content_overlays_with_backdrop(
         renderer,
         native.content_size,
         render,
@@ -69,6 +98,7 @@ pub(super) fn render_frame_window_overlays_with_toolbar_resources(
         animated_cursor,
         child_frame_style,
         scroll_indicators_enabled,
+        backdrop_source,
     )?;
 
     frame_bands::draw(renderer, native, render, surface_view, frame, toolbar);

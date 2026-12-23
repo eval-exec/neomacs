@@ -61,6 +61,57 @@ use super::state::{ChildFrameStyle, ToolbarResources};
 use crate::core::types::DisplayFrameId;
 use neomacs_renderer_wgpu::{SnapshotSize, WgpuRenderer};
 
+/// Per-frame demand for in-renderer GPU Dual Kawase backdrop blur.
+///
+/// Checking live surfaces (open/dying child frames, windows with mode-lines,
+/// unselected split windows) ensures enabling e.g. child-frame blur costs zero
+/// offscreen composition and zero mip-pyramid memory while no child frames are
+/// visible.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FrameBackdropBlurDemand {
+    child_frames: bool,
+    mode_line: bool,
+    inactive_windows: bool,
+}
+
+impl FrameBackdropBlurDemand {
+    fn for_frame(
+        renderer: &WgpuRenderer,
+        render: &GuiFrameRenderState,
+        frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
+    ) -> Self {
+        let blur = &renderer.effects.backdrop_blur;
+        let child_frames = blur.child_frame_material().is_enabled()
+            && (!render.compositor.child_frames.is_empty()
+                || render.compositor.child_frames.has_dying());
+        let mode_line = blur
+            .mode_line_material(&renderer.effects.frosted_glass)
+            .is_enabled()
+            && frame
+                .window_infos
+                .iter()
+                .any(|info| info.mode_line_height > 0.0 && !info.is_minibuffer);
+        let inactive_windows = blur.inactive_window_material().is_enabled()
+            && frame
+                .window_infos
+                .iter()
+                .any(|info| !info.selected && !info.is_minibuffer);
+        Self {
+            child_frames,
+            mode_line,
+            inactive_windows,
+        }
+    }
+
+    const fn any_root_blur(self) -> bool {
+        self.mode_line || self.inactive_windows
+    }
+
+    const fn any(self) -> bool {
+        self.child_frames || self.mode_line || self.inactive_windows
+    }
+}
+
 /// A frame drawn and ready to present.
 ///
 /// `projection` rides here rather than being stored when it is computed. It
@@ -414,14 +465,6 @@ fn render_frame_window_contents_reserved(
         renderer.surface_mouse_hover(surface_id, u, v);
     }
 
-    // A morph draws the composed frame once and then places it a pane at a
-    // time, which needs the frame in a texture rather than straight on the
-    // surface. The plan is what usually decides this, and it says yes for
-    // whole frames before a morph begins so the picture the morph fades *from*
-    // has been kept; the blits are a floor for the case where one is already
-    // running.
-    let need_offscreen = feature_plan.compose_offscreen || !pane_blits.is_empty();
-
     let mut frame = render
         .take_current_frame_for_render(&acquired)
         .ok_or(FrameRenderFailure::AwaitingContent)?;
@@ -429,6 +472,19 @@ fn render_frame_window_contents_reserved(
     if extra_line_spacing != 0.0 || extra_letter_spacing != 0.0 {
         RenderApp::apply_extra_spacing(&mut frame, extra_line_spacing, extra_letter_spacing);
     }
+
+    // A morph draws the composed frame once and then places it a pane at a
+    // time, which needs the frame in a texture rather than straight on the
+    // surface. The plan is what usually decides this, and it says yes for
+    // whole frames before a morph begins so the picture the morph fades *from*
+    // has been kept; the blits are a floor for the case where one is already
+    // running.
+    let backdrop_blur_demand = FrameBackdropBlurDemand::for_frame(renderer, render, &frame);
+    if !backdrop_blur_demand.any() {
+        renderer.release_backdrop_blur_targets();
+    }
+    let need_offscreen =
+        feature_plan.compose_offscreen || !pane_blits.is_empty() || backdrop_blur_demand.any();
 
     let native_surface_view = output
         .texture
@@ -497,7 +553,12 @@ fn render_frame_window_contents_reserved(
         .root_frame_point_from_surface(render.mouse_pos.0, render.mouse_pos.1)
         .unwrap_or((-1.0, -1.0));
     let native_draw = NativeDrawContext::from_native(native);
-    if retained_static::is_eligible(compositor_only_hint, &pane_blits, render) {
+    if retained_static::is_eligible(
+        compositor_only_hint,
+        &pane_blits,
+        render,
+        backdrop_blur_demand.any_root_blur(),
+    ) {
         render.begin_presentable_render(RenderWork::CompositeOnly {
             layers: LayerMask::CURSOR_EFFECTS,
         });

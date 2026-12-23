@@ -1988,6 +1988,91 @@ impl WgpuRenderer {
         self.submit_command_buffers([encoder.finish()]);
     }
 
+    /// Re-draw chrome overlay text, inline media, box borders, and decorations
+    /// (`want_overlay = true`, e.g. mode-lines) directly onto `view` without
+    /// opaque background fills, scissored strictly to `clip_rects` so non-blurred
+    /// chrome rows (header-line, tab-line, tab-bar) are never double-drawn.
+    pub fn render_chrome_text_overlay(
+        &mut self,
+        view: &wgpu::TextureView,
+        frame_glyphs: &FrameGlyphBuffer,
+        glyph_atlas: &mut WgpuGlyphAtlas,
+        mapping: neomacs_display_protocol::PresentMapping,
+        pointer_selection: Option<neomacs_display_protocol::PointerAppearanceSelection>,
+        clip_rects: &[neomacs_display_protocol::FrameRect],
+    ) {
+        let surface_w = mapping.surface().device_width().get();
+        let surface_h = mapping.surface().device_height().get();
+        let scale = mapping.surface().device_scale().get();
+        let scissors: Vec<super::scissor::SurfaceScissor> = clip_rects
+            .iter()
+            .filter_map(|rect| {
+                super::scissor::SurfaceScissor::from_logical_rect(
+                    *rect, scale, surface_w, surface_h,
+                )
+            })
+            .collect();
+        if scissors.is_empty() {
+            return;
+        }
+        let Ok((logical_w, logical_h, draw)) = self.prepare_frame_uniforms(mapping) else {
+            return;
+        };
+        let params = FrameParams {
+            frame_glyphs,
+            pointer_override: super::pointer_override::PointerOverrideResolver::new(
+                frame_glyphs,
+                pointer_selection,
+            ),
+            faces: &frame_glyphs.faces,
+            cursor_visible: false,
+            animated_cursor: &None,
+            cursor_inverse_video: None,
+            hovered_scroll_bar: None,
+            background_gradient: None,
+            logical_w,
+            logical_h,
+            device_scale: mapping.surface().device_scale(),
+            face_debug_call_id: 0,
+            has_line_anims: false,
+            row_damage: None,
+        };
+        let box_spans = self.collect_box_spans(&params);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Chrome Text Over Frosted Blur Encoder"),
+            });
+        {
+            let pass_desc = wgpu::RenderPassDescriptor {
+                label: Some("Chrome Text Over Frosted Blur Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            };
+            let mut render_pass =
+                super::frame_pass::FrameRenderPass::Plain(encoder.begin_render_pass(&pass_desc));
+            render_pass.set_bind_group(0, draw.binding(), &[]);
+            let mut ctx = FramePassCtx {
+                pass: render_pass,
+                params: &params,
+            };
+            self.draw_chrome_text_only_pass(&mut ctx, &box_spans, glyph_atlas, &scissors);
+        }
+        self.submit_command_buffers([encoder.finish()]);
+    }
+
     /// Draw only the cursor layer onto `view`, preserving existing content
     /// (`LoadOp::Load`). Used by the retained-scene composite path: the static
     /// scene is blitted first, then the cursor is drawn on top. Correct only

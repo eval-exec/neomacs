@@ -883,6 +883,10 @@ property at a time — see the commentary in neomacs-effects.el."
        :group 'neomacs-effects-gallery
        :set (lambda (symbol value)
               (set-default symbol value)
+              (when (and (eq effect 'backdrop-blur)
+                         (boundp 'neomacs-backdrop-blur-mode))
+                (setq neomacs-backdrop-blur-mode
+                      (and (plist-get value :enabled) t)))
               (when (fboundp 'neomacs--effect-set)
                 (ignore-errors (apply #'neomacs--effect-set effect value))))))))
 
@@ -894,6 +898,74 @@ backgrounds.  Each is one option holding that effect's properties."
   :group 'neomacs
   :prefix "neomacs-effect-")
 
+;;;; Gaussian / Dual Kawase Backdrop Blur
+
+(defgroup neomacs-backdrop-blur nil
+  "GPU Dual Kawase backdrop blur and OS behind-window blur.
+
+In-renderer GPU backdrop blur (`neomacs-backdrop-blur-mode' /
+`neomacs-effect-backdrop-blur') runs a Dual Kawase blur pyramid over the live
+rendered scene behind child frames, mode-lines, and optional inactive split
+windows, with zero GPU cost when disabled.
+
+OS behind-window blur (`neomacs-window-backdrop-blur-mode') asks the native
+compositor (macOS WindowServer, Windows 11 DWM Acrylic/Mica, Linux X11
+KWin/picom, or Wayland compositor rules) to blur desktop content behind
+translucent frames when `alpha-background' is below 100."
+  :group 'neomacs
+  :prefix "neomacs-")
+
+(define-minor-mode neomacs-backdrop-blur-mode
+  "Toggle GPU Dual Kawase backdrop blur for child frames and mode-lines."
+  :global t
+  :init-value nil
+  :group 'neomacs-backdrop-blur
+  (let ((enabled (and neomacs-backdrop-blur-mode t)))
+    (neomacs-effects--set 'backdrop-blur :enabled enabled)
+    (when (boundp 'neomacs-effect-backdrop-blur)
+      (set-default 'neomacs-effect-backdrop-blur
+                   (plist-put (copy-sequence (default-value 'neomacs-effect-backdrop-blur))
+                              :enabled enabled)))))
+
+(defcustom neomacs-window-backdrop-blur-enabled nil
+  "When non-nil, request OS behind-window blur for translucent top-level frames.
+Pair with a frame `alpha-background' value below 100."
+  :type 'boolean
+  :group 'neomacs-backdrop-blur
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         (neomacs-effects--set 'window-backdrop-blur :enabled (and value t))))
+
+(define-minor-mode neomacs-window-backdrop-blur-mode
+  "Toggle native OS behind-window blur for translucent top-level frames."
+  :global t
+  :variable neomacs-window-backdrop-blur-enabled
+  :group 'neomacs-backdrop-blur
+  (neomacs-effects--set 'window-backdrop-blur
+                        :enabled (and neomacs-window-backdrop-blur-enabled t)))
+
+(defcustom neomacs-window-backdrop-blur-material 'auto
+  "Native OS behind-window blur material preset.
+`auto' chooses the platform default (or `neomacs-window-backdrop-blur-radius'
+when positive).  `acrylic', `mica', and `tabbed' map to Windows 11 DWM
+backdrops; `hud', `popover', `sidebar', and `under-window' tune macOS blur."
+  :type '(choice (const disabled) (const auto) (const acrylic)
+                 (const mica) (const tabbed) (const hud)
+                 (const popover) (const sidebar) (const under-window))
+  :group 'neomacs-backdrop-blur
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         (neomacs-effects--set 'window-backdrop-blur :material value)))
+
+(defcustom neomacs-window-backdrop-blur-radius 0
+  "Explicit behind-window OS blur radius in points (0 = platform default, 1..100).
+Used when `neomacs-window-backdrop-blur-material' is `auto'."
+  :type 'integer
+  :group 'neomacs-backdrop-blur
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         (neomacs-effects--set 'window-backdrop-blur :radius value)))
+
 ;;;; Keeping the options honest
 
 (defconst neomacs-effects--behavioral-effects
@@ -902,7 +974,8 @@ backgrounds.  Each is one option holding that effect's properties."
     buffer-transition scroll-transition
     child-frame-open child-frame-close
     child-frame-movement child-frame-resize
-    child-frame-animations)
+    child-frame-animations
+    window-backdrop-blur)
   "Behavioural effect namespaces whose options follow `neomacs-EFFECT-PROPERTY'.
 
 Window layout is the spring on `window-animations'.  It is not four slots.")

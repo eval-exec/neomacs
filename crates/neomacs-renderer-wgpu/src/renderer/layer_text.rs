@@ -149,6 +149,46 @@ impl WgpuRenderer {
         submitted_video_ids
     }
 
+    /// Draw only the chrome overlay (`want_overlay = true`) box borders, text,
+    /// inline media, and decorations without opaque background fills, scissored
+    /// to each validated `SurfaceScissor` so only frosted-glass mode-lines are
+    /// redrawn while header-lines, tab-lines, and tab-bars stay untouched.
+    pub(super) fn draw_chrome_text_only_pass(
+        &mut self,
+        ctx: &mut FramePassCtx<'_, '_>,
+        spans: &BoxSpanSet,
+        glyph_atlas: &mut WgpuGlyphAtlas,
+        scissors: &[super::scissor::SurfaceScissor],
+    ) {
+        let mut stats = GlyphRenderStats::new();
+        let mut seen_single_keys: HashSet<GlyphKey> = HashSet::new();
+        let mut seen_composed_keys: HashSet<ComposedGlyphKey> = HashSet::new();
+        let batches = self.build_text_glyph_batches(
+            ctx.params,
+            true,
+            false,
+            glyph_atlas,
+            &mut seen_single_keys,
+            &mut seen_composed_keys,
+            &mut stats,
+        );
+        for scissor in scissors {
+            scissor.apply(&mut ctx.pass);
+            self.draw_box_borders(ctx, true, spans);
+            self.draw_text_and_media_segments(
+                ctx,
+                true,
+                glyph_atlas,
+                &batches,
+                &mut stats,
+                MediaVideoPolicy::Skip,
+                #[cfg(feature = "video")]
+                &mut Vec::new(),
+            );
+            self.draw_text_decorations(ctx, true);
+        }
+    }
+
     /// Build the glyph vertex batches for one text pass.
     ///
     /// Rows whose layout damage says `Reused`/`ReusedShifted` and whose

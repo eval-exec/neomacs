@@ -124,7 +124,11 @@ fn settled_child_frames_keep_root_cursor_below_their_scene() {
     );
     render.set_current_frame(Some(root), None, Default::default(), Default::default());
     render.begin_presentable_render(RenderWork::RebuildScene);
-    assert!(super::is_eligible(true, &[], &render));
+    assert!(super::is_eligible(true, &[], &render, false));
+    assert!(
+        !super::is_eligible(true, &[], &render, true),
+        "active root backdrop blur (mode-line / inactive window) must bypass retained-static shortcut"
+    );
     let mut child = FrameGlyphBuffer::with_size(10.0, 10.0);
     child.set_frame_identity(
         DisplayFrameId::new(43),
@@ -156,12 +160,12 @@ fn settled_child_frames_keep_root_cursor_below_their_scene() {
         .set_target(CursorTarget { y: 5.0, ..target }, now);
     assert!(render.tick_cursor_animation(now.plus(std::time::Duration::from_millis(16))));
     assert!(
-        !super::is_eligible(true, &[], &render),
+        !super::is_eligible(true, &[], &render, false),
         "root cursor composition must not paint above a settled child frame"
     );
     assert!(render.compositor.child_frames.remove_frame(43));
     assert!(
-        super::is_eligible(true, &[], &render),
+        super::is_eligible(true, &[], &render, false),
         "closing the popup restores cursor composition"
     );
 }
