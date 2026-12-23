@@ -161,6 +161,12 @@ fn owner_allows(path: &str, owner: NativeOwner) -> bool {
                     "color_glyph.rs",
                     "raster_sources.rs",
                     "fontconfig.rs",
+                    // The process catalog: its snapshots hold the shared
+                    // database, the Linux monitor owns Fontconfig's rescan
+                    // duty, and the native file list completes the catalog.
+                    "native_catalog.rs",
+                    "native_catalog/fontconfig_monitor.rs",
+                    "native_files.rs",
                 ]
                 .iter()
                 .any(|file| path == format!("neomacs-font-materializer/src/{file}"))
@@ -1550,6 +1556,55 @@ fn accepts_private_native_backing_and_owned_protocol() {
             "Fontconfig ownership must remain exact-file: {path}"
         );
     }
+}
+
+#[test]
+fn the_native_font_catalog_owns_its_backing_exactly() {
+    let catalog = "struct Snapshot { database: std::sync::Arc<fontdb::Database> } fn sweep(database: &fontdb::Database) {}";
+    for path in [
+        "neomacs-font-materializer/src/native_catalog.rs",
+        "neomacs-font-materializer/src/native_files.rs",
+    ] {
+        assert!(scan(path, catalog).is_empty(), "{path}");
+    }
+    let monitor = "use fontconfig_sys as fc; struct Duty { config: *mut fc::FcConfig }";
+    assert!(
+        scan(
+            "neomacs-font-materializer/src/native_catalog/fontconfig_monitor.rs",
+            monitor
+        )
+        .is_empty()
+    );
+    for (path, source) in [
+        (
+            "neomacs-font-materializer/src/native_catalog/tracker.rs",
+            catalog,
+        ),
+        (
+            "neomacs-font-materializer/src/native_catalog/directwrite_monitor.rs",
+            monitor,
+        ),
+    ] {
+        assert!(
+            scan(path, source)
+                .iter()
+                .any(|violation| violation.kind == ViolationKind::OutsideNativeOwner),
+            "catalog ownership must remain exact-file: {path}"
+        );
+    }
+    // The shared catalog reaches other owners only through a slot they declare.
+    let getter = "pub fn shared_system_font_database() -> std::sync::Arc<fontdb::Database> { todo!() } pub fn share_system_font_database(database: &mut std::sync::Arc<fontdb::Database>) {}";
+    let details: Vec<_> = scan("neomacs-font-materializer/src/fontdb.rs", getter)
+        .into_iter()
+        .map(|violation| (violation.kind, violation.detail))
+        .collect();
+    assert_eq!(
+        details,
+        [(
+            ViolationKind::PublicNativeResult,
+            "shared_system_font_database".to_string()
+        )]
+    );
 }
 
 #[test]

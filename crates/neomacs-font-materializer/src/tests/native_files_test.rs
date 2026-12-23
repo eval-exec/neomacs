@@ -81,7 +81,7 @@ fn unscanned_files_are_added_once_after_the_scanned_faces() {
 fn the_system_catalog_holds_every_registered_font_file() {
     let files = platform::registered_font_files().expect("native font file list");
     assert!(!files.is_empty(), "the native font system lists files");
-    let catalog = database_files(&crate::shared_system_font_database());
+    let catalog = database_files(&crate::fontdb::shared_system_font_database());
     let missing = files
         .iter()
         .filter(|path| !catalog.contains(&FontFileKey::of_path(path)))
