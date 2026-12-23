@@ -5508,3 +5508,110 @@ fn shifted_viewport_and_position_fail_closed_on_narrowing_after_offscreen_edit()
         assert_eq!(warm_q.end(), cold_q.end());
     }
 }
+
+#[test]
+fn shifted_viewport_and_position_fail_closed_on_raw_visible_text_prop_mutation_before_eob_append() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let in_vp = line_starts[810];
+    let after_replaced = neovm_edit::buffer::LispCharPos1::new((in_vp + 4) as i64);
+
+    // Exercise both:
+    // - `reset_between = false`: proves `effective_dirty_char_start()` catches
+    //   a raw visible interval-tree write followed by an EOB append.
+    // - `reset_between = true`: simulates another frame calling
+    //   `reset_unchanged_region()` after the raw visible write (clearing
+    //   `text_props_dirty_start` while advancing `unchanged_text_props_mutation_tick`
+    //   without changing `unchanged_modified_tick`), proving the
+    //   `retained.text_props_mutation_tick != Some(buffer.unchanged_text_props_mutation_tick())`
+    //   baseline check fails closed even when `effective_dirty_char_start()`
+    //   only sees the later EOB append.
+    for reset_between in [false, true] {
+        for query_is_position in [false, true] {
+            let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("neo")));
+            apply_ghostel_props(&mut eval);
+            eval.eval_str(&format!(
+                "(progn (set-window-start (selected-window) {start0} t) (goto-char {in_vp}))"
+            ))
+            .expect("setup");
+
+            let mut warm = crate::font::metrics::test_catalog::layout_engine();
+            warm.layout_frame_rust(&mut eval, frame_id);
+
+            // 1. Raw interval-tree write inside the visible viewport, widening
+            //    line 810 so `after_replaced`'s x-coordinate shifts markedly.
+            {
+                let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+                let start_byte = buf.lisp_pos_to_emacs_byte_pos(
+                    neovm_edit::buffer::LispCharPos1::new(in_vp as i64),
+                );
+                let end_byte = buf.lisp_pos_to_emacs_byte_pos(after_replaced);
+                buf.text_props_put_property_in_emacs_byte_range(
+                    neovm_edit::buffer::EmacsByteRange::new(start_byte, end_byte),
+                    Value::symbol("display"),
+                    Value::string("RAW_REPLACED_VISIBLE"),
+                );
+                if reset_between {
+                    buf.reset_unchanged_region();
+                }
+            }
+
+            // 2. Tracked EOB append strictly below the viewport.
+            eval.eval_str(
+                "(save-excursion
+                   (goto-char (point-max))
+                   (insert (propertize \"[live-eob] 终端输出\\n\" 'face '(:foreground \"#50fa7b\"))))",
+            )
+            .expect("append at EOB");
+
+            warm.query_body_cache_state = QueryBodyCacheState::Produced;
+            let scope = if query_is_position {
+                neovm_core::window::WindowLayoutQueryScope::Position {
+                    target: after_replaced,
+                }
+            } else {
+                neovm_core::window::WindowLayoutQueryScope::Viewport
+            };
+            let warm_q = warm
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    scope,
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("query after raw visible text-prop write + EOB append");
+            assert_eq!(
+                warm.query_body_cache_state,
+                QueryBodyCacheState::Produced,
+                "raw visible text-prop mutation followed by EOB append must fail closed (reset_between={reset_between}, query_is_position={query_is_position})"
+            );
+            let mut cold = crate::font::metrics::test_catalog::layout_engine();
+            let cold_q = cold
+                .query_window_layout_with_policy(
+                    &mut eval,
+                    frame_id,
+                    win_id,
+                    scope,
+                    &RowsQueryPolicy::disabled(),
+                )
+                .expect("cold query");
+            assert_eq!(warm_q.end(), cold_q.end());
+            let warm_geom = warm_q.geometry().expect("warm geometry");
+            let cold_geom = cold_q.geometry().expect("cold geometry");
+            assert_eq!(
+                warm_geom.rows, cold_geom.rows,
+                "rebuilt rows must match canonical geometry (reset_between={reset_between}, query_is_position={query_is_position})"
+            );
+            assert_eq!(
+                warm_geom.point_for_buffer_pos(after_replaced),
+                cold_geom.point_for_buffer_pos(after_replaced),
+                "post-replacement point coordinates must reflect RAW_REPLACED_VISIBLE (reset_between={reset_between}, query_is_position={query_is_position})"
+            );
+        }
+    }
+}
