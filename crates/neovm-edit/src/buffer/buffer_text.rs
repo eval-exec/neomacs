@@ -543,6 +543,17 @@ struct BufferTextStorage {
     /// own box-topology lookbehind); this field lets the mode-line gate
     /// reproduce GNU's accounting exactly.
     prop_beg_unchanged: i64,
+    /// `text_props.mutation_tick()` snapped at the last
+    /// [`BufferText::reset_unchanged_region`]. Lets incremental layout verify
+    /// that no other window reset the text-property dirty accumulator in
+    /// between (including after an internal raw `text_props_*` write that did
+    /// not advance `modified_tick`).
+    unchanged_text_props_mutation_tick: u64,
+    /// Earliest 0-based char position touched by ANY `TextPropertyTable`
+    /// mutation (tracked Lisp builtins OR raw internal `text_props_*` writes)
+    /// since the last [`BufferText::reset_unchanged_region`]. `i64::MAX` means
+    /// no property-table mutation has occurred since the ack.
+    text_props_dirty_start: i64,
     save_modified_tick: i64,
     /// Copy-on-write text-property table. Shared via `Rc` so a layout snapshot
     /// (`BufferText::clone` / `Buffer::text_snapshot`, taken every redisplay)
@@ -661,6 +672,17 @@ pub struct BufferTextStorage {
     /// own box-topology lookbehind); this field lets the mode-line gate
     /// reproduce GNU's accounting exactly.
     prop_beg_unchanged: i64,
+    /// `text_props.mutation_tick()` snapped at the last
+    /// [`BufferText::reset_unchanged_region`]. Lets incremental layout verify
+    /// that no other window reset the text-property dirty accumulator in
+    /// between (including after an internal raw `text_props_*` write that did
+    /// not advance `modified_tick`).
+    unchanged_text_props_mutation_tick: u64,
+    /// Earliest 0-based char position touched by ANY `TextPropertyTable`
+    /// mutation (tracked Lisp builtins OR raw internal `text_props_*` writes)
+    /// since the last [`BufferText::reset_unchanged_region`]. `i64::MAX` means
+    /// no property-table mutation has occurred since the ack.
+    text_props_dirty_start: i64,
     save_modified_tick: i64,
     /// Copy-on-write text-property table. Shared via `Rc` so a layout snapshot
     /// (`BufferText::clone` / `Buffer::text_snapshot`, taken every redisplay)
@@ -952,6 +974,8 @@ impl Clone for BufferTextStorage {
             beg_unchanged: self.beg_unchanged,
             end_unchanged: self.end_unchanged,
             prop_beg_unchanged: self.prop_beg_unchanged,
+            unchanged_text_props_mutation_tick: self.unchanged_text_props_mutation_tick,
+            text_props_dirty_start: self.text_props_dirty_start,
             save_modified_tick: self.save_modified_tick,
             text_props: self.text_props.clone(),
             // Chain head intentionally not cloned: chain pointers are unique
@@ -1136,6 +1160,8 @@ impl BufferText {
                 beg_unchanged: i64::MAX,
                 end_unchanged: i64::MAX,
                 prop_beg_unchanged: i64::MAX,
+                unchanged_text_props_mutation_tick: 0,
+                text_props_dirty_start: i64::MAX,
                 save_modified_tick: 1,
                 text_props: Rc::new(TextPropertyTable::new()),
                 markers_head: std::ptr::null_mut(),
@@ -1565,6 +1591,10 @@ impl BufferText {
 
     pub fn text_props_mutation_tick(&self) -> u64 {
         self.storage.borrow().text_props.mutation_tick()
+    }
+
+    pub fn unchanged_text_props_mutation_tick(&self) -> u64 {
+        self.storage.borrow().unchanged_text_props_mutation_tick
     }
 
     pub fn save_modified_tick(&self) -> i64 {
@@ -2396,9 +2426,11 @@ impl BufferText {
     pub fn reset_unchanged_region(&self) {
         let mut storage = self.storage.borrow_mut();
         storage.unchanged_modified = storage.modified_tick;
+        storage.unchanged_text_props_mutation_tick = storage.text_props.mutation_tick();
         storage.beg_unchanged = i64::MAX;
         storage.end_unchanged = i64::MAX;
         storage.prop_beg_unchanged = i64::MAX;
+        storage.text_props_dirty_start = i64::MAX;
     }
 
     pub(crate) fn note_mode_line_clipped(&self, buffer: BufferId) {
@@ -2441,6 +2473,31 @@ impl BufferText {
         let start = storage.beg_unchanged.min(current_z).max(0);
         let end = (current_z - storage.end_unchanged.min(current_z)).max(start);
         Some((start, end))
+    }
+
+    /// Lower bound on the earliest 0-based character position whose text OR
+    /// text properties mutated since the last [`Self::reset_unchanged_region`].
+    ///
+    /// Covers both tracked edits/property builtins (`beg_unchanged`) and
+    /// direct interval-tree mutations (`text_props_dirty_start`). Returns
+    /// `None` when neither changed since the ack.
+    pub fn effective_dirty_char_start(&self, current_z: i64) -> Option<i64> {
+        let storage = self.storage.borrow();
+        let tracked = if storage.beg_unchanged == i64::MAX && storage.end_unchanged == i64::MAX {
+            None
+        } else {
+            Some(storage.beg_unchanged.min(current_z).max(0))
+        };
+        let raw_props = if storage.text_props_dirty_start == i64::MAX {
+            None
+        } else {
+            Some(storage.text_props_dirty_start.min(current_z).max(0))
+        };
+        match (tracked, raw_props) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
     }
 
     #[cfg(test)]
@@ -2619,6 +2676,9 @@ impl BufferText {
         // whole-text-delete clear runs after the replacement.
         table.inherit_interval_tree_presence(&storage.text_props);
         storage.text_props = Rc::new(table);
+        // Wholesale property-table replacement can alter any interval and
+        // resets mutation-tick lineage; mark the full buffer dirty from 0.
+        storage.text_props_dirty_start = 0;
         // A swapped-in table carries its own mutation-tick lineage, which can
         // collide with the memo's stored ticks — drop the memo outright.
         *storage.syntax_run_memo.borrow_mut() = [SyntaxRunMemoEntry::default(); 4];
@@ -2633,20 +2693,28 @@ impl BufferText {
     }
 
     /// Mutate the text-property table. When the mutation moves the table's
-    /// syntax tick, the syntax parse cache notes that syntax-relevant
-    /// properties may have changed at or after `syntax_from` (the first
-    /// character the mutation can touch).
+    /// mutation tick, records `dirty_from` into `text_props_dirty_start` so
+    /// damage-bounded layout queries never miss direct interval writes. When
+    /// the mutation also moves the syntax tick, the syntax parse cache notes
+    /// that syntax-relevant properties may have changed at or after
+    /// `syntax_from` (the first character the mutation can touch).
     #[inline]
     fn mutate_text_props<R>(
         &self,
         syntax_from: CharPos0,
+        dirty_from: CharPos0,
         f: impl FnOnce(&mut TextPropertyTable) -> R,
     ) -> R {
         let mut storage = self.storage.borrow_mut();
         if Rc::strong_count(&storage.text_props) != 1 {
             super::text_snapshot::note_buffer_text_props_cow_copy();
         }
+        let before_tick = storage.text_props.mutation_tick();
         let (out, delta) = TextPropertyTable::mutate_with_syntax_delta(&mut storage.text_props, f);
+        if storage.text_props.mutation_tick() != before_tick {
+            storage.text_props_dirty_start =
+                storage.text_props_dirty_start.min(dirty_from.get() as i64);
+        }
         if let Some(delta) = delta {
             storage
                 .syntax_cache
@@ -2788,6 +2856,7 @@ impl BufferText {
             EmacsByteLen::new(GAP_BYTES_DFL),
         );
         storage.text_props = Rc::new(text_props);
+        storage.text_props_dirty_start = 0;
         storage
             .verified_fontified_span
             .set(VerifiedFontifiedSpan::default());
@@ -2872,7 +2941,7 @@ impl BufferText {
         // from buffer byte offsets into interval positions.
         let range = self.byte_range_to_char_range(byte_range);
         let object_len = self.storage.borrow().metrics.char_len();
-        self.mutate_text_props(range.start(), |props| {
+        self.mutate_text_props(range.start(), range.start(), |props| {
             props.put_property_for_object_char_len(range, object_len, name, value)
         })
     }
@@ -2885,7 +2954,7 @@ impl BufferText {
     ) -> bool {
         let range = self.byte_range_to_char_range(byte_range);
         let object_len = self.storage.borrow().metrics.char_len();
-        self.mutate_text_props(range.start(), |props| {
+        self.mutate_text_props(range.start(), range.start(), |props| {
             props.apply_property_plist_for_object_char_len(
                 range,
                 object_len,
@@ -3392,7 +3461,7 @@ impl BufferText {
         name: Value,
     ) -> bool {
         let range = self.byte_range_to_char_range(byte_range);
-        self.mutate_text_props(range.start(), |props| {
+        self.mutate_text_props(range.start(), range.start(), |props| {
             props.remove_property_in_char_range(range, name)
         })
     }
@@ -3403,7 +3472,7 @@ impl BufferText {
         names: &[Value],
     ) -> bool {
         let range = self.byte_range_to_char_range(byte_range);
-        self.mutate_text_props(range.start(), |props| {
+        self.mutate_text_props(range.start(), range.start(), |props| {
             props.remove_properties_in_char_range(range, names)
         })
     }
@@ -3415,7 +3484,7 @@ impl BufferText {
     ) {
         let range = self.byte_range_to_char_range(byte_range);
         let object_len = self.storage.borrow().metrics.char_len();
-        self.mutate_text_props(range.start(), |props| {
+        self.mutate_text_props(range.start(), range.start(), |props| {
             props.set_properties_for_object_char_len(range, object_len, plist)
         });
     }
@@ -3434,7 +3503,7 @@ impl BufferText {
             return;
         }
         let object_len = self.storage.borrow().metrics.char_len();
-        self.mutate_text_props(range.start(), |props| {
+        self.mutate_text_props(range.start(), range.start(), |props| {
             props.set_properties_for_object_char_len(range, object_len, plist)
         });
     }
@@ -3683,7 +3752,7 @@ impl BufferText {
         let char_pos = self
             .byte_range_to_char_range(EmacsByteRange::new(byte_pos, byte_pos))
             .start();
-        self.mutate_text_props(char_pos, |props| {
+        self.mutate_text_props(char_pos, char_pos, |props| {
             props.append_shifted_at_char_pos(other, char_pos)
         });
     }
@@ -3697,7 +3766,8 @@ impl BufferText {
             .byte_range_to_char_range(EmacsByteRange::new(byte_pos, byte_pos))
             .start()
             .get();
-        self.mutate_text_props(CharPos0::new(char_offset), |props| {
+        let start = CharPos0::new(char_offset);
+        self.mutate_text_props(start, start, |props| {
             props.merge_missing_shifted_at_char_offset(other, CharLen::new(char_offset))
         });
     }
@@ -3711,8 +3781,9 @@ impl BufferText {
         }
         let range = self.byte_range_to_char_range(byte_range);
         // Merging `eq`-equal neighbours changes no value; were it ever to move
-        // the syntax tick, "around" can reach before the range.
-        self.mutate_text_props(CharPos0::ZERO, |props| {
+        // the syntax tick, "around" can reach before the range, whereas the
+        // fused boundary itself lies inside `[range.start(), range.end()]`.
+        self.mutate_text_props(CharPos0::ZERO, range.start(), |props| {
             props.merge_adjacent_equal_properties_around_char_range(range)
         });
     }

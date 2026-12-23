@@ -5698,6 +5698,58 @@ impl WindowDisplaySnapshotFreshness {
         self.match_for_reuse(current, scope, fontification)
             .is_some()
     }
+
+    /// Check whether every non-edit layout input matches `current` so an
+    /// unchanged leading prefix strictly before `dirty_start` may be reused
+    /// for `TextExtentGeometry` after a localized buffer edit.
+    ///
+    /// Preserves `accessible_chars.start()` (`begv`), `accessible_bytes.start()`,
+    /// and the hidden-tail gap `(total - accessible.end())` in both chars and
+    /// bytes so independent narrowing/widening at `zv` (which can flip whether
+    /// a static `composition` span crosses `zv`) fails closed.
+    pub fn matches_for_partial_dirty_prefix(&self, current: &Self) -> bool {
+        let recorded_tail_chars = self
+            .buffer
+            .total_chars
+            .get()
+            .checked_sub(self.buffer.accessible_chars.end().get());
+        let current_tail_chars = current
+            .buffer
+            .total_chars
+            .get()
+            .checked_sub(current.buffer.accessible_chars.end().get());
+        let recorded_tail_bytes = self
+            .buffer
+            .total_emacs_bytes
+            .get()
+            .checked_sub(self.buffer.accessible_bytes.end().get());
+        let current_tail_bytes = current
+            .buffer
+            .total_emacs_bytes
+            .get()
+            .checked_sub(current.buffer.accessible_bytes.end().get());
+        if self.buffer.accessible_chars.start() != current.buffer.accessible_chars.start()
+            || self.buffer.accessible_bytes.start() != current.buffer.accessible_bytes.start()
+            || recorded_tail_chars.is_none()
+            || recorded_tail_chars != current_tail_chars
+            || recorded_tail_bytes.is_none()
+            || recorded_tail_bytes != current_tail_bytes
+        {
+            return false;
+        }
+        let mut expected = current.clone();
+        expected.window.point = self.window.point;
+        expected.window.preserve_vscroll_p = self.window.preserve_vscroll_p;
+        expected.redisplay_generation = self.redisplay_generation;
+        expected.buffer.modified_tick = self.buffer.modified_tick;
+        expected.buffer.chars_modified_tick = self.buffer.chars_modified_tick;
+        expected.buffer.props_modified_tick = self.buffer.props_modified_tick;
+        expected.buffer.accessible_chars = self.buffer.accessible_chars;
+        expected.buffer.accessible_bytes = self.buffer.accessible_bytes;
+        expected.buffer.total_chars = self.buffer.total_chars;
+        expected.buffer.total_emacs_bytes = self.buffer.total_emacs_bytes;
+        self == &expected
+    }
 }
 
 /// Shifted body geometry projected from an accepted [`WindowDisplaySnapshot`]

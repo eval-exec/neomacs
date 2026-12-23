@@ -5924,6 +5924,15 @@ impl Buffer {
         self.text.changed_char_range(current_z)
     }
 
+    /// Lower bound on the earliest 0-based character position whose text or
+    /// text properties changed since the last [`Self::reset_unchanged_region`],
+    /// covering both tracked edits/property builtins and direct interval-tree
+    /// writes (`text_props_put_property_in_emacs_byte_range`).
+    pub fn effective_dirty_char_start(&self) -> Option<i64> {
+        let current_z = self.text.char_count().get() as i64;
+        self.text.effective_dirty_char_start(current_z)
+    }
+
     /// Reset the unchanged-region accumulator — the redisplay ack, performed at
     /// the committed (accepted) layout break.
     pub fn reset_unchanged_region(&self) {
@@ -5943,6 +5952,12 @@ impl Buffer {
     /// bypass Lisp `modify_text_properties` tick accounting.
     pub fn text_props_mutation_tick(&self) -> u64 {
         self.text.text_props_mutation_tick()
+    }
+
+    /// `text_props_mutation_tick()` snapped at the last
+    /// [`Self::reset_unchanged_region`].
+    pub fn unchanged_text_props_mutation_tick(&self) -> u64 {
+        self.text.unchanged_text_props_mutation_tick()
     }
 
     /// Record a text-property modification on this buffer (advances

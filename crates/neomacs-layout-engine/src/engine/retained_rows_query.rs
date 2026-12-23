@@ -83,6 +83,17 @@ enum PublishedLineNumbersPolicy {
     AllowInvariantAbsoluteAtUnchangedPoint,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PublishedBufferMutationPolicy {
+    /// Require zero text, tracked-property, or raw interval-tree mutations
+    /// since the retained matrix was committed.
+    Unchanged,
+    /// Allow tracked edits/property writes (or raw interval writes) strictly
+    /// bounded by `unchanged_modified_tick`, `unchanged_text_props_mutation_tick`,
+    /// and `effective_dirty_char_start()`.
+    TrackedDirtyAfterStart,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct PublishedGuiMatrixRequirements {
     window_selection: WindowSelectionRequirement,
@@ -102,6 +113,7 @@ struct ValidatedPublishedSnapshotBase<'a> {
     retained: &'a RetainedWindowMatrix,
     published: std::sync::Arc<neovm_core::window::WindowDisplaySnapshot>,
     sources: &'a crate::cursor_source_dependencies::CursorSourceDependencies,
+    dirty_start: Option<neovm_core::buffer::LispCharPos1>,
 }
 
 struct ValidatedPublishedGuiMatrix<'a> {
@@ -109,6 +121,178 @@ struct ValidatedPublishedGuiMatrix<'a> {
     retained: &'a RetainedWindowMatrix,
     accepted: &'a neovm_core::window::WindowDisplaySnapshot,
     current: neovm_core::window::WindowDisplaySnapshotFreshness,
+}
+
+/// Controls whether a `TextExtentGeometry` query may reuse an unchanged prefix
+/// from the retained published GUI matrix after a localized buffer edit.
+/// Using a typed enum makes recursive prefix splitting statically impossible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PartialDirtyTextExtentPolicy {
+    AllowPrefixReuse,
+    CanonicalTailOnly,
+}
+
+/// Typed splice proof returned when a partial-dirty `TextExtentGeometry` query
+/// reuses an unchanged leading prefix `[start .. tail_start)` and delegates
+/// `[tail_start .. tail_end]` to the canonical walk.
+///
+/// The copied `rows` are private to this module; the only way to combine them
+/// with the canonical tail result is [`Self::splice_if_still_valid`], which
+/// revalidates the prefix against post-tail inputs (catching any backward
+/// mutation performed by `fontification-functions` or `display (when ...)`
+/// during the tail walk) before releasing the spliced snapshot.
+pub(super) struct PendingTextExtentPrefixSplice {
+    frame: FrameId,
+    window: WindowId,
+    buffer_id: neovm_core::buffer::BufferId,
+    start: neovm_core::buffer::LispCharPos1,
+    tail_start: neovm_core::buffer::LispCharPos1,
+    tail_end: neovm_core::buffer::LispCharPos1,
+    top_y: i64,
+    prefix_height: i64,
+    remaining_height: Option<std::num::NonZeroUsize>,
+    last_row_boxed: bool,
+    published: std::sync::Weak<neovm_core::window::WindowDisplaySnapshot>,
+    pre_tail_chars_tick: i64,
+    pre_tail_overlay_tick: i64,
+    pre_tail_accessible_chars: neovm_core::buffer::CharRange,
+    pre_tail_accessible_bytes: neovm_core::buffer::EmacsByteRange,
+    pre_tail_total_chars: neovm_core::buffer::CharLen,
+    pre_tail_total_bytes: neovm_core::buffer::EmacsByteLen,
+    pre_tail_face_change_count: u64,
+    pre_tail_display_vars: neovm_core::window::DisplayVarFingerprint,
+    pre_tail_face_remapping_alist: neovm_core::window::DisplayVarFingerprint,
+    rows: Vec<neovm_core::window::DisplayRowSnapshot>,
+}
+
+impl PendingTextExtentPrefixSplice {
+    pub(super) const fn tail_start(&self) -> neovm_core::buffer::LispCharPos1 {
+        self.tail_start
+    }
+
+    pub(super) const fn tail_end(&self) -> neovm_core::buffer::LispCharPos1 {
+        self.tail_end
+    }
+
+    pub(super) const fn remaining_height(&self) -> Option<std::num::NonZeroUsize> {
+        self.remaining_height
+    }
+
+    /// Revalidate that the copied prefix `[start .. tail_start)` is still
+    /// strictly valid after the canonical tail walk (which may have executed
+    /// `fontification-functions`, `display (when ...)` forms, or face
+    /// realization), and splice `tail` onto the prefix if and only if every
+    /// prefix invariant still holds.
+    pub(super) fn splice_if_still_valid(
+        mut self,
+        engine: &LayoutEngine,
+        evaluator: &Context,
+        tail: WindowLayoutQuery,
+    ) -> Option<WindowLayoutQuery> {
+        let base = engine.validate_published_snapshot_base_with_policy(
+            evaluator,
+            self.frame,
+            self.window,
+            PublishedBufferMutationPolicy::TrackedDirtyAfterStart,
+        )?;
+        if base.buffer_id != self.buffer_id
+            || !self
+                .published
+                .upgrade()
+                .is_some_and(|prev| std::sync::Arc::ptr_eq(&prev, &base.published))
+            || !base.sources.can_replay()
+            || !base.sources.unchanged()
+        {
+            return None;
+        }
+        let dirty_start_lisp = base.dirty_start?;
+        let boundary_still_clean = if self.last_row_boxed {
+            self.tail_start < dirty_start_lisp
+        } else {
+            self.tail_start <= dirty_start_lisp
+        };
+        if !boundary_still_clean {
+            return None;
+        }
+        let buffer = base.buffer;
+        let accepted = base.retained.display_snapshot.as_ref();
+        let recorded = accepted.layout_freshness.as_ref()?;
+        let post_current =
+            evaluator.window_display_snapshot_freshness(self.frame, self.window, self.buffer_id)?;
+        let post_face_remap = evaluator.buffer_face_remapping_alist_fingerprint(self.buffer_id);
+        if post_current.buffer.chars_modified_tick != self.pre_tail_chars_tick
+            || post_current.buffer.overlay_modified_tick != self.pre_tail_overlay_tick
+            || post_current.buffer.accessible_chars != self.pre_tail_accessible_chars
+            || post_current.buffer.accessible_bytes != self.pre_tail_accessible_bytes
+            || post_current.buffer.total_chars != self.pre_tail_total_chars
+            || post_current.buffer.total_emacs_bytes != self.pre_tail_total_bytes
+            || post_current.face_change_count != self.pre_tail_face_change_count
+            || post_current.display_vars != self.pre_tail_display_vars
+            || post_face_remap != self.pre_tail_face_remapping_alist
+            || post_current.window.hscroll != 0
+            || buffer.point_lisp_char_pos() != post_current.window.point
+            || point_breaks_static_composition(
+                buffer,
+                recorded.window.point.to_char_pos(),
+                post_current.window.point.to_char_pos(),
+            )
+            || !recorded.matches_for_partial_dirty_prefix(&post_current)
+            || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(self.buffer_id))
+            || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
+                visible_display_value(evaluator, self.buffer_id, property.id())
+                    .is_some_and(|value| !value.is_nil())
+                    || buffer.layout_text_prop_present_anywhere(Value::symbol(property))
+            })
+        {
+            return None;
+        }
+        if !post_current.overlays_face_only {
+            let prefix_last = neovm_core::buffer::LispCharPos1::from_one_based_usize(
+                self.tail_start.to_char_pos().get(),
+            );
+            if !no_overlay_overlaps_inclusive(buffer, self.start, prefix_last) {
+                return None;
+            }
+        }
+        if !layout_query_plists_are_current(
+            evaluator,
+            buffer,
+            accepted,
+            self.start,
+            self.tail_start,
+        ) {
+            return None;
+        }
+        let tail_reached = tail.end();
+        let mut tail_snapshot = tail.into_geometry()?;
+        let tail_y_origin = tail_snapshot.rows.first().map_or(self.top_y, |r| r.y);
+        let tail_row_origin = tail_snapshot.rows.first().map_or(0, |r| r.row);
+        let tail_dy = (self.top_y + self.prefix_height) - tail_y_origin;
+        let tail_dr = self.rows.len() as i64 - tail_row_origin;
+        for row in &mut tail_snapshot.rows {
+            row.row += tail_dr;
+            row.y += tail_dy;
+        }
+        self.rows.extend(tail_snapshot.rows);
+        let snapshot = neovm_core::window::WindowDisplaySnapshot::gui_row_geometry_only(
+            self.window,
+            self.rows,
+        );
+        Some(WindowLayoutQuery::new(tail_reached, Some(snapshot)))
+    }
+}
+
+/// Result of scanning the retained published GUI matrix for an unchanged prefix
+/// of a `TextExtentGeometry` request after a localized buffer edit strictly
+/// after `start`.
+pub(super) enum PartialDirtyTextExtentPrefix {
+    /// The unchanged prefix already reached the requested `height` limit, so
+    /// no tail walk is required.
+    Complete(WindowLayoutQuery),
+    /// Reuse `rows` covering `[start .. tail_start)`, run canonical
+    /// `TextExtentGeometry` on `[tail_start .. tail_end]`, and revalidate via
+    /// [`PendingTextExtentPrefixSplice::splice_if_still_valid`] before splicing.
+    NeedsTail(PendingTextExtentPrefixSplice),
 }
 
 /// Typed motion-query scope eligible to reuse a window's complete published
@@ -205,6 +389,21 @@ impl LayoutEngine {
         frame: FrameId,
         window: WindowId,
     ) -> Option<ValidatedPublishedSnapshotBase<'a>> {
+        self.validate_published_snapshot_base_with_policy(
+            evaluator,
+            frame,
+            window,
+            PublishedBufferMutationPolicy::Unchanged,
+        )
+    }
+
+    fn validate_published_snapshot_base_with_policy<'a>(
+        &'a self,
+        evaluator: &'a Context,
+        frame: FrameId,
+        window: WindowId,
+        mutation_policy: PublishedBufferMutationPolicy,
+    ) -> Option<ValidatedPublishedSnapshotBase<'a>> {
         let live_frame = evaluator.frame_manager().get(frame)?;
         let leaf = live_frame.find_window(window)?;
         let buffer_id = leaf.buffer_id()?;
@@ -217,12 +416,44 @@ impl LayoutEngine {
             || published.window_id != window
             || !published.regions_materialized
             || published.layout_freshness.is_none()
-            || retained.key.chars_modified_tick != buffer.chars_modified_tick()
-            || retained.key.props_modified_tick != buffer.props_modified_tick()
-            || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
         {
             return None;
         }
+        let dirty_start = match mutation_policy {
+            PublishedBufferMutationPolicy::Unchanged => {
+                if retained.key.chars_modified_tick != buffer.chars_modified_tick()
+                    || retained.key.props_modified_tick != buffer.props_modified_tick()
+                    || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
+                {
+                    return None;
+                }
+                None
+            }
+            PublishedBufferMutationPolicy::TrackedDirtyAfterStart => {
+                // `unchanged_modified_tick` and `unchanged_text_props_mutation_tick`
+                // jointly prove that no other frame reset the damage accumulators
+                // since `retained` was published, and `effective_dirty_char_start()`
+                // bounds BOTH tracked edits/property writes AND direct interval
+                // writes (`text_props_put_property_in_emacs_byte_range`).
+                if retained.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
+                    || retained.text_props_mutation_tick
+                        != Some(buffer.unchanged_text_props_mutation_tick())
+                {
+                    return None;
+                }
+                if retained.key.chars_modified_tick == buffer.chars_modified_tick()
+                    && retained.key.props_modified_tick == buffer.props_modified_tick()
+                    && retained.text_props_mutation_tick == Some(buffer.text_props_mutation_tick())
+                {
+                    return None;
+                }
+                let dirty_start_0 = buffer.effective_dirty_char_start()?;
+                let dirty_start_lisp = neovm_core::buffer::LispCharPos1::from_one_based_usize(
+                    usize::try_from(dirty_start_0).ok()?.checked_add(1)?,
+                );
+                Some(dirty_start_lisp)
+            }
+        };
         let history = self.frame_visual_histories.get(frame)?;
         if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites {
             return None;
@@ -237,6 +468,7 @@ impl LayoutEngine {
             retained,
             published,
             sources,
+            dirty_start,
         })
     }
 
@@ -624,37 +856,13 @@ impl LayoutEngine {
             // every text glyph to be pure LTR (`bidi_level == 0`) and sum exact
             // `f32` advances so fractional widths (e.g. `40.4px` vs `width: 40`)
             // cannot diverge from canonical wrapping.
-            if !glyphs.displays_text
-                || glyphs.reversed_p
-                || glyphs.continued
-                || glyphs.truncated_left
-                || row.truncated_end_buffer_pos.is_some()
-                || !row.end_source.is_buffer()
-                || row.height <= 0
-                || glyphs.height_px.fract() != 0.0
-                || glyphs.line_spacing_px.fract() != 0.0
-            {
-                return None;
-            }
-            let mut exact_width_px = 0.0f32;
-            for glyph in
-                &glyphs.glyphs[neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()]
-            {
-                if glyph.bidi_level != 0 {
-                    return None;
-                }
-                if width_differs_from_body
-                    && matches!(
-                        glyph.glyph_type,
-                        neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { .. }
-                    )
-                {
-                    return None;
-                }
-                exact_width_px += glyph.pixel_width;
-            }
-            if let Some(limit) = max_width_px
-                && (row.end_x > limit || exact_width_px > limit as f32)
+            if !row.end_source.is_buffer()
+                || !row_supports_ltr_text_extent_reuse(
+                    row,
+                    glyphs,
+                    max_width_px,
+                    width_differs_from_body,
+                )
             {
                 return None;
             }
@@ -857,6 +1065,294 @@ impl LayoutEngine {
         snapshot.line_number_pixel_width = accepted.line_number_pixel_width;
         snapshot.line_number_row_capacity = accepted.line_number_row_capacity;
         Some(WindowLayoutQuery::new(reached_end, Some(snapshot)))
+    }
+
+    /// Extract the longest unchanged leading prefix of a `TextExtentGeometry`
+    /// request from the window's retained published GUI matrix when a localized
+    /// buffer edit occurred strictly after `start` (e.g. a terminal redraw
+    /// appending lines at EOB immediately followed by `window-text-pixel-size`
+    /// to anchor the bottom of the window).
+    ///
+    /// Returns `None` if any non-edit layout input changed, if `begv` moved, if
+    /// `buffer.unchanged_modified_tick()` no longer matches `retained`, or if
+    /// fewer than one clean row can be proven before `dirty_start`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn query_partial_dirty_gui_text_extent_prefix(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+        buffer_id: neovm_core::buffer::BufferId,
+        request_start: neovm_core::buffer::LispCharPos1,
+        request_end: neovm_core::buffer::LispCharPos1,
+        width: Option<usize>,
+        height: Option<std::num::NonZeroUsize>,
+    ) -> Option<PartialDirtyTextExtentPrefix> {
+        if width == Some(0) {
+            return None;
+        }
+        let base = self.validate_published_snapshot_base_with_policy(
+            evaluator,
+            frame,
+            window,
+            PublishedBufferMutationPolicy::TrackedDirtyAfterStart,
+        )?;
+        if base.live_frame.effective_window_system().is_none()
+            || base.buffer_id != buffer_id
+            || !base.sources.can_replay()
+            || !base.sources.unchanged()
+        {
+            return None;
+        }
+        let buffer = base.buffer;
+        let retained = base.retained;
+        let dirty_start_lisp = base.dirty_start?;
+        if retained.key.show_trailing_whitespace
+            || retained.key.display_line_numbers.enabled()
+            || retained.key.selective_display != 0
+            || retained.key.extra_line_spacing != 0.0
+        {
+            return None;
+        }
+        let accepted = retained.display_snapshot.as_ref();
+        if accepted.regions.header_line.is_some() || accepted.regions.tab_line.is_some() {
+            return None;
+        }
+
+        // Verify every non-edit freshness field matches `accepted`, including
+        // `begv` and the `zv` narrowing tail invariant.
+        let recorded = accepted.layout_freshness.as_ref()?;
+        let current = evaluator.window_display_snapshot_freshness(frame, window, buffer_id)?;
+        if current.window.hscroll != 0
+            || buffer.point_lisp_char_pos() != current.window.point
+            || point_breaks_static_composition(
+                buffer,
+                recorded.window.point.to_char_pos(),
+                current.window.point.to_char_pos(),
+            )
+            || !recorded.matches_for_partial_dirty_prefix(&current)
+        {
+            return None;
+        }
+
+        let live_face_remap = evaluator.buffer_face_remapping_alist_fingerprint(buffer_id);
+        if retained.key.display_vars != current.display_vars
+            || retained.key.face_remapping_alist != live_face_remap
+            || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(buffer_id))
+            || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
+                visible_display_value(evaluator, buffer_id, property.id())
+                    .is_some_and(|value| !value.is_nil())
+                    || buffer.layout_text_prop_present_anywhere(Value::symbol(property))
+            })
+        {
+            return None;
+        }
+
+        let accessible = buffer.accessible_char_region();
+        let begv = accessible.start_lisp();
+        let zv = accessible.end_lisp();
+        let start = request_start.clamp(begv, zv);
+        let end = request_end.clamp(begv, zv);
+        if start >= end || start >= dirty_start_lisp {
+            return None;
+        }
+        if start != begv
+            && buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(start))
+                != Some('\n')
+        {
+            return None;
+        }
+
+        let first = accepted
+            .rows
+            .iter()
+            .position(|row| row.start_buffer_pos == Some(start))?;
+        if first > 0 {
+            let previous = accepted.rows.get(first - 1)?;
+            let previous_glyphs = retained
+                .matrix
+                .rows
+                .get(usize::try_from(previous.row).ok()?)?;
+            if previous_glyphs.continued
+                || previous_glyphs.ends_in_ellipsis
+                || previous_glyphs.ends_in_newline_from_string
+                || previous.truncated_end_buffer_pos.is_some()
+                || previous.end_source != neovm_core::window::DisplayRowEndSource::BufferNewline
+                || previous_glyphs.next_buffer_row_start() != Some(start.to_char_pos().get())
+            {
+                return None;
+            }
+        }
+
+        let y_limit_px = height.map(|h| i64::try_from(h.get()).unwrap_or(i64::MAX));
+        let max_width_px = width.map(|w| i64::try_from(w).unwrap_or(i64::MAX));
+        let width_differs_from_body =
+            width.is_none_or(|w| (w as f32) != accepted.regions.text_body.width);
+
+        let available = accepted.rows.get(first..)?;
+        let mut count = 0usize;
+        let mut cum_height = 0i64;
+        let mut reached_end = start;
+        let mut stopped_by_y_limit = false;
+        let mut last_row_boxed = false;
+
+        for row in available {
+            let glyphs = retained.matrix.rows.get(usize::try_from(row.row).ok()?)?;
+            let row_start = row.start_buffer_pos?;
+            if row_start >= end || row_start >= dirty_start_lisp {
+                break;
+            }
+            // Enforce contiguous buffer coverage so no skipped replacement or
+            // invisible gap can hide `dirty_start_lisp`.
+            if row_start != reached_end {
+                break;
+            }
+            if y_limit_px.is_some_and(|limit| cum_height >= limit) {
+                stopped_by_y_limit = true;
+                break;
+            }
+            if glyphs.ends_at_zv
+                || glyphs.ends_in_ellipsis
+                || glyphs.ends_in_newline_from_string
+                || row.end_source != neovm_core::window::DisplayRowEndSource::BufferNewline
+                || !row_supports_ltr_text_extent_reuse(
+                    row,
+                    glyphs,
+                    max_width_px,
+                    width_differs_from_body,
+                )
+            {
+                break;
+            }
+            let Some(next_start_0) = glyphs.next_buffer_row_start() else {
+                break;
+            };
+            let Some(next_start_1) = next_start_0.checked_add(1) else {
+                break;
+            };
+            let next_start = neovm_core::buffer::LispCharPos1::from_one_based_usize(next_start_1);
+            if next_start >= end {
+                break;
+            }
+            // Box-run end ownership depends on the following character's face
+            // (GNU `end_of_box_run_p`), so a row with boxed glyphs must end
+            // strictly before `dirty_start_lisp` rather than abutting it.
+            let is_boxed = crate::incremental_layout::edit_sync::row_has_boxed_glyph(glyphs);
+            let clean_boundary = if is_boxed {
+                next_start < dirty_start_lisp
+            } else {
+                next_start <= dirty_start_lisp
+            };
+            if !clean_boundary {
+                break;
+            }
+            let Some(next_height) = cum_height.checked_add(row.height) else {
+                break;
+            };
+            count += 1;
+            cum_height = next_height;
+            reached_end = next_start;
+            last_row_boxed = is_boxed;
+        }
+
+        if count == 0 || reached_end <= start || reached_end >= end {
+            return None;
+        }
+        // `reached_end` must begin a fresh line right after a literal newline
+        // so the canonical tail walk starts at a real display-line boundary.
+        if buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(reached_end))
+            != Some('\n')
+        {
+            return None;
+        }
+        // Prove no non-face overlay overlaps the reused prefix `[start, reached_end)`.
+        if !current.overlays_face_only {
+            let prefix_last = neovm_core::buffer::LispCharPos1::from_one_based_usize(
+                reached_end.to_char_pos().get(),
+            );
+            if !no_overlay_overlaps_inclusive(buffer, start, prefix_last) {
+                return None;
+            }
+        }
+        if visible_display_value(
+            evaluator,
+            buffer_id,
+            crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
+        )
+        .is_some_and(|value| !value.is_nil())
+        {
+            let fontified_sym = Value::symbol("fontified");
+            let mut pos = start.to_char_pos();
+            let end_pos = reached_end.to_char_pos();
+            while pos < end_pos {
+                let (val, _, run_end) = buffer.get_property_run_at_char_pos(pos, fontified_sym);
+                if val.is_none_or(Value::is_nil) || run_end <= pos {
+                    return None;
+                }
+                pos = run_end;
+            }
+        }
+        let selected = available.get(..count)?;
+        if selected
+            .windows(2)
+            .any(|pair| pair[0].y + pair[0].height != pair[1].y)
+        {
+            return None;
+        }
+        if !layout_query_plists_are_current(evaluator, buffer, accepted, start, reached_end) {
+            return None;
+        }
+
+        let first_row = selected.first()?;
+        let top_y = (accepted.regions.text_body.y - accepted.regions.outer.y).round() as i64;
+        let dy = top_y.checked_sub(first_row.y)?;
+        let dr = -first_row.row;
+        let mut rows = selected.to_vec();
+        for row in &mut rows {
+            row.row += dr;
+            row.y += dy;
+        }
+
+        if stopped_by_y_limit || y_limit_px.is_some_and(|limit| cum_height >= limit) {
+            let snapshot =
+                neovm_core::window::WindowDisplaySnapshot::gui_row_geometry_only(window, rows);
+            return Some(PartialDirtyTextExtentPrefix::Complete(
+                WindowLayoutQuery::new(reached_end, Some(snapshot)),
+            ));
+        }
+
+        let remaining_height = match y_limit_px {
+            Some(limit) => {
+                let rem = usize::try_from(limit.checked_sub(cum_height)?).ok()?;
+                Some(std::num::NonZeroUsize::new(rem)?)
+            }
+            None => None,
+        };
+        Some(PartialDirtyTextExtentPrefix::NeedsTail(
+            PendingTextExtentPrefixSplice {
+                frame,
+                window,
+                buffer_id,
+                start,
+                tail_start: reached_end,
+                tail_end: end,
+                top_y,
+                prefix_height: cum_height,
+                remaining_height,
+                last_row_boxed,
+                published: std::sync::Arc::downgrade(&base.published),
+                pre_tail_chars_tick: current.buffer.chars_modified_tick,
+                pre_tail_overlay_tick: current.buffer.overlay_modified_tick,
+                pre_tail_accessible_chars: current.buffer.accessible_chars,
+                pre_tail_accessible_bytes: current.buffer.accessible_bytes,
+                pre_tail_total_chars: current.buffer.total_chars,
+                pre_tail_total_bytes: current.buffer.total_emacs_bytes,
+                pre_tail_face_change_count: current.face_change_count,
+                pre_tail_display_vars: current.display_vars,
+                pre_tail_face_remapping_alist: live_face_remap,
+                rows,
+            },
+        ))
     }
 
     /// Answer `WindowLayoutQueryScope::Viewport` or `WindowLayoutQueryScope::Position`
@@ -1519,4 +2015,51 @@ fn absolute_line_number_width_invariant_on_forward_shift(
         .saturating_add(1)
         .saturating_add(published.line_number_row_capacity);
     max_possible_lnum < upper_exclusive
+}
+
+/// Shared per-row soundness check for reusing a published GUI row inside
+/// `TextExtentGeometry` (clean and partial-dirty paths).
+///
+/// GNU `window_text_pixel_size` disables bidi (`it.bidi_p = false`), and
+/// non-wrapping/non-truncated lines have identical layout across any
+/// `x_limit >= exact_width_px` unless a `Stretch` glyph (such as `:align-to`)
+/// depends on the window width.
+fn row_supports_ltr_text_extent_reuse(
+    row: &neovm_core::window::DisplayRowSnapshot,
+    glyphs: &neomacs_display_protocol::glyph_matrix::GlyphRow,
+    max_width_px: Option<i64>,
+    width_differs_from_body: bool,
+) -> bool {
+    if !glyphs.displays_text
+        || glyphs.reversed_p
+        || glyphs.continued
+        || glyphs.truncated_left
+        || row.truncated_end_buffer_pos.is_some()
+        || row.height <= 0
+        || glyphs.height_px.fract() != 0.0
+        || glyphs.line_spacing_px.fract() != 0.0
+    {
+        return false;
+    }
+    let mut exact_width_px = 0.0f32;
+    for glyph in &glyphs.glyphs[neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()] {
+        if glyph.bidi_level != 0 {
+            return false;
+        }
+        if width_differs_from_body
+            && matches!(
+                glyph.glyph_type,
+                neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { .. }
+            )
+        {
+            return false;
+        }
+        exact_width_px += glyph.pixel_width;
+    }
+    if let Some(limit) = max_width_px
+        && (row.end_x > limit || exact_width_px > limit as f32)
+    {
+        return false;
+    }
+    true
 }
