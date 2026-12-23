@@ -1,12 +1,9 @@
 //! Divergence tests: hash tables, structs, records, eieio-core edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_make_hash_table_custom_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (val1 val2 missing 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht (make-hash-table :test 'equal)))
@@ -22,8 +19,6 @@ fn divergence_make_hash_table_custom_test() {
 
 #[test]
 fn divergence_hash_table_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function symbol<)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht (make-hash-table :test 'eq))
@@ -41,8 +36,6 @@ fn divergence_hash_table_iteration() {
 
 #[test]
 fn divergence_hash_table_removal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (gone 20 1 nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht (make-hash-table)))
@@ -60,8 +53,6 @@ fn divergence_hash_table_removal() {
 
 #[test]
 fn divergence_hash_table_weakness() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (key-and-value (1 2 3) t eql)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht (make-hash-table :weakness t)))
@@ -76,8 +67,6 @@ fn divergence_hash_table_weakness() {
 
 #[test]
 fn divergence_copy_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 nil nil 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((ht (make-hash-table))
@@ -94,8 +83,6 @@ fn divergence_copy_hash_table() {
 
 #[test]
 fn divergence_cl_defstruct_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 20 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -112,8 +99,6 @@ fn divergence_cl_defstruct_basic() {
 
 #[test]
 fn divergence_record_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function make-record-type)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((desc (make-record-type 'point '(x y)))
@@ -130,8 +115,6 @@ fn divergence_record_type() {
 
 #[test]
 fn divergence_named_record() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function make-record-type)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((cls (make-record-type 'pair '(car cdr)))
@@ -144,8 +127,6 @@ fn divergence_named_record() {
 
 #[test]
 fn divergence_obarray_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (my-obtest-sym nil my-obtest-sym t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -160,8 +141,6 @@ fn divergence_obarray_symbols() {
 
 #[test]
 fn divergence_mapc_mapcan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((2 3 4) (1 2 3) (a 1 b 2 c 3) \"a-b-c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'cl-lib)
@@ -176,8 +155,6 @@ fn divergence_mapc_mapcan() {
 
 #[test]
 fn divergence_assoc_list_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((b . 2) (a . 1) (c . 3) (a . 1) 3 missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((alist '((a . 1) (b . 2) (c . 3))))
@@ -193,8 +170,6 @@ fn divergence_assoc_list_ops() {
 
 #[test]
 fn divergence_plist_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 nil (c 3 d 4) (a 1 b 2 c 3 d 4) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((pl '(a 1 b 2 c 3)))

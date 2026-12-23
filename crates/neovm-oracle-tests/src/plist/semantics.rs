@@ -5,12 +5,9 @@
 //! validate malformed tails with `plistp`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_plistp_matches_gnu_proper_even_length_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:plistp is `(and (proper-list-p object) even-length)`.
     // It returns the boolean nil for non-lists, dotted tails, odd lengths, and
     // circular lists; it does not validate key/value types.
@@ -33,8 +30,6 @@ fn oracle_plistp_matches_gnu_proper_even_length_contract() {
 
 #[test]
 fn oracle_plist_get_tolerates_malformed_plists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (plist-get '(a 1 b . bad-tail) 'b)
@@ -53,8 +48,6 @@ fn oracle_plist_get_tolerates_malformed_plists() {
 
 #[test]
 fn oracle_plist_member_and_put_validate_malformed_tails() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -79,8 +72,6 @@ fn oracle_plist_member_and_put_validate_malformed_tails() {
 
 #[test]
 fn oracle_plist_member_matches_key_before_tail_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:plist_member checks the property key before validating
     // the tail shape.  A malformed tail that starts with the searched key is
     // returned verbatim; a missing key on the same malformed plist still
@@ -111,8 +102,6 @@ fn oracle_plist_member_matches_key_before_tail_validation() {
 
 #[test]
 fn oracle_plist_put_preserves_tail_and_mutates_existing_pair() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((orig (list 'a 1 'b 2))
        (same (plist-put orig 'b 22))
@@ -133,8 +122,6 @@ fn oracle_plist_put_preserves_tail_and_mutates_existing_pair() {
 
 #[test]
 fn oracle_plist_predicate_argument_uses_call_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((plist (list (copy-sequence "name") 1 "NAME" 2)))
   (list

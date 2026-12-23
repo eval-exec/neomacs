@@ -1,12 +1,9 @@
 //! Real pinned JSON nodes retain their intrinsic type and parser identity.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 use neomacs_melpa_test_support::{GNU31_TREE_SITTER_GRAMMARS, elisp_string};
 
 #[test]
 fn real_json_node_keeps_type_and_parser_through_gc_and_deletion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let case = GNU31_TREE_SITTER_GRAMMARS
         .iter()
         .copied()

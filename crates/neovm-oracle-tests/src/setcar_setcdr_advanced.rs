@@ -4,8 +4,6 @@
 //! in-place list reversal, zipper data structure,
 //! and doubly-linked list simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_setcar_setcdr_deep_nested_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a nested tree structure and mutate at various depths
     let form = r#"(let* ((leaf1 (cons 'a 'b))
          (leaf2 (cons 'c 'd))
@@ -57,8 +53,6 @@ fn oracle_prop_setcar_setcdr_deep_nested_mutation() {
 
 #[test]
 fn oracle_prop_setcar_setcdr_circular_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create circular structures and test properties without printing them
     let form = r#"(let* (;; Create a self-referencing pair (car points to itself)
          (self-car (cons nil 42))
@@ -108,8 +102,6 @@ fn oracle_prop_setcar_setcdr_circular_detection() {
 
 #[test]
 fn oracle_prop_setcar_setcdr_alist_modification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an alist and modify entries in place using setcar/setcdr
     let form = r#"(let* ((alist (list (cons 'name "Alice")
                        (cons 'age 30)
@@ -149,8 +141,6 @@ fn oracle_prop_setcar_setcdr_alist_modification() {
 
 #[test]
 fn oracle_prop_setcar_setcdr_incremental_list_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a list incrementally using a tail pointer pattern
     // (common in C-level Emacs code, rare but valid in Elisp)
     let form = r#"(let* ((head (cons nil nil))
@@ -186,8 +176,6 @@ fn oracle_prop_setcar_setcdr_incremental_list_building() {
 
 #[test]
 fn oracle_prop_setcar_setcdr_inplace_reverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement in-place list reversal by only mutating cdr pointers
     // This is essentially what nreverse does, but we do it manually
     let form = r#"(let* ((original-items '(1 2 3 4 5 6 7 8 9 10))
@@ -242,8 +230,6 @@ fn oracle_prop_setcar_setcdr_inplace_reverse() {
 
 #[test]
 fn oracle_prop_setcar_setcdr_zipper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a list zipper: focus on one element with context for left/right
     // Zipper = (left . (focus . right))
     // Operations: move-left, move-right, replace-focus, insert
@@ -309,8 +295,6 @@ fn oracle_prop_setcar_setcdr_zipper() {
 
 #[test]
 fn oracle_prop_setcar_setcdr_doubly_linked_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each node is (value . (prev . next))
     // Build a doubly-linked list and traverse both directions
     let form = r#"(let ((make-dll-node
@@ -391,8 +375,6 @@ fn oracle_prop_setcar_setcdr_doubly_linked_list() {
 
 #[test]
 fn oracle_prop_setcar_setcdr_ring_buffer_queue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a circular queue using cons cells
     // Queue state: (head . tail) where tail's cdr links back to head
     let form = r#"(let ((results nil))

@@ -1,10 +1,8 @@
 /// Batch 493: image-create, image-type, image-animate, image-mask, image-data.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx493_image_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (image-type-available-p 'png) (image-type-available-p 'jpeg) (image-type-available-p 'xpm))
@@ -15,7 +13,6 @@ fn div_cx493_image_type() {
 
 #[test]
 fn div_cx493_image_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -28,7 +25,6 @@ fn div_cx493_image_data() {
 
 #[test]
 fn div_cx493_image_meta() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -41,7 +37,6 @@ fn div_cx493_image_meta() {
 
 #[test]
 fn div_cx493_image_type_header() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -54,7 +49,6 @@ fn div_cx493_image_type_header() {
 
 #[test]
 fn div_cx493_image_type_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -67,7 +61,6 @@ fn div_cx493_image_type_file() {
 
 #[test]
 fn div_cx493_imagemagick_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -80,7 +73,6 @@ fn div_cx493_imagemagick_types() {
 
 #[test]
 fn div_cx493_image_file_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -93,7 +85,6 @@ fn div_cx493_image_file_size() {
 
 #[test]
 fn div_cx493_create_image() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (image :type png :file \"\" :scale default :data \"\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -107,7 +98,6 @@ fn div_cx493_create_image() {
 
 #[test]
 fn div_cx493_image_extension() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK png""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -120,7 +110,6 @@ fn div_cx493_image_extension() {
 
 #[test]
 fn div_cx493_image_crop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK wrong-number-of-arguments""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -133,7 +122,6 @@ fn div_cx493_image_crop() {
 
 #[test]
 fn div_cx493_image_cut() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK wrong-number-of-arguments""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -146,7 +134,6 @@ fn div_cx493_image_cut() {
 
 #[test]
 fn div_cx493_image_rotate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK wrong-number-of-arguments""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -159,7 +146,6 @@ fn div_cx493_image_rotate() {
 
 #[test]
 fn div_cx493_image_flip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -172,7 +158,6 @@ fn div_cx493_image_flip() {
 
 #[test]
 fn div_cx493_image_threshold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -185,7 +170,6 @@ fn div_cx493_image_threshold() {
 
 #[test]
 fn div_cx493_image_gaussian() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e

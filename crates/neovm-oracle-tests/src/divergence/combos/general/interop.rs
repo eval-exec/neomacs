@@ -1,12 +1,9 @@
 //! Divergence tests: complex interop - eval/funcall/load chains.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_eval_nested_defun_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable f)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -25,8 +22,6 @@ fn divergence_eval_nested_defun_funcall() {
 
 #[test]
 fn divergence_apply_partial_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (15 2 21 0 25 60)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((add5 (apply-partially '+ 5))
@@ -43,8 +38,6 @@ fn divergence_apply_partial_functions() {
 
 #[test]
 fn deficiency_mapcan_nconc_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2 3 4 5 6) t (1 10 2 20 3 30) t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((input '((1 2) (3 4) (5 6)))
@@ -60,8 +53,6 @@ fn deficiency_mapcan_nconc_chain() {
 
 #[test]
 fn divergence_defalias_indirect_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 #<subr car> #<subr car> t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -79,8 +70,6 @@ fn divergence_defalias_indirect_chain() {
 
 #[test]
 fn divergence_closure_over_let_star() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (33 6)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((fns nil))
@@ -99,8 +88,6 @@ fn divergence_closure_over_let_star() {
 
 #[test]
 fn divergence_eval_defmacro_then_use() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\`)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -114,8 +101,6 @@ fn divergence_eval_defmacro_then_use() {
 
 #[test]
 fn divergence_funcall_compose_with_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 div-error t -0.0e+NaN)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n  (defun test-safe-div-xxx (a b)\n    (condition-case err\n        (/ a b)\n      (arith-error 'div-error)))\n  (defun test-safe-sqrt-xxx (x)\n    (condition-case err\n        (sqrt x)\n      (args-out-of-range 'sqrt-error)))\n  (list (test-safe-div-xxx 10 3)\n        (test-safe-div-xxx 10 0)\n        (> (test-safe-sqrt-xxx 16) 3.9)\n        (test-safe-sqrt-xxx -1)))",
@@ -125,8 +110,6 @@ fn divergence_funcall_compose_with_condition_case() {
 
 #[test]
 fn deficiency_obarray_map_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-remove-duplicates)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((syms '(test-ob-a-xxx test-ob-b-xxx test-ob-c-xxx)))
@@ -144,8 +127,6 @@ fn deficiency_obarray_map_symbols() {
 
 #[test]
 fn divergence_dynamic_binding_through_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (global (local local) global)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -162,8 +143,6 @@ fn divergence_dynamic_binding_through_eval() {
 
 #[test]
 fn deficiency_setf_generalized_with_apply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ([0 10 0 30 0] 0 10 0 30 0 0 [1 11 1 31 1])""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((v [0 0 0 0 0])

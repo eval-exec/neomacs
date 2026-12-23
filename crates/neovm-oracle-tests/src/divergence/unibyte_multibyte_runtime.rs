@@ -5,12 +5,9 @@
 //! process-filter divergences which are multibyte where GNU is unibyte.)
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn base64_decode_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Hello\" nil 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (base64-decode-string "SGVsbG8=")))
@@ -21,8 +18,6 @@ fn base64_decode_unibyte() {
 
 #[test]
 fn buffer_string_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ABC\" nil 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -35,8 +30,6 @@ fn buffer_string_unibyte() {
 
 #[test]
 fn concat_unibyte_parts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 2 (200 201))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((c (concat (unibyte-string 200) (unibyte-string 201))))
@@ -47,8 +40,6 @@ fn concat_unibyte_parts() {
 
 #[test]
 fn decode_binary_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Hi\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (decode-coding-string (unibyte-string 72 105) 'binary)))
@@ -59,8 +50,6 @@ fn decode_binary_multibyte() {
 
 #[test]
 fn encode_utf8_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 5 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((e (encode-coding-string "café" 'utf-8)))
@@ -71,8 +60,6 @@ fn encode_utf8_unibyte() {
 
 #[test]
 fn format_unibyte_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r (format "%s" (unibyte-string 200 201))))
@@ -83,8 +70,6 @@ fn format_unibyte_arg() {
 
 #[test]
 fn make_string_highbyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (make-string 3 200))
@@ -96,8 +81,6 @@ fn make_string_highbyte() {
 
 #[test]
 fn mapconcat_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r (mapconcat #'identity (list (unibyte-string 200) (unibyte-string 201)) "")))
@@ -108,8 +91,6 @@ fn mapconcat_unibyte() {
 
 #[test]
 fn read_unibyte_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 2 (200 201))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (car (read-from-string (prin1-to-string (unibyte-string 200 201))))))
@@ -120,8 +101,6 @@ fn read_unibyte_string() {
 
 #[test]
 fn secure_hash_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 16)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((h (secure-hash 'md5 "x" nil nil t)))
@@ -132,8 +111,6 @@ fn secure_hash_binary() {
 
 #[test]
 fn string_to_unibyte_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((u (string-to-unibyte "abc")) (a (string-as-unibyte "abc")))
@@ -144,8 +121,6 @@ fn string_to_unibyte_flag() {
 
 #[test]
 fn url_unhex_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Hi\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'url-util)

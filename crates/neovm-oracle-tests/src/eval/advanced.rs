@@ -2,8 +2,6 @@
 //! eval with lexical environments, eval of dynamically constructed
 //! forms, eval in macroexpand patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_eval_quoted_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 6""#]];
     crate::common::assert_oracle_parity_expect("(eval '(+ 1 2 3))", expect);
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
@@ -28,8 +24,6 @@ fn oracle_prop_eval_quoted_forms() {
 
 #[test]
 fn oracle_prop_eval_constructed_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dynamically construct and evaluate forms
     let form = "(let ((op '+)
                       (args '(1 2 3 4 5)))
@@ -41,8 +35,6 @@ fn oracle_prop_eval_constructed_forms() {
 
 #[test]
 fn oracle_prop_eval_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect("(eval (eval '(quote (+ 1 2))))", expect);
 }
@@ -53,8 +45,6 @@ fn oracle_prop_eval_nested() {
 
 #[test]
 fn oracle_prop_eval_dynamic_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a let form dynamically and eval it
     let form = "(let ((bindings '((x 10) (y 20)))
                       (body '(+ x y)))
@@ -66,8 +56,6 @@ fn oracle_prop_eval_dynamic_let() {
 
 #[test]
 fn oracle_prop_eval_dynamic_cond() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a cond form dynamically
     let form = "(let ((clauses (list (list '(= 1 2) 'branch-a)
                                     (list '(= 2 2) 'branch-b)
@@ -88,8 +76,6 @@ fn oracle_prop_eval_dynamic_cond() {
 
 #[test]
 fn oracle_prop_eval_code_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate and evaluate code
     let form = "(let ((gen-adder
                        (lambda (n)
@@ -104,8 +90,6 @@ fn oracle_prop_eval_code_generation() {
 
 #[test]
 fn oracle_prop_eval_template_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Backquote-like template expansion via eval
     let form = "(let ((make-checker
                        (lambda (field value)
@@ -133,8 +117,6 @@ fn oracle_prop_eval_template_expansion() {
 
 #[test]
 fn oracle_prop_eval_progn_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((forms '((setq neovm--test-eval-tmp 0)
                                 (setq neovm--test-eval-tmp
                                       (1+ neovm--test-eval-tmp))
@@ -153,8 +135,6 @@ fn oracle_prop_eval_progn_forms() {
 
 #[test]
 fn oracle_prop_eval_test_framework() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple assertion framework
     let form = "(let ((tests '(((= (+ 1 2) 3) . \"1+2=3\")
                                 ((= (* 3 4) 12) . \"3*4=12\")

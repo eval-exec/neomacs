@@ -2,8 +2,6 @@
 //! `insert-char`, `char-equal`, `char-width`, `characterp`,
 //! `max-char`, `multibyte-char-p`, `unibyte-char-p`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_syntax_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Standard syntax table entries
     let form = r#"(list (char-syntax ?a)   ;; word
                         (char-syntax ?1)   ;; word
@@ -28,8 +24,6 @@ fn oracle_prop_char_syntax_basic() {
 
 #[test]
 fn oracle_prop_char_syntax_classify_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classify each char of a string by its syntax
     let form = r#"(let ((s "(defun foo (x) (+ x 1))")
                         (result nil))
@@ -50,8 +44,6 @@ fn oracle_prop_char_syntax_classify_string() {
 
 #[test]
 fn oracle_prop_insert_char_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert-char ?a 5)
                     (buffer-string))"#;
@@ -61,8 +53,6 @@ fn oracle_prop_insert_char_basic() {
 
 #[test]
 fn oracle_prop_insert_char_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert-char ?- 20)
                     (insert "\n")
@@ -77,8 +67,6 @@ fn oracle_prop_insert_char_count() {
 
 #[test]
 fn oracle_prop_insert_char_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert-char ?é 3)
                     (insert " ")
@@ -92,8 +80,6 @@ fn oracle_prop_insert_char_multibyte() {
 
 #[test]
 fn oracle_prop_insert_char_zero_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "before")
                     (insert-char ?x 0)
@@ -109,8 +95,6 @@ fn oracle_prop_insert_char_zero_count() {
 
 #[test]
 fn oracle_prop_char_equal_case_sensitive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (char-equal ?a ?a)
                         (char-equal ?A ?A)
                         (char-equal ?a ?b)
@@ -121,8 +105,6 @@ fn oracle_prop_char_equal_case_sensitive() {
 
 #[test]
 fn oracle_prop_char_equal_case_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // With case-fold-search bound to t, char-equal is case-insensitive
     let form = r#"(let ((case-fold-search t))
                     (list (char-equal ?a ?A)
@@ -135,8 +117,6 @@ fn oracle_prop_char_equal_case_fold() {
 
 #[test]
 fn oracle_prop_char_equal_case_sensitive_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // With case-fold-search nil, case matters
     let form = r#"(let ((case-fold-search nil))
                     (list (char-equal ?a ?A)
@@ -152,8 +132,6 @@ fn oracle_prop_char_equal_case_sensitive_explicit() {
 
 #[test]
 fn oracle_prop_char_width_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (char-width ?a)
                         (char-width ?\ )
                         (char-width ?\t)
@@ -169,8 +147,6 @@ fn oracle_prop_char_width_basic() {
 
 #[test]
 fn oracle_prop_characterp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (characterp ?a)
                         (characterp 65)
                         (characterp 0)
@@ -188,8 +164,6 @@ fn oracle_prop_characterp() {
 
 #[test]
 fn oracle_prop_max_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (integerp (max-char))
                         (> (max-char) 0)
                         (characterp (max-char)))"#;
@@ -203,8 +177,6 @@ fn oracle_prop_max_char() {
 
 #[test]
 fn oracle_prop_char_operations_classifier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classify characters in a string by multiple properties
     let form = r#"(let ((s "Hello, World! 123 café")
                         (classes nil))
@@ -241,8 +213,6 @@ fn oracle_prop_char_operations_classifier() {
 
 #[test]
 fn oracle_prop_char_operations_rot13() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((input "Hello, World! 42"))
                     (let ((result (make-string (length input) ?\ ))
                           (i 0))
@@ -283,8 +253,6 @@ fn oracle_prop_char_operations_rot13() {
 
 #[test]
 fn oracle_prop_char_operations_frequency_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count char frequencies and return sorted by frequency descending
     let form = r#"(let ((text "the quick brown fox jumps over the lazy dog"))
                     (let ((freq (make-hash-table))

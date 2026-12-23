@@ -1,8 +1,6 @@
 //! Oracle parity tests for `caar`, `cadr`, `cdar`, `cddr`, `cdr-safe`,
 //! and deeper car/cdr combinations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_caar_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK a""#];
     crate::common::assert_oracle_parity_expect("(caar '((a b) (c d)))", expect);
     let expect = expect_test::expect![r#""OK 1""#];
@@ -23,8 +19,6 @@ fn oracle_prop_caar_basic() {
 
 #[test]
 fn oracle_prop_cadr_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK b""#];
     crate::common::assert_oracle_parity_expect("(cadr '(a b c))", expect);
     let expect = expect_test::expect![r#""OK 2""#];
@@ -35,8 +29,6 @@ fn oracle_prop_cadr_basic() {
 
 #[test]
 fn oracle_prop_cdar_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK (b c)""#];
     crate::common::assert_oracle_parity_expect("(cdar '((a b c) d))", expect);
     let expect = expect_test::expect![r#""OK 2""#];
@@ -45,8 +37,6 @@ fn oracle_prop_cdar_basic() {
 
 #[test]
 fn oracle_prop_cddr_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK (c d)""#];
     crate::common::assert_oracle_parity_expect("(cddr '(a b c d))", expect);
     let expect = expect_test::expect![r#""OK nil""#];
@@ -61,8 +51,6 @@ fn oracle_prop_cddr_basic() {
 
 #[test]
 fn oracle_prop_cdr_safe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK (2 3)""#];
     crate::common::assert_oracle_parity_expect("(cdr-safe '(1 2 3))", expect);
     let expect = expect_test::expect![r#""OK nil""#];
@@ -81,24 +69,18 @@ fn oracle_prop_cdr_safe() {
 
 #[test]
 fn oracle_prop_caaar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK deep""#];
     crate::common::assert_oracle_parity_expect("(caaar '(((deep) mid) top))", expect);
 }
 
 #[test]
 fn oracle_prop_caadr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK second-car""#];
     crate::common::assert_oracle_parity_expect("(caadr '(first (second-car rest) third))", expect);
 }
 
 #[test]
 fn oracle_prop_caddr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK c""#];
     // caddr = third element
     crate::common::assert_oracle_parity_expect("(caddr '(a b c d e))", expect);
@@ -108,8 +90,6 @@ fn oracle_prop_caddr() {
 
 #[test]
 fn oracle_prop_cadddr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK d""#];
     // cadddr = fourth element
     crate::common::assert_oracle_parity_expect("(cadddr '(a b c d e))", expect);
@@ -121,8 +101,6 @@ fn oracle_prop_cadddr() {
 
 #[test]
 fn oracle_prop_destructure_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use car/cdr combos to destructure association list entries
     let form = "(let ((entries '((name . \"Alice\")
                                   (age . 30)
@@ -139,8 +117,6 @@ fn oracle_prop_destructure_alist() {
 
 #[test]
 fn oracle_prop_car_cdr_tree_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Navigate a tree structure using car/cdr combos
     let form = "(let ((tree '((a (b c)) (d (e f)) (g (h i)))))
                   (list
@@ -158,8 +134,6 @@ fn oracle_prop_car_cdr_tree_navigation() {
 
 #[test]
 fn oracle_prop_car_cdr_safe_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // car-safe/cdr-safe for safe navigation of potentially non-list values
     let form = "(let ((data '((a 1) nil (c 3))))
                   (list (car-safe (car data))
@@ -173,8 +147,6 @@ fn oracle_prop_car_cdr_safe_chain() {
 
 #[test]
 fn oracle_prop_car_cdr_build_and_navigate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complex structure then navigate it
     let form = "(let ((s (cons (cons (cons 'deep nil)
                                     (cons 'mid nil))
@@ -191,8 +163,6 @@ fn oracle_prop_car_cdr_build_and_navigate() {
 
 #[test]
 fn oracle_prop_nth_via_car_cdr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify nth equivalence with car/cdr chains
     let form = "(let ((lst '(a b c d e f)))
                   (list (eq (nth 0 lst) (car lst))
@@ -208,8 +178,6 @@ fn oracle_prop_nth_via_car_cdr() {
 
 #[test]
 fn oracle_prop_car_cdr_lambda_list_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate parsing a lambda-list: (name args body...)
     let form = "(let ((defn '(my-func (x y &optional z)
                                (+ x y (or z 0)))))

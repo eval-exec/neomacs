@@ -1,8 +1,7 @@
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn reader_syntax_rea09() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((97 98 99) 28 ((c d) (c d) nil)) ((97 98 99) 24 (nil (face bold) nil)) ((97 98 99) 17 ((face nil) nil nil)) (error \"Odd length text property list\") (wrong-type-argument integer-or-marker-p a) (invalid-read-syntax \".\") ((97 98 99) 26 ((a b) nil nil)) ((97 98 99) 18 ((a b) nil nil)) ((233 20013 120) 28 ((a b) (c d) (c d))))""#
     ]];
@@ -14,7 +13,6 @@ fn reader_syntax_rea09() {
 
 #[test]
 fn reader_syntax_rea12() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK ((invalid-read-syntax \"#2305843009213693952=\") (invalid-read-syntax \"#2305843009213693952#\") (invalid-read-syntax \"#9999999999999999999\") ((a) . 24) (invalid-read-syntax \"#0001 \"))""##
     ]];
@@ -26,7 +24,6 @@ fn reader_syntax_rea12() {
 
 #[test]
 fn reader_syntax_rea13() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 . 3) (1 . 3) (1 . 3) (1 . 5) (invalid-read-syntax \"integer, radix 16\") (invalid-read-syntax \"integer, radix 16\") (-1 . 4) (2 . 7))""#
     ]];
@@ -38,7 +35,6 @@ fn reader_syntax_rea13() {
 
 #[test]
 fn reader_syntax_rea32() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((invalid-read-syntax \".\") (invalid-read-syntax \".\") (invalid-read-syntax \".\") (invalid-read-syntax \".\") ((a . 120) . 7) ((a . 1) . 8) (invalid-read-syntax \".\") (\\. . 1) ([a .b] . 6))""#
     ]];
@@ -50,7 +46,6 @@ fn reader_syntax_rea32() {
 
 #[test]
 fn reader_syntax_rea33() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((error \"Invalid size in sub-char-table\") (error \"Invalid depth in sub-char-table\") (error \"Invalid size of sub-char-table\") (error \"Invalid size in sub-char-table\"))""#
     ]];
@@ -62,7 +57,6 @@ fn reader_syntax_rea33() {
 
 #[test]
 fn reader_syntax_rea34() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK ((invalid-read-syntax \"#24x\") (invalid-read-syntax \"#1 \") (invalid-read-syntax \"#^x\") (invalid-read-syntax \"#^^x\") (invalid-read-syntax \"]\") (invalid-read-syntax \"expected )\") (invalid-read-syntax \"Invalid string property list\") (wrong-type-argument listp 2))""##
     ]];

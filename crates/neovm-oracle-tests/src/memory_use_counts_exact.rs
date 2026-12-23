@@ -7,11 +7,8 @@
 //! enter the delta; each delta includes the 7 conses of the first
 //! `memory-use-counts` list, as GNU's does.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn memory_use_counts_cons_delta_is_exact_in_a_compiled_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (funcall
  (byte-compile
@@ -27,7 +24,6 @@ fn memory_use_counts_cons_delta_is_exact_in_a_compiled_loop() {
 
 #[test]
 fn memory_use_counts_cons_delta_is_exact_across_region_sizes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (funcall
  (byte-compile
@@ -45,7 +41,6 @@ fn memory_use_counts_cons_delta_is_exact_across_region_sizes() {
 
 #[test]
 fn memory_use_counts_float_delta_is_exact_in_a_compiled_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (funcall
  (byte-compile
@@ -64,7 +59,6 @@ fn memory_use_counts_float_delta_is_exact_in_a_compiled_loop() {
 
 #[test]
 fn garbage_collect_maybe_sees_only_what_was_consed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (garbage-collect)
@@ -77,7 +71,6 @@ fn garbage_collect_maybe_sees_only_what_was_consed() {
 
 #[test]
 fn memory_use_counts_float_delta_across_garbage_collect_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (funcall
  (byte-compile

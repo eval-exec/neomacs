@@ -2,10 +2,9 @@
 //! hide-leading-stars, indent-mode, pretty-entities, sub-superscripts,
 //! footnote-auto-label, table-automatic-realign, support-shift-select,
 //! adapt-indentation, and log-into-drawer under various settings.
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_config_odd_levels_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (with-temp-buffer (org-mode)
@@ -18,7 +17,6 @@ fn strict_config_odd_levels_only() {
 }
 #[test]
 fn strict_config_hide_leading_stars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (with-temp-buffer (org-mode)
@@ -30,7 +28,6 @@ fn strict_config_hide_leading_stars() {
 }
 #[test]
 fn strict_config_footnote_auto_label() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (with-temp-buffer (org-mode)
@@ -42,7 +39,6 @@ fn strict_config_footnote_auto_label() {
 }
 #[test]
 fn strict_config_table_automatic_realign() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:to-lisp ((#(\"a\" 0 1 (face org-table)) #(\"b\" 0 1 (face org-table))) (#(\"1\" 0 1 (face org-table)) #(\"2\" 0 1 (face org-table)))))""#
     ]];
@@ -55,7 +51,6 @@ fn strict_config_table_automatic_realign() {
 }
 #[test]
 fn strict_config_log_into_drawer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:logbooks 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (require 'org-clock)
@@ -68,7 +63,6 @@ fn strict_config_log_into_drawer() {
 }
 #[test]
 fn strict_config_adapt_indentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:col 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (with-temp-buffer (org-mode)
@@ -79,7 +73,6 @@ fn strict_config_adapt_indentation() {
 }
 #[test]
 fn strict_config_property_inheritance_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:color \"blue\" :size \"big\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (with-temp-buffer (org-mode)
@@ -90,7 +83,6 @@ fn strict_config_property_inheritance_override() {
 }
 #[test]
 fn strict_config_pretty_entities_on_bold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (with-temp-buffer (org-mode)
@@ -103,7 +95,6 @@ fn strict_config_pretty_entities_on_bold() {
 }
 #[test]
 fn strict_config_sub_superscript_off() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (with-temp-buffer (org-mode)
@@ -116,7 +107,6 @@ fn strict_config_sub_superscript_off() {
 }
 #[test]
 fn strict_config_export_with_toc_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:toc-present nil :toc-absent t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (require 'ox-ascii)

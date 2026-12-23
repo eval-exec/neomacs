@@ -6,12 +6,9 @@
 //! `eq` paths for symbols and fixnums.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_member_family_dotted_tail_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -36,8 +33,6 @@ fn oracle_member_family_dotted_tail_error_payloads() {
 
 #[test]
 fn oracle_member_family_returns_tail_before_bad_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (memq 'b '(a b . c))
@@ -55,8 +50,6 @@ fn oracle_member_family_returns_tail_before_bad_tail() {
 
 #[test]
 fn oracle_member_family_float_bignum_and_equal_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((nan-a (/ 0.0 0.0))
       (nan-b (/ 0.0 0.0)))
@@ -84,8 +77,6 @@ fn oracle_member_family_float_bignum_and_equal_edges() {
 
 #[test]
 fn oracle_member_family_circular_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((x (list 'a 'b 'c))
        (_ (setcdr (last x) x)))
@@ -110,8 +101,6 @@ fn oracle_member_family_circular_lists() {
 
 #[test]
 fn oracle_alist_lookup_skips_non_cons_but_checks_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (assq 'b '(loose (a . 1) 42 (b . 2) . tail))
@@ -140,8 +129,6 @@ fn oracle_alist_lookup_skips_non_cons_but_checks_tail() {
 
 #[test]
 fn oracle_alist_lookup_leading_non_cons_improper_tail_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c uses FOR_EACH_TAIL plus CHECK_LIST_END for these alist
     // lookups.  A leading non-cons entry is skipped, but the final signal
     // data still reports the original improper list object.
@@ -169,8 +156,6 @@ fn oracle_alist_lookup_leading_non_cons_improper_tail_payloads() {
 
 #[test]
 fn oracle_assoc_testfn_argument_order_and_tail_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((calls nil))
   (list
@@ -197,8 +182,6 @@ fn oracle_assoc_testfn_argument_order_and_tail_validation() {
 
 #[test]
 fn oracle_alist_lookup_circular_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((alist (list '(a . 1) 'loose '(b . 2)))
        (_ (setcdr (last alist) alist)))

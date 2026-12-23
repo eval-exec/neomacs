@@ -2,8 +2,6 @@
 //! dotted pairs, circular list detection, improper lists, deeply nested
 //! structures, combined with safe-length, and type discrimination trees.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_proper_list_predicates_dotted_and_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test proper-list-p against various list shapes: proper, dotted, circular,
     // nil, atoms, and deeply nested dotted tails.
     let form = r#"(let* ((proper '(1 2 3 4 5))
@@ -53,8 +49,6 @@ fn oracle_prop_proper_list_predicates_dotted_and_circular() {
 
 #[test]
 fn oracle_prop_proper_list_predicates_type_discrimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classify a wide range of values using all five predicates, building
     // a type signature tuple for each value.
     let form = r#"(let ((values (list nil
@@ -96,8 +90,6 @@ fn oracle_prop_proper_list_predicates_type_discrimination() {
 
 #[test]
 fn oracle_prop_proper_list_predicates_deeply_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build progressively deeper structures and test predicates at each level.
     // Also test structures where nesting is a mix of proper and dotted lists.
     let form = r#"(let* (;; Deep proper nesting: ((((1))))
@@ -142,8 +134,6 @@ fn oracle_prop_proper_list_predicates_deeply_nested() {
 
 #[test]
 fn oracle_prop_proper_list_predicates_safe_length_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use safe-length and proper-list-p together to classify and measure
     // various list structures, including building a structure classifier.
     let form = r#"(progn
@@ -215,8 +205,6 @@ fn oracle_prop_proper_list_predicates_safe_length_analysis() {
 
 #[test]
 fn oracle_prop_proper_list_predicates_dispatch_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a multi-level dispatch tree that uses consp, atom, listp,
     // proper-list-p to route values through different processing paths.
     let form = r#"(progn
@@ -287,8 +275,6 @@ fn oracle_prop_proper_list_predicates_dispatch_tree() {
 
 #[test]
 fn oracle_prop_proper_list_predicates_invariant_checks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify fundamental invariants of list predicates:
     // 1. (listp x) == (or (null x) (consp x))
     // 2. (nlistp x) == (not (listp x))
@@ -326,8 +312,6 @@ fn oracle_prop_proper_list_predicates_invariant_checks() {
 
 #[test]
 fn oracle_prop_proper_list_predicates_filter_heterogeneous() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a collection of mixed types, then filter using each predicate
     // to partition into groups, verifying mutual exclusivity and coverage.
     let form = r#"(let* ((items (list nil 1 "a" '(x y z) '(p . q) 'sym

@@ -3,8 +3,6 @@
 //! `symbol-value`, `symbol-function`, `symbol-plist` with
 //! complex patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_intern_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (eq (intern "car") 'car)
                         (eq (intern "nil") nil)
                         (eq (intern "t") t)
@@ -26,8 +22,6 @@ fn oracle_prop_intern_basic() {
 
 #[test]
 fn oracle_prop_intern_soft_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (intern-soft "car")
                         (intern-soft "+")
                         (intern-soft "neovm--surely-not-interned-xyz")
@@ -38,8 +32,6 @@ fn oracle_prop_intern_soft_basic() {
 
 #[test]
 fn oracle_prop_intern_creates_new() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // intern creates a new symbol; intern-soft returns nil if not found
     let form = r#"(let ((name "neovm--test-intern-temp-sym"))
                     ;; Probably not interned yet
@@ -62,8 +54,6 @@ fn oracle_prop_intern_creates_new() {
 
 #[test]
 fn oracle_prop_symbol_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (symbol-name 'foo)
                         (symbol-name 'bar-baz)
                         (symbol-name t)
@@ -81,8 +71,6 @@ fn oracle_prop_symbol_name() {
 
 #[test]
 fn oracle_prop_symbol_value_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (defvar neovm--test-sv-var 42)
                     (unwind-protect
@@ -104,8 +92,6 @@ fn oracle_prop_symbol_value_lifecycle() {
 
 #[test]
 fn oracle_prop_symbol_plist_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (setplist 'neovm--test-plist-sym nil)
                     (unwind-protect
@@ -129,8 +115,6 @@ fn oracle_prop_symbol_plist_manipulation() {
 
 #[test]
 fn oracle_prop_symbol_registry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use symbol plists as a lightweight object system
     let form = r#"(let ((register-type
                          (lambda (name &rest props)
@@ -176,8 +160,6 @@ fn oracle_prop_symbol_registry() {
 
 #[test]
 fn oracle_prop_symbol_method_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple method dispatch via symbol properties
     let form = r#"(progn
                     (put 'neovm--test-shape-circle 'area

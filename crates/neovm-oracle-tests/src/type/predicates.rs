@@ -3,8 +3,6 @@
 //! `functionp`, `keywordp`, `nlistp`, `string-or-null-p`,
 //! `integer-or-null-p`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_booleanp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect("(booleanp t)", expect);
     let expect = expect_test::expect![[r#""OK t""#]];
@@ -31,8 +27,6 @@ fn oracle_prop_booleanp_basic() {
 
 #[test]
 fn oracle_prop_booleanp_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Results of predicates should be booleanp
     let form = "(list (booleanp (= 1 1))
                       (booleanp (null nil))
@@ -47,8 +41,6 @@ fn oracle_prop_booleanp_expressions() {
 
 #[test]
 fn oracle_prop_characterp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect("(characterp ?a)", expect);
     let expect = expect_test::expect![[r#""OK t""#]];
@@ -71,8 +63,6 @@ fn oracle_prop_characterp_basic() {
 
 #[test]
 fn oracle_prop_characterp_large_codepoint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     // Max valid Unicode codepoint
     crate::common::assert_oracle_parity_expect("(characterp #x10ffff)", expect);
@@ -83,8 +73,6 @@ fn oracle_prop_characterp_large_codepoint() {
 
 #[test]
 fn oracle_prop_char_or_string_p_boundaries_and_arity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/data.c:Fchar_or_string_p is true for valid character fixnums and
     // strings, false for every other object.  It uses GNU's full MAX_CHAR
     // range, not just Unicode scalar values.
@@ -124,8 +112,6 @@ fn oracle_prop_char_or_string_p_boundaries_and_arity() {
 
 #[test]
 fn oracle_prop_functionp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect("(functionp 'car)", expect);
     let expect = expect_test::expect![[r#""OK t""#]];
@@ -144,8 +130,6 @@ fn oracle_prop_functionp_basic() {
 
 #[test]
 fn oracle_prop_functionp_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((x 10))
                   (let ((f (lambda () x)))
                     (functionp f)))";
@@ -160,8 +144,6 @@ fn oracle_prop_functionp_closures() {
 
 #[test]
 fn oracle_prop_keywordp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect("(keywordp :test)", expect);
     let expect = expect_test::expect![[r#""OK t""#]];
@@ -184,8 +166,6 @@ fn oracle_prop_keywordp_basic() {
 
 #[test]
 fn oracle_prop_nlistp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect("(nlistp nil)", expect);
     let expect = expect_test::expect![[r#""OK nil""#]];
@@ -208,8 +188,6 @@ fn oracle_prop_nlistp_basic() {
 
 #[test]
 fn oracle_prop_string_or_null_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-or-null-p "hello")"#, expect);
     let expect = expect_test::expect![[r#""OK t""#]];
@@ -230,8 +208,6 @@ fn oracle_prop_string_or_null_p() {
 
 #[test]
 fn oracle_prop_list_of_strings_p_subr_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:list-of-strings-p accepts nil and proper lists whose every
     // element is a string.  It returns nil, without signaling, for non-string
     // elements, dotted string tails, and non-list objects.
@@ -259,8 +235,6 @@ fn oracle_prop_list_of_strings_p_subr_contract() {
 
 #[test]
 fn oracle_prop_integer_or_null_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect("(integer-or-null-p 42)", expect);
     let expect = expect_test::expect![[r#""OK t""#]];
@@ -281,8 +255,6 @@ fn oracle_prop_integer_or_null_p() {
 
 #[test]
 fn oracle_prop_type_dispatch_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a generic "describe" function using type predicates
     let form = r####"(let ((describe
                      (lambda (val)
@@ -319,8 +291,6 @@ fn oracle_prop_type_dispatch_complex() {
 
 #[test]
 fn oracle_prop_type_coercion_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Type-safe conversion pipeline
     let form = r####"(let ((to-string
                      (lambda (val)
@@ -340,8 +310,6 @@ fn oracle_prop_type_coercion_pipeline() {
 
 #[test]
 fn oracle_prop_type_predicate_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Every value should match exactly one primary type
     let form = r####"(let ((classify
                      (lambda (val)

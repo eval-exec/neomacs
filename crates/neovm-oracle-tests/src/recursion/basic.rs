@@ -1,15 +1,11 @@
 //! Oracle parity tests for recursive functions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_recursion_factorial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--test-fact
                         (lambda (n)
@@ -28,8 +24,6 @@ fn oracle_prop_recursion_factorial() {
 
 #[test]
 fn oracle_prop_recursion_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--test-fib
                         (lambda (n)
@@ -47,8 +41,6 @@ fn oracle_prop_recursion_fibonacci() {
 
 #[test]
 fn oracle_prop_recursion_list_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive list length
     let form = "(progn
                   (fset 'neovm--test-my-length
@@ -67,8 +59,6 @@ fn oracle_prop_recursion_list_length() {
 
 #[test]
 fn oracle_prop_recursion_flatten() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive tree flattening
     let form = "(progn
                   (fset 'neovm--test-flatten
@@ -88,8 +78,6 @@ fn oracle_prop_recursion_flatten() {
 
 #[test]
 fn oracle_prop_recursion_tail_recursive_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tail-recursive accumulator
     let form = "(progn
                   (fset 'neovm--test-sum-acc
@@ -108,8 +96,6 @@ fn oracle_prop_recursion_tail_recursive_sum() {
 
 #[test]
 fn oracle_prop_recursion_mutual() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mutual recursion: even?/odd?
     let form = "(progn
                   (fset 'neovm--test-my-even
@@ -135,8 +121,6 @@ fn oracle_prop_recursion_mutual() {
 
 #[test]
 fn oracle_prop_recursion_tree_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--test-tree-depth
                         (lambda (tree)
@@ -155,8 +139,6 @@ fn oracle_prop_recursion_tree_depth() {
 
 #[test]
 fn oracle_prop_recursion_ackermann() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Ackermann function — tests deep recursion
     let form = "(progn
                   (fset 'neovm--test-ack
@@ -180,8 +162,6 @@ fn oracle_prop_recursion_ackermann() {
 
 #[test]
 fn oracle_prop_recursion_map_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive map over a tree structure
     let form = "(progn
                   (fset 'neovm--test-map-tree
@@ -199,8 +179,6 @@ fn oracle_prop_recursion_map_tree() {
 
 #[test]
 fn oracle_prop_recursion_with_catch_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursion that uses throw to short-circuit
     let form = "(progn
                   (fset 'neovm--test-find-deep
@@ -227,8 +205,6 @@ proptest! {
     fn oracle_prop_recursion_factorial_proptest(
         n in 0u32..12u32,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--test-fact-p

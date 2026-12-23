@@ -1,12 +1,9 @@
 //! Divergence tests: shr, eww, url, xml-rpc, network stubs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_shr_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -19,8 +16,6 @@ fn divergence_shr_functions() {
 
 #[test]
 fn divergence_eww_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -33,8 +28,6 @@ fn divergence_eww_functions() {
 
 #[test]
 fn divergence_url_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello%20world\" \"a%3Db%26c%3Dd\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'url-util)
@@ -48,8 +41,6 @@ fn divergence_url_encode() {
 
 #[test]
 fn divergence_url_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"https\" \"example.com\" \"/path?q=1\" \"frag\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -65,8 +56,6 @@ fn divergence_url_parse() {
 
 #[test]
 fn divergence_dom_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (html ((body nil (p nil \"hello\"))) \"\" ((body nil (p nil \"hello\"))))""#
     ]];
@@ -83,8 +72,6 @@ fn divergence_dom_functions() {
 
 #[test]
 fn divergence_svg_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -98,8 +85,6 @@ fn divergence_svg_functions() {
 
 #[test]
 fn divergence_mail_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -113,8 +98,6 @@ fn divergence_mail_functions() {
 
 #[test]
 fn divergence_message_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -127,8 +110,6 @@ fn divergence_message_functions() {
 
 #[test]
 fn divergence_sendmail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -141,8 +122,6 @@ fn divergence_sendmail() {
 
 #[test]
 fn divergence_mml_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

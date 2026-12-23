@@ -5,11 +5,9 @@
 //! iter-defun, yield-from, cleanup-on-close, and repeated-next-past-end.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_agen_basic_yield_next_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 (:eos . :done))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_agen_basic_yield_next_end() {
 
 #[test]
 fn div_agen_iter_next_explicit_end_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 (:eos . :eof))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_agen_iter_next_explicit_end_value() {
 
 #[test]
 fn div_agen_iter_do_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-number-of-arguments (closure (t) nil (let (cps-current-state-5 cps-current-value-4 cps-state-terminal-6 cps-state-iter-yield-7 cps-state-atom-8 cps-state-iter-yield-9 cps-state-atom-10 cps-state-iter-yield-11 cps-state-atom-12) (setq cps-state-terminal-6 #'(lambda nil (signal 'iter-end-of-sequence cps-current-value-4))) (setq cps-state-iter-yield-7 #'(lambda nil (progn (setq cps-current-state-5 cps-state-terminal-6) (throw 'cps--yield cps-current-value-4)))) (setq cps-state-atom-8 #'(lambda nil (setq cps-current-value-4 (prog1 3 (setq cps-current-state-5 cps-state-iter-yield-7))))) (setq cps-state-iter-yield-9 #'(lambda nil (progn (setq cps-current-state-5 cps-state-atom-8) (throw 'cps--yield cps-current-value-4)))) (setq cps-state-atom-10 #'(lambda nil (setq cps-current-value-4 (prog1 2 (setq cps-current-state-5 cps-state-iter-yield-9))))) (setq cps-state-iter-yield-11 #'(lambda nil (progn (setq cps-current-state-5 cps-state-atom-10) (throw 'cps--yield cps-current-value-4)))) (setq cps-state-atom-12 #'(lambda nil (setq cps-current-value-4 (prog1 1 (setq cps-current-state-5 cps-state-iter-yield-11))))) (setq cps-current-state-5 cps-state-atom-12) (let ((iterator #'(lambda (op value) (cond ((eq op :close) (progn (setq cps-current-state-5 cps-state-terminal-6) (setq cps-current-value-4 nil))) ((eq op :next) (setq cps-current-value-4 value) (let ((yielded nil)) (unwind-protect (prog1 (catch 'cps--yield (while t (funcall cps-current-state-5))) (setq yielded t)) (if yielded nil (progn (setq cps-current-state-5 cps-state-terminal-6) (setq cps-current-value-4 nil)))))) (t (error \"Unknown iterator operation %S\" op)))))) nil iterator))) 2)""#
     ]];
@@ -61,7 +57,6 @@ fn div_agen_iter_do_collect() {
 
 #[test]
 fn div_agen_iter_close() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :closed""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +72,6 @@ fn div_agen_iter_close() {
 
 #[test]
 fn div_agen_iter_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +86,6 @@ fn div_agen_iter_defun() {
 
 #[test]
 fn div_agen_infinite_generator_external_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +99,6 @@ fn div_agen_infinite_generator_external_limit() {
 
 #[test]
 fn div_agen_cleanup_on_close() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :ran""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +115,6 @@ fn div_agen_cleanup_on_close() {
 
 #[test]
 fn div_agen_repeated_next_past_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:eos1 :eos2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +130,6 @@ fn div_agen_repeated_next_past_end() {
 
 #[test]
 fn div_agen_yield_from_delegation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +145,6 @@ fn div_agen_yield_from_delegation() {
 
 #[test]
 fn div_agen_generator_final_value_then_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:a (:eos . :final))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +161,6 @@ fn div_agen_generator_final_value_then_end() {
 
 #[test]
 fn div_agen_iter_next_end_of_sequence_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:eos-signal (iter-end-of-sequence closure (t) nil :custom-eos))""#
     ]];

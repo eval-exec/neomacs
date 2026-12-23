@@ -2,11 +2,9 @@
 //! markdown / tex / rst availability and basic parsing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx102_org_availability_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx102_org_availability_matrix() {
 
 #[test]
 fn div_cx102_org_basic_buffer_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 15 \"Sub heading\" 15)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -47,7 +44,6 @@ fn div_cx102_org_basic_buffer_parsing() {
 
 #[test]
 fn div_cx102_org_property_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"0:30\" nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +65,6 @@ fn div_cx102_org_property_extraction() {
 
 #[test]
 fn div_cx102_org_babel_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -87,7 +82,6 @@ fn div_cx102_org_babel_availability() {
 
 #[test]
 fn div_cx102_org_capture_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -104,7 +98,6 @@ fn div_cx102_org_capture_availability() {
 
 #[test]
 fn div_cx102_markdown_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored file-missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -121,7 +114,6 @@ fn div_cx102_markdown_mode_availability() {
 
 #[test]
 fn div_cx102_tex_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +130,6 @@ fn div_cx102_tex_mode_availability() {
 
 #[test]
 fn div_cx102_rst_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +146,6 @@ fn div_cx102_rst_mode_availability() {
 
 #[test]
 fn div_cx102_org_agenda_buffer_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +163,6 @@ fn div_cx102_org_agenda_buffer_creation() {
 
 #[test]
 fn div_cx102_org_table_basic_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t 1 \"| Name | Age |\\n|------+-----|\\n| Bob  | 30  |\\n\")""#
     ]];
@@ -198,7 +187,6 @@ fn div_cx102_org_table_basic_parsing() {
 
 #[test]
 fn div_cx102_org_clock_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -217,7 +205,6 @@ fn div_cx102_org_clock_availability() {
 
 #[test]
 fn div_cx102_org_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -252,7 +239,6 @@ fn div_cx102_org_with_marker_overlay_undo_narrow_mega() {
 
 #[test]
 fn div_cx102_org_typed_lists_and_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"TODO\" \"A\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

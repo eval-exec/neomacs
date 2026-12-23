@@ -4,8 +4,6 @@
 //! ring-copy, ring-extend, ring-member. Tests all parameters, edge cases
 //! (empty, full, overflow wrap-around).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ring_buffer_comp_make_ring_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test make-ring creates a ring, ring-p, ring-size, ring-length, ring-empty-p
     // on a fresh ring and after insertions.
     let form = r#"(require 'ring)
@@ -49,8 +45,6 @@ fn oracle_prop_ring_buffer_comp_make_ring_predicates() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_insert_and_ref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ring-insert adds at the front (newest = index 0).
     // ring-ref 0 is newest, ring-ref (1- length) is oldest.
     let form = r#"(require 'ring)
@@ -79,8 +73,6 @@ fn oracle_prop_ring_buffer_comp_insert_and_ref() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_insert_at_beginning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ring-insert-at-beginning adds at the end (oldest position).
     // Contrast with ring-insert which adds at the front (newest).
     let form = r#"(require 'ring)
@@ -107,8 +99,6 @@ fn oracle_prop_ring_buffer_comp_insert_at_beginning() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ring-remove removes the element at the given index and returns it.
     // With no index argument, removes the oldest element.
     let form = r#"(require 'ring)
@@ -141,8 +131,6 @@ fn oracle_prop_ring_buffer_comp_remove() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_elements() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ring-elements returns a list of all elements, newest first.
     // Test with various insertion patterns.
     let form = r#"(require 'ring)
@@ -178,8 +166,6 @@ fn oracle_prop_ring_buffer_comp_elements() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ring-copy creates an independent copy. Modifications to one don't affect the other.
     let form = r#"(require 'ring)
 (let ((r (make-ring 5)))
@@ -210,8 +196,6 @@ fn oracle_prop_ring_buffer_comp_copy() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_member() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ring-member returns the index of the element if found, nil otherwise.
     // Uses equal for comparison.
     let form = r#"(require 'ring)
@@ -251,8 +235,6 @@ fn oracle_prop_ring_buffer_comp_member() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_extend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ring-extend adds all elements from a list into the ring.
     let form = r#"(require 'ring)
 (let ((r (make-ring 10)))
@@ -276,8 +258,6 @@ fn oracle_prop_ring_buffer_comp_extend() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_overflow_fifo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert more elements than ring size, verifying that oldest are dropped.
     let form = r#"(require 'ring)
 (let ((r (make-ring 3))
@@ -305,8 +285,6 @@ fn oracle_prop_ring_buffer_comp_overflow_fifo() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_mixed_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rings can hold heterogeneous values.
     let form = r#"(require 'ring)
 (let ((r (make-ring 6)))
@@ -335,8 +313,6 @@ fn oracle_prop_ring_buffer_comp_mixed_types() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_ref_modular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ring-ref wraps around: index can exceed length.
     let form = r#"(require 'ring)
 (let ((r (make-ring 5)))
@@ -366,8 +342,6 @@ fn oracle_prop_ring_buffer_comp_ref_modular() {
 
 #[test]
 fn oracle_prop_ring_buffer_comp_stress_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Repeatedly insert and remove, checking consistency after each cycle.
     let form = r#"(require 'ring)
 (let ((r (make-ring 4))

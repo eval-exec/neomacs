@@ -4,8 +4,6 @@
 //! fillarray differences, sorting with predicates, vector-as-stack,
 //! circular buffer simulation, and seq-* operations on vectors.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_vconcat_multi_heterogeneous() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Combine vectors, lists, strings, and nil in a single vconcat call
     let form = r#"(let ((v1 [1 2 3])
                         (l1 '(4 5))
@@ -38,8 +34,6 @@ fn oracle_prop_vconcat_multi_heterogeneous() {
 
 #[test]
 fn oracle_prop_make_vector_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Various init values including lists, vectors, strings
     let form = r#"(let ((v1 (make-vector 3 '(a b)))
                         (v2 (make-vector 4 [1 2]))
@@ -65,8 +59,6 @@ fn oracle_prop_make_vector_edge_cases() {
 
 #[test]
 fn oracle_prop_nested_vectors_2d_array() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a 3x3 matrix, set values, compute row sums
     let form = "(let ((matrix (make-vector 3 nil)))
                   ;; Initialize each row as a separate vector
@@ -100,8 +92,6 @@ fn oracle_prop_nested_vectors_2d_array() {
 
 #[test]
 fn oracle_prop_fillarray_vector_vs_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // fillarray on vector fills with any value; on string fills with char code
     let form = r#"(let ((v (vector 1 2 3 4 5))
                         (s (copy-sequence "abcde")))
@@ -129,8 +119,6 @@ fn oracle_prop_fillarray_vector_vs_string() {
 
 #[test]
 fn oracle_prop_vector_sort_custom_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // sort is destructive; test with various predicates
     let form = r#"(let ((v1 (sort (vector 5 3 1 4 2) #'<))
                         (v2 (sort (vector 5 3 1 4 2) #'>))
@@ -159,8 +147,6 @@ fn oracle_prop_vector_sort_custom_predicate() {
 
 #[test]
 fn oracle_prop_vector_as_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a fixed-size stack with a vector and a top pointer
     let form = "(let ((stack (make-vector 10 nil))
                       (top 0))
@@ -204,8 +190,6 @@ fn oracle_prop_vector_as_stack() {
 
 #[test]
 fn oracle_prop_vector_circular_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Ring buffer: fixed size, head/tail pointers, wrap-around
     let form = "(let ((buf (make-vector 4 nil))
                       (head 0)
@@ -268,8 +252,6 @@ fn oracle_prop_vector_circular_buffer() {
 
 #[test]
 fn oracle_prop_seq_operations_on_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-map, seq-filter, seq-reduce, seq-find, seq-every-p, seq-some on vectors
     let form = "(let ((v [1 2 3 4 5 6 7 8 9 10]))
                   (list
@@ -303,8 +285,6 @@ fn oracle_prop_seq_operations_on_vectors() {
 
 #[test]
 fn oracle_prop_vector_matrix_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Transpose a 3x4 matrix stored as vector-of-vectors into a 4x3 matrix
     let form = "(let ((rows 3) (cols 4))
                   ;; Build 3x4 matrix with values i*10+j

@@ -2,11 +2,8 @@
 //! compare function, add/root/delete-root, size, and empty check.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_heap_min_priority_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'heap)
 (let ((h (heap-create (lambda (a b) (< a b)) 0)))
@@ -29,7 +26,6 @@ fn div_v8_heap_min_priority_order() {
 
 #[test]
 fn div_v8_heap_drain_sorted_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'heap)
 (let ((h (heap-create (lambda (a b) (< a b)) 0)))
@@ -49,7 +45,6 @@ fn div_v8_heap_drain_sorted_order() {
 
 #[test]
 fn div_v8_heap_max_priority_and_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'heap)
 (let ((h (heap-create (lambda (a b) (> a b)) 0)))

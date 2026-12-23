@@ -5,12 +5,9 @@
 //! detection by `equal`, and buffer-local hook bindings.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_c_defvar_lisp_hook_state_is_declared_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU DEFVAR_LISP sets the declared_special bit as part of registering
     // each C-backed Lisp variable.  Merely prebinding the value cell is not
     // equivalent: lexical package code would capture a `let` binding instead
@@ -37,8 +34,6 @@ fn oracle_c_defvar_lisp_hook_state_is_declared_special() {
 
 #[test]
 fn oracle_c_defvar_hook_mutation_targets_active_lexical_file_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define the mutator outside the lexical `let`, as a package function
     // would be.  When kbd-macro-termination-hook is special, add-hook and
     // remove-hook operate on the active dynamic binding through
@@ -80,8 +75,6 @@ fn oracle_c_defvar_hook_mutation_targets_active_lexical_file_let() {
 
 #[test]
 fn oracle_add_hook_depth_order_and_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-hook-depth nil)
@@ -116,8 +109,6 @@ fn oracle_add_hook_depth_order_and_metadata() {
 
 #[test]
 fn oracle_add_hook_duplicate_detection_uses_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-hook-duplicates nil)
@@ -143,8 +134,6 @@ fn oracle_add_hook_duplicate_detection_uses_equal() {
 
 #[test]
 fn oracle_remove_hook_removes_depth_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-hook-remove nil)
@@ -175,8 +164,6 @@ fn oracle_remove_hook_removes_depth_metadata() {
 
 #[test]
 fn oracle_remove_hook_local_binding_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-hook-local nil)
@@ -207,8 +194,6 @@ fn oracle_remove_hook_local_binding_cleanup() {
 
 #[test]
 fn oracle_add_hook_coerces_single_function_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-hook-single nil)
@@ -237,8 +222,6 @@ fn oracle_add_hook_coerces_single_function_values() {
 
 #[test]
 fn oracle_remove_hook_local_without_local_binding_is_noop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-hook-local-noop nil)
@@ -263,8 +246,6 @@ fn oracle_remove_hook_local_without_local_binding_is_noop() {
 
 #[test]
 fn oracle_add_hook_detects_legacy_local_hook_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-hook-legacy-local nil)
@@ -292,8 +273,6 @@ fn oracle_add_hook_detects_legacy_local_hook_binding() {
 
 #[test]
 fn oracle_add_hook_local_permanent_hook_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neomacs--oracle-hook-permanent nil)

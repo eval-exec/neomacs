@@ -3,11 +3,8 @@
 //! electric-indent-mode behavior, and cl-typep with complex specifiers.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v4_print_circle_number_table_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((n 42)
        (s "shared")
@@ -27,7 +24,6 @@ fn div_v4_print_circle_number_table_combined() {
 
 #[test]
 fn div_v4_variable_watcher_buffer_local_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (defvar probe-vw2 0)
@@ -55,7 +51,6 @@ fn div_v4_variable_watcher_buffer_local_combo() {
 
 #[test]
 fn div_v4_indent_relative_and_electric_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-temp-buffer
         (insert "foo\nbar\nbaz")
@@ -86,7 +81,6 @@ fn div_v4_indent_relative_and_electric_indent() {
 
 #[test]
 fn div_v4_cl_typep_complex_specifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (cl-defstruct probe-typep-struct a)
@@ -110,7 +104,6 @@ fn div_v4_cl_typep_complex_specifiers() {
 
 #[test]
 fn div_v4_overlay_modification_hooks_combo_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (with-temp-buffer

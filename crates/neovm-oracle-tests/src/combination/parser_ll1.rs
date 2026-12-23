@@ -4,8 +4,6 @@
 //! table construction, predictive parsing algorithm, parsing of a simple
 //! expression grammar, and error recovery (panic mode).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_ll1_first_sets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute FIRST sets for a grammar.
     // Grammar: list of (nonterminal . alternatives) where each alternative
     // is a list of symbols. Terminals are strings, nonterminals are symbols.
@@ -158,8 +154,6 @@ fn oracle_prop_ll1_first_sets() {
 
 #[test]
 fn oracle_prop_ll1_follow_sets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute FOLLOW sets using FIRST sets. FOLLOW(A) contains terminals
     // that can appear immediately after A in some derivation.
     let form = r#"(progn
@@ -299,8 +293,6 @@ fn oracle_prop_ll1_follow_sets() {
 
 #[test]
 fn oracle_prop_ll1_parse_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build the LL(1) parse table from FIRST and FOLLOW sets.
     // Table[A, a] = production to use when nonterminal A sees terminal a.
     let form = r#"(progn
@@ -447,8 +439,6 @@ fn oracle_prop_ll1_parse_table() {
 
 #[test]
 fn oracle_prop_ll1_predictive_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LL(1) predictive parser: uses parse table to drive a stack-based parser.
     // Input is a list of tokens (strings), output is a trace of productions used.
     let form = r#"(progn
@@ -617,8 +607,6 @@ fn oracle_prop_ll1_predictive_parse() {
 
 #[test]
 fn oracle_prop_ll1_statement_grammar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test a different grammar for simple statements:
     //   S  -> "if" E "then" S S'  |  "id" ":=" E
     //   S' -> "else" S  |  epsilon
@@ -739,8 +727,6 @@ fn oracle_prop_ll1_statement_grammar() {
 
 #[test]
 fn oracle_prop_ll1_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement panic-mode error recovery: on parse error, skip input tokens
     // until a synchronizing token (from FOLLOW set) is found, then pop the
     // offending nonterminal and continue parsing.

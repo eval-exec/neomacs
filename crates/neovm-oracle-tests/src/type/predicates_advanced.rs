@@ -4,8 +4,6 @@
 //! predicate algebra (numberp = integerp OR floatp, etc.),
 //! atom vs consp relationships, and complex type-dispatch patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_type_predicates_systematic_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test every primary predicate against every primary type.
     // Returns a matrix (list of lists) where each row is one value
     // tested against all predicates.
@@ -43,8 +39,6 @@ fn oracle_prop_type_predicates_systematic_matrix() {
 
 #[test]
 fn oracle_prop_type_of_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // type-of should return canonical type symbols for each value kind
     let form = r#"
 (let ((values (list 0 -1 most-positive-fixnum most-negative-fixnum
@@ -68,8 +62,6 @@ fn oracle_prop_type_of_exhaustive() {
 
 #[test]
 fn oracle_prop_predicate_algebra_identities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify algebraic identities between predicates hold for every value.
     // numberp  == (or integerp floatp)
     // sequencep == (or listp vectorp stringp)
@@ -107,8 +99,6 @@ fn oracle_prop_predicate_algebra_identities() {
 
 #[test]
 fn oracle_prop_null_not_consp_relationships() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Explore the three-way relationship between null, not, and consp
     // on various list-like and non-list-like values.
     let form = r#"
@@ -134,8 +124,6 @@ fn oracle_prop_null_not_consp_relationships() {
 
 #[test]
 fn oracle_prop_type_safe_generic_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a multi-method-style dispatch table using type predicates.
     // Each "method" is chosen based on the type of the argument.
     // The dispatch table maps predicate -> handler function.
@@ -180,8 +168,6 @@ fn oracle_prop_type_safe_generic_dispatch() {
 
 #[test]
 fn oracle_prop_value_serializer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a JSON-like serializer that handles every Elisp type differently.
     // This tests that type-of and predicates agree and produce consistent output.
     let form = r#"
@@ -240,8 +226,6 @@ fn oracle_prop_value_serializer() {
 
 #[test]
 fn oracle_prop_type_coercion_graph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a coercion graph: for each pair of types, determine what
     // conversions are possible and verify them. Tests the interplay
     // of number-to-string, string-to-number, symbol-name, intern,
@@ -296,8 +280,6 @@ fn oracle_prop_type_coercion_graph() {
 
 #[test]
 fn oracle_prop_type_aware_equality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a custom equality function that behaves differently based
     // on the types of its two arguments: structural for collections,
     // numeric for numbers (cross int/float), string-equal for strings.

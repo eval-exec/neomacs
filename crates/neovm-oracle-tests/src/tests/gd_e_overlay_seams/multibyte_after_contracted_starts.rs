@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_review_multibyte_after_contracted_starts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
 (insert "aжbжcжdжeжfжgжhжiжjж")
 (let ((i 0) out)

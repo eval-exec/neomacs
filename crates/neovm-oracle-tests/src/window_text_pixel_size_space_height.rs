@@ -4,12 +4,10 @@
 //! against attested GNU Emacs 31.1 (`src/xdisp.c:produce_stretch_glyph`,
 //! `calc_pixel_width_or_height`).
 
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn oracle_window_text_pixel_size_display_space_height_and_zero_width_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((measure
        (lambda (spec)

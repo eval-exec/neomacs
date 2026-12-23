@@ -6,12 +6,9 @@
 //! rules, bool-vector truth coercion, and char-table indexing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_elt_list_and_array_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (elt '(a b c) 0)
@@ -42,8 +39,6 @@ fn oracle_elt_list_and_array_error_payloads() {
 
 #[test]
 fn oracle_elt_lambda_is_not_sequence_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:Felt accepts cons/nil specially, otherwise CHECK_ARRAY
     // with the sequencep predicate before delegating to Faref.  A lambda
     // closure is not an `elt` sequence, even though GNU Faref handles
@@ -56,8 +51,6 @@ fn oracle_elt_lambda_is_not_sequence_like_gnu() {
 
 #[test]
 fn oracle_elt_arraylike_acceptance_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Felt accepts list/nil specially, then CHECK_ARRAY with
     // `sequencep' before delegating to src/data.c:Faref.  That admits
     // bool-vectors and char-tables, but not records or byte-code objects.
@@ -92,8 +85,6 @@ fn oracle_elt_arraylike_acceptance_edges() {
 
 #[test]
 fn oracle_aref_type_index_and_bounds_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -124,8 +115,6 @@ fn oracle_aref_type_index_and_bounds_errors() {
 
 #[test]
 fn oracle_aset_vector_bool_and_record_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((v (vector 'a 'b))
       (bv (make-bool-vector 4 nil))
@@ -157,8 +146,6 @@ fn oracle_aset_vector_bool_and_record_edges() {
 
 #[test]
 fn oracle_aset_string_ascii_and_multibyte_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((ascii (copy-sequence "abc"))
       (uni (copy-sequence "aéb"))
@@ -189,8 +176,6 @@ fn oracle_aset_string_ascii_and_multibyte_rules() {
 
 #[test]
 fn oracle_char_table_aref_aset_index_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((ct (make-char-table 'test 'default)))
   (list

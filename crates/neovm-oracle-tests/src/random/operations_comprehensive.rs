@@ -4,8 +4,6 @@
 //! `logxor`, `lognot`, `logcount`, bit manipulation patterns, testing
 //! with large integers, GCD via Euclidean algorithm.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_random_integer_range_and_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // random with a positive integer N must return an integer in [0, N).
     // We cannot compare exact values (random!), so we verify invariants
     // deterministically: type checks, range checks, and that random(1)
@@ -57,8 +53,6 @@ fn oracle_prop_random_integer_range_and_type() {
 
 #[test]
 fn oracle_prop_remainder_vs_mod_sign_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // % follows the sign of the dividend; mod follows the sign of the divisor
     let form = r#"(list
   ;; Both positive: identical
@@ -103,8 +97,6 @@ fn oracle_prop_remainder_vs_mod_sign_semantics() {
 
 #[test]
 fn oracle_prop_ash_large_values_and_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Left shift builds large values
   (ash 1 0)
@@ -146,8 +138,6 @@ fn oracle_prop_ash_large_values_and_boundaries() {
 
 #[test]
 fn oracle_prop_bitwise_multi_arg_and_logcount() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Multi-arg logand
   (logand #xff #x0f)            ;; #x0f = 15
@@ -198,8 +188,6 @@ fn oracle_prop_bitwise_multi_arg_and_logcount() {
 
 #[test]
 fn oracle_prop_gcd_euclidean_algorithm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-gcd
     (lambda (a b)
@@ -273,8 +261,6 @@ fn oracle_prop_gcd_euclidean_algorithm() {
 
 #[test]
 fn oracle_prop_bit_manipulation_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-popcount
     (lambda (n)
@@ -350,8 +336,6 @@ fn oracle_prop_bit_manipulation_patterns() {
 
 #[test]
 fn oracle_prop_modular_exponentiation_and_primality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-mod-exp
     (lambda (base exp modulus)
@@ -435,8 +419,6 @@ fn oracle_prop_modular_exponentiation_and_primality() {
 
 #[test]
 fn oracle_prop_chinese_remainder_theorem() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Extended GCD helper
   (fset 'neovm--test-crt-egcd
@@ -495,8 +477,6 @@ fn oracle_prop_chinese_remainder_theorem() {
 
 #[test]
 fn oracle_prop_modular_fibonacci_and_factorial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Fibonacci modulo m
   (fset 'neovm--test-fib-mod
@@ -568,8 +548,6 @@ fn oracle_prop_modular_fibonacci_and_factorial() {
 
 #[test]
 fn oracle_prop_sieve_of_eratosthenes_bitwise() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-sieve
     (lambda (limit)
@@ -636,8 +614,6 @@ fn oracle_prop_sieve_of_eratosthenes_bitwise() {
 
 #[test]
 fn oracle_prop_bitwise_run_length_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Extract individual bits from an integer (LSB first, up to num-bits)
   (fset 'neovm--test-int-to-bits

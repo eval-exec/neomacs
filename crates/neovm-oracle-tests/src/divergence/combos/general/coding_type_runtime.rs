@@ -3,12 +3,9 @@
 //! type-of bignum change.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn coding_type_of_bignum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (integer integer integer integer t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (type-of (expt 2 100)) (type-of 10) (type-of most-positive-fixnum) (type-of (1+ most-positive-fixnum)) (integerp (expt 2 70)) (fixnump (expt 2 70)) (bignump (expt 2 70)))"##,
@@ -18,8 +15,6 @@ fn coding_type_of_bignum() {
 
 #[test]
 fn coding_type_of_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (float string integer symbol cons vector hash-table marker)""#
     ]];
@@ -31,8 +26,6 @@ fn coding_type_of_various() {
 
 #[test]
 fn coding_utf8_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "héllo ⚡ wörld"))
@@ -43,8 +36,6 @@ fn coding_utf8_roundtrip() {
 
 #[test]
 fn coding_utf8_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 3 (195 169))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (length (encode-coding-string "café" 'utf-8))
@@ -56,8 +47,6 @@ fn coding_utf8_bytes() {
 
 #[test]
 fn coding_utf16() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((65 0 66 0) (0 65 0 66) \"héllo\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (append (encode-coding-string "AB" 'utf-16le) nil)
@@ -69,8 +58,6 @@ fn coding_utf16() {
 
 #[test]
 fn coding_utf8_with_signature() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((239 187 191 104 105) 5 \"hi\" \"\u{feff}hi\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((enc (encode-coding-string "hi" 'utf-8-with-signature)))
@@ -83,8 +70,6 @@ fn coding_utf8_with_signature() {
 
 #[test]
 fn coding_latin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((233) #(\"é\" 0 1 (charset iso-8859-1)) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (append (encode-coding-string "é" 'latin-1) nil)
@@ -96,8 +81,6 @@ fn coding_latin1() {
 
 #[test]
 fn coding_no_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (unibyte-string 0 1 255 128)))
@@ -109,8 +92,6 @@ fn coding_no_conversion() {
 
 #[test]
 fn coding_eol_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 1 2 \"a\\nb\" \"a\\nb\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (coding-system-eol-type 'utf-8-unix)
@@ -124,8 +105,6 @@ fn coding_eol_types() {
 
 #[test]
 fn coding_check_utf8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (utf-8 utf-8 utf-8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (check-coding-system 'utf-8)
@@ -137,8 +116,6 @@ fn coding_check_utf8() {
 
 #[test]
 fn coding_multibyte_string_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 3 t \"αβγ\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "αβγ"))
@@ -150,8 +127,6 @@ fn coding_multibyte_string_ops() {
 
 #[test]
 fn divergence_detect_coding_string_utf8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (utf-8 utf-8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (detect-coding-string (encode-coding-string "héllo wörld" 'utf-8) t)

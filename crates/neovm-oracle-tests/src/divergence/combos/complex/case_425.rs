@@ -8,12 +8,10 @@
 //! memory-limit, gc-status-features, and emacs-pid.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// format-spec with modifiers and character specs.
 #[test]
 fn div_cx425_format_spec_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello world\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_cx425_format_spec_deep() {
 /// char-fold-to-regexp with multibyte and ASCII equivalents.
 #[test]
 fn div_cx425_char_fold_to_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\\(?:c[\u{301}\u{302}\u{307}\u{30c}\u{327}]\\\\|[cçćĉċčᶜḉⅽⓒｃ𝐜𝑐𝒄𝒸𝓬𝔠𝕔𝖈𝖼𝗰𝘤𝙘𝚌]\\\\)\\\\(?:a[\u{300}-\u{304}\u{306}-\u{30a}\u{30c}\u{30f}\u{311}\u{323}\u{325}\u{328}]\\\\|[aªà-åāăąǎǟǡǻȁȃȧᵃḁạảấầẩẫậắằẳẵặₐⓐａ𝐚𝑎𝒂𝒶𝓪𝔞𝕒𝖆𝖺𝗮𝘢𝙖𝚊]\\\\)\\\\(?:f\u{307}\\\\|[fᶠḟⓕｆ𝐟𝑓𝒇𝒻𝓯𝔣𝕗𝖋𝖿𝗳𝘧𝙛𝚏]\\\\)\\\\(?:e[\u{300}-\u{304}\u{306}-\u{309}\u{30c}\u{30f}\u{311}\u{323}\u{327}\u{328}\u{32d}\u{330}]\\\\|[eè-ëēĕėęěȅȇȩᵉḕḗḙḛḝẹẻẽếềểễệₑℯⅇⓔｅ𝐞𝑒𝒆𝓮𝔢𝕖𝖊𝖾𝗲𝘦𝙚𝚎]\\\\)\" \"\\\\(?:a[\u{300}-\u{304}\u{306}-\u{30a}\u{30c}\u{30f}\u{311}\u{323}\u{325}\u{328}]\\\\|[aªà-åāăąǎǟǡǻȁȃȧᵃḁạảấầẩẫậắằẳẵặₐⓐａ𝐚𝑎𝒂𝒶𝓪𝔞𝕒𝖆𝖺𝗮𝘢𝙖𝚊]\\\\)\" \"\\\\(?:[1¹₁①１𜳱𝟏𝟙𝟣𝟭𝟷🯱][2²₂②２𜳲𝟐𝟚𝟤𝟮𝟸🯲]\\\\|⑫\\\\)\")""#
     ]];
@@ -46,7 +43,6 @@ fn div_cx425_char_fold_to_regexp() {
 /// regexp-opt with paren and shy-group options.
 #[test]
 fn div_cx425_regexp_opt_paren() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\\(hello\\\\(?:-world\\\\)?\\\\)\" \"\\\\(abc\\\\|def\\\\)\")""#
     ]];
@@ -62,7 +58,6 @@ fn div_cx425_regexp_opt_paren() {
 /// key-valid-p with various edge case inputs.
 #[test]
 fn div_cx425_key_valid_p_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -79,7 +74,6 @@ fn div_cx425_key_valid_p_edge() {
 /// substitute-env-vars with multibyte.
 #[test]
 fn div_cx425_substitute_env_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"café世界\" \"prefix-café世界-suffix\" \"no-env\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -96,7 +90,6 @@ fn div_cx425_substitute_env_vars() {
 /// file-name-case-insensitive-p / file-ownership-preserved-p.
 #[test]
 fn div_cx425_file_case_ownership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +103,6 @@ fn div_cx425_file_case_ownership() {
 /// system-users / system-groups: user/group database queries.
 #[test]
 fn div_cx425_system_users_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +122,6 @@ fn div_cx425_system_users_groups() {
 /// memory-limit / gc-status-features / emacs-pid.
 #[test]
 fn div_cx425_memory_gc_status() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function gc-status-features)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +136,6 @@ fn div_cx425_memory_gc_status() {
 /// file-newest-backup / find-backup-file-name deeper.
 #[test]
 fn div_cx425_backup_file_deeper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 23 \"/tmp/neo-cx425-fixed.el~\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +151,6 @@ fn div_cx425_backup_file_deeper() {
 /// atimer: run-at-time with 0 delay in batch.
 #[test]
 fn div_cx425_atimer_run_at_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +166,6 @@ fn div_cx425_atimer_run_at_time() {
 /// dired-mark/unmark operations.
 #[test]
 fn div_cx425_dired_mark_unmark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -200,7 +188,6 @@ fn div_cx425_dired_mark_unmark() {
 /// time-stamp: automatic time stamp formatting.
 #[test]
 fn div_cx425_time_stamp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +202,6 @@ fn div_cx425_time_stamp() {
 /// log-file-suffixes / byte-compile-dest-file.
 #[test]
 fn div_cx425_log_byte_dest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"/tmp/test.elc\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -231,7 +217,6 @@ fn div_cx425_log_byte_dest() {
 /// file-name-split / file-name-canonicalize.
 #[test]
 fn div_cx425_file_name_split_canon() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"\" \"a\" \"b\" \"c.txt\") (\"a\" \"b\") void-function)""#
     ]];
@@ -248,7 +233,6 @@ fn div_cx425_file_name_split_canon() {
 /// read-char-from-minibuffer / read-char-by-name deeper.
 #[test]
 fn div_cx425_read_char_from_minibuffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (condition-case e
@@ -261,7 +245,6 @@ fn div_cx425_read_char_from_minibuffer() {
 /// global-substring / substring-no-properties with multibyte.
 #[test]
 fn div_cx425_substring_no_props_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"afé\" \"afé\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -275,7 +258,6 @@ fn div_cx425_substring_no_props_multibyte() {
 /// integer-or-marker-p / number-or-marker-p / natnump.
 #[test]
 fn div_cx425_number_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

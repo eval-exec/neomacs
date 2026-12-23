@@ -2,8 +2,6 @@
 //! deeply nested backquotes, splicing positions, backquote with let bindings,
 //! macro definitions, complex data structure construction, computed symbols.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_backquote_comprehensive_triple_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of backquote nesting: outer resolves first-level commas,
     // leaving inner backquotes with their own comma patterns intact
     let form = r#"(let ((a 1) (b 2))
@@ -24,8 +20,6 @@ fn oracle_prop_backquote_comprehensive_triple_nested() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_nested_eval_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a form via nested backquote, then eval it twice to fully resolve
     let form = r#"(let ((x 10))
                     (let ((template `(let ((y ,,x)) `(+ ,y ,,x))))
@@ -42,8 +36,6 @@ fn oracle_prop_backquote_comprehensive_nested_eval_chain() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_splice_nested_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Splice into nested list structure at various depths
     let form = r#"(let ((xs '(1 2 3))
                         (ys '(a b))
@@ -67,8 +59,6 @@ fn oracle_prop_backquote_comprehensive_splice_nested_positions() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_splice_computed_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Splice results of computations (mapcar, number-sequence, etc.)
     let form = r#"(list
                     ;; Splice mapcar result
@@ -95,8 +85,6 @@ fn oracle_prop_backquote_comprehensive_splice_computed_lists() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_let_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use backquote to construct and evaluate let forms with computed bindings
     let form = r#"(let ((vars '(a b c d))
                         (vals '(10 20 30 40)))
@@ -110,8 +98,6 @@ fn oracle_prop_backquote_comprehensive_let_construction() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_nested_let_star() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Backquote constructing let* with forward references between bindings
     let form = r#"(let ((chain '((x 1) (y (+ x 2)) (z (* y 3)))))
                     (let ((form `(let* ,chain (list x y z))))
@@ -126,8 +112,6 @@ fn oracle_prop_backquote_comprehensive_nested_let_star() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_macro_with_gensym() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro using backquote with make-symbol for hygienic bindings,
     // splicing body, and nested backquote in expansion
     let form = r#"(progn
@@ -155,8 +139,6 @@ fn oracle_prop_backquote_comprehensive_macro_with_gensym() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_macro_generating_cond() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro that generates a cond form from a dispatch table
     let form = r#"(progn
   (defmacro neovm--test-bqc-dispatch (key &rest clauses)
@@ -185,8 +167,6 @@ fn oracle_prop_backquote_comprehensive_macro_generating_cond() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_nested_data_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build complex nested data: alists of alists, mixed vectors and lists
     let form = r#"(let ((fields '(name age score))
                         (records '(("Alice" 30 95) ("Bob" 25 88) ("Carol" 35 92))))
@@ -204,8 +184,6 @@ fn oracle_prop_backquote_comprehensive_nested_data_structures() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_vector_in_backquote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Backquote with vectors: `, inside vector context
     let form = r#"(let ((x 10) (y 20))
                     (list
@@ -223,8 +201,6 @@ fn oracle_prop_backquote_comprehensive_vector_in_backquote() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_computed_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use backquote with intern to construct forms with computed symbol names
     let form = r#"(let ((prefix "neovm-bqc-test")
                         (suffixes '("x" "y" "z")))
@@ -245,8 +221,6 @@ fn oracle_prop_backquote_comprehensive_computed_symbols() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_defun_family() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate a family of related functions via backquote + dolist + eval
     let form = r#"(progn
   (let ((ops '((add . +) (sub . -) (mul . *))))
@@ -273,8 +247,6 @@ fn oracle_prop_backquote_comprehensive_defun_family() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_quote_interactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interactions between backquote, regular quote, and function quote
     let form = r#"(let ((fn-name 'car)
                         (val '(1 2 3)))
@@ -302,8 +274,6 @@ fn oracle_prop_backquote_comprehensive_quote_interactions() {
 
 #[test]
 fn oracle_prop_backquote_comprehensive_conditional_splicing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Conditionally splice or omit elements
     let form = r#"(let ((include-debug nil)
                         (include-logging t)

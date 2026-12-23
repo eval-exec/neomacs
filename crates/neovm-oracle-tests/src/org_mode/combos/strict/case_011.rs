@@ -8,11 +8,9 @@
 //! foreground.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_sparse_tree_case_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:matched (\"Apple\" \"BANANA\" \"banana\" \"CHERRY\")) (:matched-apple (\"Apple\" \"APPLES\" \"BANANA\" \"banana\" \"CHERRY\")))""#
     ]];
@@ -42,7 +40,6 @@ fn strict_sparse_tree_case_fold() {
 
 #[test]
 fn strict_at_table_item_position_sensitive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:on-table t) (:on-table-cell t) (:on-item t) (:on-heading t) (:on-plain nil) (:on-plain-table nil) (:on-plain-item nil) (:on-property nil))""#
     ]];
@@ -80,7 +77,6 @@ fn strict_at_table_item_position_sensitive() {
 
 #[test]
 fn strict_get_heading_all_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:0 \"TODO [#A] Task :work:urgent:\") (:1-t \"TODO [#A] Task\") (:2-tt \"[#A] Task\") (:3-ttt \"Task\") (:4-tttt \"Task\") (:tags-only \"TODO [#A] Task :work:urgent:\") (:todo+tags \"TODO Task :work:urgent:\"))""#
     ]];
@@ -113,7 +109,6 @@ fn strict_get_heading_all_args() {
 
 #[test]
 fn strict_toggle_pretty_entities_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:entities-before 5) (:has-alpha 11) (:after-length t) (:buffer-changed nil) (:entities-after-toggle 5) (:entity-names (\"alpha\" \"beta\" \"gamma\" \"rightarrow\" \"sum\")))""#
     ]];
@@ -153,7 +148,6 @@ fn strict_toggle_pretty_entities_unicode() {
 
 #[test]
 fn strict_cjk_heading_regexp_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:todo nil :priority nil :title \"日本語の見出し\" :tags \":タグ:\") (:todo \"TODO\" :priority \"[#A]\" :title \"中文标题\" :tags \":标签:\") (:todo \"DONE\" :priority nil :title \"한국어 제목\" :tags \":태그:\") (:count 3))""#
     ]];
@@ -181,7 +175,6 @@ fn strict_cjk_heading_regexp_match() {
 
 #[test]
 fn strict_match_any_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:match1 0) (:match2 6) (:match3 nil) (:regex 5) (:empty nil) nil (:case-insensitive 0))""#
     ]];
@@ -210,7 +203,6 @@ fn strict_match_any_p() {
 
 #[test]
 fn strict_re_property_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:org-re-property :not-bound)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -232,7 +224,6 @@ fn strict_re_property_extraction() {
 
 #[test]
 fn strict_find_exact_headline_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:found-banana nil) (:found-date nil) (:not-found nil) (:found-top t))""#
     ]];
@@ -264,7 +255,6 @@ fn strict_find_exact_headline_in_buffer() {
 
 #[test]
 fn strict_get_level_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:fbound t) (:level-faces-length 8 :face-1 org-level-1 :face-2 org-level-2) (:level1-face-exists [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]) (:level2-face-exists [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]))""#
     ]];
@@ -289,7 +279,6 @@ fn strict_get_level_face() {
 
 #[test]
 fn strict_find_invisible_foreground() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:fbound t) (:result (:string t)) (:org-hide-exists [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified]))""#
     ]];
@@ -312,7 +301,6 @@ fn strict_find_invisible_foreground() {
 
 #[test]
 fn strict_clock_in_with_logging() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:clocking-p t) (:clock-heading #(\"[0:00] (Task) \" 0 14 (face org-mode-line-clock))) (:clocking-after nil) (:logbook-count 1))""#
     ]];
@@ -344,7 +332,6 @@ fn strict_clock_in_with_logging() {
 }
 #[test]
 fn strict_todo_dependencies_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:parent-before-child \"TODO\") (:child-todo #(\"DONE\" 0 4 (org-todo-head \"TODO\"))) (:parent-after-child #(\"DONE\" 0 4 (org-todo-head \"TODO\"))) (:final-states ((#(\"Parent\" 0 6 (org-todo-head \"TODO\")) #(\"DONE\" 0 4 (org-todo-head \"TODO\"))) (#(\"Child\" 0 5 (org-todo-head \"TODO\")) #(\"DONE\" 0 4 (org-todo-head \"TODO\"))))))""#
     ]];

@@ -1,12 +1,10 @@
 //! Oracle parity tests for `ns-appearance` and `ns-transparent-titlebar`
 //! frame-parameter storage and round-trip semantics.
 
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn oracle_prop_frame_ns_appearance_and_transparent_titlebar_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((f (selected-frame))
        (orig-app (frame-parameter f 'ns-appearance))
        (orig-trans (frame-parameter f 'ns-transparent-titlebar))

@@ -7,11 +7,8 @@
 //! builtins use the full buffer even while narrowed. Expectations are
 //! refreshed from GNU 31.1 with NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_text_index_conversion_character_and_continuation_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (mapcar
  (lambda (multibyte)
@@ -41,7 +38,6 @@ fn oracle_prop_text_index_conversion_character_and_continuation_boundaries() {
 
 #[test]
 fn oracle_prop_text_index_conversion_narrowed_positions_and_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (dotimes (_ 9000) (insert "aé中😀\n"))
@@ -81,7 +77,6 @@ fn oracle_prop_text_index_conversion_narrowed_positions_and_markers() {
 
 #[test]
 fn oracle_prop_text_index_conversion_gap_edits_and_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (dotimes (_ 9000)
@@ -120,7 +115,6 @@ fn oracle_prop_text_index_conversion_gap_edits_and_undo() {
 
 #[test]
 fn oracle_prop_text_index_conversion_insert_file_contents_and_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((file (make-temp-file "neovm-text-convert-gnu")))
   (unwind-protect

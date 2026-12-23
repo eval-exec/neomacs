@@ -4,8 +4,6 @@
 //! and an ordered list for recency tracking. Tests fixed capacity eviction,
 //! cache hit/miss ratio tracking, TTL-based expiry, and two-level caching.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_lru_cache_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; LRU cache: (capacity hash-table order-list)
   ;; order-list: most-recently-used at front, least at back
@@ -98,8 +94,6 @@ fn oracle_prop_lru_cache_basic() {
 
 #[test]
 fn oracle_prop_lru_cache_update_existing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lru2-create
     (lambda (cap) (list cap (make-hash-table :test 'equal) nil)))
@@ -157,8 +151,6 @@ fn oracle_prop_lru_cache_update_existing() {
 
 #[test]
 fn oracle_prop_lru_cache_eviction_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lru3-create
     (lambda (cap) (list cap (make-hash-table :test 'equal) nil)))
@@ -227,8 +219,6 @@ fn oracle_prop_lru_cache_eviction_order() {
 
 #[test]
 fn oracle_prop_lru_cache_hit_miss_ratio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Cache with hit/miss counters: (capacity ht order hits misses)
   (fset 'neovm--lrus-create
@@ -302,8 +292,6 @@ fn oracle_prop_lru_cache_hit_miss_ratio() {
 
 #[test]
 fn oracle_prop_lru_cache_ttl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulated TTL: each entry stores (value . timestamp).
     // A "current-time" counter is manually advanced.
     let form = r#"(progn
@@ -389,8 +377,6 @@ fn oracle_prop_lru_cache_ttl() {
 
 #[test]
 fn oracle_prop_lru_cache_two_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // L1 is a small cache (cap=2). On miss, check L2 (cap=4).
     // On L2 hit, promote to L1. On L2 miss, fetch and insert into both.
     let form = r#"(progn
@@ -487,8 +473,6 @@ fn oracle_prop_lru_cache_two_level() {
 
 #[test]
 fn oracle_prop_lru_cache_capacity_one() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lru1-create
     (lambda (cap) (list cap (make-hash-table :test 'equal) nil)))

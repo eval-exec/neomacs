@@ -3,11 +3,9 @@
 //! through 4-level inheritance; `cl-no-primary-method` handling.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx278_eieio_4_level_inheritance_call_next_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -38,7 +36,6 @@ fn div_cx278_eieio_4_level_inheritance_call_next_method() {
 
 #[test]
 fn div_cx278_eieio_around_override_before_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:result (:around-enter :before :primary :after :around-exit))""#
     ]];
@@ -72,7 +69,6 @@ fn div_cx278_eieio_around_override_before_after() {
 
 #[test]
 fn div_cx278_eieio_method_combination_max_and_min() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +94,6 @@ fn div_cx278_eieio_method_combination_max_and_min() {
 
 #[test]
 fn div_cx278_eieio_cl_no_primary_method_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:caught-no-primary)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +117,6 @@ fn div_cx278_eieio_cl_no_primary_method_handling() {
 
 #[test]
 fn div_cx278_eieio_eql_specializer_with_integer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:the-answer :the-keyword :default :default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +139,6 @@ fn div_cx278_eieio_eql_specializer_with_integer() {
 
 #[test]
 fn div_cx278_eieio_with_slots_access_and_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable e)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -168,7 +161,6 @@ fn div_cx278_eieio_with_slots_access_and_mutation() {
 
 #[test]
 fn div_cx278_eieio_class_allocated_slot_shared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -193,7 +185,6 @@ fn div_cx278_eieio_class_allocated_slot_shared() {
 
 #[test]
 fn div_cx278_eieio_initialize_instance_after_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :init-ran""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -214,7 +205,6 @@ fn div_cx278_eieio_initialize_instance_after_method() {
 
 #[test]
 fn div_cx278_eieio_print_object_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -239,7 +229,6 @@ fn div_cx278_eieio_print_object_override() {
 
 #[test]
 fn div_cx278_eieio_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

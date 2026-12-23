@@ -3,11 +3,9 @@
 //! variants, time arithmetic, calendar queries, format padding flags.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx368_encode_decode_with_timezone_offsets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((-36000 12 -36000) (-18000 12 -18000) (-3600 12 -3600) (0 12 0) (3600 12 3600) (10800 12 10800) (32400 12 32400))""#
     ]];
@@ -26,7 +24,6 @@ fn div_cx368_encode_decode_with_timezone_offsets() {
 
 #[test]
 fn div_cx368_format_time_string_all_specifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"2024-01-01\" \"00:00:00\" \"Monday January 01, 2024\" \"001\" \"00\" \"01\" \"2024-01-01T00:00:00-0500\")""#
     ]];
@@ -47,7 +44,6 @@ fn div_cx368_format_time_string_all_specifiers() {
 
 #[test]
 fn div_cx368_time_arithmetic_add_subtract_compare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (16 12 6 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -67,7 +63,6 @@ fn div_cx368_time_arithmetic_add_subtract_compare() {
 
 #[test]
 fn div_cx368_parse_time_string_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"2024-06-15\" 2024 6 15 nil) (\"2024-06-15 12:30\" 2024 6 15 12) (\"2024-06-15 12:30:45\" 2024 6 15 12) (\"Jun 15, 2024\" 2024 6 15 nil) (\"15 Jun 2024\" 2024 6 15 nil) (\"2024-06-15T12:30:45Z\" 2024 6 15 12))""#
     ]];
@@ -92,7 +87,6 @@ fn div_cx368_parse_time_string_variants() {
 
 #[test]
 fn div_cx368_format_time_string_with_zone_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"12:00 +0000\" \"13:00 +0100\" \"07:00 -0500\" \"GMT\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -109,7 +103,6 @@ fn div_cx368_format_time_string_with_zone_variants() {
 
 #[test]
 fn div_cx368_time_to_days_and_seconds_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (738886 738887 1 86400.0 1704085200.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +120,6 @@ fn div_cx368_time_to_days_and_seconds_precision() {
 
 #[test]
 fn div_cx368_calendar_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +142,6 @@ fn div_cx368_calendar_queries() {
 
 #[test]
 fn div_cx368_current_time_structure_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +158,6 @@ fn div_cx368_current_time_structure_queries() {
 
 #[test]
 fn div_cx368_format_time_padding_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"5\" \" 5\" \"05\" \"MAY\" \"SUNDAY\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -184,7 +174,6 @@ fn div_cx368_format_time_padding_flags() {
 
 #[test]
 fn div_cx368_time_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

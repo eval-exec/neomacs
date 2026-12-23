@@ -4,8 +4,6 @@
 //! section parsing via narrowing, and sequential narrow/widen cycles
 //! with buffer modifications.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_narrow_nested_save_restriction_widen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
   (let ((results nil))
@@ -47,8 +43,6 @@ fn oracle_prop_narrow_nested_save_restriction_widen() {
 
 #[test]
 fn oracle_prop_narrow_marker_outside_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "0123456789ABCDEF")
   ;; Place markers at various positions
@@ -73,8 +67,6 @@ fn oracle_prop_narrow_marker_outside_region() {
 
 #[test]
 fn oracle_prop_narrow_to_region_bignum_start_saturates_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs editfns.c:Fnarrow_to_region validates START and END through
     // buffer.c:fix_position, so bignums saturate before the range check.
     let form = r#"(with-temp-buffer
@@ -91,8 +83,6 @@ fn oracle_prop_narrow_to_region_bignum_start_saturates_like_gnu() {
 
 #[test]
 fn oracle_prop_narrow_point_clamping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "ABCDEFGHIJKLMNOP")
   ;; Point starts at end (17)
@@ -125,8 +115,6 @@ fn oracle_prop_narrow_point_clamping() {
 
 #[test]
 fn oracle_prop_narrow_re_search_confined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "apple:10 banana:20 cherry:30 date:40 elderberry:50")
   ;; Narrow to a substring that contains "banana:20 cherry:30"
@@ -156,8 +144,6 @@ fn oracle_prop_narrow_re_search_confined() {
 
 #[test]
 fn oracle_prop_narrow_parse_document_sections() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "[HEADER]\n")
   (insert "title=My Document\n")
@@ -217,8 +203,6 @@ fn oracle_prop_narrow_parse_document_sections() {
 
 #[test]
 fn oracle_prop_narrow_sequential_modify_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "aaaa|bbbb|cccc|dddd")
   (let ((snapshots nil))
@@ -266,8 +250,6 @@ fn oracle_prop_narrow_sequential_modify_cycles() {
 
 #[test]
 fn oracle_prop_narrow_delete_within_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "The quick brown fox jumps over the lazy dog")
   (save-restriction
@@ -298,8 +280,6 @@ fn oracle_prop_narrow_delete_within_region() {
 
 #[test]
 fn oracle_prop_narrow_tabulate_subregions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "Name: Alice\nAge: 30\nCity: Paris\n---\n")
   (insert "Name: Bob\nAge: 25\nCity: London\n---\n")
@@ -339,8 +319,6 @@ fn oracle_prop_narrow_tabulate_subregions() {
 
 #[test]
 fn oracle_prop_narrow_with_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "Line-1\nLine-2\nLine-3\nLine-4\nLine-5\n")
   (goto-char 1)

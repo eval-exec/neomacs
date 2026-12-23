@@ -8,13 +8,11 @@
 //! similar and a likely additional divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- coding-system existence / aliasing -------------------------------------
 
 #[test]
 fn div_utf8_coding_system_p_signature_and_utf16() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -34,7 +32,6 @@ fn div_utf8_coding_system_p_signature_and_utf16() {
 
 #[test]
 fn div_utf8_encode_signature_byte_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 6 (239 187 191 97 98 99) 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -49,7 +46,6 @@ fn div_utf8_encode_signature_byte_expansion() {
 
 #[test]
 fn div_utf8_encode_signature_multibyte_payload() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 8 (239 187 191 99 97 102 195 169))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -62,7 +58,6 @@ fn div_utf8_encode_signature_multibyte_payload() {
 
 #[test]
 fn div_utf8_decode_signature_strips_bom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 3 (97 98 99))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -77,7 +72,6 @@ fn div_utf8_decode_signature_strips_bom() {
 
 #[test]
 fn div_utf8_utf16_be_with_bom_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 6 (254 255 0 65 0 66))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -90,7 +84,6 @@ fn div_utf8_utf16_be_with_bom_encode() {
 
 #[test]
 fn div_utf8_utf16_le_no_bom_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 4 (65 0 66 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -103,7 +96,6 @@ fn div_utf8_utf16_le_no_bom_encode() {
 
 #[test]
 fn div_utf8_utf16_be_no_bom_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 4 (0 65 0 66))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -116,7 +108,6 @@ fn div_utf8_utf16_be_no_bom_encode() {
 
 #[test]
 fn div_utf8_utf16_decode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"AB\" 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -130,7 +121,6 @@ fn div_utf8_utf16_decode_roundtrip() {
 
 #[test]
 fn div_utf8_utf16_encode_supplementary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 (254 255 216 61 222 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -145,7 +135,6 @@ fn div_utf8_utf16_encode_supplementary() {
 
 #[test]
 fn div_utf8_eightbit_char_bytes_per_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-bytes)""#]];
     // Per-char byte cost of eight-bit characters — GNU reports 2.
     crate::common::assert_oracle_parity_expect(
@@ -161,7 +150,6 @@ fn div_utf8_eightbit_char_bytes_per_char() {
 
 #[test]
 fn div_utf8_eightbit_string_bytes_byte_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 8 (4194176 4194177 4194248 4194303))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -174,7 +162,6 @@ fn div_utf8_eightbit_string_bytes_byte_width() {
 
 #[test]
 fn div_utf8_eightbit_mixed_string_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 5 (97 4194248 233))""#]];
     // ASCII + eight-bit + multibyte (é) in one string.
     crate::common::assert_oracle_parity_expect(
@@ -190,7 +177,6 @@ fn div_utf8_eightbit_mixed_string_bytes() {
 
 #[test]
 fn div_utf8_char_bytes_table_with_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-bytes)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -208,7 +194,6 @@ fn div_utf8_char_bytes_table_with_eightbit() {
 
 #[test]
 fn div_utf8_char_charset_eightbit_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (eight-bit eight-bit eight-bit eight-bit eight-bit)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -222,7 +207,6 @@ fn div_utf8_char_charset_eightbit_range() {
 
 #[test]
 fn div_utf8_encode_decode_char_eightbit_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (200 4194248 eight-bit)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -239,7 +223,6 @@ fn div_utf8_encode_decode_char_eightbit_charset() {
 
 #[test]
 fn div_utf8_decode_coding_string_charset_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"café\" 0 4 (charset iso-8859-1)) (charset iso-8859-1) 4)""#
     ]];

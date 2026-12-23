@@ -9,11 +9,8 @@
 //! Expectations are GNU's, refreshed with `NEOVM_ORACLE_MODE=refresh
 //! UPDATE_EXPECT=1 GNU_EMACS_ORACLE_BIN=...`; never hand-written.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_bignum_rounding_returns_integer_numerator_itself() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((b (* most-positive-fixnum 4)))
                     (list (eq (truncate b) b)
                           (eq (floor b nil) b)
@@ -37,7 +34,6 @@ fn oracle_prop_bignum_rounding_returns_integer_numerator_itself() {
 
 #[test]
 fn oracle_prop_bignum_rounding_arity_and_type_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list (func-arity 'truncate)
                         (func-arity 'round)
                         (condition-case e (truncate) (error (car e)))
@@ -54,7 +50,6 @@ fn oracle_prop_bignum_rounding_arity_and_type_errors() {
 
 #[test]
 fn oracle_prop_bignum_arithmetic_results_are_fresh_and_exact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((b (* most-positive-fixnum 4))
                         (n (- (expt 3 90))))
                     (list (eq (+ b 0) b)
@@ -79,7 +74,6 @@ fn oracle_prop_bignum_arithmetic_results_are_fresh_and_exact() {
 
 #[test]
 fn oracle_prop_bignum_sxhash_equal_agrees_across_construction_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Raw sxhash values are not comparable across engines; equality is.
     let form = r#"(let* ((x (expt 7 50))
                          (y (* (expt 7 25) (expt 7 25)))
@@ -98,7 +92,6 @@ fn oracle_prop_bignum_sxhash_equal_agrees_across_construction_paths() {
 
 #[test]
 fn oracle_prop_bignum_markers_and_floats_take_the_full_builtin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
                     (insert "abcdef")
                     (goto-char 4)
@@ -122,7 +115,6 @@ fn oracle_prop_bignum_markers_and_floats_take_the_full_builtin() {
 
 #[test]
 fn oracle_prop_bignum_pidigits_sixty_digits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // The elisp-benchmarks pidigits spigot, lexically bound.
     let form = r#"(let ((acc 0) (den 1) (num 1) (k 0) (res nil) (i 0))
                     (while (< i 60)

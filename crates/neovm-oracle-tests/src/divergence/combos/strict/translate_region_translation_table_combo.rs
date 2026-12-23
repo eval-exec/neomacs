@@ -4,11 +4,8 @@
 //! vector.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_translate_region_chartable_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((table (make-char-table 'translation-table nil)))
   (aset table ?a ?A)
@@ -25,7 +22,6 @@ fn div_v8_translate_region_chartable_ascii() {
 
 #[test]
 fn div_v8_make_translation_table_alist_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((table (make-translation-table '((?a . ?@) (?o . ?0) (?e . ?3)))))
   (with-temp-buffer
@@ -39,7 +35,6 @@ fn div_v8_make_translation_table_alist_multibyte() {
 
 #[test]
 fn div_v8_translate_region_full_span_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((table (make-char-table 'translation-table nil)))
   (set-char-table-range table '(?a . ?z) ?*)

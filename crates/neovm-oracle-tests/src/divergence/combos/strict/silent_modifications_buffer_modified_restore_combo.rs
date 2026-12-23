@@ -2,11 +2,8 @@
 //! buffer-modified-p + restore-buffer-modified-p deep.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_with_silent_modifications_preserves_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "x")
@@ -24,7 +21,6 @@ fn div_v8_with_silent_modifications_preserves_flag() {
 
 #[test]
 fn div_v8_restore_buffer_modified_p_set_modified() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "x")
@@ -42,7 +38,6 @@ fn div_v8_restore_buffer_modified_p_set_modified() {
 
 #[test]
 fn div_v8_buffer_modified_tick_consistent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "hello")

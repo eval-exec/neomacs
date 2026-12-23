@@ -4,8 +4,6 @@
 //! `for ... being hash-keys/hash-values`, `if`/`else` conditional accumulation,
 //! `nconc` accumulation, and deeply nested destructuring.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cl_loop_adv_thereis_never_always() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -53,8 +49,6 @@ fn oracle_prop_cl_loop_adv_thereis_never_always() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_named_return_from() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -88,8 +82,6 @@ fn oracle_prop_cl_loop_adv_named_return_from() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_concat_vconcat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -127,8 +119,6 @@ fn oracle_prop_cl_loop_adv_concat_vconcat() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_hash_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (let ((ht (make-hash-table :test 'equal)))
@@ -172,8 +162,6 @@ fn oracle_prop_cl_loop_adv_hash_iteration() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_if_else_accumulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -214,8 +202,6 @@ fn oracle_prop_cl_loop_adv_if_else_accumulation() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_initially_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -259,8 +245,6 @@ fn oracle_prop_cl_loop_adv_initially_finally() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_append_nconc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -304,8 +288,6 @@ fn oracle_prop_cl_loop_adv_append_nconc() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_for_on_tails() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -340,8 +322,6 @@ fn oracle_prop_cl_loop_adv_for_on_tails() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_for_across() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -379,8 +359,6 @@ fn oracle_prop_cl_loop_adv_for_across() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_multi_clause_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -431,8 +409,6 @@ fn oracle_prop_cl_loop_adv_multi_clause_complex() {
 
 #[test]
 fn oracle_prop_cl_loop_adv_deep_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"(progn
   (require 'cl-lib)
   (list

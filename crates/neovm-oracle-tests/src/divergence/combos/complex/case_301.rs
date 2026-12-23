@@ -3,11 +3,9 @@
 //! `flymake` diagnostic creation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx301_winner_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx301_winner_mode_availability() {
 
 #[test]
 fn div_cx301_tab_bar_tab_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_cx301_tab_bar_tab_operations() {
 
 #[test]
 fn div_cx301_project_detection_with_git_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" project-find-functions)""#
     ]];
@@ -74,7 +70,6 @@ fn div_cx301_project_detection_with_git_marker() {
 
 #[test]
 fn div_cx301_xref_backend_functions_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -94,7 +89,6 @@ fn div_cx301_xref_backend_functions_query() {
 
 #[test]
 fn div_cx301_flymake_diagnostic_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +113,6 @@ fn div_cx301_flymake_diagnostic_creation() {
 
 #[test]
 fn div_cx301_compile_error_regexp_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable compilation-error-regexp-alist)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +136,6 @@ fn div_cx301_compile_error_regexp_matching() {
 
 #[test]
 fn div_cx301_window_configuration_save_restore_via_winner() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +154,6 @@ fn div_cx301_window_configuration_save_restore_via_winner() {
 
 #[test]
 fn div_cx301_project_files_query_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +172,6 @@ fn div_cx301_project_files_query_availability() {
 
 #[test]
 fn div_cx301_flymake_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +191,6 @@ fn div_cx301_flymake_mode_availability() {
 
 #[test]
 fn div_cx301_project_flymake_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

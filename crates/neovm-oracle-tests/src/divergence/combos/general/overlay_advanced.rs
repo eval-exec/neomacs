@@ -1,12 +1,9 @@
 //! Divergence tests: overlay before/after strings + insert edges + undo combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_overlay_invisible_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"SHOWN-HIDDEN-VISIBLE-HIDDEN-VISIBLE\" 6 11 (vis hide) 13 19 (vis show) 21 26 (vis hide) 28 34 (vis show)) #(\"VISIBLE-HIDDEN-VISIBLE-HIDDEN-VISIBLE\" 0 6 (vis show) 8 13 (vis hide) 15 21 (vis show) 23 28 (vis hide) 30 36 (vis show)) t t show t hide t t t t)""#
     ]];
@@ -45,8 +42,6 @@ fn divergence_overlay_invisible_undo() {
 
 #[test]
 fn divergence_overlay_face_priority_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"AAAA-XXXBBBB-ZZZZ-DDDD-EEEE\" 0 3 (style plain) 8 11 (style plain) 18 21 (style plain) 23 26 (style plain)) #(\"AAAA-BBBB-CCCC-DDDD-EEEE\" 0 3 (style plain) 5 8 (style plain) 10 13 (style plain) 15 18 (style plain) 20 23 (style plain)) t t bold t italic t underline t bold-italic t highlight t plain t)""#
     ]];
@@ -92,8 +87,6 @@ fn divergence_overlay_face_priority_undo() {
 
 #[test]
 fn divergence_overlay_evaporation_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 17 24)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -129,8 +122,6 @@ fn divergence_overlay_evaporation_undo() {
 
 #[test]
 fn divergence_overlay_modification_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-number-of-arguments (closure ((mod-count . 1)) (ov beg end pre-len) (setq mod-count (+ mod-count 1))) 5)""#
     ]];
@@ -170,8 +161,6 @@ fn divergence_overlay_modification_hooks() {
 
 #[test]
 fn divergence_overlay_insert_behind_front() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"BBBBXXXAAAAA\" 7 11 (flat t)) #(\"AAAAAAAAA\" 0 4 (flat t) 4 8 (flat t)) t t t t boundary t)""#
     ]];
@@ -204,8 +193,6 @@ fn divergence_overlay_insert_behind_front() {
 
 #[test]
 fn divergence_overlay_priority_stack_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"YYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYZZ\" 48 49 (layer 10)) #(\"ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ\" 0 4 (layer 1) 5 8 (layer 2) 8 9 (layer 2) 10 12 (layer 3) 12 14 (layer 3) 15 16 (layer 4) 16 19 (layer 4) 20 24 (layer 5) 25 28 (layer 6) 28 29 (layer 6) 30 32 (layer 7) 32 34 (layer 7) 35 36 (layer 8) 36 39 (layer 8) 40 44 (layer 9) 45 48 (layer 10) 48 49 (layer 10)) t t nil)""#
     ]];
@@ -245,8 +232,6 @@ fn divergence_overlay_priority_stack_undo() {
 
 #[test]
 fn divergence_overlay_intangible_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"CHANGED-INTANGIBLE-AFTER\" 8 17 (part intangible) 19 23 (part after)) #(\"BEFORE-INTANGIBLE-AFTER\" 0 5 (part before) 7 16 (part intangible) 18 22 (part after)) t t before t intangible t t all)""#
     ]];
@@ -281,8 +266,6 @@ fn divergence_overlay_intangible_undo() {
 
 #[test]
 fn divergence_nested_overlays_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"OUTER-QQINNER-XXXX-INNER-OUTER\" 0 4 (level outer) 8 12 (level inner) 19 23 (level inner) 25 29 (level outer)) #(\"OUTER-INNER-CORE-INNER-OUTER\" 0 4 (level outer) 6 10 (level inner) 12 15 (level core) 17 21 (level inner) 23 27 (level outer)) t t outer t inner t core t 1 t 2 t 3 t)""#
     ]];
@@ -326,8 +309,6 @@ fn divergence_nested_overlays_undo() {
 
 #[test]
 fn deficiency_overlay_textprop_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -353,8 +334,6 @@ fn deficiency_overlay_textprop_interaction() {
 
 #[test]
 fn deficiency_overlay_merge_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil whole t nil nil t 1 t 2 t 3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

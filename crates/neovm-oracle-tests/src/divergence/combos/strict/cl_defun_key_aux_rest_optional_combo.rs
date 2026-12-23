@@ -3,11 +3,8 @@
 //! extraction of the parsed signature.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_defun_key_aux_rest_optional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (cl-defun probe-keyfn (a b &optional c &key d (e 10) &rest f &aux (g (+ a b)))
@@ -26,7 +23,6 @@ fn div_v8_cl_defun_key_aux_rest_optional() {
 
 #[test]
 fn div_v8_cl_defun_destructuring_key_allow_other_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (cl-defun probe-destr ((list a b) &key (mode 'default) &allow-other-keys)
@@ -41,7 +37,6 @@ fn div_v8_cl_defun_destructuring_key_allow_other_keys() {
 
 #[test]
 fn div_v8_cl_flet_key_labels_recursive_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-flet ((f (a &key (b 1)) (+ a b)))

@@ -7,11 +7,9 @@
 //! cl-subseq, cl-merge, cl-labels, cl-reduce.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cl_letf_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cl_letf_restore() {
 
 #[test]
 fn div_cl_letf_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -38,7 +35,6 @@ fn div_cl_letf_place() {
 
 #[test]
 fn div_cl_symbol_macrolet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-symbol-macrolet)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -53,7 +49,6 @@ fn div_cl_symbol_macrolet() {
 
 #[test]
 fn div_cl_typecase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-typecase)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -67,7 +62,6 @@ fn div_cl_typecase() {
 
 #[test]
 fn div_cl_check_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (void-function :passed)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +74,6 @@ fn div_cl_check_type_error() {
 
 #[test]
 fn div_cl_assert_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (void-function :passed)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +86,6 @@ fn div_cl_assert_error() {
 
 #[test]
 fn div_cl_rotatef() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-rotatef)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +99,6 @@ fn div_cl_rotatef() {
 
 #[test]
 fn div_cl_shiftf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-shiftf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +111,6 @@ fn div_cl_shiftf() {
 
 #[test]
 fn div_cl_coerce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-coerce)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +125,6 @@ fn div_cl_coerce() {
 
 #[test]
 fn div_cl_defstruct_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +139,6 @@ fn div_cl_defstruct_basics() {
 
 #[test]
 fn div_cl_defstruct_conc_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +153,6 @@ fn div_cl_defstruct_conc_name() {
 
 #[test]
 fn div_cl_defstruct_named_constructor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -180,7 +167,6 @@ fn div_cl_defstruct_named_constructor() {
 
 #[test]
 fn div_cl_getf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-getf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -193,7 +179,6 @@ fn div_cl_getf() {
 
 #[test]
 fn div_cl_loop_collect_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -207,7 +192,6 @@ fn div_cl_loop_collect_sum() {
 
 #[test]
 fn div_cl_loop_while_for_equals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -220,7 +204,6 @@ fn div_cl_loop_while_for_equals() {
 
 #[test]
 fn div_cl_loop_into_maximize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -232,7 +215,6 @@ fn div_cl_loop_into_maximize() {
 
 #[test]
 fn div_cl_do() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-do)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -244,7 +226,6 @@ fn div_cl_do() {
 
 #[test]
 fn div_cl_position_find_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-position)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -257,7 +238,6 @@ fn div_cl_position_find_count() {
 
 #[test]
 fn div_cl_remove_duplicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-remove-duplicates)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -269,7 +249,6 @@ fn div_cl_remove_duplicates() {
 
 #[test]
 fn div_cl_sort_stable_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-sort)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -283,7 +262,6 @@ fn div_cl_sort_stable_sort() {
 
 #[test]
 fn div_cl_subseq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-subseq)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -297,7 +275,6 @@ fn div_cl_subseq() {
 
 #[test]
 fn div_cl_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-merge)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -309,7 +286,6 @@ fn div_cl_merge() {
 
 #[test]
 fn div_cl_labels_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -321,7 +297,6 @@ fn div_cl_labels_recursive() {
 
 #[test]
 fn div_cl_reduce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-reduce)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -7,12 +7,9 @@
 //! menu separators.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_where_is_internal_nil_finds_nil_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((keys (where-is-internal nil))
       (m (make-sparse-keymap))
       (m1 (make-sparse-keymap))

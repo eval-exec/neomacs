@@ -8,12 +8,9 @@
 //! and must interact correctly with the edit pipeline.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_save_restriction_marker_overlay_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // save-restriction with edit inside; markers/overlays track.
     crate::common::assert_oracle_parity_expect(
@@ -66,8 +63,6 @@ fn combo_save_restriction_marker_overlay_textprop_undo() {
 
 #[test]
 fn combo_save_excursion_marker_overlay_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // save-excursion with edit; point must be restored.
     crate::common::assert_oracle_parity_expect(
@@ -112,8 +107,6 @@ fn combo_save_excursion_marker_overlay_textprop_undo() {
 
 #[test]
 fn combo_save_restriction_nested_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Nested save-restriction with edits; markers track.
     crate::common::assert_oracle_parity_expect(
@@ -165,8 +158,6 @@ fn combo_save_restriction_nested_marker_overlay_undo() {
 
 #[test]
 fn combo_save_excursion_save_restriction_nested_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // Nested save-excursion + save-restriction with edits.
     crate::common::assert_oracle_parity_expect(
@@ -219,8 +210,6 @@ fn combo_save_excursion_save_restriction_nested_undo() {
 
 #[test]
 fn combo_save_restriction_regex_replace_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 31 40)""#]];
     // save-restriction with regex replace-match inside; markers track.
     crate::common::assert_oracle_parity_expect(

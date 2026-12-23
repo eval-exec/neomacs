@@ -7,11 +7,9 @@
 //! buffer-switching.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx63_make_local_variable_with_setq_default_kill_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (100 5 5 t 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -37,7 +35,6 @@ fn div_cx63_make_local_variable_with_setq_default_kill_buffer() {
 
 #[test]
 fn div_cx63_buffer_local_hooks_with_depth_and_permanent_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 4) 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +59,6 @@ fn div_cx63_buffer_local_hooks_with_depth_and_permanent_local() {
 
 #[test]
 fn div_cx63_setq_default_does_not_overwrite_existing_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (100 200 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -87,7 +83,6 @@ fn div_cx63_setq_default_does_not_overwrite_existing_local() {
 
 #[test]
 fn div_cx63_frame_parameters_get_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"F1\" dark nil \"hello\" nil \"initial_terminal\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -109,7 +104,6 @@ fn div_cx63_frame_parameters_get_set() {
 
 #[test]
 fn div_cx63_window_parameters_get_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:value 42 (neo-cx63-param . :value) (neo-cx63-num . 42) nil)""#
     ]];
@@ -131,7 +125,6 @@ fn div_cx63_window_parameters_get_set() {
 
 #[test]
 fn div_cx63_buffer_local_value_in_indirect_buffer_inherits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable neo-cx63-shared)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +150,6 @@ fn div_cx63_buffer_local_value_in_indirect_buffer_inherits() {
 
 #[test]
 fn div_cx63_local_variable_p_and_local_variable_alias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable e)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -184,7 +176,6 @@ fn div_cx63_local_variable_p_and_local_variable_alias() {
 
 #[test]
 fn div_cx63_kill_buffer_hook_and_buffer_list_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:kill) (#<killed buffer>) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -203,7 +194,6 @@ fn div_cx63_kill_buffer_hook_and_buffer_list_update() {
 
 #[test]
 fn div_cx63_buffer_local_face_remapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil ((default :height 2.0) (bold :foreground \"red\")) (bold :foreground \"red\") (default :height 2.0))""#
     ]];
@@ -224,7 +214,6 @@ fn div_cx63_buffer_local_face_remapping() {
 
 #[test]
 fn div_cx63_default_toplevel_value_and_buffer_local_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:local :default :default :default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -247,7 +236,6 @@ fn div_cx63_default_toplevel_value_and_buffer_local_state() {
 
 #[test]
 fn div_cx63_buffer_locals_marker_overlay_undo_textprop_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];

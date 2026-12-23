@@ -2,12 +2,9 @@
 //! Tests temp buffer patterns with text property and marker interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_with_temp_buffer_basic_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello world\" 12 11)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -22,8 +19,6 @@ fn deficiency_with_temp_buffer_basic_insert() {
 
 #[test]
 fn deficiency_with_temp_buffer_props_survive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (a b c #(\"AAABBBCCC\" 0 3 (zone a) 3 6 (zone b) 6 9 (zone c)))""#
     ]];
@@ -44,8 +39,6 @@ fn deficiency_with_temp_buffer_props_survive() {
 
 #[test]
 fn deficiency_with_temp_buffer_marker_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ABCDXXXEFGHIJ\" 3 10)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -64,8 +57,6 @@ fn deficiency_with_temp_buffer_marker_after_insert() {
 
 #[test]
 fn deficiency_with_temp_buffer_search_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 \"F1 bar F2 baz F3\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -82,8 +73,6 @@ fn deficiency_with_temp_buffer_search_replace() {
 
 #[test]
 fn deficiency_with_temp_buffer_narrow_widen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 13 \"BBCCCCDD\" nil \"AAABBBCCCCDDDDEEEE\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -100,8 +89,6 @@ fn deficiency_with_temp_buffer_narrow_widen() {
 
 #[test]
 fn deficiency_with_temp_buffer_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 10 5 1)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -120,8 +107,6 @@ fn deficiency_with_temp_buffer_overlay() {
 
 #[test]
 fn deficiency_with_temp_buffer_undo_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 6 15)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -143,8 +128,6 @@ fn deficiency_with_temp_buffer_undo_cycle() {
 
 #[test]
 fn deficiency_with_temp_buffer_kill_yank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"The  brown fox quick\" 15 19 (pos adj) 19 20 (rear-nonsticky t pos adj)) nil)""#
     ]];
@@ -165,8 +148,6 @@ fn deficiency_with_temp_buffer_kill_yank() {
 
 #[test]
 fn deficiency_nested_with_temp_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"OUTER\" \"INNER\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -185,8 +166,6 @@ fn deficiency_nested_with_temp_buffer() {
 
 #[test]
 fn deficiency_with_temp_buffer_format_build() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"item-1: 1\\nitem-2: 4\\nitem-3: 9\\nitem-4: 16\\nitem-5: 25\\n\" 5 52)""#
     ]];

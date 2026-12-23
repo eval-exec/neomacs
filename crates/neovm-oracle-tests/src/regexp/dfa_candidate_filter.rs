@@ -7,8 +7,6 @@
 //! `NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1`).  `(match-data t)` is
 //! compared in full after every search.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// The filter's three modes.
 const DFA_MODES: &[&[(&str, &str)]] = &[
     &[("NEOVM_REGEX_DFA", "off")],
@@ -58,7 +56,6 @@ fn form(body: &str) -> String {
 
 #[test]
 fn oracle_dfa_filter_word_and_symbol_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(dfa-probe--both
              (concat (apply #'concat (make-list 12 "foofoo barfoo foo_bar fob fooo "))
@@ -74,7 +71,6 @@ fn oracle_dfa_filter_word_and_symbol_boundaries() {
 
 #[test]
 fn oracle_dfa_filter_line_anchors_and_alternations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(dfa-probe--both
              (concat (apply #'concat (make-list 10 "  - item one\n  plain + text\n * star\n"))
@@ -90,7 +86,6 @@ fn oracle_dfa_filter_line_anchors_and_alternations() {
 
 #[test]
 fn oracle_dfa_filter_case_folding_and_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(let ((case-fold-search t))
              (dfa-probe--both
@@ -106,7 +101,6 @@ fn oracle_dfa_filter_case_folding_and_multibyte() {
 
 #[test]
 fn oracle_dfa_filter_unibyte_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(with-temp-buffer
              (set-buffer-multibyte nil)
@@ -123,7 +117,6 @@ fn oracle_dfa_filter_unibyte_buffer() {
 
 #[test]
 fn oracle_dfa_filter_bounded_backward_and_posix_searches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(with-temp-buffer
              (insert (apply #'concat (make-list 12 "ab abc abcd x:y a:b ")))
@@ -143,7 +136,6 @@ fn oracle_dfa_filter_bounded_backward_and_posix_searches() {
 
 #[test]
 fn oracle_dfa_filter_point_and_looking_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(with-temp-buffer
              (insert (apply #'concat (make-list 6 "foo bar  foo\tbaz ")))
@@ -165,7 +157,6 @@ fn oracle_dfa_filter_point_and_looking_back() {
 
 #[test]
 fn oracle_dfa_filter_syntax_classes_and_categories() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(dfa-probe--both
              (concat (apply #'concat (make-list 10 "word_1 (sym-bol) 12 αβγ 中文 x-y "))
@@ -181,7 +172,6 @@ fn oracle_dfa_filter_syntax_classes_and_categories() {
 
 #[test]
 fn oracle_dfa_filter_keeps_the_fail_stack_overflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(with-temp-buffer
              (insert (apply #'concat (make-list 30 "xab xba xabab ")))
@@ -200,7 +190,6 @@ fn oracle_dfa_filter_keeps_the_fail_stack_overflow() {
 
 #[test]
 fn oracle_dfa_filter_string_match_loops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s (apply #'concat (make-list 12 "key=val; k2 = v2;; =x; key=;")))
                         out)
                     (dolist (re '("\\([a-z0-9]+\\) *= *\\([a-z0-9]+\\);" "=\\([a-z]\\);" ";;+ *="))
@@ -224,7 +213,6 @@ fn oracle_dfa_filter_string_match_loops() {
 /// syntax where the matcher does (P3.3 C7).
 #[test]
 fn oracle_dfa_filter_syntax_table_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(with-temp-buffer
              (insert (apply #'concat (make-list 12 "foo-bar (baz) qux_x foo.x é-x (a b) ")))
@@ -272,7 +260,6 @@ fn oracle_dfa_filter_syntax_table_properties() {
 /// either way see the same syntax.
 #[test]
 fn oracle_dfa_filter_lazy_syntax_propertize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = form(
         r#"(with-temp-buffer
              (insert (apply #'concat (make-list 15 "it's x'y (don't) 'q' foo'bar ")))

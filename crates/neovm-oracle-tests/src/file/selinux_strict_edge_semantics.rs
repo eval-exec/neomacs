@@ -6,12 +6,9 @@
 //! the expanded file name and original context argument.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_set_file_selinux_context_no_selinux_handler_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defun neomacs--oracle-selinux-handler (operation &rest args)

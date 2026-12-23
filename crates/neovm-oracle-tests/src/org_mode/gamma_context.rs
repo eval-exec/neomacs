@@ -1,7 +1,6 @@
 //! Gamma-strict combo tests for org-mode edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Gamma: org-element with all context edge cases
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn gamma_context_in_nested_markup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (underline underline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -30,7 +28,6 @@ fn gamma_context_in_nested_markup() {
 
 #[test]
 fn gamma_context_in_secondary_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK underline""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -47,7 +44,6 @@ fn gamma_context_in_secondary_strings() {
 
 #[test]
 fn gamma_context_in_objects_in_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (table-cell table-cell)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -68,7 +64,6 @@ fn gamma_context_in_objects_in_objects() {
 
 #[test]
 fn gamma_context_in_item_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold paragraph)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -89,7 +84,6 @@ fn gamma_context_in_item_tags() {
 
 #[test]
 fn gamma_context_in_table_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK table-row""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -104,7 +98,6 @@ fn gamma_context_in_table_rules() {
 
 #[test]
 fn gamma_context_in_affiliated_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (table bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -125,7 +118,6 @@ fn gamma_context_in_affiliated_keywords() {
 
 #[test]
 fn gamma_context_at_end_of_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK bold""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -140,7 +132,6 @@ fn gamma_context_at_end_of_buffer() {
 
 #[test]
 fn gamma_context_parent_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -156,7 +147,6 @@ fn gamma_context_parent_property() {
 
 #[test]
 fn gamma_context_between_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK macro""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -172,7 +162,6 @@ fn gamma_context_between_objects() {
 
 #[test]
 fn gamma_context_bold_at_headline_beginning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK bold""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -187,7 +176,6 @@ fn gamma_context_bold_at_headline_beginning() {
 
 #[test]
 fn gamma_context_incomplete_cell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK table-cell""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -202,7 +190,6 @@ fn gamma_context_incomplete_cell() {
 
 #[test]
 fn gamma_context_in_inline_footnotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK link""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -217,7 +204,6 @@ fn gamma_context_in_inline_footnotes() {
 
 #[test]
 fn gamma_context_tags_looking_like_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (headline headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -238,7 +224,6 @@ fn gamma_context_tags_looking_like_link() {
 
 #[test]
 fn gamma_context_no_partial_export_snippets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -257,7 +242,6 @@ fn gamma_context_no_partial_export_snippets() {
 
 #[test]
 fn gamma_at_point_in_center_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"A\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -272,7 +256,6 @@ fn gamma_at_point_in_center_block() {
 
 #[test]
 fn gamma_at_point_in_other_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"A\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -289,7 +272,6 @@ fn gamma_at_point_in_other_buffer() {
 
 #[test]
 fn gamma_at_point_parent_correctly_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"A\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -305,7 +287,6 @@ fn gamma_at_point_parent_correctly_set() {
 
 #[test]
 fn gamma_at_point_blank_line_below_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"H2\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -320,7 +301,6 @@ fn gamma_at_point_blank_line_below_headline() {
 
 #[test]
 fn gamma_at_point_beginning_of_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK table-row""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -334,7 +314,6 @@ fn gamma_at_point_beginning_of_table() {
 
 #[test]
 fn gamma_at_point_beginning_of_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -348,7 +327,6 @@ fn gamma_at_point_beginning_of_list() {
 
 #[test]
 fn gamma_at_point_closing_line_of_greater_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK center-block""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -363,7 +341,6 @@ fn gamma_at_point_closing_line_of_greater_element() {
 
 #[test]
 fn gamma_at_point_blank_line_between_items() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -378,7 +355,6 @@ fn gamma_at_point_blank_line_between_items() {
 
 #[test]
 fn gamma_at_point_last_blank_line_in_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -393,7 +369,6 @@ fn gamma_at_point_last_blank_line_in_list() {
 
 #[test]
 fn gamma_at_point_last_blank_line_at_end_of_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK headline""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -409,7 +384,6 @@ fn gamma_at_point_last_blank_line_at_end_of_headline() {
 
 #[test]
 fn gamma_at_point_list_ends_at_eof() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -424,7 +398,6 @@ fn gamma_at_point_list_ends_at_eof() {
 
 #[test]
 fn gamma_at_point_list_in_block_in_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -441,7 +414,6 @@ fn gamma_at_point_list_in_block_in_list() {
 
 #[test]
 fn gamma_at_point_eob_empty_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (headline (:standard-properties [1 1 nil nil 5 0 (:title) first-section element t nil nil nil 1 #<killed buffer> [org-element-deferred org-element--headline-deferred nil t] nil (org-data (:standard-properties [1 1 1 5 5 0 nil org-data nil t nil 3 5 nil #<killed buffer> [org-element-deferred org-element--get-global-node-properties nil t] nil nil] :pre-blank 0 :path nil))] :pre-blank 0 :raw-value [org-element-deferred org-element--headline-parse-title (t) t] :title [org-element-deferred org-element--headline-parse-title (t) t] :level [org-element-deferred org-element--headline-parse-title (t) t] :priority [org-element-deferred org-element--headline-parse-title (t) t] :tags [org-element-deferred org-element--headline-parse-title (t) t] :todo-keyword [org-element-deferred org-element--headline-parse-title (t) t] :todo-type [org-element-deferred org-element--headline-parse-title (t) t] :footnote-section-p [org-element-deferred org-element--headline-parse-title (t) t] :archivedp [org-element-deferred org-element--headline-parse-title (t) t] :commentedp [org-element-deferred org-element--headline-parse-title (t) t]))""#
     ]];
@@ -458,7 +430,6 @@ fn gamma_at_point_eob_empty_line() {
 
 #[test]
 fn gamma_at_point_drawer_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (paragraph paragraph paragraph)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -489,7 +460,6 @@ fn gamma_at_point_drawer_end() {
 
 #[test]
 fn gamma_lineage_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (paragraph center-block section headline headline org-data)""#
     ]];
@@ -508,7 +478,6 @@ fn gamma_lineage_full() {
 
 #[test]
 fn gamma_lineage_from_parsed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (paragraph center-block section headline headline org-data)""#
     ]];
@@ -530,7 +499,6 @@ fn gamma_lineage_from_parsed() {
 
 #[test]
 fn gamma_lineage_types_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK center-block""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -548,7 +516,6 @@ fn gamma_lineage_types_filter() {
 
 #[test]
 fn gamma_lineage_with_self() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (bold paragraph center-block section headline headline org-data)""#
     ]];
@@ -567,7 +534,6 @@ fn gamma_lineage_with_self() {
 
 #[test]
 fn gamma_lineage_types_with_self() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (bold (:standard-properties [27 nil 28 32 33 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (paragraph (:standard-properties [27 27 27 34 34 0 nil nil element t nil nil nil nil #<killed buffer> nil nil (center-block (:standard-properties [12 12 27 34 46 0 nil planning element t nil 27 34 nil #<killed buffer> nil nil (section (:standard-properties [12 12 12 46 46 0 nil section element t nil 12 46 nil #<killed buffer> nil nil (headline (:standard-properties [6 6 12 46 46 0 (:title) section element t nil 14 46 2 #<killed buffer> [org-element-deferred org-element--headline-deferred nil t] nil (headline (:standard-properties [1 1 6 46 46 0 (:title) first-section element t nil 8 46 1 #<killed buffer> [org-element-deferred org-element--headline-deferred nil t] nil (org-data (:standard-properties [1 1 1 46 46 0 nil org-data nil t nil 3 46 nil #<killed buffer> [org-element-deferred org-element--get-global-node-properties nil t] nil nil] :pre-blank 0 :path nil))] :pre-blank 0 :raw-value [org-element-deferred org-element--headline-parse-title (t) t] :title [org-element-deferred org-element--headline-parse-title (t) t] :level [org-element-deferred org-element--headline-parse-title (t) t] :priority [org-element-deferred org-element--headline-parse-title (t) t] :tags [org-element-deferred org-element--headline-parse-title (t) t] :todo-keyword [org-element-deferred org-element--headline-parse-title (t) t] :todo-type [org-element-deferred org-element--headline-parse-title (t) t] :footnote-section-p [org-element-deferred org-element--headline-parse-title (t) t] :archivedp [org-element-deferred org-element--headline-parse-title (t) t] :commentedp [org-element-deferred org-element--headline-parse-title (t) t]))] :pre-blank 0 :raw-value [org-element-deferred org-element--headline-parse-title (t) t] :title [org-element-deferred org-element--headline-parse-title (t) t] :level [org-element-deferred org-element--headline-parse-title (t) t] :priority [org-element-deferred org-element--headline-parse-title (t) t] :tags [org-element-deferred org-element--headline-parse-title (t) t] :todo-keyword [org-element-deferred org-element--headline-parse-title (t) t] :todo-type [org-element-deferred org-element--headline-parse-title (t) t] :footnote-section-p [org-element-deferred org-element--headline-parse-title (t) t] :archivedp [org-element-deferred org-element--headline-parse-title (t) t] :commentedp [org-element-deferred org-element--headline-parse-title (t) t]))]))]))]))]))""#
     ]];
@@ -590,7 +556,6 @@ fn gamma_lineage_types_with_self() {
 
 #[test]
 fn gamma_granularity_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -609,7 +574,6 @@ fn gamma_granularity_headline() {
 
 #[test]
 fn gamma_granularity_greater_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -629,7 +593,6 @@ fn gamma_granularity_greater_element() {
 
 #[test]
 fn gamma_granularity_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -648,7 +611,6 @@ fn gamma_granularity_element() {
 
 #[test]
 fn gamma_granularity_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -670,7 +632,6 @@ fn gamma_granularity_object() {
 
 #[test]
 fn gamma_secondary_string_parsing_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -708,7 +669,6 @@ fn gamma_secondary_string_parsing_headline() {
 
 #[test]
 fn gamma_normalize_contents_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((paragraph nil \"One \" (emphasis nil \"space\") \"\\n Two spaces\") (paragraph nil (verbatim nil \"V\") \"No space\\n  Two\\n   Three\") (paragraph nil \"Two spaces\\n\\n\\nTwo spaces\") (paragraph nil \"No space\\nTwo spaces\\n Three spaces\") (paragraph nil \"1 space\" (line-break) \" 2 spaces\") (verse-block nil \"line 1\\n\\nline 2\") (paragraph nil \" Two spaces \" (bold nil \" and\\nOne space\")))""#
     ]];
@@ -747,7 +707,6 @@ fn gamma_normalize_contents_with_objects() {
 
 #[test]
 fn gamma_parse_buffer_visible_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"H3\" \"H5\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

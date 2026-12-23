@@ -6,12 +6,9 @@
 //! `Fmake_char_table (Qkeymap, Qnil)`, so its subtype is `keymap`.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_make_keymap_char_table_subtype_is_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((m (make-keymap "menu")))
   (list (char-table-subtype (cadr m))
         (char-table-subtype (cadr (copy-keymap m)))

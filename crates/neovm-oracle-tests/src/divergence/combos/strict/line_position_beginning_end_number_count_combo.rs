@@ -4,11 +4,8 @@
 //! value.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_line_beginning_end_position_relative_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "line1\nline2\nline3\nline4")
@@ -29,7 +26,6 @@ fn div_v8_line_beginning_end_position_relative_n() {
 
 #[test]
 fn div_v8_count_lines_final_newline_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-temp-buffer
         (insert "a\nb\nc\n")
@@ -56,7 +52,6 @@ fn div_v8_count_lines_final_newline_edge() {
 
 #[test]
 fn div_v8_forward_line_return_value_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "line1\nline2\nline3\n")

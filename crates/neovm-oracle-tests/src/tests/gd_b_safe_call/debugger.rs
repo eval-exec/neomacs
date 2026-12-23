@@ -1,9 +1,7 @@
 use super::ENVS;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_gd_b_safe_call_debug_on_signal_can_override_qt_debugger_suppression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar gd-b-safe-debug nil)
   (defvar gd-b-safe-armed nil)

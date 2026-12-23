@@ -2,10 +2,9 @@
 //! processing/ruby/scheme/sqlite, clock cancel/goto/in-last/
 //! modify-effort, capture goto-target/kill, agenda deadline/
 //! schedule/date-later/earlier, table current-dline/column/move.
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_babel_more_fringe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:ob-perl ob-perl :ob-ruby ob-ruby :ob-scheme ob-scheme :ob-ocaml ob-ocaml :ob-processing ob-processing :ob-ledger nil :ob-matlab ob-matlab :ob-eshell ob-eshell)""#
     ]];
@@ -25,7 +24,6 @@ fn strict_babel_more_fringe() {
 }
 #[test]
 fn strict_clock_cancel_goto_in_last() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:cancel-fbound t :goto-fbound t :in-last-fbound t :modify-effort-fbound t)""#
     ]];
@@ -39,7 +37,6 @@ fn strict_clock_cancel_goto_in_last() {
 }
 #[test]
 fn strict_capture_goto_target_kill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:goto-target-fbound t :kill-fbound t :finalize-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -51,7 +48,6 @@ fn strict_capture_goto_target_kill() {
 }
 #[test]
 fn strict_agenda_date_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:date-later-fbound t :date-earlier-fbound t :schedule-fbound t :deadline-fbound t :do-date-later t)""#
     ]];
@@ -65,7 +61,6 @@ fn strict_agenda_date_ops() {
 }
 #[test]
 fn strict_table_current_dline_column_move() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:current-dline-fbound t :current-column-fbound t :move-column-fbound t :goto-column-fbound t)""#
     ]];
@@ -78,7 +73,6 @@ fn strict_table_current_dline_column_move() {
 }
 #[test]
 fn strict_element_create_planning_clock_drawer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:planning planning :clock clock :drawer drawer :node-property node-property)""#
     ]];
@@ -94,7 +88,6 @@ fn strict_element_create_planning_clock_drawer() {
 }
 #[test]
 fn strict_export_footnote_first_ref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:footnote-first-ref-fbound t :footnote-marker-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -106,7 +99,6 @@ fn strict_export_footnote_first_ref() {
 }
 #[test]
 fn strict_fold_core_style() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:style-fbound t :style overlays :ellipsis-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -118,7 +110,6 @@ fn strict_fold_core_style() {
 }
 #[test]
 fn strict_babel_ref_resolve_2level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (15)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp) (require 'ob-ref)
@@ -132,7 +123,6 @@ fn strict_babel_ref_resolve_2level() {
 }
 #[test]
 fn strict_org_emphasis_with_prefix_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:after \"some text t ** o mark\") (:bold-count 0))""#]];
     crate::common::assert_oracle_parity_expect(

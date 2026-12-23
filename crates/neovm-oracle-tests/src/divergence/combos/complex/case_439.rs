@@ -7,12 +7,10 @@
 //! posn-at-point+display+invisible, face-attribute+font+frame.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// display + eight-bit + overlay: column accounting with raw bytes.
 #[test]
 fn div_cx439_display_eightbit_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 \"\\200\\201AB\" 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -31,7 +29,6 @@ fn div_cx439_display_eightbit_overlay() {
 /// case-fold + coding + time: Greek case-fold with coding roundtrip.
 #[test]
 fn div_cx439_casefold_coding_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"ΠΡΣΤΥ\" 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -45,7 +42,6 @@ fn div_cx439_casefold_coding_time() {
 /// set-buffer-multibyte + encode-coding + process data loss.
 #[test]
 fn div_cx439_multibyte_encode_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5 \"��ABC\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -63,7 +59,6 @@ fn div_cx439_multibyte_encode_process() {
 /// overlay-lists + display + column: overlay position tracking.
 #[test]
 fn div_cx439_overlay_lists_display_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 9 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -81,7 +76,6 @@ fn div_cx439_overlay_lists_display_column() {
 /// string-collate + buffer-local + error: locale + local vars.
 #[test]
 fn div_cx439_string_collate_local_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -96,7 +90,6 @@ fn div_cx439_string_collate_local_error() {
 /// make-frame + process + display: frame creation with process backend.
 #[test]
 fn div_cx439_frame_process_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error #<process np> nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case e (make-frame '((name . "test"))) (error (car e)))
@@ -109,7 +102,6 @@ fn div_cx439_frame_process_display() {
 /// encode-time + string-collate + case-fold: time locale interaction.
 #[test]
 fn div_cx439_time_locale_casefold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((501485566126885707972608 . 0) t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -123,7 +115,6 @@ fn div_cx439_time_locale_casefold() {
 /// detect-coding + charset + split-char: coding system analysis.
 #[test]
 fn div_cx439_detect_coding_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((undecided) (ascii 97) (unicode-bmp 0 233) unicode-bmp)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -138,7 +129,6 @@ fn div_cx439_detect_coding_charset() {
 /// current-message + format-message + error: message pipeline.
 #[test]
 fn div_cx439_message_format_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"‘quoted’\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -153,7 +143,6 @@ fn div_cx439_message_format_error() {
 /// features + load + provide: tracking loaded features.
 #[test]
 fn div_cx439_features_load_provide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((sym (make-symbol "neo-cx439-feat"))
@@ -171,7 +160,6 @@ fn div_cx439_features_load_provide() {
 /// posn-at-point + display + invisible: position under visual changes.
 #[test]
 fn div_cx439_posn_display_invisible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -188,7 +176,6 @@ fn div_cx439_posn_display_invisible() {
 /// face-attribute + font + frame: face resolution chain.
 #[test]
 fn div_cx439_face_attribute_font_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-attribute 'bold :weight nil 'default)
@@ -201,7 +188,6 @@ fn div_cx439_face_attribute_font_frame() {
 /// buffer-local-variables + overlay-local + marker: state tracking.
 #[test]
 fn div_cx439_buffer_local_overlay_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((neo-cx439-v . val) 1 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -221,7 +207,6 @@ fn div_cx439_buffer_local_overlay_marker() {
 /// time-add + time-subtract + float-time: time arithmetic stack.
 #[test]
 fn div_cx439_time_arithmetic_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1704088800 86400)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((t1 (encode-time 0 0 0 1 1 2024 nil)))
@@ -234,7 +219,6 @@ fn div_cx439_time_arithmetic_stack() {
 /// format-message + error-condition + signal: error message quoting.
 #[test]
 fn div_cx439_format_message_error_condition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"‘hello’ ‘world’\" car \"Invalid use of ‘\\\\’ in replacement text\")""#
     ]];

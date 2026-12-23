@@ -5,8 +5,6 @@
 //! string-chop-newline, string-replace, when-let, if-let,
 //! thread-first, thread-last, named-let.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_subr_x_string_trim_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -54,8 +50,6 @@ fn oracle_prop_subr_x_string_trim_variants() {
 
 #[test]
 fn oracle_prop_string_empty_p_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((empty (copy-sequence ""))
       (nonempty (copy-sequence "x")))
   (add-text-properties 0 (length nonempty) '(face bold) nonempty)
@@ -78,8 +72,6 @@ fn oracle_prop_string_empty_p_semantics() {
 
 #[test]
 fn oracle_prop_subr_x_string_blank_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -99,8 +91,6 @@ fn oracle_prop_subr_x_string_blank_p() {
 
 #[test]
 fn oracle_prop_subr_x_string_blank_p_argument_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (let ((blank (copy-sequence " \t\n\r"))
@@ -131,8 +121,6 @@ fn oracle_prop_subr_x_string_blank_p_argument_semantics() {
 
 #[test]
 fn oracle_prop_subr_x_string_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -168,8 +156,6 @@ fn oracle_prop_subr_x_string_join() {
 
 #[test]
 fn oracle_prop_subr_x_remove_prefix_suffix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -200,8 +186,6 @@ fn oracle_prop_subr_x_remove_prefix_suffix() {
 
 #[test]
 fn oracle_prop_subr_x_remove_prefix_suffix_identity_and_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (let ((s (copy-sequence "prefix-body-suffix")))
@@ -244,8 +228,6 @@ fn oracle_prop_subr_x_remove_prefix_suffix_identity_and_properties() {
 
 #[test]
 fn oracle_prop_subr_x_string_clean_chop_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -276,8 +258,6 @@ fn oracle_prop_subr_x_string_clean_chop_replace() {
 
 #[test]
 fn oracle_prop_subr_x_string_clean_whitespace_exact_blank_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (let ((vertical-tab (string 11))
@@ -308,8 +288,6 @@ fn oracle_prop_subr_x_string_clean_whitespace_exact_blank_regexp() {
 
 #[test]
 fn oracle_prop_subr_x_string_fill_limit_pad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -338,8 +316,6 @@ fn oracle_prop_subr_x_string_fill_limit_pad() {
 
 #[test]
 fn oracle_prop_subr_x_string_limit_pad_identity_errors_and_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (let ((ascii (copy-sequence "hello"))
@@ -392,8 +368,6 @@ fn oracle_prop_subr_x_string_limit_pad_identity_errors_and_coding() {
 
 #[test]
 fn oracle_prop_subr_x_when_let_if_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -443,8 +417,6 @@ fn oracle_prop_subr_x_when_let_if_let() {
 
 #[test]
 fn oracle_prop_subr_x_thread_first_last() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -491,8 +463,6 @@ fn oracle_prop_subr_x_thread_first_last() {
 
 #[test]
 fn oracle_prop_subr_x_thread_macroexpansion_and_named_let_lexical_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr-x.el implements thread-first/thread-last through
     // internal--thread-argument, and named-let rejects expansion through eval
     // without lexical binding.
@@ -524,8 +494,6 @@ fn oracle_prop_subr_x_thread_macroexpansion_and_named_let_lexical_contracts() {
 
 #[test]
 fn oracle_prop_subr_x_named_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -591,8 +559,6 @@ fn oracle_prop_subr_x_named_let() {
 
 #[test]
 fn oracle_prop_subr_x_thread_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list
@@ -640,8 +606,6 @@ fn oracle_prop_subr_x_thread_edge_cases() {
 
 #[test]
 fn oracle_prop_subr_x_combined_text_processing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (require 'seq)
@@ -696,8 +660,6 @@ fn oracle_prop_subr_x_combined_text_processing() {
 
 #[test]
 fn oracle_prop_subr_x_named_let_advanced_algorithms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'subr-x)
   (list

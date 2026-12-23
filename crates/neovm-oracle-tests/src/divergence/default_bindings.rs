@@ -6,11 +6,9 @@
 //! different command).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_db_cursor_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (move-beginning-of-line move-end-of-line forward-char backward-char next-line previous-line forward-word backward-word)""#
     ]];
@@ -31,7 +29,6 @@ fn div_db_cursor_motion() {
 
 #[test]
 fn div_db_editing_kill_yank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (delete-char kill-line yank kill-region kill-ring-save kill-word undo)""#
     ]];
@@ -51,7 +48,6 @@ fn div_db_editing_kill_yank() {
 
 #[test]
 fn div_db_search_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (isearch-forward isearch-backward query-replace query-replace)""#
     ]];
@@ -68,7 +64,6 @@ fn div_db_search_replace() {
 
 #[test]
 fn div_db_scroll_buffer_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (scroll-up-command scroll-down-command beginning-of-buffer end-of-buffer switch-to-buffer kill-buffer find-file save-buffer)""#
     ]];
@@ -89,7 +84,6 @@ fn div_db_scroll_buffer_navigation() {
 
 #[test]
 fn div_db_prefix_and_misc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (Control-X-prefix mode-specific-command-prefix help-command execute-extended-command keyboard-quit universal-argument save-buffers-kill-terminal)""#
     ]];
@@ -109,7 +103,6 @@ fn div_db_prefix_and_misc() {
 
 #[test]
 fn div_db_self_insert_and_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (self-insert-command self-insert-command newline indent-for-tab-command delete-backward-char ESC-prefix)""#
     ]];
@@ -128,7 +121,6 @@ fn div_db_self_insert_and_special() {
 
 #[test]
 fn div_db_function_and_arrow_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (left-char right-char previous-line next-line move-beginning-of-line move-end-of-line scroll-down-command scroll-up-command)""#
     ]];
@@ -149,7 +141,6 @@ fn div_db_function_and_arrow_keys() {
 
 #[test]
 fn div_db_ctl_x_map_common() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (other-window delete-window delete-other-windows split-window-below save-some-buffers insert-file)""#
     ]];

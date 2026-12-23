@@ -2,11 +2,8 @@
 //! :from-end/:start/:end deep edge cases.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_substitute_count_from_end_start_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-substitute 9 2 '(1 2 3 2 4 2 5))
@@ -24,7 +21,6 @@ fn div_v8_cl_substitute_count_from_end_start_end() {
 
 #[test]
 fn div_v8_cl_remove_count_from_end_key_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-remove 2 '(1 2 3 2 4 2 5))
@@ -42,7 +38,6 @@ fn div_v8_cl_remove_count_from_end_key_test() {
 
 #[test]
 fn div_v8_cl_substitute_if_key_test_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-substitute-if 0 (lambda (x) (> x 3)) '(1 4 2 5 3 6))

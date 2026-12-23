@@ -1,12 +1,9 @@
 //! Divergence tests: char-width + string-width + composition + display combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_char_width_various_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 t 1 t 8 t 0 nil 5 t 6 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -28,8 +25,6 @@ fn divergence_char_width_various_chars() {
 
 #[test]
 fn divergence_truncate_string_to_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -47,8 +42,6 @@ fn divergence_truncate_string_to_width() {
 
 #[test]
 fn divergence_string_pad_alignment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"left      \" t \"     right\" t \"42   \" t \"00042\" t)""#
     ]];
@@ -68,8 +61,6 @@ fn divergence_string_pad_alignment() {
 
 #[test]
 fn divergence_buffer_display_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable bs1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -93,8 +84,6 @@ fn divergence_buffer_display_width() {
 
 #[test]
 fn divergence_string_make_multibyte_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t nil 5 t 5 t 4 t 4 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -117,8 +106,6 @@ fn divergence_string_make_multibyte_unibyte() {
 
 #[test]
 fn divergence_string_composition_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function compose-region-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -133,8 +120,6 @@ fn divergence_string_composition_check() {
 
 #[test]
 fn divergence_char_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t 65 t 65 t 233 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -153,8 +138,6 @@ fn divergence_char_charset() {
 
 #[test]
 fn divergence_fill_region_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function every)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -173,8 +156,6 @@ fn divergence_fill_region_basic() {
 
 #[test]
 fn divergence_indent_rigidly_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"  line1\\n  line2\\n  line3\\n\" 0 t \"line1\\nline2\\nline3\\n\" 0 t)""#
     ]];
@@ -197,8 +178,6 @@ fn divergence_indent_rigidly_negative() {
 
 #[test]
 fn divergence_current_column_with_tabs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 5 13 nil t t \"hello\tworld\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

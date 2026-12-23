@@ -4,8 +4,6 @@
 //! looking-at-p), position-dependent matching, character classes, alternation,
 //! and a lexer/scanner built on top of looking-at.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_looking_at_nested_groups_quantifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested capture groups with quantifiers: extract IP-like pattern
     let form = r#"(with-temp-buffer
                     (insert "192.168.1.42 remaining text")
@@ -41,8 +37,6 @@ fn oracle_prop_looking_at_nested_groups_quantifiers() {
 
 #[test]
 fn oracle_prop_looking_at_vs_looking_at_p_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // looking-at sets match data; looking-at-p does NOT.
     // We first set match data via string-match, then call looking-at-p,
     // and verify original match data is preserved.
@@ -75,8 +69,6 @@ fn oracle_prop_looking_at_vs_looking_at_p_match_data() {
 
 #[test]
 fn oracle_prop_looking_at_multiple_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Move through buffer and check what pattern matches at each position
     let form = r#"(with-temp-buffer
                     (insert "  123abc!!end")
@@ -122,8 +114,6 @@ fn oracle_prop_looking_at_multiple_positions() {
 
 #[test]
 fn oracle_prop_looking_at_char_classes_alternation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test Emacs character classes and alternation in looking-at
     let form = r#"(let ((test-cases '(("let x = 42;" . "\\(?:let\\|const\\|var\\) \\([a-zA-Z_]+\\)")
                                       ("const Y = 99;" . "\\(?:let\\|const\\|var\\) \\([a-zA-Z_]+\\)")
@@ -153,8 +143,6 @@ fn oracle_prop_looking_at_char_classes_alternation() {
 
 #[test]
 fn oracle_prop_looking_at_anchors_and_shy_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test anchors (^, $) and shy groups with looking-at
     let form = r#"(with-temp-buffer
                     (insert "first line\nsecond line\nthird line\n")
@@ -190,8 +178,6 @@ fn oracle_prop_looking_at_anchors_and_shy_groups() {
 
 #[test]
 fn oracle_prop_looking_at_lexer_scanner() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complete lexer that classifies tokens at point using looking-at,
     // with proper cleanup of temp function via fmakunbound/unwind-protect
     let form = r#"(progn
@@ -255,8 +241,6 @@ fn oracle_prop_looking_at_lexer_scanner() {
 
 #[test]
 fn oracle_prop_looking_at_lookahead_without_moving() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use save-excursion + looking-at to peek ahead without moving point
     let form = r#"(with-temp-buffer
                     (insert "apple 42\nbanana 99\ncherry 7\n")
@@ -291,8 +275,6 @@ fn oracle_prop_looking_at_lookahead_without_moving() {
 
 #[test]
 fn oracle_prop_looking_at_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify looking-at respects narrowed region boundaries
     let form = r#"(with-temp-buffer
                     (insert "HEADER:data-section:FOOTER")

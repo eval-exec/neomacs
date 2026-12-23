@@ -5,8 +5,6 @@
 //! Church numerals (encode/decode, successor, addition),
 //! and Church booleans (true, false, if-then-else).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_lc_free_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Terms: (var x), (abs x body), (app fn arg)
     // Free variables: variables not bound by any enclosing abs
     let form = r#"(progn
@@ -72,8 +68,6 @@ fn oracle_prop_lc_free_variables() {
 
 #[test]
 fn oracle_prop_lc_substitution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lc-free-vars
     (lambda (term)
@@ -162,8 +156,6 @@ fn oracle_prop_lc_substitution() {
 
 #[test]
 fn oracle_prop_lc_beta_reduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lc-free-vars
     (lambda (term)
@@ -272,8 +264,6 @@ fn oracle_prop_lc_beta_reduction() {
 
 #[test]
 fn oracle_prop_lc_normal_order_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lc-free-vars
     (lambda (term)
@@ -389,8 +379,6 @@ fn oracle_prop_lc_normal_order_eval() {
 
 #[test]
 fn oracle_prop_lc_church_numerals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Helpers to build Church numeral ASTs
   (fset 'neovm--lc-church-num
@@ -467,8 +455,6 @@ fn oracle_prop_lc_church_numerals() {
 
 #[test]
 fn oracle_prop_lc_church_booleans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Church booleans as lambda calculus AST terms
   ;; TRUE  = \t. \f. t

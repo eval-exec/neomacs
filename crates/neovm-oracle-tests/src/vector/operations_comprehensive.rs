@@ -4,8 +4,6 @@
 //! `seq-map`/`seq-filter`/`seq-reduce` on vectors, `seq-into` conversion,
 //! `cl-map` with result-type vector, `cl-substitute`, vector comparison.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_vector_ops_comp_make_vector_aref_aset_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) let ((v (make-vector 8 nil)))
   ;; Fill with computed values: index * 10 + 3
   (let ((i 0))
@@ -43,8 +39,6 @@ fn oracle_prop_vector_ops_comp_make_vector_aref_aset_roundtrip() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_vector_constructor_and_vconcat_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) let* ((v1 (vector 1 2 3))
        (v2 (vector 'a 'b 'c))
        (v3 (vector "x" "y"))
@@ -70,8 +64,6 @@ fn oracle_prop_vector_ops_comp_vector_constructor_and_vconcat_mixed() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_fillarray_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) let ((v1 (make-vector 5 0))
       (v2 (vector 1 2 3 4 5))
       (v3 (make-vector 3 'old)))
@@ -103,8 +95,6 @@ fn oracle_prop_vector_ops_comp_fillarray_comprehensive() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_copy_sequence_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) let* ((orig (vector 1 2 3 4 5))
        (copy (copy-sequence orig)))
   ;; Copy is equal but not eq
@@ -136,8 +126,6 @@ fn oracle_prop_vector_ops_comp_copy_sequence_independence() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_sort_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; Sort integers
   (let ((v (vector 5 3 8 1 9 2 7 4 6)))
@@ -170,8 +158,6 @@ fn oracle_prop_vector_ops_comp_sort_vectors() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_cl_coerce_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'cl-lib)
   (list
@@ -205,8 +191,6 @@ fn oracle_prop_vector_ops_comp_cl_coerce_roundtrip() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_seq_map_filter_reduce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -242,8 +226,6 @@ fn oracle_prop_vector_ops_comp_seq_map_filter_reduce() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_seq_into_conversions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -273,8 +255,6 @@ fn oracle_prop_vector_ops_comp_seq_into_conversions() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_cl_map_result_type_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'cl-lib)
   (list
@@ -304,8 +284,6 @@ fn oracle_prop_vector_ops_comp_cl_map_result_type_vector() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_cl_substitute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'cl-lib)
   (list
@@ -335,8 +313,6 @@ fn oracle_prop_vector_ops_comp_cl_substitute() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_equality_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; eq: same object
   (let ((v [1 2 3])) (eq v v))
@@ -371,8 +347,6 @@ fn oracle_prop_vector_ops_comp_equality_comparison() {
 
 #[test]
 fn oracle_prop_vector_ops_comp_nesting_and_higher_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (let* (;; Matrix as vector of vectors

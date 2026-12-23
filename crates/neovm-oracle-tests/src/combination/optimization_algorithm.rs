@@ -4,8 +4,6 @@
 //! with random restarts, binary search optimization, golden section search,
 //! Newton's method for root finding, Nelder-Mead simplex method (2D).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_optimization_gradient_descent_1d() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Minimize f(x) = (x - 3)^2 + 1 using gradient descent.
   ;; f'(x) = 2*(x - 3). Minimum at x=3, f(3)=1.
@@ -92,8 +88,6 @@ fn oracle_prop_optimization_gradient_descent_1d() {
 
 #[test]
 fn oracle_prop_optimization_gradient_descent_2d() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Minimize f(x,y) = (x-1)^2 + 10*(y-2)^2 (elliptic paraboloid)
   ;; Minimum at (1, 2), f(1,2) = 0.
@@ -169,8 +163,6 @@ fn oracle_prop_optimization_gradient_descent_2d() {
 
 #[test]
 fn oracle_prop_optimization_simulated_annealing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Minimize f(x) = x^2 - 10*x + 30 (minimum at x=5, f(5)=5)
   ;; All values scaled by 100.
@@ -264,8 +256,6 @@ fn oracle_prop_optimization_simulated_annealing() {
 
 #[test]
 fn oracle_prop_optimization_hill_climbing_restarts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Maximize f(x) = -(x-7)^2 + 100 (maximum at x=7, f(7)=100)
   ;; scaled by 100. Hill climbing with steepest ascent.
@@ -348,8 +338,6 @@ fn oracle_prop_optimization_hill_climbing_restarts() {
 
 #[test]
 fn oracle_prop_optimization_binary_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Ternary search to find minimum of a unimodal function on [lo, hi].
   ;; f(x) = (x - 5)^2 + 3, minimum at x=5, f(5)=3.
@@ -409,8 +397,6 @@ fn oracle_prop_optimization_binary_search() {
 
 #[test]
 fn oracle_prop_optimization_golden_section_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Golden section search for unimodal function minimum.
   ;; Uses the golden ratio phi = (1+sqrt(5))/2 ≈ 1.618
@@ -477,8 +463,6 @@ fn oracle_prop_optimization_golden_section_search() {
 
 #[test]
 fn oracle_prop_optimization_newtons_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Newton's method: x_{n+1} = x_n - f(x_n)/f'(x_n)
   ;; Find roots of f(x) = x^2 - 9 (roots at x=3 and x=-3)
@@ -564,8 +548,6 @@ fn oracle_prop_optimization_newtons_method() {
 
 #[test]
 fn oracle_prop_optimization_nelder_mead_2d() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Nelder-Mead for 2D: minimize f(x,y) = (x-2)^2 + (y-3)^2.
   ;; Simplex is a triangle (3 vertices in 2D).

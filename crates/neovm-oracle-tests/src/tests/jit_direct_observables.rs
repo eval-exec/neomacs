@@ -1,8 +1,6 @@
 //! GNU oracle pins for debugger advice and quit after named callees have
 //! warmed their native entries. Expectations are refreshed from GNU only.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Match `jit_call_frames`' first-call tiering and ensure a call-heavy
 /// callee's profitability deferral has expired during the warm-up. Keep
 /// calls explicit so these pins exercise native call frames and exits.
@@ -18,7 +16,6 @@ const JIT_ENV: &[(&str, &str)] = &[
 /// inside the first debugger invocation; recursion and later calls resume.
 #[test]
 fn oracle_jit_warmed_direct_callee_obeys_debug_on_entry_and_cancellation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (require 'debug)
   (defvar neovm--jdo-log nil)
@@ -47,7 +44,6 @@ fn oracle_jit_warmed_direct_callee_obeys_debug_on_entry_and_cancellation() {
 /// handler, leave the flag clear and allow the next call to finish.
 #[test]
 fn oracle_jit_quit_inside_a_warmed_direct_callee_unwinds_and_recovers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--jdq-arm nil)
   (defalias 'neovm--jdq-value

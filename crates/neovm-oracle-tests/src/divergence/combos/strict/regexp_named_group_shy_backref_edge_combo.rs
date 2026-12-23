@@ -3,11 +3,8 @@
 //! match-data extraction.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_regexp_named_group_backref_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (string-match "\\(?<key>[a-z]+\\)=\\(?<val>[0-9]+\\)" "abc=42")
       (match-string 1 "abc=42")
@@ -23,7 +20,6 @@ fn div_v8_regexp_named_group_backref_nested() {
 
 #[test]
 fn div_v8_regexp_shy_alternation_backref_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (string-match "\\(?:ab\\|cd\\)+" "abcdab")
       (match-string 0 "abcdab")
@@ -40,7 +36,6 @@ fn div_v8_regexp_shy_alternation_backref_edge() {
 
 #[test]
 fn div_v8_regexp_w_max_minimal_paren_star() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (string-match "\\w*" "  hello  ")
       (string-match "\\w+" "abc123def")

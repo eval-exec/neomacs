@@ -4,8 +4,6 @@
 //! These forms exercise the optimized branch even while its shipped default
 //! is off, and retain GNU's attachment order and endpoint gravity cases.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 fn force_local_move_knob_before_runtime_initialization() {
     // SAFETY: nextest runs each test in its own process. Set this non-Lisp
     // configuration before the oracle harness initializes runtime workers.
@@ -17,7 +15,6 @@ fn force_local_move_knob_before_runtime_initialization() {
 #[test]
 fn oracle_prop_cl2_overlay_move_attachment_order_and_front_advance() {
     force_local_move_knob_before_runtime_initialization();
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (insert "abcdefghij")
@@ -58,7 +55,6 @@ fn oracle_prop_cl2_overlay_move_attachment_order_and_front_advance() {
 #[test]
 fn oracle_prop_cl2_overlay_move_multibyte_unibyte_raw_and_narrowing() {
     force_local_move_knob_before_runtime_initialization();
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (out)
   (dolist (text (list "aж😀中yz" (unibyte-string 65 128 255 66 254 67)
@@ -101,7 +97,6 @@ fn oracle_prop_cl2_overlay_move_multibyte_unibyte_raw_and_narrowing() {
 #[test]
 fn oracle_prop_cl2_overlay_move_cross_buffer_markers_detachment_and_evaporation() {
     force_local_move_knob_before_runtime_initialization();
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((a (generate-new-buffer " *cl2-move-a*"))
       (b (generate-new-buffer " *cl2-move-b*")) out)
@@ -139,7 +134,6 @@ fn oracle_prop_cl2_overlay_move_cross_buffer_markers_detachment_and_evaporation(
 #[test]
 fn oracle_prop_cl2_overlay_move_indirect_buffers_share_text_and_keep_overlay_ownership() {
     force_local_move_knob_before_runtime_initialization();
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((base (generate-new-buffer " *cl2-move-base*")) indirect out)
   (unwind-protect
@@ -178,7 +172,6 @@ fn oracle_prop_cl2_overlay_move_indirect_buffers_share_text_and_keep_overlay_own
 #[test]
 fn oracle_prop_cl2_overlay_move_sparse_leaf_boundaries_and_long_relocations() {
     force_local_move_knob_before_runtime_initialization();
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (insert (make-string 1100 ?a))

@@ -7,12 +7,9 @@
 //! Scroll-bar width and height are the live area fields (`src/window.c:1260`).
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_tty_split_body_text_width_and_margin_fit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (set-frame-width nil 80)
@@ -45,8 +42,6 @@ fn oracle_tty_split_body_text_width_and_margin_fit() {
 /// 20/20 on this 40-column window fails and 19/19 leaves one body column.
 #[test]
 fn oracle_tty_fringe_and_scroll_bar_setters_are_nops_and_margin_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (set-frame-width nil 80)

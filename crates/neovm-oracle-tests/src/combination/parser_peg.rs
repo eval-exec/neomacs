@@ -4,8 +4,6 @@
 //! and rule definitions via alist. Complex tests parse arithmetic expressions
 //! and JSON-like structures.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_peg_core_operators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // PEG parser: a parse result is (value . remaining-input) on success, or nil on failure.
     // Grammar is an alist of (rule-name . peg-expression).
     // PEG expressions:
@@ -157,8 +153,6 @@ fn oracle_prop_peg_core_operators() {
 
 #[test]
 fn oracle_prop_peg_repetition_operators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--peg2-parse
     (lambda (expr input grammar)
@@ -247,8 +241,6 @@ fn oracle_prop_peg_repetition_operators() {
 
 #[test]
 fn oracle_prop_peg_named_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--peg3-parse
     (lambda (expr input grammar)
@@ -347,8 +339,6 @@ fn oracle_prop_peg_named_rules() {
 
 #[test]
 fn oracle_prop_peg_arithmetic_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // PEG grammar for simple arithmetic: expr = term (('+' | '-') term)*
     // term = factor (('*' | '/') factor)*
     // factor = number | '(' expr ')'
@@ -452,8 +442,6 @@ fn oracle_prop_peg_arithmetic_expressions() {
 
 #[test]
 fn oracle_prop_peg_json_like_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Grammar for simple key:value pairs separated by commas, enclosed in braces
     // {key1:val1,key2:val2}
     // Keys and values are alphanumeric strings
@@ -559,8 +547,6 @@ fn oracle_prop_peg_json_like_structures() {
 
 #[test]
 fn oracle_prop_peg_not_predicate_and_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use not-predicate to match "any character except X" pattern
     // Grammar: match a C-style line comment (// until end-of-line)
     let form = r#"(progn

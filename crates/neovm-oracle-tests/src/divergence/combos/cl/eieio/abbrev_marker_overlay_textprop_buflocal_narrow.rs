@@ -2,12 +2,9 @@
 //! Tests abbrev-mode interactions with EIEIO objects tracking expansions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_abbrev_expansion_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -63,8 +60,6 @@ fn combo_eieio_abbrev_expansion_basic() {
 
 #[test]
 fn combo_eieio_abbrev_multiple_expansions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -133,8 +128,6 @@ fn combo_eieio_abbrev_multiple_expansions() {
 
 #[test]
 fn combo_eieio_abbrev_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -190,8 +183,6 @@ fn combo_eieio_abbrev_with_props() {
 
 #[test]
 fn combo_eieio_abbrev_narrow_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -253,8 +244,6 @@ fn combo_eieio_abbrev_narrow_expand() {
 
 #[test]
 fn combo_eieio_abbrev_undo_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

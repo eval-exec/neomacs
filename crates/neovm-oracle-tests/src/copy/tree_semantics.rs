@@ -5,12 +5,9 @@
 //! vectors and records when VECTORS-AND-RECORDS is non-nil.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_copy_tree_recursively_copies_cons_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((leaf (list 'shared))
        (tree (cons (cons 'a leaf) (cons (list 'b leaf) 'tail)))
@@ -37,8 +34,6 @@ fn oracle_copy_tree_recursively_copies_cons_cells() {
 
 #[test]
 fn oracle_copy_tree_without_vector_flag_preserves_vector_and_record_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((shared (list 'cell))
        (vec (vector shared))
@@ -59,8 +54,6 @@ fn oracle_copy_tree_without_vector_flag_preserves_vector_and_record_identity() {
 
 #[test]
 fn oracle_copy_tree_with_vector_flag_recurses_into_vectors_and_records() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((shared (list 'cell))
        (vec (vector shared (list 'nested)))
@@ -89,8 +82,6 @@ fn oracle_copy_tree_with_vector_flag_recurses_into_vectors_and_records() {
 
 #[test]
 fn oracle_copy_tree_vector_and_record_dotted_tails_follow_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/subr.el:copy-tree handles an improper cons tail after the main
     // cons walk.  With VECTORS-AND-RECORDS nil, vector/record tails are shared;
     // with it non-nil, the tail is recursively copied.
@@ -126,8 +117,6 @@ fn oracle_copy_tree_vector_and_record_dotted_tails_follow_flag() {
 
 #[test]
 fn oracle_copy_tree_non_cons_leaf_identity_and_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((sym 'same-symbol)
       (str "same-string")

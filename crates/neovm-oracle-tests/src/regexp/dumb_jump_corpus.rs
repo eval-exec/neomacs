@@ -9,7 +9,7 @@
 //! to GNU Emacs syntax.  Rules requiring lookaround are deliberately listed
 //! in `UNTRANSLATABLE_RULES`; GNU Emacs regexps have no lookaround operator.
 
-use crate::common::{eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::eval_oracle_and_neovm;
 
 #[derive(Debug)]
 struct UpstreamRule {
@@ -281,8 +281,6 @@ fn dumb_jump_corpus_metadata_is_complete() {
 
 #[test]
 fn dumb_jump_real_world_regex_corpus_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let cases = cases();
     assert!(cases.len() > 1_200, "unexpectedly small corpus");
     let mut failure_count = 0usize;

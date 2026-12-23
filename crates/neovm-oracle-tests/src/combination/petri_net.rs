@@ -3,8 +3,6 @@
 //! firing rules, transition execution, dining philosophers model,
 //! producer-consumer model, and deadlock detection.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_petri_net_basic_structure_and_firing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A Petri net is represented as:
     //   places: alist of (place-name . token-count)
     //   transitions: list of (name input-arcs output-arcs)
@@ -152,8 +148,6 @@ fn oracle_prop_petri_net_basic_structure_and_firing() {
 
 #[test]
 fn oracle_prop_petri_net_weighted_arcs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Transitions that consume/produce multiple tokens at once.
     let form = r#"(progn
   (fset 'neovm--pn-enabled-p
@@ -241,8 +235,6 @@ fn oracle_prop_petri_net_weighted_arcs() {
 
 #[test]
 fn oracle_prop_petri_net_simulation_to_completion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a net by firing the first enabled transition at each step,
     // recording the trace of fired transitions.
     let form = r#"(progn
@@ -338,8 +330,6 @@ fn oracle_prop_petri_net_simulation_to_completion() {
 
 #[test]
 fn oracle_prop_petri_net_dining_philosophers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic dining philosophers with 3 philosophers (to keep it manageable).
     // Each philosopher needs two forks (left and right) to eat.
     let form = r#"(progn
@@ -462,8 +452,6 @@ fn oracle_prop_petri_net_dining_philosophers() {
 
 #[test]
 fn oracle_prop_petri_net_producer_consumer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Producer-consumer with bounded buffer (capacity 3).
     // Producer can only produce when buffer not full.
     // Consumer can only consume when buffer not empty.
@@ -566,8 +554,6 @@ fn oracle_prop_petri_net_producer_consumer() {
 
 #[test]
 fn oracle_prop_petri_net_deadlock_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Detect deadlock: a marking where no transition is enabled.
     // Test both deadlock-free and deadlock-prone nets.
     let form = r#"(progn
@@ -700,8 +686,6 @@ fn oracle_prop_petri_net_deadlock_detection() {
 
 #[test]
 fn oracle_prop_petri_net_invariant_checking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify place invariants (weighted sum of tokens is constant)
     // across all reachable markings.
     let form = r#"(progn

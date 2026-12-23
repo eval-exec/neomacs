@@ -1,10 +1,8 @@
 //! Issue #558: interactive motion uses GNU's shift-selection policy.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn repeated_shifted_motion_extends_from_the_original_anchor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
   (insert "abcdefgh")
@@ -26,7 +24,6 @@ fn repeated_shifted_motion_extends_from_the_original_anchor() {
 
 #[test]
 fn reversing_and_unshifted_motion_respect_the_selection_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(mapcar
   (lambda (mode)
@@ -58,7 +55,6 @@ fn reversing_and_unshifted_motion_respect_the_selection_mode() {
 
 #[test]
 fn interpreted_and_compiled_callers_preserve_mark_ring_and_hook_delivery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(mapcar
   (lambda (compiled)

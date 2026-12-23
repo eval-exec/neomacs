@@ -9,12 +9,9 @@
 //! through kill-yank cycles.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_kill_region_yank_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -76,8 +73,6 @@ fn combo_kill_region_yank_marker_overlay_undo() {
 
 #[test]
 fn combo_copy_region_as_kill_yank_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -125,8 +120,6 @@ fn combo_copy_region_as_kill_yank_marker_overlay_undo() {
 
 #[test]
 fn combo_kill_yank_narrow_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -179,8 +172,6 @@ fn combo_kill_yank_narrow_marker_overlay_undo() {
 
 #[test]
 fn combo_kill_yank_buffer_local_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -232,8 +223,6 @@ fn combo_kill_yank_buffer_local_marker_overlay_undo() {
 
 #[test]
 fn combo_kill_ring_save_yank_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

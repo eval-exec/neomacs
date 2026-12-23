@@ -3,11 +3,9 @@
 //! binding scoping, funcall on subr vs lambda vs macro, apply-partially.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx326_func_arity_of_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((2 . 2) (0 . many) (0 . 1) (1 . many) (0 . many) (1 . 1) (0 . many))""#
     ]];
@@ -31,7 +29,6 @@ fn div_cx326_func_arity_of_various() {
 
 #[test]
 fn div_cx326_closure_capture_mutation_visible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-decf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +51,6 @@ fn div_cx326_closure_capture_mutation_visible() {
 
 #[test]
 fn div_cx326_dynamic_vs_lexical_var_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (999 999)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +68,6 @@ fn div_cx326_dynamic_vs_lexical_var_capture() {
 
 #[test]
 fn div_cx326_apply_funcall_with_optional_and_rest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 2 nil nil) (1 2 3 nil) (1 2 3 (4 5)) (1 2 nil nil) (1 2 3 (4 5)) 15)""#
     ]];
@@ -92,7 +87,6 @@ fn div_cx326_apply_funcall_with_optional_and_rest() {
 
 #[test]
 fn div_cx326_function_cells_and_indirect_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t :orig :orig)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +108,6 @@ fn div_cx326_function_cells_and_indirect_function() {
 
 #[test]
 fn div_cx326_eval_with_different_environments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable x)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +125,6 @@ fn div_cx326_eval_with_different_environments() {
 
 #[test]
 fn div_cx326_funcall_macro_should_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil (:err . invalid-function) (* 21 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +141,6 @@ fn div_cx326_funcall_macro_should_error() {
 
 #[test]
 fn div_cx326_apply_partially_partial_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -168,7 +159,6 @@ fn div_cx326_apply_partially_partial_application() {
 
 #[test]
 fn div_cx326_recursive_lambda_with_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1 5 55)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +177,6 @@ fn div_cx326_recursive_lambda_with_state() {
 
 #[test]
 fn div_cx326_eval_apply_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

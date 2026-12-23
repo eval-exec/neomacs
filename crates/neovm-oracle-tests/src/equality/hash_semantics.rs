@@ -6,12 +6,9 @@
 //! hash codes across Emacs sessions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_equal_ignores_string_properties_but_including_properties_checks_them() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((plain "abc")
       (bold (propertize "abc" 'face 'bold))
@@ -35,8 +32,6 @@ fn oracle_equal_ignores_string_properties_but_including_properties_checks_them()
 
 #[test]
 fn oracle_equal_numeric_and_bool_vector_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (eql 0.0 -0.0)
@@ -67,8 +62,6 @@ fn oracle_equal_numeric_and_bool_vector_edges() {
 
 #[test]
 fn oracle_equal_handles_circular_lists_and_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((a (list 'x))
        (b (list 'x))
@@ -91,8 +84,6 @@ fn oracle_equal_handles_circular_lists_and_vectors() {
 
 #[test]
 fn oracle_equal_including_properties_recurses_through_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((left-string (propertize "abc" 'face 'bold))
        (same-string (propertize "abc" 'face 'bold))
@@ -124,8 +115,6 @@ fn oracle_equal_including_properties_recurses_through_cycles() {
 
 #[test]
 fn oracle_equal_compares_char_table_pseudovector_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((a (make-char-table 'neomacs-equal nil))
        (b (make-char-table 'neomacs-equal nil))
@@ -168,8 +157,6 @@ fn oracle_equal_compares_char_table_pseudovector_slots() {
 
 #[test]
 fn oracle_equal_char_tables_obey_structural_hash_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((left (make-char-table 'neomacs-equal-hash nil))
       (right (make-char-table 'neomacs-equal-hash nil))
@@ -189,8 +176,6 @@ fn oracle_equal_char_tables_obey_structural_hash_contract() {
 
 #[test]
 fn oracle_byte_code_closures_obey_structural_equal_and_hash_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((a (make-byte-code 257 "\300\207" [42] 2))
        (b (make-byte-code 257 "\300\207" [42] 2))
@@ -218,8 +203,6 @@ fn oracle_byte_code_closures_obey_structural_equal_and_hash_contracts() {
 
 #[test]
 fn oracle_sxhash_equal_invariants_for_properties_and_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((a (propertize "abc" 'face 'bold))
       (b (propertize "abc" 'face 'bold))
@@ -243,8 +226,6 @@ fn oracle_sxhash_equal_invariants_for_properties_and_structures() {
 
 #[test]
 fn oracle_hash_table_equal_including_properties_test_respects_string_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs lisp/emacs-lisp/comp.el registers this test pair with
     // `define-hash-table-test`; src/fns.c then uses
     // `equal-including-properties` for key comparison and
@@ -273,8 +254,6 @@ fn oracle_hash_table_equal_including_properties_test_respects_string_properties(
 
 #[test]
 fn oracle_hash_table_tests_follow_eq_eql_equal_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((eqh (make-hash-table :test 'eq))
       (eqlh (make-hash-table :test 'eql))
@@ -301,8 +280,6 @@ fn oracle_hash_table_tests_follow_eq_eql_equal_keys() {
 
 #[test]
 fn oracle_hash_table_literal_user_test_and_mutated_key_buckets_590() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (progn
   (let ((calls 0)
@@ -343,8 +320,6 @@ fn oracle_hash_table_literal_user_test_and_mutated_key_buckets_590() {
 
 #[test]
 fn oracle_hash_table_overlay_endpoints_diagnostic_buckets_590() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -377,8 +352,6 @@ fn oracle_hash_table_overlay_endpoints_diagnostic_buckets_590() {
 
 #[test]
 fn oracle_hash_table_user_literal_callable_gc_and_load_cursor_590() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (let ((cb-calls 0)
       (cb-interned nil)
@@ -432,8 +405,6 @@ fn oracle_hash_table_user_literal_callable_gc_and_load_cursor_590() {
 
 #[test]
 fn oracle_print_number_table_equal_overflow_signals_590() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((deep 0)
        (i 0))
@@ -461,8 +432,6 @@ fn oracle_print_number_table_equal_overflow_signals_590() {
 
 #[test]
 fn oracle_hash_table_user_literal_live_marker_and_buffer_hops_590() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (let ((results nil))
   ;; 1a. Narrowed-buffer hop (top-level): marker stays at 9 in narrowed buf-b (1..5)

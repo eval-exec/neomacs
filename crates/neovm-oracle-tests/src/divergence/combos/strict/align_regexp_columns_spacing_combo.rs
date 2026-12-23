@@ -2,11 +2,8 @@
 //! over = and : separators with columnar spacing, and align with rule spec.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_align_regexp_equals_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "a = 1\nfoo = 2\nlonger = 3\n")
@@ -19,7 +16,6 @@ fn div_v8_align_regexp_equals_separator() {
 
 #[test]
 fn div_v8_align_regrep_repeat_column_spacing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "x:1:a\nfoo:2:bb\nlonger:333:ccc\n")
@@ -33,7 +29,6 @@ fn div_v8_align_regrep_repeat_column_spacing() {
 
 #[test]
 fn div_v8_align_columns_numeric_padding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "1 a\n20 b\n300 c\n")

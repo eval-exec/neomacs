@@ -5,8 +5,6 @@
 //! `keymap-parent`, `copy-keymap` independence, `keymapp`, prefix keymaps,
 //! and menu-item entries.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_keymap_ext_multi_level_prefix_with_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a 4-level keymap hierarchy with prefix keys at each level.
     // Parent bindings should be visible in children unless shadowed.
     let form = r#"(let ((base (make-sparse-keymap))
@@ -66,8 +62,6 @@ fn oracle_prop_keymap_ext_multi_level_prefix_with_parent() {
 
 #[test]
 fn oracle_prop_keymap_ext_copy_prefix_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a keymap with prefix keys (multi-key bindings create sub-keymaps).
     // Copy it. Modify both independently. Verify sub-keymaps are also independent.
     let form = r#"(let ((orig (make-sparse-keymap)))
@@ -113,8 +107,6 @@ fn oracle_prop_keymap_ext_copy_prefix_independence() {
 
 #[test]
 fn oracle_prop_keymap_ext_define_key_formats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test various ways to specify keys: vectors with char literals,
     // kbd strings, integer key codes, and function key symbols.
     let form = r#"(let ((m (make-sparse-keymap)))
@@ -164,8 +156,6 @@ fn oracle_prop_keymap_ext_define_key_formats() {
 
 #[test]
 fn oracle_prop_keymap_ext_reparenting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create keymaps, set up parent chain, then re-parent to test
     // that lookups change accordingly.
     let form = r#"(let ((gp1 (make-sparse-keymap))
@@ -219,8 +209,6 @@ fn oracle_prop_keymap_ext_reparenting() {
 
 #[test]
 fn oracle_prop_keymap_ext_full_keymap_char_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // make-keymap creates a full keymap with a char-table as default bindings.
     // Test that bindings set in the char-table work, and that sparse additions
     // also work alongside.
@@ -258,8 +246,6 @@ fn oracle_prop_keymap_ext_full_keymap_char_table() {
 
 #[test]
 fn oracle_prop_keymap_ext_lookup_key_too_long() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When lookup-key encounters a non-prefix binding before consuming
     // all keys in the sequence, it returns the number of keys consumed.
     let form = r#"(let ((m (make-sparse-keymap)))
@@ -293,8 +279,6 @@ fn oracle_prop_keymap_ext_lookup_key_too_long() {
 
 #[test]
 fn oracle_prop_keymap_ext_mode_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a major mode keymap system: global-map -> prog-mode-map -> my-mode-map,
     // with a minor mode override map composed on top.
     let form = r#"(let ((global-km (make-sparse-keymap))

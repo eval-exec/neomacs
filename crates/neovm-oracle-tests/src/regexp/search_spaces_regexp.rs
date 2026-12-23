@@ -6,12 +6,9 @@
 //! in the user pattern then matches that regexp.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_search_spaces_regexp_substitutes_spaces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (let ((search-spaces-regexp " +"))
     (list

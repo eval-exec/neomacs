@@ -3,11 +3,9 @@
 //! builtin, advice with :override completely replacing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx320_advice_before_after_around_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (42 ((:around-enter 21) (:before 21) (:primary 21) (:after 21) (:around-exit 42)))""#
     ]];
@@ -35,7 +33,6 @@ fn div_cx320_advice_before_after_around_combined() {
 
 #[test]
 fn div_cx320_advice_override_completely_replaces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (500 (:override) 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -53,7 +50,6 @@ fn div_cx320_advice_override_completely_replaces() {
 
 #[test]
 fn div_cx320_advice_filter_args_modifies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (60 ((:primary (10 20 30))))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +67,6 @@ fn div_cx320_advice_filter_args_modifies() {
 
 #[test]
 fn div_cx320_advice_filter_return_modifies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (200 (:primary (:filtered 100)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +84,6 @@ fn div_cx320_advice_filter_return_modifies() {
 
 #[test]
 fn div_cx320_advice_member_p_and_mapc_iterate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function symbol<)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +103,6 @@ fn div_cx320_advice_member_p_and_mapc_iterate() {
 
 #[test]
 fn div_cx320_advice_on_subr_builtin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -129,7 +122,6 @@ fn div_cx320_advice_on_subr_builtin() {
 
 #[test]
 fn div_cx320_advice_multiple_before_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable neo-cx320-multi-wrapper)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -151,7 +143,6 @@ fn div_cx320_advice_multiple_before_ordering() {
 
 #[test]
 fn div_cx320_advice_remove_restores_original() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 10 ((:before 5) (:primary 5) (:primary 5)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -170,7 +161,6 @@ fn div_cx320_advice_remove_restores_original() {
 
 #[test]
 fn div_cx320_define_advice_legacy_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 50""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -190,7 +180,6 @@ fn div_cx320_define_advice_legacy_form() {
 
 #[test]
 fn div_cx320_advice_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

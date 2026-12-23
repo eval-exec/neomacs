@@ -5,8 +5,6 @@
 //! whitespace types (tabs, newlines, spaces), trimming special characters,
 //! combined patterns, empty strings, and strings that are entirely trimmed.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_trim_default_whitespace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test default behavior (no custom regexp): trims whitespace from
     // beginning and/or end, including spaces, tabs, newlines, carriage returns
     let form = r####"(list
@@ -62,8 +58,6 @@ fn oracle_prop_string_trim_default_whitespace() {
 
 #[test]
 fn oracle_prop_string_trim_custom_character_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use custom TRIM-LEFT and TRIM-RIGHT regexp arguments to trim
     // specific character classes: digits, specific letters, punctuation
     let form = r####"(list
@@ -103,8 +97,6 @@ fn oracle_prop_string_trim_custom_character_classes() {
 
 #[test]
 fn oracle_prop_string_trim_asymmetric_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-trim accepts separate TRIM-LEFT and TRIM-RIGHT patterns
     // allowing different trimming rules on each side
     let form = r####"(list
@@ -136,8 +128,6 @@ fn oracle_prop_string_trim_asymmetric_patterns() {
 
 #[test]
 fn oracle_prop_string_trim_complex_regexp_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use more complex regexp patterns as trim arguments:
     // alternations, character ranges, special sequences
     let form = r####"(list
@@ -169,8 +159,6 @@ fn oracle_prop_string_trim_complex_regexp_patterns() {
 
 #[test]
 fn oracle_prop_string_trim_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test edge cases where trimming results in empty strings,
     // patterns that don't match, single-character strings, etc.
     let form = r####"(list
@@ -210,8 +198,6 @@ fn oracle_prop_string_trim_edge_cases() {
 
 #[test]
 fn oracle_prop_string_trim_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a string-cleaning pipeline using string-trim functions
     // to process various formats: paths, code comments, CSV fields, etc.
     let form = r####"(progn
@@ -269,8 +255,6 @@ fn oracle_prop_string_trim_pipeline() {
 
 #[test]
 fn oracle_prop_string_trim_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that string-trim with a single pattern is equivalent to
     // applying string-trim-left then string-trim-right (and vice versa)
     let form = r####"(let ((test-cases

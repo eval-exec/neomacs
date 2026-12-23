@@ -6,12 +6,9 @@
 //! hooks.  These tests pin that contract directly.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_with_temp_file_writes_after_body_and_returns_body_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((file (make-temp-file "neomacs-with-temp-file-"))
       (outer (current-buffer))
@@ -51,8 +48,6 @@ fn oracle_prop_with_temp_file_writes_after_body_and_returns_body_value() {
 
 #[test]
 fn oracle_prop_with_temp_file_does_not_write_file_when_body_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((file (make-temp-file "neomacs-with-temp-file-error-"))
       (temp-buffer nil)
@@ -87,8 +82,6 @@ fn oracle_prop_with_temp_file_does_not_write_file_when_body_errors() {
 
 #[test]
 fn oracle_prop_with_temp_file_cleanup_skips_kill_buffer_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((file (make-temp-file "neomacs-with-temp-file-hooks-"))
       (hook-events nil)

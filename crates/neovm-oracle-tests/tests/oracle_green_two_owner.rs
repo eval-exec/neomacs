@@ -6,13 +6,10 @@
 
 use crate::common;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const GREEN_THREADS: &[(&str, &str)] = &[("NEOVM_THREADS", "green")];
 
 #[test]
 fn green_two_owner_creator_let_and_unbound_peer_write() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1)
@@ -26,7 +23,6 @@ fn green_two_owner_creator_let_and_unbound_peer_write() {
 
 #[test]
 fn green_two_owner_nested_bindings_do_not_restore_stale_canonical_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1)
@@ -57,7 +53,6 @@ fn green_two_owner_nested_bindings_do_not_restore_stale_canonical_values() {
 
 #[test]
 fn green_two_owner_void_binding_stays_void_while_an_unbound_peer_writes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1)
@@ -75,7 +70,6 @@ fn green_two_owner_void_binding_stays_void_while_an_unbound_peer_writes() {
 
 #[test]
 fn green_two_owner_aliases_select_the_binding_owners_resolved_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1)
@@ -90,7 +84,6 @@ fn green_two_owner_aliases_select_the_binding_owners_resolved_base() {
 
 #[test]
 fn green_two_owner_blv_local_and_default_bindings_are_independent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1)
@@ -112,7 +105,6 @@ fn green_two_owner_blv_local_and_default_bindings_are_independent() {
 
 #[test]
 fn green_two_owner_local_if_set_obeys_each_owners_let_shadow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1) (make-variable-buffer-local 'tg2-v)
@@ -130,7 +122,6 @@ fn green_two_owner_local_if_set_obeys_each_owners_let_shadow() {
 
 #[test]
 fn green_two_owner_own_kill_and_remake_uses_gnu_local_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1) (set (make-local-variable 'tg2-v) 10)
@@ -146,7 +137,6 @@ fn green_two_owner_own_kill_and_remake_uses_gnu_local_unwind() {
 
 #[test]
 fn green_two_owner_a_peer_kill_retires_the_parked_local_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1) (set (make-local-variable 'tg2-v) 10)
@@ -161,7 +151,6 @@ fn green_two_owner_a_peer_kill_retires_the_parked_local_binding() {
 
 #[test]
 fn green_two_owner_a_peer_kill_and_remake_follows_gnu_membership_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1) (set (make-local-variable 'tg2-v) 10)
@@ -178,7 +167,6 @@ fn green_two_owner_a_peer_kill_and_remake_follows_gnu_membership_semantics() {
 
 #[test]
 fn green_two_owner_typed_forwarders_and_direct_buffer_slots_keep_owner_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (setq fill-column 70)
@@ -197,7 +185,6 @@ fn green_two_owner_typed_forwarders_and_direct_buffer_slots_keep_owner_values() 
 
 #[test]
 fn green_two_owner_toplevel_access_reads_and_writes_the_shared_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1)
@@ -216,7 +203,6 @@ fn green_two_owner_toplevel_access_reads_and_writes_the_shared_default() {
 
 #[test]
 fn green_two_owner_watcher_created_threads_and_unlet_errors_follow_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (defvar tg2-v 1) (setq tg2-log nil)
@@ -238,7 +224,6 @@ fn green_two_owner_watcher_created_threads_and_unlet_errors_follow_gnu() {
 
 #[test]
 fn green_two_owner_backtrace_eval_rewinds_owner_bindings_after_a_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
  (thread-join (make-thread (lambda () nil)))

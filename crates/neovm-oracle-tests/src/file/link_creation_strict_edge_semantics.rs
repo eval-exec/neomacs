@@ -6,12 +6,9 @@
 //! directory-name semantics.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_link_creation_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-file-links-" t))
        (src (expand-file-name "src.txt" dir))

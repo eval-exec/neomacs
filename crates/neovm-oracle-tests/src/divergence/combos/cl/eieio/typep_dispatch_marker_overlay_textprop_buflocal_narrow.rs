@@ -3,12 +3,9 @@
 //! Tests type-checking interplay with editing state mutations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_typep_hierarchy_dispatch_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -97,8 +94,6 @@ fn combo_eieio_typep_hierarchy_dispatch_edit() {
 
 #[test]
 fn combo_eieio_typep_dispatch_method_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -191,8 +186,6 @@ fn combo_eieio_typep_dispatch_method_edit() {
 
 #[test]
 fn combo_eieio_typep_change_class_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -275,8 +268,6 @@ fn combo_eieio_typep_change_class_edit() {
 
 #[test]
 fn combo_eieio_typep_overlay_marker_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -361,8 +352,6 @@ fn combo_eieio_typep_overlay_marker_lifecycle() {
 
 #[test]
 fn combo_eieio_typep_predicate_with_slots_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

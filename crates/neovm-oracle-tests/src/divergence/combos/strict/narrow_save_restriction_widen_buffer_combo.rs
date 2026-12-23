@@ -3,11 +3,8 @@
 //! restriction restore, and buffer-narrowed-p.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_narrow_to_region_point_min_max_buffer_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAABBBBCCCCDDDD")
@@ -24,7 +21,6 @@ fn div_v8_narrow_to_region_point_min_max_buffer_size() {
 
 #[test]
 fn div_v8_save_restriction_widen_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAABBBBCCCCDDDD")
@@ -43,7 +39,6 @@ fn div_v8_save_restriction_widen_restore() {
 
 #[test]
 fn div_v8_save_excursion_narrow_combined_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789ABCDEF")

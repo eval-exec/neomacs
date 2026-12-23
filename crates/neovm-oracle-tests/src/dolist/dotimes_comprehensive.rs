@@ -3,8 +3,6 @@
 //! various list types, index usage, variable scoping, side effects,
 //! and interaction with cl-return.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_dolist_result_form_captures_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After dolist completes, the loop variable is nil.
     // The result form sees accumulated values and nil loop var.
     let form = r#"(let ((sum 0)
@@ -36,8 +32,6 @@ fn oracle_prop_dolist_dotimes_comp_dolist_result_form_captures_state() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_dotimes_result_form_index_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After dotimes finishes, the index var equals the count.
     // Build a list of index^3, return via result form with final index.
     let form = r#"(let ((cubes nil))
@@ -56,8 +50,6 @@ fn oracle_prop_dolist_dotimes_comp_dotimes_result_form_index_value() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_dolist_early_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Search for the first element satisfying a predicate, return it
     // along with how many elements were inspected before finding it.
     let form = r#"(let ((inspected 0))
@@ -77,8 +69,6 @@ fn oracle_prop_dolist_dotimes_comp_dolist_early_throw() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_dotimes_early_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find the first index where cumulative sum exceeds a threshold.
     let form = r#"(let ((cumsum 0))
                     (catch 'threshold
@@ -97,8 +87,6 @@ fn oracle_prop_dolist_dotimes_comp_dotimes_early_throw() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_nested_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Outer dolist iterates a list of labels, inner dotimes generates columns.
     // Produces an association of label -> row-vector.
     let form = r#"(let ((table nil)
@@ -122,8 +110,6 @@ fn oracle_prop_dolist_dotimes_comp_nested_mixed() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_accumulation_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute running statistics over a list of numbers.
     let form = r#"(let ((nums '(42 17 93 8 55 71 3 66 29 84))
                         (running-min most-positive-fixnum)
@@ -153,8 +139,6 @@ fn oracle_prop_dolist_dotimes_comp_accumulation_stats() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_dolist_various_list_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
                     ;; Nested lists
                     (dolist (x '((1 2) (3 4) (5 6)))
@@ -181,8 +165,6 @@ fn oracle_prop_dolist_dotimes_comp_dolist_various_list_types() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_dotimes_index_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use index variable in multiple ways: as exponent, for conditional logic,
     // to compute triangular numbers, and to index into a vector.
     let form = r#"(let ((powers-of-2 nil)
@@ -220,8 +202,6 @@ fn oracle_prop_dolist_dotimes_comp_dotimes_index_patterns() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_variable_scoping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The loop variable can be shadowed by a let inside the body.
     // After the let, the loop variable should still hold its original value.
     let form = r#"(let ((log nil))
@@ -245,8 +225,6 @@ fn oracle_prop_dolist_dotimes_comp_variable_scoping() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_side_effects_in_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mutate a hash table, modify cons cells, and write to a vector during iteration.
     let form = r#"(let ((ht (make-hash-table :test 'equal))
                         (pairs (list (cons 'a 1) (cons 'b 2) (cons 'c 3)))
@@ -277,8 +255,6 @@ fn oracle_prop_dolist_dotimes_comp_side_effects_in_body() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_sieve_of_eratosthenes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use dotimes to initialize, dolist to eliminate multiples, dotimes to collect primes.
     let form = r#"(let* ((limit 50)
                          (sieve (make-vector (1+ limit) t)))
@@ -308,8 +284,6 @@ fn oracle_prop_dolist_dotimes_comp_sieve_of_eratosthenes() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_comp_nested_dotimes_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two-sum problem: given a vector, find the first pair of distinct indices
     // whose values sum to the target. Use nested dotimes with early exit.
     let form = r#"(let ((nums [11 7 2 15 3 8 6 1 13 4])

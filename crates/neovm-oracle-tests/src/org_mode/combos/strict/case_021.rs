@@ -6,11 +6,9 @@
 //! org-agenda-archive.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_agenda_get_todos_and_scheduled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:get-todos-fbound t :get-scheduled-fbound t :get-deadlines-fbound t :get-timestamps-fbound t :get-sexps-fbound t)""#
     ]];
@@ -27,7 +25,6 @@ fn strict_agenda_get_todos_and_scheduled() {
 }
 #[test]
 fn strict_agenda_get_blocks_and_progress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:get-blocks-fbound t :get-progress-fbound t :get-day-entries-fbound t :get-timeline-fbound nil)""#
     ]];
@@ -43,7 +40,6 @@ fn strict_agenda_get_blocks_and_progress() {
 }
 #[test]
 fn strict_agenda_todo_list_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:todo-entries (\"A\" \"B\" \"D\")) (:scheduled-entries (\"A\")) (:deadline-entries (\"D\")))""#
     ]];
@@ -63,7 +59,6 @@ fn strict_agenda_todo_list_structure() {
 }
 #[test]
 fn strict_agenda_sort_strategies_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:strategy-bound t :strategy-default ((agenda habit-down time-up urgency-down category-keep) (todo urgency-down category-keep) (tags urgency-down category-keep) (search category-keep)) :cmp-fbound nil)""#
     ]];
@@ -84,7 +79,6 @@ fn strict_agenda_sort_strategies_all() {
 }
 #[test]
 fn strict_agenda_buffer_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 75)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-agenda)
@@ -100,7 +94,6 @@ fn strict_agenda_buffer_operations() {
 }
 #[test]
 fn strict_agenda_tags_view_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:work-count 3) (:urgent-count 3) (:work+urgent 2) (:work|home 5))""#
     ]];
@@ -118,7 +111,6 @@ fn strict_agenda_tags_view_filter() {
 }
 #[test]
 fn strict_agenda_custom_commands_all_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:cmd-count 4 :cmd-keys (\"a\" \"t\" \"m\" \"s\") :cmd-names (\"Agenda\" \"Todo list\" \"Match tags\" \"Search\") :cmd-types (agenda alltodo tags search))""#
     ]];
@@ -138,7 +130,6 @@ fn strict_agenda_custom_commands_all_keys() {
 }
 #[test]
 fn strict_agenda_clock_report() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:org-clocking-buffer-fbound t) (:has-clocktable t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -157,7 +148,6 @@ fn strict_agenda_clock_report() {
 }
 #[test]
 fn strict_agenda_span_and_start_day() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:span-bound t :span-default week :start-day-bound t :start-day-default nil :start-on-weekday-bound t :ndays-bound nil)""#
     ]];
@@ -175,7 +165,6 @@ fn strict_agenda_span_and_start_day() {
 }
 #[test]
 fn strict_agenda_archives_and_dim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:archive-mode-fbound t :archive-with-fbound t :dim-blocked-fbound t :show-inherited-fbound t)""#
     ]];

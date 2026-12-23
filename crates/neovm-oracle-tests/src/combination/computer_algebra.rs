@@ -4,8 +4,6 @@
 //! symbolic integration for polynomials, rational expression simplification,
 //! matrix determinant (Bareiss algorithm), characteristic polynomial.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cas_polynomial_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Polynomials as vectors of coefficients, index = degree
   ;; e.g., [1 2 3] = 1 + 2x + 3x^2
@@ -133,8 +129,6 @@ fn oracle_prop_cas_polynomial_arithmetic() {
 
 #[test]
 fn oracle_prop_cas_polynomial_gcd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--cas-trim
     (lambda (p)
@@ -254,8 +248,6 @@ fn oracle_prop_cas_polynomial_gcd() {
 
 #[test]
 fn oracle_prop_cas_symbolic_differentiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Differentiate symbolic expressions and simplify
   (fset 'neovm--cas-diff
@@ -358,8 +350,6 @@ fn oracle_prop_cas_symbolic_differentiation() {
 
 #[test]
 fn oracle_prop_cas_symbolic_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Integrate polynomial terms symbolically
   ;; integral(c*x^n) = c/(n+1) * x^(n+1) + C
@@ -441,8 +431,6 @@ fn oracle_prop_cas_symbolic_integration() {
 
 #[test]
 fn oracle_prop_cas_rational_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Rational numbers as (numerator . denominator) pairs
   ;; Always keep in lowest terms with positive denominator
@@ -557,8 +545,6 @@ fn oracle_prop_cas_rational_expressions() {
 
 #[test]
 fn oracle_prop_cas_matrix_determinant_bareiss() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Matrix as vector of row vectors
   ;; mat[i][j] = (aref (aref mat i) j)
@@ -650,8 +636,6 @@ fn oracle_prop_cas_matrix_determinant_bareiss() {
 
 #[test]
 fn oracle_prop_cas_characteristic_polynomial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute the characteristic polynomial via the Faddeev-LeVerrier algorithm:
     // c_n = 1, c_{n-k} = -1/k * sum_{i=1}^{k} c_{n-k+i} * tr(A^i)
     let form = r#"(progn

@@ -3,8 +3,6 @@
 //! delete with rebalancing, height tracking, and balance factor computation.
 //! Tests sequential and random insertion orders.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_avl_tree_insert_and_rotations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // AVL node: (value height left right) or nil.
     // Implements left/right rotations, insert with rebalancing.
     let form = r#"(progn
@@ -191,8 +187,6 @@ fn oracle_prop_avl_tree_insert_and_rotations() {
 
 #[test]
 fn oracle_prop_avl_tree_reverse_sequential() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inserting in reverse order triggers left-heavy (LL) rotations.
     let form = r#"(progn
   (fset 'neovm--avl-val (lambda (n) (car n)))
@@ -308,8 +302,6 @@ fn oracle_prop_avl_tree_reverse_sequential() {
 
 #[test]
 fn oracle_prop_avl_tree_lr_rl_rotations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Specific insertion orders that force LR and RL double rotations.
     let form = r#"(progn
   (fset 'neovm--avl-val (lambda (n) (car n)))
@@ -442,8 +434,6 @@ fn oracle_prop_avl_tree_lr_rl_rotations() {
 
 #[test]
 fn oracle_prop_avl_tree_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Delete from AVL tree: find in-order successor for two-child nodes,
     // rebalance on the way up.
     let form = r#"(progn
@@ -631,8 +621,6 @@ fn oracle_prop_avl_tree_delete() {
 
 #[test]
 fn oracle_prop_avl_tree_pseudorandom_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a simple linear congruential generator to produce a
     // pseudo-random insertion order, then verify AVL invariants.
     let form = r#"(progn
@@ -769,8 +757,6 @@ fn oracle_prop_avl_tree_pseudorandom_insert() {
 
 #[test]
 fn oracle_prop_avl_tree_insert_delete_interleaved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interleave inserts and deletes to stress rebalancing.
     let form = r#"(progn
   (fset 'neovm--avl-val (lambda (n) (car n)))
@@ -945,8 +931,6 @@ fn oracle_prop_avl_tree_insert_delete_interleaved() {
 
 #[test]
 fn oracle_prop_avl_tree_delete_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert several elements, then delete them all one by one,
     // checking balance after each deletion.
     let form = r#"(progn

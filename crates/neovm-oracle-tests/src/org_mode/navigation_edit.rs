@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_drag_transpose_element_buffer_integrity_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* H\\nFirst paragraph.\\n\\n- item one\\n- item two\\n\\n#+begin_quote\\nQuote block.\\n#+end_quote\\n\\nFinal paragraph.\\n\" \"* H\\nFirst paragraph.\\n\\n- item one\\n- item two\\n\\nFinal paragraph.\\n\\n#+begin_quote\\nQuote block.\\n#+end_quote\\n\" \"* H\\nFirst paragraph.\\n\\n- item two\\n- item one\\n\\nFinal paragraph.\\n\\n#+begin_quote\\nQuote block.\\n#+end_quote\\n\" ((paragraph 5 23) (plain-list 23 46) (item 23 34) (paragraph 25 34) (item 34 45) (paragraph 36 45) (paragraph 46 64) (quote-block 64 103) (paragraph 78 91)))""#
     ]];
@@ -48,8 +45,6 @@ fn org_drag_transpose_element_buffer_integrity_combo() {
 
 #[test]
 fn org_element_navigation_positions_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((start 1 headline 1 89 \"* A\\n\") (forward-headline 89 headline 89 100 \"* C\\n\") (paragraph 14 paragraph 5 21 \"Paragraph one.\\n\") (forward-list 21 plain-list 21 44 \"- item one\\n\") (down-item 22 item 21 32 \"- item one\\n\") (up-list 21 plain-list 21 44 \"- item one\\n\") (forward-quote 44 quote-block 44 77 \"#+begin_quote\\n\") (backward-list 21 plain-list 21 44 \"- item one\\n\") (end-subtree 88 89 11))""##
     ]];
@@ -107,8 +102,6 @@ fn org_element_navigation_positions_combo() {
 
 #[test]
 fn org_mark_narrow_unindent_navigation_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* A\\n  Body A\\n  ** B\\n    Body B\\n    - item\\n* C\\n  Body C\\n\" \"  ** B\\n\" \"  ** B\\n\" (38 43) (38 43) \"item\\n\" \"* A\\n  Body A\\n  ** B\\n    Body B\\n    - item\\n* C\\n  Body C\\n\")""#
     ]];
@@ -160,8 +153,6 @@ fn org_mark_narrow_unindent_navigation_combo() {
 
 #[test]
 fn org_copy_visible_clone_subtree_navigation_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Project\\n* Tail\\n\" \"* Project\\n** TODO Task\\nSCHEDULED: <2026-05-27 Wed>\\nBody task\\n*** Child\\nChild body\\n** Keep\\nKeep body\\n* Tail\\nTail body\\n** TODO Task\\nSCHEDULED: <2026-05-27 Wed>\\nBody task\\n*** Child\\nChild body\\n\" ((1 \"Project\" nil) (2 \"Task\" \"<2026-05-27 Wed>\") (3 \"Child\" nil) (2 \"Task\" \"<2026-06-03 Wed>\") (3 \"Child\" nil) (2 \"Task\" \"<2026-06-10 Wed>\") (3 \"Child\" nil) (2 \"Keep\" nil) (1 \"Tail\" nil) (2 \"Task\" \"<2026-05-27 Wed>\") (3 \"Child\" nil)) 2 \"Task\" \"* Project\\n** TODO Task\\nSCHEDULED: <2026-05-27 Wed>\\nBody task\\n*** Child\\nChild body\\n** TODO Task\\nSCHEDULED: <2026-06-03 Wed>\\nBody task\\n*** Child\\nChild body\\n** TODO Task\\nSCHEDULED: <2026-06-10 Wed>\\nBody task\\n*** Child\\nChild body\\n** Keep\\nKeep body\\n* Tail\\nTail body\\n** TODO Task\\nSCHEDULED: <2026-05-27 Wed>\\nBody task\\n*** Child\\nChild body\\n\")""#
     ]];
@@ -222,8 +213,6 @@ fn org_copy_visible_clone_subtree_navigation_combo() {
 
 #[test]
 fn org_navigation_hidden_narrow_deep_faces_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable states)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -373,8 +362,6 @@ fn org_navigation_hidden_narrow_deep_faces_combo() {
 
 #[test]
 fn org_outline_path_entry_position_level_visibility_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((1 1 \"Project\" (\"work\") \"Ada\" nil t) (6 2 \"Design\" (\"deep\") \"Ada\" nil t) (8 3 \"Frontend\" nil \"Ada\" nil t) (12 5 \"Sub component\" nil \"Ada\" nil t) (10 4 \"WAIT Component A\" nil \"Ada\" nil t) (8 3 \"Frontend\" nil \"Ada\" nil t) (14 3 \"Backend\" nil \"Ada\" nil t) 15 \"* TODO Project :work:\\n:PROPERTIES:\\n:Owner: Ada\\n:END:\\nProject body.\\n** DONE Design :deep:\\nDesign body.\\n*** TODO Frontend\\nFrontend body.\\n**** WAIT Component A\\nCompA body.\\n***** DONE Sub component\\nSub body.\\n*** TODO Backend\\nBackend body.\\n** NEXT Testing\\nTesting body.\\n* Archive :archive:\\nArchive body.\\n\")""#
     ]];
@@ -449,8 +436,6 @@ fn org_outline_path_entry_position_level_visibility_deep_state_combo() {
 
 #[test]
 fn org_navigate_up_forward_end_subtree_cycle_edit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((4 \"**** Sub 1\" 4 nil) (3 \"*** Component X\" 3 nil) (2 \"** Module A\" 2 nil) (10 \"** Module B\" 2 nil) 9 (6 \"**** Sub 2\" 4 nil) \"* Project\\n** Module A\\n*** Component X\\n**** Sub 1\\nBody sub 1.\\n**** Sub 2\\nBody sub 2.\\n*** Component Y\\nBody Y.\\n** Module B\\n*** Component Z\\nBody Z.\\n\\n** Module C\\n*** Component W\\nBody W.\\n\")""#
     ]];
@@ -514,8 +499,6 @@ fn org_navigate_up_forward_end_subtree_cycle_edit_deep() {
 
 #[test]
 fn org_navigate_fourteen_heading_tree_fold_edit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 \"*** Q1A1\" 3 nil) (6 \"*** Q1A2\" 3 nil) (2 \"** Q1A\" 2 nil) (9 \"** Q1B\" 2 nil) (10 \"*** Q1B1\" 3 nil) (13 \"*** Q1B2\" 3 nil) (26 \"*** Q2C1\" 3 nil) (1 \"* Q1\" 1 nil) \"* Q1\\n** Q1A\\n*** Q1A1\\nBody.\\n\\n*** Q1A2\\nBody.\\n\\n** Q1B\\n*** Q1B1\\nBody.\\n\\n*** Q1B2\\n*** Q1B3\\nBody.\\n\\nBody.\\n\\n* Q2\\n** Q2A\\n*** Q2A1\\nBody.\\n\\n** Q2B\\n*** Q2B1\\nBody.\\n\\n** Q2C\\n*** Q2C1\\nBody.\\n\\n\")""#
     ]];
@@ -591,8 +574,6 @@ fn org_navigate_fourteen_heading_tree_fold_edit_deep() {
 
 #[test]
 fn org_navigate_twelve_heading_tree_fold_edit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 \"*** P1A1\" 3 nil) (6 \"*** P1A2\" 3 nil) (2 \"** P1A\" 2 nil) (9 \"** P1B\" 2 nil) (10 \"*** P1B1\" 3 nil) (23 \"*** P2C1\" 3 nil) (1 \"* P1\" 1 nil) \"* P1\\n** P1A\\n*** P1A1\\nBody.\\n\\n*** P1A2\\nBody.\\n\\n** P1B\\n*** P1B1\\n*** P1B2\\nBody.\\n\\nBody.\\n\\n* P2\\n** P2A\\n*** P2A1\\nBody.\\n\\n** P2B\\n*** P2B1\\nBody.\\n\\n** P2C\\n*** P2C1\\nBody.\\n\\n\")""#
     ]];
@@ -664,8 +645,6 @@ fn org_navigate_twelve_heading_tree_fold_edit_deep() {
 
 #[test]
 fn org_navigate_ten_heading_tree_fold_edit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 \"*** T1a1\" 3 nil) (6 \"*** T1a2\" 3 nil) (2 \"** T1a\" 2 nil) (9 \"** T1b\" 2 nil) (10 \"*** T1b1\" 3 nil) (15 \"*** T2a1\" 3 nil) (1 \"* T1\" 1 nil) \"* T1\\n** T1a\\n*** T1a1\\nBody.\\n\\n*** T1a2\\nBody.\\n\\n** T1b\\n*** T1b1\\n*** T1b2\\nBody.\\n\\nBody.\\n\\n* T2\\n** T2a\\n*** T2a1\\nBody.\\n\\n** T2b\\n*** T2b1\\nBody.\\n\\n\")""#
     ]];
@@ -735,8 +714,6 @@ fn org_navigate_ten_heading_tree_fold_edit_deep() {
 
 #[test]
 fn org_navigate_complex_tree_fold_edit_show_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 \"*** R1a\" 3 nil) (6 \"*** R1b\" 3 nil) (2 \"** R1\" 2 nil) (9 \"** R2\" 2 nil) (16 \"** R3\" 2 nil) (17 \"*** R3a\" 3 nil) (2 \"** R1\" 2 nil) \"* R\\n** R1\\n*** R1a\\nBody.\\n\\n*** R1b\\nBody.\\n\\n** R2\\n*** R2a\\nBody.\\n\\n*** R2b\\n*** R2c\\nBody.\\n\\nBody.\\n\\n** R3\\n*** R3a\\nBody.\\n\\n\")""#
     ]];
@@ -802,8 +779,6 @@ fn org_navigate_complex_tree_fold_edit_show_deep() {
 
 #[test]
 fn org_navigate_multi_level_cycle_edit_fold_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 \"*** A1a\" 3 nil) (6 \"*** A1b\" 3 nil) (2 \"** A1\" 2 nil) (9 \"** A2\" 2 nil) (10 \"*** A2a\" 3 nil) (1 \"* A\" 1 nil) \"* A\\n** A1\\n*** A1a\\nBody.\\n\\n*** A1b\\nBody.\\n\\n** A2\\n*** A2b\\nBody.\\n\\n*** A2a\\nBody.\\n\\n* B\\n** B1\\n*** B1a\\nBody.\\n\\n\")""#
     ]];
@@ -866,8 +841,6 @@ fn org_navigate_multi_level_cycle_edit_fold_deep() {
 
 #[test]
 fn org_navigate_siblings_descendants_edit_fold_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 \"*** Gamma\" 3 nil) (6 \"*** Delta\" 3 nil) (2 \"** Beta\" 2 nil) (9 \"** Epsilon\" 2 nil) (10 \"*** Zeta\" 3 nil) (2 \"** Beta\" 2 nil) (1 \"* Alpha\" 1 nil) \"* Alpha\\n** Beta\\n*** Gamma\\nBody.\\n\\n*** Delta\\nBody.\\n\\n** Epsilon\\n*** Iota\\nBody.\\n\\n*** Zeta\\nBody.\\n\\n* Eta\\n** Theta\\nBody.\\n\\n\")""#
     ]];
@@ -934,8 +907,6 @@ fn org_navigate_siblings_descendants_edit_fold_deep() {
 
 #[test]
 fn org_navigate_level_jump_fold_edit_reparse_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 \"*** Component X\" 3 nil) (2 \"** Module A\" 2 nil) (9 \"** Module B\" 2 nil) (10 \"*** Component Z\" 3 nil) (13 \"* Archive\" 1 nil) (2 \"** Module A\" 2 nil) \"* Project\\n** Module A\\n*** Component X\\nBody X.\\n\\n*** Component Y\\nBody Y.\\n\\n** Module B\\n*** Component W\\nBody W.\\n\\n*** Component Z\\nBody Z.\\n\\n* Archive\\n** Old stuff\\nBody.\\n\\n\")""#
     ]];
@@ -999,8 +970,6 @@ fn org_navigate_level_jump_fold_edit_reparse_deep() {
 
 #[test]
 fn org_navigate_up_down_forward_backward_edit_fold_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((7 \"*** Gamma\" 3 nil) (4 \"** Beta\" 2 nil) (10 \"** Delta\" 2 nil) (4 \"** Beta\" 2 nil) (7 \"*** Gamma\" 3 nil) (4 \"** Beta\" 2 nil) \"* Alpha\\nBody alpha.\\n\\n** Beta\\nBody beta.\\n\\n*** Gamma\\nBody gamma.\\n\\n** Delta\\n*** Zeta\\nBody zeta.\\n\\nBody delta.\\n\\n* Epsilon\\nBody epsilon.\\n\\n\")""#
     ]];
@@ -1063,8 +1032,6 @@ fn org_navigate_up_down_forward_backward_edit_fold_deep() {
 
 #[test]
 fn org_navigate_sixteen_heading_tree_fold_edit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (invalid-function \"*** S2C1\\nBody.\\n\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

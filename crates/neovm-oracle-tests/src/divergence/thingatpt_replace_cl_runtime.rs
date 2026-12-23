@@ -4,12 +4,9 @@
 //! destructuring-bind, pcase app/cl-type/seq, and compose/decompose-string.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn bounds_of_thing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 . 6) (1 . 6))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -22,8 +19,6 @@ fn bounds_of_thing() {
 
 #[test]
 fn tap_line_sentence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"First sentence here. Second one too.\\n\" \"First sentence here. Second one too.\")""#
     ]];
@@ -38,8 +33,6 @@ fn tap_line_sentence() {
 
 #[test]
 fn tap_number_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"foo\" \"foo\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -52,8 +45,6 @@ fn tap_number_sexp() {
 
 #[test]
 fn tap_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"https://example.com\" \"foo@bar.org\" \"Visit\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -68,8 +59,6 @@ fn tap_types() {
 
 #[test]
 fn replace_case_preserve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Dog DOG dog\" \"WORLD\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-replace t) (case-fold-search t))
@@ -81,8 +70,6 @@ fn replace_case_preserve() {
 
 #[test]
 fn replace_fixedcase_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"BAR BAR BAR\" \"bar\" \"\\\\&\\\\&\\\\&\\\\&\\\\&\\\\&\" \"X\\\\\\\\&Y\")""#
     ]];
@@ -97,8 +84,6 @@ fn replace_fixedcase_literal() {
 
 #[test]
 fn replace_subexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"5:x 10:y\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(replace-regexp-in-string "\\([a-z]+\\)=\\([0-9]+\\)" "\\2:\\1" "x=5 y=10")"##,
@@ -108,8 +93,6 @@ fn replace_subexp() {
 
 #[test]
 fn subst_char_inplace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a_b_c\" \"a_b_c\" \"a_b_c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (copy-sequence "a-b-c")))
@@ -120,8 +103,6 @@ fn subst_char_inplace() {
 
 #[test]
 fn category_compose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (ascii #(\"abc\" 0 3 (composition ((3 . \"x\")))) 4 (97 98))""#
     ]];
@@ -136,8 +117,6 @@ fn category_compose() {
 
 #[test]
 fn cl_destructuring_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (error \"Malformed argument list ends with: (&rest e)\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -150,8 +129,6 @@ fn cl_destructuring_complex() {
 
 #[test]
 fn cl_labels_flet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (120 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -163,8 +140,6 @@ fn cl_labels_flet() {
 
 #[test]
 fn cl_loop_exotic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 3 5 7 9) 6 ((a 1) (b 2)) (1 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -178,8 +153,6 @@ fn cl_loop_exotic() {
 
 #[test]
 fn cl_macrolet_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 25""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -191,8 +164,6 @@ fn cl_macrolet_symbol() {
 
 #[test]
 fn pcase_app_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (error \"Unknown cl-type pattern: (cl-type string)\")""#]];
     crate::common::assert_oracle_parity_expect(

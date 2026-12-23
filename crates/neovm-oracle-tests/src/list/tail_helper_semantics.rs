@@ -4,12 +4,10 @@
 //! The ordinary cases are broadly covered elsewhere; these tests focus on
 //! negative/zero N, improper-list errors, and destructive return behavior.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_last_butlast_nbutlast_n_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((lst '(a b c d)))
   (list
@@ -41,8 +39,6 @@ fn oracle_prop_gnu_last_butlast_nbutlast_n_edge_cases() {
 
 #[test]
 fn oracle_prop_gnu_list_tail_helpers_improper_list_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((dotted '(a b . c)))
   (list
@@ -62,8 +58,6 @@ fn oracle_prop_gnu_list_tail_helpers_improper_list_errors() {
 
 #[test]
 fn oracle_prop_gnu_nbutlast_destructive_identity_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((lst (list 'a 'b 'c 'd)))
   (let ((ret (nbutlast lst 2)))

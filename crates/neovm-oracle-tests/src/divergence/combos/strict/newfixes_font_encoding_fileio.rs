@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_s5_font_spec_height_derivation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let ((fs1 (font-spec :family "Monospace" :size 14))
@@ -27,7 +25,6 @@ fn div_s5_font_spec_height_derivation() {
 
 #[test]
 fn div_s5_encode_lisp_string_ascii_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (encode-coding-string "ABC" 'windows-1252)
@@ -42,7 +39,6 @@ fn div_s5_encode_lisp_string_ascii_roundtrip() {
 
 #[test]
 fn div_s5_file_name_directory_edge_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (file-name-directory "/a/b/c")
@@ -63,7 +59,6 @@ fn div_s5_file_name_directory_edge_deep() {
 
 #[test]
 fn div_s5_loadup_smoke_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (fboundp 'car)

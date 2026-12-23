@@ -4,8 +4,6 @@
 //! polynomial operations (add, multiply), and symbolic integration of
 //! simple forms.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_symmath_differentiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement d/dx for: constants, variables, +, -, *, /, expt
     // Expressions: number | symbol | (+ e1 e2) | (* e1 e2) | (expt e n)
     let form = r#"(progn
@@ -84,8 +80,6 @@ fn oracle_prop_symmath_differentiation() {
 
 #[test]
 fn oracle_prop_symmath_simplification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplify algebraic expressions by applying rewrite rules repeatedly
     let form = r#"(progn
   (fset 'neovm--sm-simplify
@@ -157,8 +151,6 @@ fn oracle_prop_symmath_simplification() {
 
 #[test]
 fn oracle_prop_symmath_eval_with_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Evaluate symbolic expressions given an environment (alist of bindings)
     let form = r#"(progn
   (fset 'neovm--sm-eval
@@ -217,8 +209,6 @@ fn oracle_prop_symmath_eval_with_bindings() {
 
 #[test]
 fn oracle_prop_symmath_polynomial_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Polynomials represented as sorted alist: ((degree . coeff) ...)
     // e.g., 3x^2 + 2x + 1 = ((2 . 3) (1 . 2) (0 . 1))
     let form = r#"(progn
@@ -336,8 +326,6 @@ fn oracle_prop_symmath_polynomial_ops() {
 
 #[test]
 fn oracle_prop_symmath_deriv_then_simplify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full pipeline: differentiate, then simplify the result
     let form = r#"(progn
   (fset 'neovm--sm-d
@@ -428,8 +416,6 @@ fn oracle_prop_symmath_deriv_then_simplify() {
 
 #[test]
 fn oracle_prop_symmath_simple_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Symbolic integration for: constants, x, x^n, sums
     // integral(c, x) = c*x
     // integral(x, x) = x^2/2
@@ -508,8 +494,6 @@ fn oracle_prop_symmath_simple_integration() {
 
 #[test]
 fn oracle_prop_symmath_expression_tree_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute various properties of symbolic expression trees
     let form = r#"(progn
   ;; Compute depth of expression tree

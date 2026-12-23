@@ -1,12 +1,9 @@
 //! Divergence tests: motion, goto, forward/backward, end-of deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_line_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7 \"Line2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -22,8 +19,6 @@ fn divergence_line_motion() {
 
 #[test]
 fn divergence_beginning_end_of_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 12 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -38,8 +33,6 @@ fn divergence_beginning_end_of_line() {
 
 #[test]
 fn divergence_buffer_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 12 11 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +47,6 @@ fn divergence_buffer_bounds() {
 
 #[test]
 fn divergence_word_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 12 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -73,8 +64,6 @@ fn divergence_word_motion() {
 
 #[test]
 fn divergence_char_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 3 108 101)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -92,8 +81,6 @@ fn divergence_char_motion() {
 
 #[test]
 fn divergence_line_number() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 3 4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -109,8 +96,6 @@ fn divergence_line_number() {
 
 #[test]
 fn divergence_skip_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 9 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -128,8 +113,6 @@ fn divergence_skip_chars() {
 
 #[test]
 fn divergence_skip_chars_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (17 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -145,8 +128,6 @@ fn divergence_skip_chars_backward() {
 
 #[test]
 fn divergence_search_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 16 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -162,8 +143,6 @@ fn divergence_search_boundaries() {
 
 #[test]
 fn divergence_count_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

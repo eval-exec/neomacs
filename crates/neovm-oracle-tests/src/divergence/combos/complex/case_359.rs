@@ -3,11 +3,9 @@
 //! char-fold search with accented chars, auto-composition-mode.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx359_compose_region_find_composition_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((1 4 t) (1 4 t) nil (7 8 t) ((3 . \"\")) ((1 . \"\")))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29,7 +27,6 @@ fn div_cx359_compose_region_find_composition_format() {
 
 #[test]
 fn div_cx359_compose_string_find_composition_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"café\" 1 4 (composition ((3 . \"\")))) 4 (composition ((3 . \"\"))) ((3 . \"\")))""#
     ]];
@@ -46,7 +43,6 @@ fn div_cx359_compose_string_find_composition_after() {
 
 #[test]
 fn div_cx359_decompose_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (((4 . \"\")) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_cx359_decompose_region() {
 
 #[test]
 fn div_cx359_current_bidi_paragraph_direction_all_scripts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (left-to-right right-to-left right-to-left left-to-right left-to-right left-to-right)""#
     ]];
@@ -85,7 +80,6 @@ fn div_cx359_current_bidi_paragraph_direction_all_scripts() {
 
 #[test]
 fn div_cx359_bidi_explicit_direction_honored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK right-to-left""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_cx359_bidi_explicit_direction_honored() {
 
 #[test]
 fn div_cx359_char_fold_search_with_accents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +117,6 @@ fn div_cx359_char_fold_search_with_accents() {
 
 #[test]
 fn div_cx359_char_fold_to_regexp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +133,6 @@ fn div_cx359_char_fold_to_regexp_basic() {
 
 #[test]
 fn div_cx359_auto_composition_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +149,6 @@ fn div_cx359_auto_composition_mode_availability() {
 
 #[test]
 fn div_cx359_char_script_table_and_syntax_class_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +167,6 @@ fn div_cx359_char_script_table_and_syntax_class_queries() {
 
 #[test]
 fn div_cx359_composition_bidi_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -4,13 +4,10 @@
 //! around nested handlers, re-signaling, error data propagation, and
 //! interaction with `unwind-protect`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_condition_case_catches_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK caught""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case err
@@ -23,7 +20,6 @@ fn oracle_condition_case_catches_error() {
 
 #[test]
 fn oracle_condition_case_no_error_returns_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case err
@@ -36,7 +32,6 @@ fn oracle_condition_case_no_error_returns_body() {
 
 #[test]
 fn oracle_condition_case_error_data_is_cons() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case err
@@ -49,7 +44,6 @@ fn oracle_condition_case_error_data_is_cons() {
 
 #[test]
 fn oracle_condition_case_unwind_protect_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (cleanup caught)""#]];
     // Uses setq+cons instead of push (push is a cl-lib macro, not in minimal eval).
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
@@ -69,7 +63,6 @@ fn oracle_condition_case_unwind_protect_interaction() {
 
 #[test]
 fn oracle_condition_case_re_signals_when_no_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK outer-caught""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case nil
@@ -84,7 +77,6 @@ fn oracle_condition_case_re_signals_when_no_handler() {
 
 #[test]
 fn oracle_condition_case_multiple_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK generic-error""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case err

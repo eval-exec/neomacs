@@ -4,8 +4,6 @@
 //! seq-position, seq-contains-p, seq-difference, seq-intersection,
 //! seq-subseq. Tests with lists, vectors, and strings.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_seq_ext_map_indexed_and_do() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-map-indexed passes index as second arg.
     // seq-do is for side-effects only (returns nil).
     let form = r#"(let ((log nil))
@@ -45,8 +41,6 @@ fn oracle_prop_seq_ext_map_indexed_and_do() {
 
 #[test]
 fn oracle_prop_seq_ext_iteration_short_circuit_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-some, seq-every-p, and seq-find use catch/throw to stop as soon
     // as the result is known.  seq-count and seq-reduce traverse strictly
     // left-to-right through seq-doseq.
@@ -105,8 +99,6 @@ fn oracle_prop_seq_ext_iteration_short_circuit_contracts() {
 
 #[test]
 fn oracle_prop_seq_ext_let_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-let binds variables to elements of a sequence.
     let form = r#"(list
   ;; Basic list destructuring
@@ -141,8 +133,6 @@ fn oracle_prop_seq_ext_let_destructuring() {
 
 #[test]
 fn oracle_prop_seq_ext_let_setq_rest_destructuring_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-let/seq-setq build pcase `(seq ...)' patterns.  &rest is backed
     // by seq-drop, so the rest binding keeps the source sequence type.
     let form = r#"(progn
@@ -174,8 +164,6 @@ fn oracle_prop_seq_ext_let_setq_rest_destructuring_contracts() {
 
 #[test]
 fn oracle_prop_seq_ext_into_and_concatenate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-into converts a sequence to a specified type.
     // seq-concatenate concatenates sequences into a target type.
     let form = r#"(list
@@ -205,8 +193,6 @@ fn oracle_prop_seq_ext_into_and_concatenate() {
 
 #[test]
 fn oracle_prop_seq_ext_core_copy_reverse_remove_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq.el defines seq-first via seq-elt, seq-rest via seq-drop,
     // seq-copy via copy-sequence, seq-reverse preserving sequence type, and
     // seq-remove-at-position as two seq-subseq calls plus seq-concatenate.
@@ -257,8 +243,6 @@ fn oracle_prop_seq_ext_core_copy_reverse_remove_contracts() {
 
 #[test]
 fn oracle_prop_seq_ext_mapcat_type_and_error_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-mapcat is implemented as seq-map followed by seq-concatenate.
     // The mapper must therefore return sequences, and TYPE controls the final
     // seq-concatenate target type.
@@ -295,8 +279,6 @@ fn oracle_prop_seq_ext_mapcat_type_and_error_contracts() {
 
 #[test]
 fn oracle_prop_seq_ext_position_and_contains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-position returns the index of an element.
     // seq-contains-p checks if an element exists.
     let form = r#"(list
@@ -330,8 +312,6 @@ fn oracle_prop_seq_ext_position_and_contains() {
 
 #[test]
 fn oracle_prop_seq_ext_contains_obsolete_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-contains is obsolete but still part of the Elisp contract.  It
     // calls TESTFN as (TESTFN ELT ELEMENT) and returns the matching element,
     // unlike seq-contains-p which calls (TESTFN ELEMENT ELT) and returns the
@@ -372,8 +352,6 @@ fn oracle_prop_seq_ext_contains_obsolete_contracts() {
 
 #[test]
 fn oracle_prop_seq_ext_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-difference: elements in first but not second.
     // seq-intersection: elements in both.
     let form = r#"(list
@@ -407,8 +385,6 @@ fn oracle_prop_seq_ext_set_operations() {
 
 #[test]
 fn oracle_prop_seq_ext_set_operations_order_and_type_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU set operations always return lists.  seq-union de-duplicates while
     // preserving first-seen order; intersection/difference preserve elements
     // from sequence1, including duplicates.
@@ -443,8 +419,6 @@ fn oracle_prop_seq_ext_set_operations_order_and_type_contracts() {
 
 #[test]
 fn oracle_prop_seq_ext_set_equal_p_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-set-equal-p is two seq-every-p passes through seq-contains-p.
     // It ignores order and duplicates, returns canonical t/nil, and uses the
     // optional equality predicate only for containment checks.
@@ -480,8 +454,6 @@ fn oracle_prop_seq_ext_set_equal_p_contracts() {
 
 #[test]
 fn oracle_prop_seq_ext_subseq_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-subseq: comprehensive tests with lists, vectors, strings,
     // negative indices, boundary cases.
     let form = r#"(list
@@ -517,8 +489,6 @@ fn oracle_prop_seq_ext_subseq_comprehensive() {
 
 #[test]
 fn oracle_prop_seq_ext_subseq_bounds_error_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-subseq delegates strings/vectors to substring, but handles lists
     // itself.  That means list bounds produce plain errors with exact messages,
     // while string/vector bounds produce args-out-of-range.
@@ -558,8 +528,6 @@ fn oracle_prop_seq_ext_subseq_bounds_error_contracts() {
 
 #[test]
 fn oracle_prop_seq_ext_pipeline_word_frequency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Word frequency analysis pipeline using seq operations.
     // 1. Split text into words, 2. group by word, 3. count per group,
     // 4. sort by frequency descending, 5. extract top-N, 6. compute stats.
@@ -607,8 +575,6 @@ fn oracle_prop_seq_ext_pipeline_word_frequency() {
 
 #[test]
 fn oracle_prop_seq_ext_reduce_complex_accumulations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use seq-reduce to build complex structures from sequences:
     // running stats, nested transformations, transposing.
     let form = r#"(let* ((data '(4 7 2 9 1 8 3 6 5 10))

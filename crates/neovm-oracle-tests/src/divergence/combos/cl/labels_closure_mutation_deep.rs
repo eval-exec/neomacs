@@ -2,12 +2,9 @@
 //! Tests local function definitions with closures capturing mutable state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_cl_labels_mutual_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -20,8 +17,6 @@ fn deficiency_cl_labels_mutual_recursion() {
 
 #[test]
 fn deficiency_cl_labels_closure_over_mutable_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -36,8 +31,6 @@ fn deficiency_cl_labels_closure_over_mutable_var() {
 
 #[test]
 fn deficiency_cl_labels_with_buffer_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -64,8 +57,6 @@ fn deficiency_cl_labels_with_buffer_operations() {
 
 #[test]
 fn deficiency_cl_labels_higher_order_factory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -82,8 +73,6 @@ fn deficiency_cl_labels_higher_order_factory() {
 
 #[test]
 fn deficiency_cl_flet_shadowing_builtins() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-flet)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -96,8 +85,6 @@ fn deficiency_cl_flet_shadowing_builtins() {
 
 #[test]
 fn deficiency_cl_labels_nested_with_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((result nil))\n(cl-labels ((walk (lst depth)\n(cond\n((null lst) nil)\n((listp (car lst))\n(walk (car lst) (1+ depth))\n(walk (cdr lst) depth))\n(t\n(push (list (car lst) depth) result)\n(walk (cdr lst) depth)))))\n(walk '(a (b (c d)) e (f)) 0)\n(nreverse result))))",
@@ -107,8 +94,6 @@ fn deficiency_cl_labels_nested_with_accumulator() {
 
 #[test]
 fn deficiency_cl_labels_tail_accumulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -122,8 +107,6 @@ fn deficiency_cl_labels_tail_accumulation() {
 
 #[test]
 fn deficiency_cl_labels_with_hash_table_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -146,8 +129,6 @@ fn deficiency_cl_labels_with_hash_table_builder() {
 
 #[test]
 fn deficiency_cl_function_lambda_closure_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-function)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -164,8 +145,6 @@ fn deficiency_cl_function_lambda_closure_comparison() {
 
 #[test]
 fn deficiency_cl_labels_with_marker_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

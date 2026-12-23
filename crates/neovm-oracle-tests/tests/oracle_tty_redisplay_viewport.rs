@@ -22,7 +22,6 @@ use crate::common;
 #[path = "../src/tty_test_terminal.rs"]
 mod tty_test_terminal;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 use tty_test_terminal::TestTerminal;
 
 /// The ttykey semantic fixture's buffer: 1000 equal lines, the window
@@ -60,7 +59,6 @@ const VIEWPORT_SUPPORT: &str = r##"
 /// any layout.
 #[test]
 fn tty_viewport_noforce_start_near_eob_is_kept_across_a_buffer_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::with_size(40, 120);
     let form = format!(
         r##"(progn {VIEWPORT_SUPPORT}
@@ -91,7 +89,6 @@ fn tty_viewport_noforce_start_near_eob_is_kept_across_a_buffer_switch() {
 /// page's end is not evidence about the new start.
 #[test]
 fn tty_viewport_noforce_start_below_the_shown_page_is_kept_in_the_same_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::with_size(40, 120);
     let form = format!(
         r##"(progn {VIEWPORT_SUPPORT}
@@ -124,7 +121,6 @@ fn tty_viewport_noforce_start_below_the_shown_page_is_kept_in_the_same_buffer() 
 /// of the same redisplay, which then settles at 85.
 #[test]
 fn tty_size_change_functions_observe_the_window_before_its_auto_hscroll() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::with_size(40, 120);
     let form = format!(
         r##"(progn {VIEWPORT_SUPPORT}
@@ -157,7 +153,6 @@ fn tty_size_change_functions_observe_the_window_before_its_auto_hscroll() {
 /// read the recorded end.
 #[test]
 fn tty_window_end_after_a_truncated_last_row_is_the_next_line_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::with_size(40, 120);
     let form = format!(
         r##"(progn {VIEWPORT_SUPPORT}
@@ -188,7 +183,6 @@ fn tty_window_end_after_a_truncated_last_row_is_the_next_line_start() {
 /// `posn-at-point' reports the `$' glyph's own position.
 #[test]
 fn tty_positions_in_a_truncated_tail_are_visible_at_the_truncation_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::with_size(40, 120);
     let form = format!(
         r##"(progn {VIEWPORT_SUPPORT}
@@ -226,7 +220,6 @@ fn tty_positions_in_a_truncated_tail_are_visible_at_the_truncation_column() {
 /// `window-end' with UPDATE (src/window.c:1861), not here.
 #[test]
 fn tty_posn_at_point_answers_in_batch_before_the_first_redisplay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::with_size(40, 120);
     let form = format!(
         r##"(progn {VIEWPORT_SUPPORT}
@@ -264,7 +257,6 @@ fn tty_posn_at_point_answers_in_batch_before_the_first_redisplay() {
 /// `posn-at-x-y' like any other coordinate.
 #[test]
 fn tty_positions_hidden_by_hscroll_are_visible_left_of_the_text_area() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::with_size(40, 120);
     let form = format!(
         r##"(progn {VIEWPORT_SUPPORT}

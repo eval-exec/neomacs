@@ -7,11 +7,9 @@
 //! org-timestamp with dayname variants.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_datetree_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:datetree-error t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -35,7 +33,6 @@ fn strict_datetree_insertion() {
 
 #[test]
 fn strict_babel_shebang_prologue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"test\\n\" \"bar\\n\" (:result-count 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -64,7 +61,6 @@ fn strict_babel_shebang_prologue() {
 
 #[test]
 fn strict_table_copy_down() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:copy-error t) (:to-lisp ((\"a\" \"b\") (\"1\" \"2\") (\"\" \"\"))))""#
     ]];
@@ -90,7 +86,6 @@ fn strict_table_copy_down() {
 
 #[test]
 fn strict_footnote_action_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:on-def (\"1\" 12 31 \"Definition.\")) (:context-type footnote-reference) (:remaining-refs 1))""#
     ]];
@@ -126,7 +121,6 @@ fn strict_footnote_action_edge() {
 
 #[test]
 fn strict_insert_structure_template() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:template-keys (\"s\" \"e\" \"q\" \"v\" \"c\")) (:template-types (\"src\" \"example\" \"quote\" \"verse\" \"center\")) (:template-s-error t))""#
     ]];
@@ -157,7 +151,6 @@ fn strict_insert_structure_template() {
 
 #[test]
 fn strict_entities_help_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp \"* Letters\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -185,7 +178,6 @@ fn strict_entities_help_function() {
 
 #[test]
 fn strict_babel_results_scalar_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"42\" (1 2 3) (a b c) (:result-count 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -211,7 +203,6 @@ fn strict_babel_results_scalar_vector() {
 
 #[test]
 fn strict_table_formula_debugger() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:debugger-fbound t) (:recalc-result #(\"| a | b | a + b |\\n| 1 | 2 |     3 |\\n#+TBLFM: $3=$1+$2\\n\" 0 17 (face org-table) 17 18 (face org-table-row) 18 19 (face org-table) 19 20 (face org-table rear-nonsticky t display (space :relative-width 1)) 20 21 (face org-table) 21 22 (face org-table display (space :relative-width 1.001)) 22 23 (face org-table) 23 24 (face org-table rear-nonsticky t display (space :relative-width 1)) 24 25 (face org-table) 25 26 (face org-table display (space :relative-width 1.001)) 26 27 (face org-table) 27 28 (face org-table rear-nonsticky t display (space :relative-width 1)) 28 32 (face org-table) 32 33 (face org-table) 33 34 (face org-table display (space :relative-width 1.001)) 34 35 (face org-table) 35 36 (face org-table-row))) (:cell-c #(\"3\" 0 1 (face org-table))))""#
     ]];
@@ -239,7 +230,6 @@ fn strict_table_formula_debugger() {
 
 #[test]
 fn strict_element_cache_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:before-headlines 3) (:cache-reset t) (:after-headlines 4) (:after-raw (\"A\" \"B\" \"C\" \"D\")))""#
     ]];
@@ -274,7 +264,6 @@ fn strict_element_cache_reset() {
 
 #[test]
 fn strict_timestamp_dayname_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"2024-06-15 Sat\" \"2024-06-15\" \"10:30\" (:range-type active-range :year-start 2024 :year-end 2024) (:inactive-type inactive))""#
     ]];
@@ -305,7 +294,6 @@ fn strict_timestamp_dayname_variants() {
 
 #[test]
 fn strict_babel_ref_resolve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:ref-resolved t :ref-type cons)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -325,7 +313,6 @@ fn strict_babel_ref_resolve() {
 
 #[test]
 fn strict_org_table_export_to_csv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:to-lisp ((\"a\" \"b\" \"c\") (\"1\" \"2\" \"3\") (\"4\" \"5\" \"6\"))) (:export-fbound t) (:cell-count 9) (:row-count 3))""#
     ]];

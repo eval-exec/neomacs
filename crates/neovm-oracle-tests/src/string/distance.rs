@@ -1,13 +1,9 @@
 //! Oracle parity tests for `string-distance`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_distance_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     // identical
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(

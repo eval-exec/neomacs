@@ -5,11 +5,8 @@
 //! pinpoints which folds Neomacs's char-fold table is missing.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_char_fold_diacritic_lowercase_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'char-fold)
 (let ((pairs '((?a . "ä") (?e . "é") (?i . "ï") (?o . "ö") (?u . "ü")
@@ -32,7 +29,6 @@ fn div_v8_char_fold_diacritic_lowercase_matrix() {
 
 #[test]
 fn div_v8_char_fold_diacritic_uppercase_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'char-fold)
 (let ((pairs '((?A . "Ä") (?E . "É") (?I . "Ï") (?O . "Ö") (?U . "Ü")
@@ -54,7 +50,6 @@ fn div_v8_char_fold_diacritic_uppercase_matrix() {
 
 #[test]
 fn div_v8_char_fold_combining_mark_decompose_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'char-fold)
 (let ((combining-pairs '((?a . "ä") (?e . "é") (?o . "ö")

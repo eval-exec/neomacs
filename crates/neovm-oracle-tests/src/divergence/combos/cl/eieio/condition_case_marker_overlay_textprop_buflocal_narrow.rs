@@ -2,12 +2,9 @@
 //! Tests deeply nested condition-case with EIEIO objects mediating error recovery state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_condition_case_nested_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -93,8 +90,6 @@ fn combo_eieio_condition_case_nested_error_recovery() {
 
 #[test]
 fn combo_eieio_condition_case_buffer_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -172,8 +167,6 @@ fn combo_eieio_condition_case_buffer_bounds() {
 
 #[test]
 fn combo_eieio_condition_case_user_signal_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Invalid error symbol\" my-error-b)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -251,8 +244,6 @@ fn combo_eieio_condition_case_user_signal_chain() {
 
 #[test]
 fn combo_eieio_condition_case_overlay_marker_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable m)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -314,8 +305,6 @@ fn combo_eieio_condition_case_overlay_marker_recovery() {
 
 #[test]
 fn combo_eieio_condition_case_text_prop_corruption_guard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable m)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

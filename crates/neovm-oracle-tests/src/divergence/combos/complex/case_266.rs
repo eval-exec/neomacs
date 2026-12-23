@@ -2,11 +2,9 @@
 //! `face` underline/box/stipple/inverse-video attribute variants deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx266_benchmark_run_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx266_benchmark_run_availability() {
 
 #[test]
 fn div_cx266_benchmark_run_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -41,7 +38,6 @@ fn div_cx266_benchmark_run_basic() {
 
 #[test]
 fn div_cx266_face_underline_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (t (:color \"red\" :style wave) (:color \"blue\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -62,7 +58,6 @@ fn div_cx266_face_underline_variants() {
 
 #[test]
 fn div_cx266_face_box_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1 (:color \"red\" :line-width 2) (:color \"blue\" :line-width (2 . 2) :style released-button))""#
     ]];
@@ -84,7 +79,6 @@ fn div_cx266_face_box_variants() {
 
 #[test]
 fn div_cx266_face_inverse_video_and_stipple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -100,7 +94,6 @@ fn div_cx266_face_inverse_video_and_stipple() {
 
 #[test]
 fn div_cx266_face_inherit_nil_explicit_disable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +112,6 @@ fn div_cx266_face_inherit_nil_explicit_disable() {
 
 #[test]
 fn div_cx266_face_all_attributes_complete_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:family . \"default\") (:height . 1) (:weight . normal) (:slant . normal) (:underline) (:inverse-video) (:stipple))""#
     ]];
@@ -140,7 +132,6 @@ fn div_cx266_face_all_attributes_complete_query() {
 
 #[test]
 fn div_cx266_face_foreground_background_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"unspecified-fg\" \"unspecified-bg\" unspecified unspecified)""#
     ]];
@@ -158,7 +149,6 @@ fn div_cx266_face_foreground_background_query() {
 
 #[test]
 fn div_cx266_face_id_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +167,6 @@ fn div_cx266_face_id_consistency() {
 
 #[test]
 fn div_cx266_face_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -1,12 +1,9 @@
 //! Divergence tests: EIEIO dispatch + buffer local + hash + cl-struct deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_cl_defgeneric_multiple_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (60 t 90 t 150 t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -39,8 +36,6 @@ fn divergence_cl_defgeneric_multiple_dispatch() {
 
 #[test]
 fn divergence_eieio_slot_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -79,8 +74,6 @@ fn divergence_eieio_slot_with_undo() {
 
 #[test]
 fn divergence_cl_struct_nested_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -120,8 +113,6 @@ fn divergence_cl_struct_nested_undo() {
 
 #[test]
 fn divergence_hash_table_eql_eq_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (found-sym t found-num t nil nil found-sym t nil t t t nil)""#
     ]];
@@ -155,8 +146,6 @@ fn divergence_hash_table_eql_eq_identity() {
 
 #[test]
 fn divergence_closure_over_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (error \"Attempting to set a non-symbol: 'my-test-val\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -180,8 +169,6 @@ fn divergence_closure_over_buffer_local() {
 
 #[test]
 fn divergence_advice_filter_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (30 t 10 t (\"after:15\" \"before:15\") 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -210,8 +197,6 @@ fn divergence_advice_filter_chain() {
 
 #[test]
 fn divergence_cl_flet_labels_interplay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-flet)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -231,8 +216,6 @@ fn divergence_cl_flet_labels_interplay() {
 
 #[test]
 fn divergence_nested_condition_case_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"AAAA-XXXBBBB-CCCC-DDDD\" 0 3 (zone a) 8 11 (zone b) 13 16 (zone c) 18 21 (zone d)) #(\"AAAA-BBBB-CCCC-DDDD\" 0 3 (zone a) 5 8 (zone b) 10 13 (zone c) 15 18 (zone d)) t t a t b t c t d t all t)""#
     ]];
@@ -273,8 +256,6 @@ fn divergence_nested_condition_case_with_undo() {
 
 #[test]
 fn divergence_propertized_string_concat_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"GOODBYE WORLD\" 7 8 (separator t) 8 13 (face italic)) #(\"HELLO WORLD\" 0 5 (face bold) 5 6 (separator t) 6 11 (face italic)) t bold t t t italic t t t)""#
     ]];
@@ -309,8 +290,6 @@ fn divergence_propertized_string_concat_undo() {
 
 #[test]
 fn divergence_multibyte_propertized_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 23 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

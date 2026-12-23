@@ -5,12 +5,9 @@
 //! tokenization, two-digit year rules, timezone parsing, and malformed input.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_parse_time_tokenize_and_rfc_dates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'parse-time)
@@ -30,8 +27,6 @@ fn oracle_prop_parse_time_tokenize_and_rfc_dates() {
 
 #[test]
 fn oracle_prop_parse_time_iso8601_variants_and_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'parse-time)
@@ -53,8 +48,6 @@ fn oracle_prop_parse_time_iso8601_variants_and_encoding() {
 
 #[test]
 fn oracle_prop_parse_time_two_digit_years_times_and_zones() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'parse-time)
@@ -77,8 +70,6 @@ fn oracle_prop_parse_time_two_digit_years_times_and_zones() {
 
 #[test]
 fn oracle_prop_parse_time_malformed_and_partial_inputs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'parse-time)

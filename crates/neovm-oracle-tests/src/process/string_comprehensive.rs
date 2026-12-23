@@ -5,8 +5,6 @@
 //! concat + substring + string-to-number chains, case conversion
 //! pipelines, and multi-byte string operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_process_string_match_replace_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((input "Date: 2025-12-31, Author: JohnDoe, Rev: 42")
        ;; Extract date components
@@ -53,8 +49,6 @@ fn oracle_prop_process_string_match_replace_pipeline() {
 
 #[test]
 fn oracle_prop_process_string_nested_group_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((input "func(arg1, arg2, arg3)")
        ;; Extract function name and arg list
@@ -89,8 +83,6 @@ fn oracle_prop_process_string_nested_group_extraction() {
 
 #[test]
 fn oracle_prop_process_string_split_mapconcat_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((csv "alice,30,engineer;bob,25,designer;carol,35,manager")
        ;; Split by rows
@@ -134,8 +126,6 @@ fn oracle_prop_process_string_split_mapconcat_transform() {
 
 #[test]
 fn oracle_prop_process_string_format_all_specifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; %s - string representation
@@ -192,8 +182,6 @@ fn oracle_prop_process_string_format_all_specifiers() {
 
 #[test]
 fn oracle_prop_process_string_concat_substring_number_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((parts '("192" "168" "1" "100"))
        ;; Build IP address string
@@ -235,8 +223,6 @@ fn oracle_prop_process_string_concat_substring_number_chain() {
 
 #[test]
 fn oracle_prop_process_string_case_conversion_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((input "the quick BROWN fox Jumps OVER the Lazy Dog")
        ;; Title case: capitalize each word
@@ -281,8 +267,6 @@ fn oracle_prop_process_string_case_conversion_pipeline() {
 
 #[test]
 fn oracle_prop_process_string_multi_pass_regexp_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((input "  Hello,   World!   How   are    you?  ")
        ;; Step 1: trim leading/trailing whitespace
@@ -320,8 +304,6 @@ fn oracle_prop_process_string_multi_pass_regexp_replace() {
 
 #[test]
 fn oracle_prop_process_string_format_padding_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Right-aligned strings with width
@@ -362,8 +344,6 @@ fn oracle_prop_process_string_format_padding_precision() {
 
 #[test]
 fn oracle_prop_process_string_tokenizer_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((input "  foo = 123 + bar * 45.6 - \"hello world\" ")
        (pos 0)
@@ -404,8 +384,6 @@ fn oracle_prop_process_string_tokenizer_loop() {
 
 #[test]
 fn oracle_prop_process_string_multibyte_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((ascii "Hello")
        (latin "cafe\u0301")

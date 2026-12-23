@@ -5,12 +5,9 @@
 //! for narrowed `point-min` / `point-max`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_narrow_to_region_swaps_reversed_bounds_and_widen_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "0123456789")
@@ -29,8 +26,6 @@ fn oracle_narrow_to_region_swaps_reversed_bounds_and_widen_restores() {
 
 #[test]
 fn oracle_narrow_to_region_clamps_point_to_new_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "0123456789")
@@ -51,8 +46,6 @@ fn oracle_narrow_to_region_clamps_point_to_new_bounds() {
 
 #[test]
 fn oracle_narrow_to_region_out_of_range_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc")
@@ -76,8 +69,6 @@ fn oracle_narrow_to_region_out_of_range_error_payloads() {
 
 #[test]
 fn oracle_point_min_max_markers_reflect_current_restriction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -101,8 +92,6 @@ fn oracle_point_min_max_markers_reflect_current_restriction() {
 
 #[test]
 fn oracle_goto_char_clips_point_but_returns_requested_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "0123456789")
@@ -123,8 +112,6 @@ fn oracle_goto_char_clips_point_but_returns_requested_position() {
 
 #[test]
 fn oracle_goto_char_marker_uses_marker_position_and_type_checks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "0123456789")

@@ -16,8 +16,6 @@
 //! Regenerate the expectations from GNU only:
 //! `NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1 cargo nextest run -p neovm-oracle-tests -E 'test(variable_cache_tier)'`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// The Neomacs configurations every form must answer identically under.
 const KNOB_MATRIX: &[&[(&str, &str)]] = &[
     &[],
@@ -41,7 +39,6 @@ const KNOB_MATRIX: &[&[(&str, &str)]] = &[
 /// is killed; `make-variable-buffer-local` auto-creates on the first `setq`.
 #[test]
 fn oracle_bytecode_reads_and_setqs_of_buffer_local_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar vco-loc 1)
@@ -100,7 +97,6 @@ fn oracle_bytecode_reads_and_setqs_of_buffer_local_variables() {
 /// auto-created local).
 #[test]
 fn oracle_bytecode_let_of_buffer_local_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar vco-l 1)
@@ -165,7 +161,6 @@ fn oracle_bytecode_let_of_buffer_local_variables() {
 /// unbind of a binding made before the watcher was added.
 #[test]
 fn oracle_bytecode_var_ops_notify_watchers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar vco-w 1)
@@ -205,7 +200,6 @@ fn oracle_bytecode_var_ops_notify_watchers() {
 /// buffer has no local value and its local value when it has one.
 #[test]
 fn oracle_bytecode_var_ops_on_forwarded_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defun vco-opaque () nil)
@@ -264,7 +258,6 @@ fn oracle_bytecode_var_ops_on_forwarded_variables() {
 /// variable.
 #[test]
 fn oracle_bytecode_var_ops_on_void_and_aliased_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defun vco-opaque () nil)
@@ -302,7 +295,6 @@ fn oracle_bytecode_var_ops_on_void_and_aliased_variables() {
 /// `constrain-to-field`).
 #[test]
 fn oracle_buffer_local_defvar_lisp_builtin_readers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
        (dired-dir (expand-file-name "dired-local" dir))
        (load-dir (expand-file-name "load-local" dir)))
@@ -394,7 +386,6 @@ fn oracle_buffer_local_defvar_lisp_builtin_readers() {
 /// and `standard-display-table` in `current-column`).
 #[test]
 fn oracle_bufferless_guardrail_upgraded_builtin_readers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((r-char-equal
          (list
            (with-temp-buffer (setq case-fold-search t) (char-equal ?a ?A))

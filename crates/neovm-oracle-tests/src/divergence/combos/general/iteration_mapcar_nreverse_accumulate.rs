@@ -2,12 +2,9 @@
 //! Tests iteration patterns with accumulation and side effects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_dolist_with_buffer_insert_and_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -29,8 +26,6 @@ fn deficiency_dolist_with_buffer_insert_and_collect() {
 
 #[test]
 fn deficiency_dotimes_with_vector_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 9 25 81 10 (0 1 4 9 16 25 36 49 64 81))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((v (make-vector 10 nil)))\n(dotimes (i 10)\n(aset v i (* i i)))\n(list (aref v 0) (aref v 3) (aref v 5) (aref v 9)\n(length v)\n(append v nil))))",
@@ -40,8 +35,6 @@ fn deficiency_dotimes_with_vector_building() {
 
 #[test]
 fn deficiency_mapc_with_side_effects_on_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -58,8 +51,6 @@ fn deficiency_mapc_with_side_effects_on_hash() {
 
 #[test]
 fn deficiency_mapcar_with_index_via_number_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-mapcar)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -73,8 +64,6 @@ fn deficiency_mapcar_with_index_via_number_sequence() {
 
 #[test]
 fn deficiency_nreverse_build_pattern_with_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"[one]\" \"[two]\" \"[three]\" \"[four]\" \"[five]\") \"[one] [two] [three] [four] [five]\")""#
     ]];
@@ -92,8 +81,6 @@ fn deficiency_nreverse_build_pattern_with_strings() {
 
 #[test]
 fn deficiency_nested_dolist_matrix_build() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((0 1 2 3) (4 5 6 7) (8 9 10 11))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -110,8 +97,6 @@ fn deficiency_nested_dolist_matrix_build() {
 
 #[test]
 fn deficiency_mapcan_with_filter_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-mapcan)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -125,8 +110,6 @@ fn deficiency_mapcan_with_filter_pattern() {
 
 #[test]
 fn deficiency_reduce_with_custom_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-reduce)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -140,8 +123,6 @@ fn deficiency_reduce_with_custom_accumulator() {
 
 #[test]
 fn deficiency_dolist_with_hash_table_keys_and_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -164,8 +145,6 @@ fn deficiency_dolist_with_hash_table_keys_and_buffer() {
 
 #[test]
 fn deficiency_mapcar_over_string_with_char_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function map)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

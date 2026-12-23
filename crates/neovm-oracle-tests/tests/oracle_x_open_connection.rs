@@ -15,11 +15,9 @@
 #![cfg(unix)]
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_x_open_connection_nil_display_is_wrong_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(condition-case err
              (x-open-connection nil)
@@ -30,7 +28,6 @@ fn oracle_x_open_connection_nil_display_is_wrong_type() {
 
 #[test]
 fn oracle_x_open_connection_checks_xrm_string_before_opening() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(condition-case err
              (x-open-connection ":987" 42)
@@ -41,7 +38,6 @@ fn oracle_x_open_connection_checks_xrm_string_before_opening() {
 
 #[test]
 fn oracle_x_open_connection_active_arm_checks_display_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
             (setq initial-window-system 'x)
@@ -66,7 +62,6 @@ fn oracle_x_open_connection_active_arm_checks_display_string() {
 
 #[test]
 fn oracle_x_open_connection_active_arm_refuses_unopenable_display_for_both_must_succeed_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
             (setq initial-window-system 'x)

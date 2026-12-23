@@ -3,11 +3,9 @@
 //! most-positive-fixnum boundary, expt chains.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx173_fixnum_bignum_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (0 0 2305843009213693952 -2305843009213693953 4611686018427387902 -4611686018427387904 0 4611686018427387904 18446744073709551616)""#
     ]];
@@ -30,7 +28,6 @@ fn div_cx173_fixnum_bignum_boundary() {
 
 #[test]
 fn div_cx173_float_precision_overflow_underflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1e+308 1.0e+INF 1e-308 0.0 1.0e+INF -1.0e+INF -0.0e+NaN 1.0 0.0)""#
     ]];
@@ -52,7 +49,6 @@ fn div_cx173_float_precision_overflow_underflow() {
 
 #[test]
 fn div_cx173_signed_zero_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t t nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +67,6 @@ fn div_cx173_signed_zero_predicates() {
 
 #[test]
 fn div_cx173_ratio_arithmetic_no_overflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +87,6 @@ fn div_cx173_ratio_arithmetic_no_overflow() {
 
 #[test]
 fn div_cx173_expt_chains_int_vs_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1 2 18446744073709551616 340282366920938463463374607431768211456 115792089237316195423570985008687907853269984665640564039457584007913129639936 1.4142135623730951 0.5 0.7071067811865476 100000000000000000000 1e-20 1 0 1)""#
     ]];
@@ -118,7 +112,6 @@ fn div_cx173_expt_chains_int_vs_float() {
 
 #[test]
 fn div_cx173_floor_ceiling_round_with_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 -3 3 -2 2 4 -2 -4 2 -2 2.0 3.0 2.0 2.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +136,6 @@ fn div_cx173_floor_ceiling_round_with_negative() {
 
 #[test]
 fn div_cx173_modulo_with_negative_divisor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 -1 1 -1 1 2 -2 -1 1.5 1.5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +156,6 @@ fn div_cx173_modulo_with_negative_divisor() {
 
 #[test]
 fn div_cx173_bignum_factorial_via_reduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-reduce)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -179,7 +170,6 @@ fn div_cx173_bignum_factorial_via_reduction() {
 
 #[test]
 fn div_cx173_bignum_arithmetic_with_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"115792089237316195423570985008687907853269984665640564039457584007913129639936\" \"10000000000000000000000000000000000000000000000000000000000000000\" \"20000000000000000000000000000000000000000000000000000000000000000000000000000000000000\" \"10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\" 78)""#
     ]];
@@ -198,7 +188,6 @@ fn div_cx173_bignum_arithmetic_with_format() {
 
 #[test]
 fn div_cx173_ash_overflow_to_bignum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (0 4611686018427387902 2361183241434822605824 42535295865117307914475081855261474816 0 0 -1 -1)""#
     ]];
@@ -220,7 +209,6 @@ fn div_cx173_ash_overflow_to_bignum() {
 
 #[test]
 fn div_cx173_float_formatting_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"3.141593\" \"3.14\" \"3.1415926536\" \"3.141593e+00\" \"3.14159\" \"1e-09\" \"1e+09\")""#
     ]];
@@ -240,7 +228,6 @@ fn div_cx173_float_formatting_precision() {
 
 #[test]
 fn div_cx173_number_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 355/113)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

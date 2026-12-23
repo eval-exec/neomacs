@@ -22,7 +22,6 @@
 
 use crate::common::OracleMode;
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::run_neovm_eval;
 use crate::common::run_oracle_eval;
 use expect_test::expect;
@@ -149,7 +148,6 @@ fn late_read_probe(delay: &str) -> String {
 /// but it loses the token here.
 #[test]
 fn pty_output_read_immediately_is_host_keyed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect![[
         r#""OK \"status=exit buffer=\\\"hello-token<NL><NL>Process neo-pty-probe finished<NL>\\\"\"""#
     ]];
@@ -246,7 +244,6 @@ fn pty_output_read_immediately_is_host_keyed() {
 /// the Darwin drain. Both rows are GNU's, one per host.
 #[test]
 fn pty_output_read_after_darwin_drain_is_host_keyed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = if cfg!(target_os = "macos") {
         expect![[r#""OK \"status=exit buffer=\\\"<NL>Process neo-pty-probe finished<NL>\\\"\"""#]]
     } else {
@@ -391,7 +388,6 @@ fn child_status_probe(extra_wait: &str) -> String {
 }
 
 fn assert_child_status_probe(extra_wait: &str) {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = child_status_probe(extra_wait);
     match OracleMode::from_env() {
         OracleMode::Snapshot => observe_child_probe(&form, ChildProbeEditor::Neo).assert_output(),

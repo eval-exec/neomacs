@@ -5,8 +5,6 @@
 //! `cl-next-method-p`, multiple dispatch, method combination,
 //! `cl-no-applicable-method`, default methods, and method redefinition.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_generic_function_basic_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 
@@ -66,8 +62,6 @@ fn oracle_prop_generic_function_basic_dispatch() {
 
 #[test]
 fn oracle_prop_generic_function_eql_specializer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 
@@ -109,8 +103,6 @@ fn oracle_prop_generic_function_eql_specializer() {
 
 #[test]
 fn oracle_prop_generic_function_head_specializer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 
@@ -157,8 +149,6 @@ fn oracle_prop_generic_function_head_specializer() {
 
 #[test]
 fn oracle_prop_generic_function_before_after_qualifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 
@@ -214,8 +204,6 @@ fn oracle_prop_generic_function_before_after_qualifiers() {
 
 #[test]
 fn oracle_prop_generic_function_around_call_next_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 
@@ -263,8 +251,6 @@ fn oracle_prop_generic_function_around_call_next_method() {
 
 #[test]
 fn oracle_prop_generic_function_multiple_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 
@@ -314,8 +300,6 @@ fn oracle_prop_generic_function_multiple_dispatch() {
 
 #[test]
 fn oracle_prop_generic_function_default_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 
@@ -348,8 +332,6 @@ fn oracle_prop_generic_function_default_method() {
 
 #[test]
 fn oracle_prop_generic_function_no_applicable_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 
@@ -387,8 +369,6 @@ fn oracle_prop_generic_function_no_applicable_method() {
 
 #[test]
 fn oracle_prop_generic_function_method_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 
@@ -420,8 +400,6 @@ fn oracle_prop_generic_function_method_redefinition() {
 
 #[test]
 fn oracle_prop_generic_function_full_method_combination_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-generic)
 

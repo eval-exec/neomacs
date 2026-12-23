@@ -3,11 +3,8 @@
 //! advice-mapc enumeration, and advice-remove isolation.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_advice_around_before_after_order_log() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defvar probe-adv-log nil)
@@ -38,7 +35,6 @@ fn div_v8_advice_around_before_after_order_log() {
 
 #[test]
 fn div_v8_advice_mapc_filter_after_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defun probe-adv-mapc-target () 'orig)
@@ -65,7 +61,6 @@ fn div_v8_advice_mapc_filter_after_remove() {
 
 #[test]
 fn div_v8_advice_filter_interpret_args_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defun probe-adv-flt (x y) (list 'result x y))

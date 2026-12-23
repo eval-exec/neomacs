@@ -2,10 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{
-    assert_oracle_parity, assert_oracle_parity_with_shared_tempdir,
-    return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_oracle_parity, assert_oracle_parity_with_shared_tempdir};
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-agenda-list
@@ -13,7 +10,6 @@ use crate::common::{
 
 #[test]
 fn uf25_agenda_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r##"(let* ((file (expand-file-name "test.org" (getenv "NEOVM_ORACLE_TEST_TMPDIR")))
@@ -34,7 +30,6 @@ fn uf25_agenda_list() {
 
 #[test]
 fn uf25_todo_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r##"(let* ((file (expand-file-name "test.org" (getenv "NEOVM_ORACLE_TEST_TMPDIR")))
@@ -55,7 +50,6 @@ fn uf25_todo_list() {
 
 #[test]
 fn uf25_tags_view() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r##"(let* ((file (expand-file-name "test.org" (getenv "NEOVM_ORACLE_TEST_TMPDIR")))
@@ -76,7 +70,6 @@ fn uf25_tags_view() {
 
 #[test]
 fn uf25_search_view() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r##"(let* ((file (expand-file-name "test.org" (getenv "NEOVM_ORACLE_TEST_TMPDIR")))
@@ -97,7 +90,6 @@ fn uf25_search_view() {
 
 #[test]
 fn uf25_agenda_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:all 0) (:todo 0) (:done 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -119,7 +111,6 @@ fn uf25_agenda_filter() {
 
 #[test]
 fn uf25_agenda_todos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"T1\" \"D1\" \"T2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -138,7 +129,6 @@ fn uf25_agenda_todos() {
 
 #[test]
 fn uf25_agenda_deadlines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -158,7 +148,6 @@ fn uf25_agenda_deadlines() {
 
 #[test]
 fn uf25_agenda_scheduled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -178,7 +167,6 @@ fn uf25_agenda_scheduled() {
 
 #[test]
 fn uf25_agenda_timestamps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((active 2026 15) (inactive 2026 20) (active-range 2026 25))""#
     ]];
@@ -200,7 +188,6 @@ fn uf25_agenda_timestamps() {
 
 #[test]
 fn uf25_agenda_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((2026 15 2026 20))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -222,7 +209,6 @@ fn uf25_agenda_blocks() {
 
 #[test]
 fn uf25_agenda_sexps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"%%(diary-anniversary 1 1 2000)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -240,7 +226,6 @@ fn uf25_agenda_sexps() {
 
 #[test]
 fn uf25_appt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"No event to add\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -259,7 +244,6 @@ fn uf25_appt() {
 
 #[test]
 fn uf25_restriction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (void-variable org-agenda-restrict-lock-current)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -283,7 +267,6 @@ fn uf25_restriction() {
 
 #[test]
 fn uf25_restriction_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (void-variable org-agenda-restrict-lock-current)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -305,7 +288,6 @@ fn uf25_restriction_remove() {
 
 #[test]
 fn uf25_prepare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H\\nBody\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -323,7 +305,6 @@ fn uf25_prepare() {
 
 #[test]
 fn uf25_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -343,7 +324,6 @@ fn uf25_format() {
 
 #[test]
 fn uf25_finalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* TODO T1\\n* DONE D1\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -363,7 +343,6 @@ fn uf25_finalize() {
 
 #[test]
 fn uf25_filter_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* TODO T1\\n* DONE D1\\n* TODO T2\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -383,7 +362,6 @@ fn uf25_filter_mark() {
 
 #[test]
 fn uf25_filter_apply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* TODO T1\\n* DONE D1\\n* TODO T2\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -403,7 +381,6 @@ fn uf25_filter_apply() {
 
 #[test]
 fn uf25_redo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* TODO T1\\n* DONE D1\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -423,7 +400,6 @@ fn uf25_redo() {
 
 #[test]
 fn uf25_quit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -443,7 +419,6 @@ fn uf25_quit() {
 
 #[test]
 fn uf25_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

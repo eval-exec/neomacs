@@ -6,15 +6,10 @@
 //! `nl_langinfo (_NL_PAPER_WIDTH)` and `_NL_PAPER_HEIGHT` when glibc provides
 //! them, and `nil` otherwise.
 
-use crate::common::{
-    assert_oracle_parity, assert_oracle_parity_expect,
-    return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_oracle_parity, assert_oracle_parity_expect};
 
 #[test]
 fn oracle_locale_info_paper_follows_c_locale() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Live parity against GNU Emacs 31.1 in the same locale environment:
     if crate::common::oracle_mode_runs_live_gnu() {
         assert_oracle_parity("(locale-info 'paper)");

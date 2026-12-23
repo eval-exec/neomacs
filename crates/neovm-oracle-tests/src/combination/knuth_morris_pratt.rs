@@ -3,8 +3,6 @@
 //! returning all match positions, overlapping matches, single character
 //! patterns, empty pattern handling, and performance on repeated patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_kmp_failure_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute the KMP failure (partial match) table and verify for various patterns
     let form = r#"(progn
   ;; Build the failure function table for a pattern string.
@@ -78,8 +74,6 @@ fn oracle_prop_kmp_failure_function() {
 
 #[test]
 fn oracle_prop_kmp_search_all_occurrences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full KMP search: find all positions where pattern occurs in text
     let form = r#"(progn
   (fset 'neovm--kmp2-build-fail
@@ -169,8 +163,6 @@ fn oracle_prop_kmp_search_all_occurrences() {
 
 #[test]
 fn oracle_prop_kmp_overlapping_matches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // KMP should find overlapping matches because failure function backtracks
     let form = r#"(progn
   (fset 'neovm--kmp3-build-fail
@@ -242,8 +234,6 @@ fn oracle_prop_kmp_overlapping_matches() {
 
 #[test]
 fn oracle_prop_kmp_single_char_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Single character patterns should work correctly (degenerate case)
     let form = r#"(progn
   (fset 'neovm--kmp4-build-fail
@@ -315,8 +305,6 @@ fn oracle_prop_kmp_single_char_pattern() {
 
 #[test]
 fn oracle_prop_kmp_empty_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Empty pattern: by convention matches at every position (0..n)
     let form = r#"(progn
   (fset 'neovm--kmp5-search
@@ -391,8 +379,6 @@ fn oracle_prop_kmp_empty_pattern() {
 
 #[test]
 fn oracle_prop_kmp_repeated_patterns_performance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // KMP handles worst-case inputs (like "AAAA...A" with pattern "AAB")
     // efficiently due to failure function. Verify correctness on such inputs.
     let form = r#"(progn
@@ -483,8 +469,6 @@ fn oracle_prop_kmp_repeated_patterns_performance() {
 
 #[test]
 fn oracle_prop_kmp_case_insensitive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement case-insensitive KMP by downcasing both text and pattern
     let form = r#"(progn
   (fset 'neovm--kmp7-build-fail

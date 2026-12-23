@@ -1,8 +1,6 @@
 //! Advanced oracle parity tests for the advice system: multiple advisors,
 //! ordering, :around with funcall, memoization, and error handling chains.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_advice_advanced_multiple_before_advisors_lifo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two :before advisors added in sequence; last added runs first (LIFO)
     let form = r#"(progn
       (defvar neovm--adv-log nil)
@@ -44,8 +40,6 @@ fn oracle_prop_advice_advanced_multiple_before_advisors_lifo() {
 
 #[test]
 fn oracle_prop_advice_advanced_before_after_around_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (defvar neovm--adv-log2 nil)
       (fset 'neovm--adv-tgt2
@@ -91,8 +85,6 @@ fn oracle_prop_advice_advanced_before_after_around_combined() {
 
 #[test]
 fn oracle_prop_advice_advanced_remove_and_member_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (fset 'neovm--adv-tgt3 (lambda (x) x))
       (fset 'neovm--adv-fn3a (lambda (&rest _) nil))
@@ -127,8 +119,6 @@ fn oracle_prop_advice_advanced_remove_and_member_lifecycle() {
 
 #[test]
 fn oracle_prop_advice_advanced_around_funcall_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (fset 'neovm--adv-tgt4 (lambda (x) (* x 3)))
       ;; Pass-through: calls original unchanged
@@ -173,8 +163,6 @@ fn oracle_prop_advice_advanced_around_funcall_patterns() {
 
 #[test]
 fn oracle_prop_advice_advanced_override_replaces_then_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (fset 'neovm--adv-tgt5 (lambda (x) (+ x 1)))
       (fset 'neovm--adv-override5 (lambda (&rest _) 'overridden))
@@ -198,8 +186,6 @@ fn oracle_prop_advice_advanced_override_replaces_then_restores() {
 
 #[test]
 fn oracle_prop_advice_advanced_logging_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (defvar neovm--adv-trace nil)
       (fset 'neovm--adv-add
@@ -247,8 +233,6 @@ fn oracle_prop_advice_advanced_logging_system() {
 
 #[test]
 fn oracle_prop_advice_advanced_memoization_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (defvar neovm--adv-memo-cache (make-hash-table :test 'equal))
       (defvar neovm--adv-memo-call-count 0)
@@ -293,8 +277,6 @@ fn oracle_prop_advice_advanced_memoization_wrapper() {
 
 #[test]
 fn oracle_prop_advice_advanced_error_handling_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
       (defvar neovm--adv-err-log nil)
       (fset 'neovm--adv-divide

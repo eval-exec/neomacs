@@ -3,11 +3,8 @@
 //! and condition-variable-signal without wait.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_mutex_with_mutex_acquire_release_owner() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let ((m (make-mutex "probe-mutex")))
@@ -26,7 +23,6 @@ fn div_v8_mutex_with_mutex_acquire_release_owner() {
 
 #[test]
 fn div_v8_condition_variable_signal_notify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let* ((m (make-mutex "probe-cv-mutex"))
@@ -45,7 +41,6 @@ fn div_v8_condition_variable_signal_notify() {
 
 #[test]
 fn div_v8_mutex_unlock_without_lock_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let ((m (make-mutex "probe-unlock-err")))

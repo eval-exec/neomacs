@@ -1,12 +1,9 @@
 //! Divergence tests: file-name + directory + path + expand combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_file_name_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"/home/user/\" t \"file.txt\" t \"test\" t \"test\" t \"el\" t nil t)""#
     ]];
@@ -30,8 +27,6 @@ fn divergence_file_name_operations() {
 
 #[test]
 fn divergence_expand_file_name_relative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -51,8 +46,6 @@ fn divergence_expand_file_name_relative() {
 
 #[test]
 fn divergence_directory_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"/home/user\" t \"/home/user\" t \"/home/user/\" t \"/home/user/\" t)""#
     ]];
@@ -72,8 +65,6 @@ fn divergence_directory_file_name() {
 
 #[test]
 fn divergence_file_name_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"/a/b/file.txt\" t \"/a/b/file.txt\" t \"/tmp/sub/file.txt\" t)""#
     ]];
@@ -91,8 +82,6 @@ fn divergence_file_name_concat() {
 
 #[test]
 fn divergence_path_split_components() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"home\" \"user\" \"docs\" \"file.txt\") t t \"file.txt\" t)""#
     ]];
@@ -110,8 +99,6 @@ fn divergence_path_split_components() {
 
 #[test]
 fn divergence_file_truename_tilde() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 0 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -127,8 +114,6 @@ fn divergence_file_truename_tilde() {
 
 #[test]
 fn divergence_file_attributes_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Hermetic: stats a fixture directory + file created inside the
     // harness-controlled shared tempdir, not live /tmp, whose nlink/size
     // drift with machine state (27/660 at the 2026-07-14 bless, 129/3300
@@ -165,8 +150,6 @@ fn divergence_file_attributes_types() {
 
 #[test]
 fn divergence_make_temp_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -186,8 +169,6 @@ fn divergence_make_temp_file() {
 
 #[test]
 fn divergence_make_directory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -206,8 +187,6 @@ fn divergence_make_directory() {
 
 #[test]
 fn divergence_file_size_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

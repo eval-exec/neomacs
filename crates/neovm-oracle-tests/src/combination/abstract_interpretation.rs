@@ -4,8 +4,6 @@
 //! widening operator, fixed-point computation, and program analysis
 //! for simple imperative programs.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_abs_interp_extended_sign_domain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extended sign domain: bot < {neg, zero, pos, non-neg, non-pos, non-zero} < top
     // non-neg = zero | pos, non-pos = zero | neg, non-zero = neg | pos
     let form = r#"(progn
@@ -120,8 +116,6 @@ fn oracle_prop_abs_interp_extended_sign_domain() {
 
 #[test]
 fn oracle_prop_abs_interp_extended_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Abstract add/mul/sub over the extended sign domain
     let form = r#"(progn
   ;; Abstract addition
@@ -219,8 +213,6 @@ fn oracle_prop_abs_interp_extended_arithmetic() {
 
 #[test]
 fn oracle_prop_abs_interp_transfer_functions_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Abstract interpreter for a simple imperative language:
     // statements are (assign var expr) or (if-pos var then-stmts else-stmts)
     let form = r#"(progn
@@ -361,8 +353,6 @@ fn oracle_prop_abs_interp_transfer_functions_advanced() {
 
 #[test]
 fn oracle_prop_abs_interp_widening_fixpoint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Fixed-point iteration with widening for loop analysis.
     // Analyze multiple loop patterns.
     let form = r#"(progn
@@ -476,8 +466,6 @@ fn oracle_prop_abs_interp_widening_fixpoint() {
 
 #[test]
 fn oracle_prop_abs_interp_cfg_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Analyze a multi-block control flow graph with forward abstract interpretation.
     let form = r#"(progn
   ;; Lattice and state ops
@@ -632,8 +620,6 @@ fn oracle_prop_abs_interp_cfg_analysis() {
 
 #[test]
 fn oracle_prop_abs_interp_factorial_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Analyze the sign of factorial(n) for different abstract inputs.
     // Also analyze Fibonacci sign patterns.
     let form = r#"(progn

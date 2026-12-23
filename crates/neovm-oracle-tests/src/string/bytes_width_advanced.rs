@@ -6,8 +6,6 @@
 //! various character classes, fixed-width column building, and boundary-aware
 //! truncation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_bytes_width_ascii_vs_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII: string-bytes = length
   (string-bytes "hello")
@@ -56,8 +52,6 @@ fn oracle_prop_string_bytes_width_ascii_vs_multibyte() {
 
 #[test]
 fn oracle_prop_string_bytes_width_empty_and_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty string
   (string-bytes "")
@@ -100,8 +94,6 @@ fn oracle_prop_string_bytes_width_empty_and_edge() {
 
 #[test]
 fn oracle_prop_string_bytes_width_cjk_combining() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; CJK ideographs: each is display width 2
   (string-width "\u4e16")
@@ -137,8 +129,6 @@ fn oracle_prop_string_bytes_width_cjk_combining() {
 
 #[test]
 fn oracle_prop_string_bytes_width_vs_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((test-cases
         (list
           ;; (string expected-length expected-width description)
@@ -179,8 +169,6 @@ fn oracle_prop_string_bytes_width_vs_length() {
 
 #[test]
 fn oracle_prop_string_bytes_width_char_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII printable (width 1)
   (char-width ?A)
@@ -239,8 +227,6 @@ fn oracle_prop_string_bytes_width_char_classes() {
 
 #[test]
 fn oracle_prop_string_bytes_width_fixed_columns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Pad or truncate to exact display width
   (fset 'neovm--sbw-pad-to
@@ -331,8 +317,6 @@ fn oracle_prop_string_bytes_width_fixed_columns() {
 
 #[test]
 fn oracle_prop_string_bytes_width_boundary_truncation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Truncate to a maximum number of bytes, respecting char boundaries
   (fset 'neovm--sbw-truncate-bytes

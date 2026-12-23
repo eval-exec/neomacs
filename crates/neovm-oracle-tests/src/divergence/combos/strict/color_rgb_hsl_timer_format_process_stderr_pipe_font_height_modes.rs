@@ -4,11 +4,8 @@
 //! cases across arithmetic functions.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u2_color_rgb_hsl_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (color-rgb-to-hsl 65535 0 0)
       (color-rgb-to-hsl 0 65535 0)
@@ -30,7 +27,6 @@ fn div_u2_color_rgb_hsl_conversion() {
 
 #[test]
 fn div_u2_timer_time_format_and_cancel_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let (timers)
   (dotimes (i 3)
@@ -51,7 +47,6 @@ fn div_u2_timer_time_format_and_cancel_order() {
 
 #[test]
 fn div_u2_process_stderr_pipe_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((stderr-pipe (make-pipe-process :name "probe-stderr-pipe"
                                        :buffer (generate-new-buffer " *probe-sp*")
@@ -81,7 +76,6 @@ fn div_u2_process_stderr_pipe_process() {
 
 #[test]
 fn div_u2_font_spec_height_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((fs1 (font-spec :family "Monospace" :height 100))
       (fs2 (font-spec :family "Monospace" :height 10.0))
@@ -102,7 +96,6 @@ fn div_u2_font_spec_height_modes() {
 
 #[test]
 fn div_u2_nil_argument_arithmetic_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (condition-case err (+ 1 nil) (wrong-type-argument (car err)))
       (condition-case err (- 1 nil) (wrong-type-argument (car err)))

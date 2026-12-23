@@ -1,10 +1,8 @@
 /// Batch 482: eieio-persist, eieio-named, eieio-speedbar, eieio-custom, eieio-datatype.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx482_eieio_persist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio-base)
@@ -16,7 +14,6 @@ fn div_cx482_eieio_persist() {
 
 #[test]
 fn div_cx482_eieio_singleton() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -30,7 +27,6 @@ fn div_cx482_eieio_singleton() {
 
 #[test]
 fn div_cx482_eieio_with_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 30""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -44,7 +40,6 @@ fn div_cx482_eieio_with_slots() {
 
 #[test]
 fn div_cx482_eieio_with_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -58,7 +53,6 @@ fn div_cx482_eieio_with_accessors() {
 
 #[test]
 fn div_cx482_eieio_default_init() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 10""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -72,7 +66,6 @@ fn div_cx482_eieio_default_init() {
 
 #[test]
 fn div_cx482_eieio_shared_init() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 2 3) (1 2 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -87,7 +80,6 @@ fn div_cx482_eieio_shared_init() {
 
 #[test]
 fn div_cx482_eieio_protected() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -101,7 +93,6 @@ fn div_cx482_eieio_protected() {
 
 #[test]
 fn div_cx482_eieio_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio-custom)
@@ -113,7 +104,6 @@ fn div_cx482_eieio_custom() {
 
 #[test]
 fn div_cx482_eieio_datatype() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"eieio-datatype\")""#
     ]];
@@ -127,7 +117,6 @@ fn div_cx482_eieio_datatype() {
 
 #[test]
 fn div_cx482_eieio_list_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio-speedbar)
@@ -139,7 +128,6 @@ fn div_cx482_eieio_list_tree() {
 
 #[test]
 fn div_cx482_eieio_multiple_construct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 20 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -153,7 +141,6 @@ fn div_cx482_eieio_multiple_construct() {
 
 #[test]
 fn div_cx482_eieio_initarg_validate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -166,7 +153,6 @@ fn div_cx482_eieio_initarg_validate() {
 
 #[test]
 fn div_cx482_eieio_named_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"eieio-named\")""#
     ]];
@@ -180,7 +166,6 @@ fn div_cx482_eieio_named_object() {
 
 #[test]
 fn div_cx482_eieio_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"eieio-group\")""#
     ]];
@@ -194,7 +179,6 @@ fn div_cx482_eieio_group() {
 
 #[test]
 fn div_cx482_eieio_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio-base)

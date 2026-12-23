@@ -15,11 +15,8 @@
 //! over all three. Expects are GNU 31.1 answers recorded with
 //! NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_print_unreadable_no_local_prin1_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((print-unreadable-function
        (lambda (obj _escape) (format "CB:%s" (type-of obj)))))
@@ -31,7 +28,6 @@ fn oracle_prop_print_unreadable_no_local_prin1_to_string() {
 
 #[test]
 fn oracle_prop_print_unreadable_caller_local_prin1_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((calls 0))
@@ -47,7 +43,6 @@ fn oracle_prop_print_unreadable_caller_local_prin1_to_string() {
 
 #[test]
 fn oracle_prop_print_unreadable_caller_local_direct_prin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((standard-output (current-buffer)))
@@ -62,7 +57,6 @@ fn oracle_prop_print_unreadable_caller_local_direct_prin1() {
 
 #[test]
 fn oracle_prop_print_unreadable_watcher_let_where() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar gdm-pur-log nil)

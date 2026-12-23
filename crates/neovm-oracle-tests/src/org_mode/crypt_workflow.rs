@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_crypt_matcher_key_error_autosave_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"KEY:alice@example.org\") (\"KEY:bob@example.org\") nil nil (\"KEY:global@example.org\")) \"mock encrypt refused payload\" (t nil t t nil nil) 701 \"mock missing cipher\" t ((t t (\"[SESSION-TMPDIR]/#crypt-policy.org#\" nil) nil nil) (nil nil (\"[SESSION-TMPDIR]/#crypt-policy.org#\" nil) \"[SESSION-TMPDIR]/#crypt-policy.org#\" nil) (ask t (\"[SESSION-TMPDIR]/#crypt-policy.org#\" nil) nil nil) (ask nil (\"[SESSION-TMPDIR]/#crypt-policy.org#\" nil) \"[SESSION-TMPDIR]/#crypt-policy.org#\" nil) (encrypt nil (\"[SESSION-TMPDIR]/#crypt-policy.org#\" nil) \"[SESSION-TMPDIR]/#crypt-policy.org#\" #'t) (unknown nil (\"[SESSION-TMPDIR]/#crypt-policy.org#\" nil) \"[SESSION-TMPDIR]/#crypt-policy.org#\" nil)) ((keys \"alice@example.org\" nil) (keys \"bob@example.org\" nil) (keys \"\" nil) (keys \"missing@example.org\" nil) (keys \"global@example.org\" nil) (context nil t t) (keys \"alice@example.org\" nil) (encrypt (\"KEY:alice@example.org\") 0 nil) (context nil t t) (keys \"\" nil) (encrypt nil nil nil) (context nil t t) (keys \"missing@example.org\" nil) (encrypt nil nil nil) (context nil t t) (keys \"global@example.org\" nil) (context nil t t) (decrypt 5) (ask \"`org-decrypt': auto-save-mode may cause leakage.  Disable it for current buffer? \") (ask \"`org-decrypt': auto-save-mode may cause leakage.  Disable it for current buffer? \")))""#
     ]];
@@ -169,8 +166,6 @@ fn org_crypt_matcher_key_error_autosave_combo() {
 
 #[test]
 fn org_crypt_decrypt_nested_headings_autosave_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((initial \"* Vault :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: bob@example.org\\n:END:\\n-----BEGIN PGP MESSAGE-----\\ncipher-a\\n-----END PGP MESSAGE-----\\n* Symmetric :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: nil\\n:END:\\n-----BEGIN PGP MESSAGE-----\\ncipher-b\\n-----END PGP MESSAGE-----\\n* Plain\\nNot encrypted\\n\" ((\"Vault\" 1 1 t nil) nil nil nil (\"Symmetric\" 8 1 t nil) nil (\"Plain\" 15 1 t nil) (\"Not encrypted\" 16 1 nil nil)) nil) (after-decrypt \"* Vault :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: bob@example.org\\n:END:\\n** Child one\\nchild body\\n*** Grand child\\ngrand body\\n** Peer one\\npeer body\\n* Symmetric :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: nil\\n:END:\\n** Sym child\\nsym body\\n* Plain\\nNot encrypted\\n\" ((\"Vault\" 1 1 t nil) (\"Child one\" 5 2 t t) (\"Grand child\" 7 3 t t) (\"Peer one\" 9 2 t t) (\"Symmetric\" 11 1 t nil) (\"Sym child\" 15 2 t nil) (\"Plain\" 17 1 t nil) (\"Not encrypted\" 18 1 nil nil)) #'t) (nil nil nil) (after-autosave \"* Vault :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: bob@example.org\\n:END:\\n-----BEGIN PGP MESSAGE-----\\nre:8b66282a07b04a9c99e3baca5542132084ffc6fd\\n-----END PGP MESSAGE-----\\n* Symmetric :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: nil\\n:END:\\n-----BEGIN PGP MESSAGE-----\\nre:9073648510f93050a1d6d9edfd02267e18ed80b8\\n-----END PGP MESSAGE-----\\n* Plain\\nNot encrypted\\n\" ((\"Vault\" 1 1 t nil) nil nil nil (\"Symmetric\" 8 1 t nil) nil (\"Plain\" 15 1 t nil) (\"Not encrypted\" 16 1 nil nil)) #'t) (t t nil) ((context nil t t) (decrypt 5) (context nil t t) (decrypt 5) (keys \"fallback@example.org\" nil) (context nil t t) (keys \"bob@example.org\" nil) (encrypt (\"KEY:bob@example.org\") 3 0) (context nil t t) (keys \"\" nil) (encrypt nil 3 nil)))""#
     ]];
@@ -317,8 +312,6 @@ fn org_crypt_decrypt_nested_headings_autosave_combo() {
 
 #[test]
 fn org_crypt_stubbed_encrypt_decrypt_reuse_hook_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Secrets :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: alice@example.org\\n:END:\\nPlain alpha\\n** Nested raw\\nBody nested\\n* Symmetric :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: nil\\n:END:\\nPlain beta\\n\" \"* Secrets :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: alice@example.org\\n:END:\\n-----BEGIN PGP MESSAGE-----\\nkey=(\\\"KEY:alice@example.org\\\") sign=nil trust=nil\\nsha=16ddaf9c85dc856806a71138bb3de5e6e51e0c99\\n-----END PGP MESSAGE-----\\n* Symmetric :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: nil\\n:END:\\n-----BEGIN PGP MESSAGE-----\\nkey=nil sign=nil trust=nil\\nsha=9f1ae986ebc1c3fbf52a6cd1f64bf049c380f609\\n-----END PGP MESSAGE-----\\n\" ((67 . 215) (269 . 395)) \"* Secrets :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: alice@example.org\\n:END:\\nPlain alpha\\n** Nested raw\\nBody nested\\n* Symmetric :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: nil\\n:END:\\n-----BEGIN PGP MESSAGE-----\\nkey=nil sign=nil trust=nil\\nsha=9f1ae986ebc1c3fbf52a6cd1f64bf049c380f609\\n-----END PGP MESSAGE-----\\n\" \"* Secrets :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: alice@example.org\\n:END:\\n-----BEGIN PGP MESSAGE-----\\nkey=(\\\"KEY:alice@example.org\\\") sign=nil trust=nil\\nsha=16ddaf9c85dc856806a71138bb3de5e6e51e0c99\\n-----END PGP MESSAGE-----\\n* Symmetric :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: nil\\n:END:\\n-----BEGIN PGP MESSAGE-----\\nkey=nil sign=nil trust=nil\\nsha=9f1ae986ebc1c3fbf52a6cd1f64bf049c380f609\\n-----END PGP MESSAGE-----\\n\" \"* Secrets :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: alice@example.org\\n:END:\\n-----BEGIN PGP MESSAGE-----\\nkey=(\\\"KEY:alice@example.org\\\") sign=nil trust=nil\\nsha=16ddaf9c85dc856806a71138bb3de5e6e51e0c99\\n-----END PGP MESSAGE-----\\n* Symmetric :crypt:\\n:PROPERTIES:\\n:CRYPTKEY: nil\\n:END:\\nPlain beta\\n\" (nil nil ((\"KEY:alice@example.org\") 0) nil nil (nil 0) nil nil nil nil nil ((\"KEY:alice@example.org\") 0) nil nil nil) (function function function function function) ((context nil t t) (keys \"alice@example.org\" nil) (encrypt (\"KEY:alice@example.org\") \"Plain alpha\\n** Nested raw\\nBody nested\\n\") (context nil t t) (keys \"\" nil) (encrypt nil \"Plain beta\\n\") (context nil t t) (decrypt 5) (keys \"default@example.org\" nil) (context nil t t) (keys \"alice@example.org\" nil) (encrypt (\"KEY:alice@example.org\") #(\"Plain alpha\\n** Nested raw\\nBody nested\\n\" 0 38 (org-crypt-checksum \"16ddaf9c85dc856806a71138bb3de5e6e51e0c99\" org-crypt-key (\"KEY:default@example.org\") org-crypt-text \"-----BEGIN PGP MESSAGE-----\\nkey=(\\\"KEY:alice@example.org\\\") sign=nil trust=nil\\nsha=16ddaf9c85dc856806a71138bb3de5e6e51e0c99\\n-----END PGP MESSAGE-----\\n\"))) (context nil t t) (decrypt 5) (keys \"\" nil)))""#
     ]];
@@ -434,8 +427,6 @@ fn org_crypt_stubbed_encrypt_decrypt_reuse_hook_combo() {
 
 #[test]
 fn org_crypt_tag_match_encrypt_decrypt_visibility_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function org-crypt--matcher-tags)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

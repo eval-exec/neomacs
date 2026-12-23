@@ -7,12 +7,9 @@
 //! expectations locally.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_parse_partial_sexp_lisp_string_comment_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'lisp-mode)
@@ -47,8 +44,6 @@ fn oracle_prop_parse_partial_sexp_lisp_string_comment_state() {
 
 #[test]
 fn oracle_prop_parse_partial_sexp_targetdepth_stopbefore_commentstop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'lisp-mode)
@@ -79,8 +74,6 @@ fn oracle_prop_parse_partial_sexp_targetdepth_stopbefore_commentstop() {
 
 #[test]
 fn oracle_prop_syntax_ppss_cache_flush_after_buffer_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'lisp-mode)
@@ -105,8 +98,6 @@ fn oracle_prop_syntax_ppss_cache_flush_after_buffer_mutation() {
 
 #[test]
 fn oracle_prop_scan_sexps_comments_and_unbalanced_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'lisp-mode)
@@ -139,7 +130,6 @@ fn oracle_prop_scan_sexps_comments_and_unbalanced_errors() {
 /// character itself.
 #[test]
 fn oracle_prop_stopbefore_prev_syntax_divergence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (let ((st (make-syntax-table)))

@@ -2,11 +2,9 @@
 //! connection types, multi-process interactions, and process mark.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx148_process_mark_position_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 37 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -34,7 +32,6 @@ fn div_cx148_process_mark_position_query() {
 
 #[test]
 fn div_cx148_process_list_after_multiple_make() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +54,6 @@ fn div_cx148_process_list_after_multiple_make() {
 
 #[test]
 fn div_cx148_process_query_before_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((run open listen connect stop) t (run exit signal))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -74,7 +70,6 @@ fn div_cx148_process_query_before_exit() {
 
 #[test]
 fn div_cx148_process_filter_vs_buffer_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\nProcess neo-cx148-flt finished\\n\" \"via-filter\\n\")""#
     ]];
@@ -105,7 +100,6 @@ fn div_cx148_process_filter_vs_buffer_append() {
 
 #[test]
 fn div_cx148_process_default_filter_appends_to_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"default-filter\\n\\nProcess neo-cx148-defflt finished\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -132,7 +126,6 @@ fn div_cx148_process_default_filter_appends_to_buffer() {
 
 #[test]
 fn div_cx148_set_process_buffer_change_after_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Process neo-cx148-switchbuf not running: finished\\n\")""#
     ]];
@@ -162,7 +155,6 @@ fn div_cx148_set_process_buffer_change_after_creation() {
 
 #[test]
 fn div_cx148_process_stderr_separate_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"OUT\\n\\nProcess neo-cx148-stderr finished\" \"ERR\\n\\nProcess neo-cx148-stderr stderr finished\")""#
     ]];
@@ -190,7 +182,6 @@ fn div_cx148_process_stderr_separate_capture() {
 
 #[test]
 fn div_cx148_process_stderr_to_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +206,6 @@ fn div_cx148_process_stderr_to_filter() {
 
 #[test]
 fn div_cx148_process_plist_set_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:val nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -232,7 +222,6 @@ fn div_cx148_process_plist_set_get() {
 
 #[test]
 fn div_cx148_process_connection_type_pipe_vs_pty_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -260,7 +249,6 @@ fn div_cx148_process_connection_type_pipe_vs_pty_query() {
 
 #[test]
 fn div_cx148_process_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

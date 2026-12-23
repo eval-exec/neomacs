@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_i2_shr_render_document() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK #(\"Hello\\nworld\\n\" 0 1 (face shr-text shr-indentation nil) 1 5 (face shr-text) 5 6 (face nil) 6 11 (face (shr-text bold)))""#
     ]];
@@ -34,7 +32,6 @@ fn div_i2_shr_render_document() {
 
 #[test]
 fn div_i2_shr_render_list_and_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK #(\"*\\n one\\n \\n*\\n two\\n \\n\\nlink\\n\" 0 1 (shr-prefix-length 2 shr-continuation-indentation 2 shr-indentation nil) 1 2 (face nil) 2 3 (face nil shr-prefix-length 1 display (space :width (2.0 . width))) 3 6 (face shr-text) 7 8 (shr-prefix-length 1 display (space :width (2.0 . width))) 9 10 (shr-prefix-length 2 shr-continuation-indentation 2 shr-indentation nil) 10 11 (face nil) 11 12 (face nil shr-prefix-length 1 display (space :width (2.0 . width))) 12 15 (face shr-text) 16 17 (shr-prefix-length 1 display (space :width (2.0 . width))) 19 20 (keymap (keymap (13 . shr-browse-url) (79 . shr-save-contents) (118 . shr-browse-url) (117 . shr-maybe-probe-and-copy-url) (119 . shr-maybe-probe-and-copy-url) (73 . shr-insert-image) (C-down-mouse-1 . shr-mouse-browse-url-new-window) (mouse-2 . shr-browse-url) (follow-link . mouse-face) (9 . shr-next-link) (122 . shr-zoom-image) (27 keymap (9 . shr-previous-link) (105 . shr-browse-image)) (97 . shr-show-alt-text)) shr-tab-stop t mouse-face (highlight) follow-link t help-echo \"http://x\" category shr button t shr-url \"http://x\" face (shr-text shr-link) shr-indentation nil) 20 23 (keymap (keymap (13 . shr-browse-url) (79 . shr-save-contents) (118 . shr-browse-url) (117 . shr-maybe-probe-and-copy-url) (119 . shr-maybe-probe-and-copy-url) (73 . shr-insert-image) (C-down-mouse-1 . shr-mouse-browse-url-new-window) (mouse-2 . shr-browse-url) (follow-link . mouse-face) (9 . shr-next-link) (122 . shr-zoom-image) (27 keymap (9 . shr-previous-link) (105 . shr-browse-image)) (97 . shr-show-alt-text)) mouse-face (highlight) follow-link t help-echo \"http://x\" category shr button t shr-url \"http://x\" face (shr-text shr-link)))""#
     ]];
@@ -58,7 +55,6 @@ fn div_i2_shr_render_list_and_link() {
 
 #[test]
 fn div_i2_css_expand_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"[ORACLE-LOAD-ROOT]/textmodes/css.el\")""#
     ]];
@@ -74,7 +70,6 @@ fn div_i2_css_expand_value() {
 
 #[test]
 fn div_i2_css_color_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"[ORACLE-LOAD-ROOT]/textmodes/css.el\")""#
     ]];

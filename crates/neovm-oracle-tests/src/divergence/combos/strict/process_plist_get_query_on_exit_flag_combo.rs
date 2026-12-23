@@ -3,11 +3,8 @@
 //! process-contact, and process attributes after a short-lived echo command.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_process_plist_get_put_query_on_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-pdp*"))
        (proc (make-process :name "probe-pdp"
@@ -34,7 +31,6 @@ fn div_v8_process_plist_get_put_query_on_exit() {
 
 #[test]
 fn div_v8_process_attributes_status_type_tty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-pat*"))
        (proc (make-process :name "probe-pat"
@@ -62,7 +58,6 @@ fn div_v8_process_attributes_status_type_tty() {
 
 #[test]
 fn div_v8_process_kill_then_check_buffer_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-pkl*"))
        (proc (make-process :name "probe-pkl"

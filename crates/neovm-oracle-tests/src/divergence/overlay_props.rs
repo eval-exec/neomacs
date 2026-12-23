@@ -7,13 +7,11 @@
 //! reimplementation commonly diverges from GNU.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- propertize -------------------------------------------------------------
 
 #[test]
 fn div_prop_propertize_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK #(\"hello\" 0 5 (face bold font-lock-face keyword))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -24,7 +22,6 @@ fn div_prop_propertize_basic() {
 
 #[test]
 fn div_prop_propertize_text_properties_at() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (#(\"x\" 0 1 (a 1 b 2)) (a 1 b 2) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -37,7 +34,6 @@ fn div_prop_propertize_text_properties_at() {
 
 #[test]
 fn div_prop_set_text_properties_add_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((face bold) (font-lock-face keyword) nil nil (font-lock-face keyword))""#
     ]];
@@ -59,7 +55,6 @@ fn div_prop_set_text_properties_add_remove() {
 
 #[test]
 fn div_prop_next_previous_property_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2 4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -77,7 +72,6 @@ fn div_prop_next_previous_property_change() {
 
 #[test]
 fn div_prop_property_search_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 1 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -94,7 +88,6 @@ fn div_prop_property_search_bounds() {
 
 #[test]
 fn div_prop_stickiness_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t (front-sticky t rear-sticky nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -112,7 +105,6 @@ fn div_prop_stickiness_explicit() {
 
 #[test]
 fn div_prop_insert_inherits_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil bold)""#]];
     // Inserting at a boundary inherits neighboring rear/front-sticky props.
     crate::common::assert_oracle_parity_expect(
@@ -132,7 +124,6 @@ fn div_prop_insert_inherits_text_properties() {
 
 #[test]
 fn div_ov_make_put_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 2 5 bold 5 #<killed buffer>)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -153,7 +144,6 @@ fn div_ov_make_put_get() {
 
 #[test]
 fn div_ov_move_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 9 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -171,7 +161,6 @@ fn div_ov_move_delete() {
 
 #[test]
 fn div_ov_priority_ordering_at() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 3 (1 3 2))""#]];
     // overlays-at returns overlays sorted by priority (highest first).
     crate::common::assert_oracle_parity_expect(
@@ -192,7 +181,6 @@ fn div_ov_priority_ordering_at() {
 
 #[test]
 fn div_ov_before_after_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\">>\" \"<<\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -210,7 +198,6 @@ fn div_ov_before_after_string() {
 
 #[test]
 fn div_ov_lists_and_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 0 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -228,7 +215,6 @@ fn div_ov_lists_and_count() {
 
 #[test]
 fn div_ov_overlay_at_endpoints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#<overlay in no buffer>) (#<overlay in no buffer>) nil nil)""#
     ]];
@@ -248,7 +234,6 @@ fn div_ov_overlay_at_endpoints() {
 
 #[test]
 fn div_ov_evaporate_on_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t nil)""#]];
     // An overlay with evaporate=t and zero length should be deleted.
     crate::common::assert_oracle_parity_expect(
@@ -266,7 +251,6 @@ fn div_ov_evaporate_on_empty() {
 
 #[test]
 fn div_ov_priority_default_and_neg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 -5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

@@ -3,8 +3,6 @@
 //! (independent buffers), complex return values, buffer state isolation,
 //! error handling inside temp buffers, narrowing, and text properties.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_with_temp_buffer_insert_extract_multiline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert multiple lines, extract substrings from different positions,
     // and verify point movement.
     let form = r####"(with-temp-buffer
@@ -43,8 +39,6 @@ fn oracle_prop_with_temp_buffer_insert_extract_multiline() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_multiple_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Perform insert, delete, replace, and case operations all within
     // a single with-temp-buffer.
     let form = r####"(with-temp-buffer
@@ -78,8 +72,6 @@ fn oracle_prop_with_temp_buffer_multiple_operations() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_nested_independent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested with-temp-buffer forms create independent buffers.
     // Inner buffer operations do not affect the outer buffer.
     let form = r####"(with-temp-buffer
@@ -103,8 +95,6 @@ fn oracle_prop_with_temp_buffer_nested_independent() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_triple_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of nesting.  Each level inserts text, reads it, and
     // verifies isolation.
     let form = r####"(with-temp-buffer
@@ -132,8 +122,6 @@ fn oracle_prop_with_temp_buffer_triple_nested() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_complex_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build up a complex data structure inside with-temp-buffer and return it.
     let form = r####"(with-temp-buffer
   (insert "key1=value1\nkey2=value2\nkey3=value3\n")
@@ -167,8 +155,6 @@ fn oracle_prop_with_temp_buffer_complex_return() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_state_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that with-temp-buffer does not affect the current buffer's
     // point, mark, or contents.
     let form = r####"(with-temp-buffer
@@ -198,8 +184,6 @@ fn oracle_prop_with_temp_buffer_state_isolation() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Errors inside with-temp-buffer are caught by condition-case.
     // The temp buffer is still cleaned up.
     let form = r####"(list
@@ -227,8 +211,6 @@ fn oracle_prop_with_temp_buffer_error_handling() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_error_preserves_outer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Error in nested with-temp-buffer does not corrupt outer buffer.
     let form = r####"(with-temp-buffer
   (insert "outer intact")
@@ -251,8 +233,6 @@ fn oracle_prop_with_temp_buffer_error_preserves_outer() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Narrow to a region inside with-temp-buffer, then operate on the
     // narrowed region.  Widen and verify full contents.
     let form = r####"(with-temp-buffer
@@ -286,8 +266,6 @@ fn oracle_prop_with_temp_buffer_narrowing() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert text with properties, verify they are preserved within
     // with-temp-buffer.
     let form = r####"(with-temp-buffer
@@ -314,8 +292,6 @@ fn oracle_prop_with_temp_buffer_text_properties() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_propertize_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use propertize with insert, then read back properties.
     let form = r####"(with-temp-buffer
   (insert (propertize "hello" 'font-lock-face 'font-lock-keyword-face
@@ -343,8 +319,6 @@ fn oracle_prop_with_temp_buffer_propertize_insert() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_search_replace_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Perform a search-and-replace loop inside with-temp-buffer.
     let form = r####"(with-temp-buffer
   (insert "the cat sat on the mat by the cat")

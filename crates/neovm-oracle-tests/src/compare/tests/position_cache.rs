@@ -1,10 +1,7 @@
 //! GNU-generated parity coverage for cached compare-strings positions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_compare_position_cache_far_start_mixed_width_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((s (concat (make-string 64 ?ж) "aあ😀xy" (make-string 64 ?あ))) (x "xy"))
   (list (compare-strings x 0 2 s 67 69)
         (compare-strings "aあ😀" 0 3 s 64 67)
@@ -18,7 +15,6 @@ fn oracle_compare_position_cache_far_start_mixed_width_ranges() {
 
 #[test]
 fn oracle_compare_position_cache_negative_clamped_and_empty_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s "aжあ😀xyz"))
   (list (compare-strings "xyz" nil nil s -3 nil)
         (compare-strings "xyz" 0 999 s 4 999)
@@ -32,7 +28,6 @@ fn oracle_compare_position_cache_negative_clamped_and_empty_bounds() {
 
 #[test]
 fn oracle_compare_position_cache_unibyte_raw_and_unicode_codes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((u (unibyte-string #x80 #xe9 #xff))
        (r (string-make-multibyte u))
        (v (string #x80 #xe9 #xff)))
@@ -49,7 +44,6 @@ fn oracle_compare_position_cache_unibyte_raw_and_unicode_codes() {
 
 #[test]
 fn oracle_compare_position_cache_repeated_same_and_alternating_operands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((s (concat (make-string 32 ?ж) "xy" (make-string 32 ?あ)))
        (a (copy-sequence s)) (b (copy-sequence s)) (out nil))
   (dotimes (_ 4)
@@ -66,7 +60,6 @@ fn oracle_compare_position_cache_repeated_same_and_alternating_operands() {
 
 #[test]
 fn oracle_compare_position_cache_ascii_multibyte_and_short_multibyte_needle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((s (concat (make-string 32 ?ж) "Жq" (make-string 32 ?ж)))
        (ascii (string-make-multibyte (unibyte-string ?x ?y))))
   (list (compare-strings "Жq" 0 2 s 32 34)
@@ -79,7 +72,6 @@ fn oracle_compare_position_cache_ascii_multibyte_and_short_multibyte_needle() {
 
 #[test]
 fn oracle_compare_position_cache_valid_ascii_mutation_after_warm_compare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((s (copy-sequence "жaあb😀cxy"))
        (before (compare-strings "xy" 0 2 s 6 8)))
   (aset s 6 ?z)
@@ -92,7 +84,6 @@ fn oracle_compare_position_cache_valid_ascii_mutation_after_warm_compare() {
 
 #[test]
 fn oracle_compare_position_cache_same_width_fillarray_and_clear_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((s (copy-sequence "жжж"))
        (before (compare-strings "ж" 0 1 s 1 2)))
   (fillarray s ?я)
@@ -107,7 +98,6 @@ fn oracle_compare_position_cache_same_width_fillarray_and_clear_string() {
 
 #[test]
 fn oracle_compare_position_cache_standard_folded_multibyte_and_raw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((u (unibyte-string #xe9)) (r (string-make-multibyte u)))
   (list (compare-strings "ЖQ" nil nil "жq" nil nil t)
         (compare-strings "Σ" nil nil "ς" nil nil t)
@@ -122,7 +112,6 @@ fn oracle_compare_position_cache_standard_folded_multibyte_and_raw() {
 
 #[test]
 fn oracle_compare_position_cache_errors_validate_before_offset_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s "aжあ😀"))
   (mapcar (lambda (args)
             (condition-case err (apply #'compare-strings args)

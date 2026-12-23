@@ -6,8 +6,6 @@
 //! right-recursive vs left-recursive comparison, and grammar with
 //! multiple start symbols.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_earley_advanced_nullable_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Grammar with chained nullable productions:
     //   S -> A B C
     //   A -> "a" | (epsilon)
@@ -162,8 +158,6 @@ fn oracle_prop_earley_advanced_nullable_chain() {
 
 #[test]
 fn oracle_prop_earley_advanced_left_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Grammar:
     //   L -> L "," ITEM | ITEM
     //   ITEM -> "x"
@@ -294,8 +288,6 @@ fn oracle_prop_earley_advanced_left_recursive() {
 
 #[test]
 fn oracle_prop_earley_advanced_parse_forest_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use the ambiguous grammar S -> S S | "a" and count the number of
     // distinct completed S items spanning [0, n] at each chart position
     // to indirectly measure the parse forest size.
@@ -440,8 +432,6 @@ fn oracle_prop_earley_advanced_parse_forest_count() {
 
 #[test]
 fn oracle_prop_earley_advanced_priority_grammar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Grammar encoding operator priority:
     //   E  -> E "||" E1 | E1              (lowest: OR)
     //   E1 -> E1 "&&" E2 | E2             (medium: AND)
@@ -584,8 +574,6 @@ fn oracle_prop_earley_advanced_priority_grammar() {
 
 #[test]
 fn oracle_prop_earley_advanced_furthest_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track the furthest chart position that contains any items,
     // which indicates how far the parser got before failing.
     let form = r#"(progn
@@ -712,8 +700,6 @@ fn oracle_prop_earley_advanced_furthest_match() {
 
 #[test]
 fn oracle_prop_earley_advanced_right_vs_left_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare left-recursive L -> L "+" ATOM | ATOM
     //      vs right-recursive R -> ATOM "+" R | ATOM
     // Both should accept the same inputs.
@@ -836,8 +822,6 @@ fn oracle_prop_earley_advanced_right_vs_left_recursive() {
 
 #[test]
 fn oracle_prop_earley_advanced_indirect_left_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Indirect left recursion:
     //   A -> B "x"
     //   B -> A "y" | "z"

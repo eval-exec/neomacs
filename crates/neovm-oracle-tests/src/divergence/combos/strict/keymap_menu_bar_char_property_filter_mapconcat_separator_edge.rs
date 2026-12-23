@@ -3,11 +3,8 @@
 //! dispatch on parent classes.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u6_keymap_inheritance_remap_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((g (make-sparse-keymap))
       (l (make-sparse-keymap)))
@@ -29,7 +26,6 @@ fn div_u6_keymap_inheritance_remap_chain() {
 
 #[test]
 fn div_u6_char_property_filter_and_mapconcat_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "aaaabbbbccccdddd")
@@ -51,7 +47,6 @@ fn div_u6_char_property_filter_and_mapconcat_edge() {
 
 #[test]
 fn div_u6_eieio_method_dispatch_parent_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (cl-defgeneric probe-ep (obj))
@@ -80,7 +75,6 @@ fn div_u6_eieio_method_dispatch_parent_class() {
 
 #[test]
 fn div_u6_buffer_local_vars_dump_and_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (generate-new-buffer " *probe-bvd*")))
   (unwind-protect
@@ -107,7 +101,6 @@ fn div_u6_buffer_local_vars_dump_and_restore() {
 
 #[test]
 fn div_u6_print_escape_newlines_and_control_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((s (string 9 10 13 7 8 27 12)))
   (list (let ((print-escape-newlines t)) (prin1-to-string s))

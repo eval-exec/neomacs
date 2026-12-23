@@ -4,8 +4,6 @@
 //! inner nodes carry a weight (total length). Operations: concatenation,
 //! index, split, rebalance, insert-at-position, delete-range.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_rope_ops_concat_and_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build ropes, concatenate them, verify lengths and conversions.
     // Rope representation:
     //   Leaf: (leaf . "string")
@@ -132,8 +128,6 @@ fn oracle_prop_rope_ops_concat_and_properties() {
 
 #[test]
 fn oracle_prop_rope_ops_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rop-leaf (lambda (s) (cons 'leaf s)))
   (fset 'neovm--rop-weight
@@ -224,8 +218,6 @@ fn oracle_prop_rope_ops_index() {
 
 #[test]
 fn oracle_prop_rope_ops_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rop-leaf (lambda (s) (cons 'leaf s)))
   (fset 'neovm--rop-weight
@@ -328,8 +320,6 @@ fn oracle_prop_rope_ops_split() {
 
 #[test]
 fn oracle_prop_rope_ops_rebalance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rop-leaf (lambda (s) (cons 'leaf s)))
   (fset 'neovm--rop-weight
@@ -432,8 +422,6 @@ fn oracle_prop_rope_ops_rebalance() {
 
 #[test]
 fn oracle_prop_rope_ops_insert_at_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rop-leaf (lambda (s) (cons 'leaf s)))
   (fset 'neovm--rop-weight
@@ -531,8 +519,6 @@ fn oracle_prop_rope_ops_insert_at_position() {
 
 #[test]
 fn oracle_prop_rope_ops_delete_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rop-leaf (lambda (s) (cons 'leaf s)))
   (fset 'neovm--rop-weight
@@ -642,8 +628,6 @@ fn oracle_prop_rope_ops_delete_range() {
 
 #[test]
 fn oracle_prop_rope_ops_find_and_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find a pattern in the rope (by converting to string), then replace
     // occurrences using split/concat operations
     let form = r#"(progn

@@ -2,12 +2,9 @@
 //! Tests how markers adjust when replace-match changes buffer size.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_marker_adjust_replace_match_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +51,6 @@ fn combo_marker_adjust_replace_match_narrow_undo() {
 
 #[test]
 fn combo_marker_adjust_replace_longer_shorter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -105,8 +100,6 @@ fn combo_marker_adjust_replace_longer_shorter() {
 
 #[test]
 fn combo_marker_adjust_multi_replace_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (search-failed \"baz\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -159,8 +152,6 @@ fn combo_marker_adjust_multi_replace_overlay() {
 
 #[test]
 fn combo_marker_adjust_narrow_replace_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -197,8 +188,6 @@ fn combo_marker_adjust_narrow_replace_textprop() {
 
 #[test]
 fn combo_marker_adjust_clone_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

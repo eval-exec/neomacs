@@ -2,7 +2,7 @@
 //!
 //! Every test chains multiple operations capturing deep mutable state.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Build doc → complex element map with predicate → verify
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo9_map_pred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:all (\"A\" \"B\" \"C\" \"D\" \"WAITING E\")) (:todo (\"A\" \"B\" \"C\" \"D\" \"WAITING E\")) (:done (\"A\" \"B\" \"C\" \"D\" \"WAITING E\")) (:first \"A\"))""#
     ]];
@@ -47,7 +46,6 @@ fn combo9_map_pred() {
 
 #[test]
 fn combo9_lineage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"italic\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -76,7 +74,6 @@ fn combo9_lineage() {
 
 #[test]
 fn combo9_element_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:begin 1 :end 19 :post-blank 0 :contents-begin 5 :contents-end 19 :level 1 :raw-value \"H\")""#
     ]];
@@ -103,7 +100,6 @@ fn combo9_element_props() {
 
 #[test]
 fn combo9_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-cache-status)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -136,7 +132,6 @@ fn combo9_cache() {
 
 #[test]
 fn combo9_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init \"* H1\\nBody\\n** H2\\nSub\\n*** H3\\nDeep\") (:indents nil) (:buffer-indents ((1 \"\") (2 #(\"  \" 0 2 (face org-indent))) (3 #(\"*\" 0 1 (face org-indent))) (4 #(\"    \" 0 4 (face org-indent))) (5 #(\"**\" 0 2 (face org-indent))) (6 #(\"      \" 0 6 (face org-indent))))))""#
     ]];
@@ -176,7 +171,6 @@ fn combo9_indent() {
 
 #[test]
 fn combo9_lint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:lint-count 1) (:content \"* H\\nSCHEDULED: <invalid>\\nBody [[broken]]\"))""#
     ]];
@@ -200,7 +194,6 @@ fn combo9_lint() {
 
 #[test]
 fn combo9_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -231,7 +224,6 @@ fn combo9_sort() {
 
 #[test]
 fn combo9_clone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clone-subtree)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -261,7 +253,6 @@ fn combo9_clone() {
 
 #[test]
 fn combo9_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init (\"H1\" \"H2\" \"H3\")) (:after-toggle ((headline \"H1\") (headline \"H3\"))) (:after-restore (\"H1\" \"H2\" \"H3\")) (:after-toggle2 ((headline \"H1\") (headline \"H2\"))))""#
     ]];
@@ -304,7 +295,6 @@ fn combo9_toggle() {
 
 #[test]
 fn combo9_move() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (user-error \"Cannot move past superior level or buffer limit\")""#
     ]];

@@ -3,8 +3,6 @@
 //! local-variable-p, kill-local-variable, per-buffer settings, and
 //! buffer-local vs default value interaction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_buffer_local_make_local_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // make-local-variable creates a buffer-local binding in the current buffer.
     // The variable retains the default value in other buffers.
     let form = r#"(progn
@@ -54,8 +50,6 @@ fn oracle_prop_buffer_local_make_local_basic() {
 
 #[test]
 fn oracle_prop_buffer_local_make_variable_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // make-variable-buffer-local makes any setq in any buffer create a local binding.
     let form = r#"(progn
   (defvar neovm--blv-test-2 'global-default)
@@ -100,8 +94,6 @@ fn oracle_prop_buffer_local_make_variable_buffer_local() {
 
 #[test]
 fn oracle_prop_buffer_local_value_reads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // buffer-local-value can read the local value of any buffer without
     // switching to it.
     let form = r#"(progn
@@ -144,8 +136,6 @@ fn oracle_prop_buffer_local_value_reads() {
 
 #[test]
 fn oracle_prop_buffer_local_kill_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // kill-local-variable removes the buffer-local binding, reverting to default.
     let form = r#"(progn
   (defvar neovm--blv-test-4 'the-default)
@@ -192,8 +182,6 @@ fn oracle_prop_buffer_local_kill_local() {
 
 #[test]
 fn oracle_prop_buffer_local_variable_p_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test local-variable-p for: non-existent local, explicitly local,
     // automatically buffer-local, built-in always-local variables.
     let form = r#"(progn
@@ -234,8 +222,6 @@ fn oracle_prop_buffer_local_variable_p_types() {
 
 #[test]
 fn oracle_prop_buffer_local_settings_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a per-buffer settings system: define settings with defaults,
     // override per-buffer, query, and reset individual settings.
     let form = r#"(progn
@@ -328,8 +314,6 @@ fn oracle_prop_buffer_local_settings_system() {
 
 #[test]
 fn oracle_prop_buffer_local_default_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test the interaction between set-default, buffer-local bindings,
     // and how changes to the default affect buffers without local bindings.
     let form = r#"(progn
@@ -385,8 +369,6 @@ fn oracle_prop_buffer_local_default_interaction() {
 
 #[test]
 fn oracle_prop_buffer_local_let_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test how let-binding interacts with buffer-local variables.
     // A let-binding temporarily overrides the local value within the let scope.
     let form = r#"(progn

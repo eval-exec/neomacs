@@ -4,8 +4,6 @@
 //! `make-string` as padding, `make-string` with MULTIBYTE arg (3rd parameter),
 //! and use in formatting utilities.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_make_string_adv_various_lengths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; Zero length
                     (make-string 0 ?x)
@@ -45,8 +41,6 @@ fn oracle_prop_make_string_adv_various_lengths() {
 
 #[test]
 fn oracle_prop_make_string_adv_multibyte_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use various non-ASCII characters and verify length, string contents
     let form = r#"(list
                     ;; Latin extended
@@ -78,8 +72,6 @@ fn oracle_prop_make_string_adv_multibyte_chars() {
 
 #[test]
 fn oracle_prop_make_string_adv_aset_modification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create strings with make-string, then use aset to modify them
     let form = r#"(list
                     ;; Basic: create and modify single position
@@ -132,8 +124,6 @@ fn oracle_prop_make_string_adv_aset_modification() {
 
 #[test]
 fn oracle_prop_make_string_adv_with_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build complex strings by concatenating make-string pieces
     let form = r#"(list
                     ;; Simple concat of two make-strings
@@ -176,8 +166,6 @@ fn oracle_prop_make_string_adv_with_concat() {
 
 #[test]
 fn oracle_prop_make_string_adv_padding_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use make-string to implement left-pad, right-pad, and center-pad
     let form = r#"(progn
   ;; Right-pad: add spaces on the right to reach target width
@@ -244,8 +232,6 @@ fn oracle_prop_make_string_adv_padding_patterns() {
 
 #[test]
 fn oracle_prop_make_string_adv_multibyte_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The 3rd argument to make-string controls whether the result is multibyte.
     // When nil and char < 256, result is unibyte. When non-nil, result is multibyte.
     let form = r#"(list
@@ -288,8 +274,6 @@ fn oracle_prop_make_string_adv_multibyte_arg() {
 
 #[test]
 fn oracle_prop_make_string_adv_formatting_utilities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use make-string to build complex formatted output
     let form = r#"(progn
   ;; Box-drawing: create a text box around content
@@ -363,8 +347,6 @@ fn oracle_prop_make_string_adv_formatting_utilities() {
 
 #[test]
 fn oracle_prop_make_string_adv_string_building_algorithms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use make-string as a mutable buffer for algorithms
     let form = r#"(list
                     ;; Caesar cipher: shift each char by 3

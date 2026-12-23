@@ -4,12 +4,9 @@
 //! condition-case :success, with-demoted-errors, function-put/get.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn cl_struct_type_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 t neo-pt-l)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -22,8 +19,6 @@ fn cl_struct_type_list() {
 
 #[test]
 fn cl_struct_type_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 4 t 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -36,8 +31,6 @@ fn cl_struct_type_vector() {
 
 #[test]
 fn condition_case_success() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (30 caught)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case r (+ 1 2) (:success (* r 10)) (error 'err))
@@ -48,8 +41,6 @@ fn condition_case_success() {
 
 #[test]
 fn function_put_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (val123 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (function-put 'car 'neo-test-prop-xyz 'val123)
@@ -60,8 +51,6 @@ fn function_put_get() {
 
 #[test]
 fn oclosure_define() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 42 neo-oc-xyz)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn (require 'oclosure)
@@ -74,8 +63,6 @@ fn oclosure_define() {
 
 #[test]
 fn oclosure_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t oclosure)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (fboundp 'oclosure-type) (fboundp 'oclosure-lambda) (featurep 'oclosure)
@@ -86,8 +73,6 @@ fn oclosure_p() {
 
 #[test]
 fn record_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t my-type my-type 1 4 (1 99))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r (record 'my-type 1 2 3)))
@@ -99,8 +84,6 @@ fn record_types() {
 
 #[test]
 fn symbols_with_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t (t foo 5))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (fboundp 'position-symbol) (fboundp 'bare-symbol) (fboundp 'symbol-with-pos-p)
@@ -111,8 +94,6 @@ fn symbols_with_position() {
 
 #[test]
 fn with_demoted_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (before)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((log nil))

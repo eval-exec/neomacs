@@ -5,11 +5,9 @@
 #![cfg(unix)]
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_network_interface_info_counts_bytes_before_nul() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(list
             (condition-case err
@@ -29,7 +27,6 @@ fn oracle_network_interface_info_counts_bytes_before_nul() {
 
 #[test]
 fn oracle_network_interface_info_uses_stored_unibyte_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(list
             (condition-case err

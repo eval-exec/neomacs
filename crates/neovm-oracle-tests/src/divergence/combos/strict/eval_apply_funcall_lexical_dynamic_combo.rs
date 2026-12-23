@@ -3,11 +3,8 @@
 //! lexical vs dynamic, and apply-partially.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_apply_funcall_trailing_leading_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (apply #'+ 1 2 '(3 4))
       (apply #'max '(1 5 3 2))
@@ -24,7 +21,6 @@ fn div_v8_apply_funcall_trailing_leading_args() {
 
 #[test]
 fn div_v8_eval_lexical_dynamic_apply_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (eval '(+ 1 2) t)
       (eval '(+ 1 2) nil)
@@ -41,7 +37,6 @@ fn div_v8_eval_lexical_dynamic_apply_partial() {
 
 #[test]
 fn div_v8_funcall_macro_special_form_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (condition-case err (funcall 'if t 'a) (error 'caught-if))
       (condition-case err (funcall 'and 1 2) (error 'caught-and))

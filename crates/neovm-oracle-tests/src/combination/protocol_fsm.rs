@@ -3,8 +3,6 @@
 //! transitions, guards, actions, timeout simulation, error recovery,
 //! and protocol trace logging.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_proto_fsm_handshake() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three-way handshake protocol: CLOSED -> SYN_SENT -> ESTABLISHED -> FIN_WAIT -> CLOSED
     // With guard conditions on transitions
     let form = r#"(progn
@@ -160,8 +156,6 @@ fn oracle_prop_proto_fsm_handshake() {
 
 #[test]
 fn oracle_prop_proto_fsm_http_request() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Model HTTP request processing as a state machine
     // States: idle, reading-headers, reading-body, processing, responding, done
     let form = r#"(progn
@@ -309,8 +303,6 @@ fn oracle_prop_proto_fsm_http_request() {
 
 #[test]
 fn oracle_prop_proto_fsm_timeout_retry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Protocol that retries on timeout with exponential backoff
     let form = r#"(progn
   (fset 'neovm--pf-retry-protocol
@@ -420,8 +412,6 @@ fn oracle_prop_proto_fsm_timeout_retry() {
 
 #[test]
 fn oracle_prop_proto_fsm_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Protocol with error recovery: on error, transition to recovery state,
     // attempt cleanup, then return to a safe state
     let form = r#"(progn
@@ -565,8 +555,6 @@ fn oracle_prop_proto_fsm_error_recovery() {
 
 #[test]
 fn oracle_prop_proto_fsm_trace_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given a protocol trace (list of state transitions), compute metrics:
     // time in each state, transition counts, throughput, error rate
     let form = r#"(progn
@@ -658,8 +646,6 @@ fn oracle_prop_proto_fsm_trace_analysis() {
 
 #[test]
 fn oracle_prop_proto_fsm_client_server() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a client-server protocol where both sides have their own FSM
     // Messages are queued and processed in order
     let form = r#"(progn
@@ -791,8 +777,6 @@ fn oracle_prop_proto_fsm_client_server() {
 
 #[test]
 fn oracle_prop_proto_fsm_sequence_validator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define legal protocol sequences and validate traces against them
     let form = r#"(progn
   (fset 'neovm--pf-validate-sequence
@@ -876,8 +860,6 @@ fn oracle_prop_proto_fsm_sequence_validator() {
 
 #[test]
 fn oracle_prop_proto_fsm_message_codec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode protocol messages as strings and decode them back
     // Format: "TYPE:FIELD1=VALUE1;FIELD2=VALUE2"
     let form = r#"(progn

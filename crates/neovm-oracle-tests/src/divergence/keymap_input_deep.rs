@@ -1,12 +1,9 @@
 //! Divergence tests: keyboard macros, input decoding, keymaps deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_keymap_parent_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (parent-cmd child-cmd nil (keymap (97 . parent-cmd)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -25,8 +22,6 @@ fn divergence_keymap_parent_lookup() {
 
 #[test]
 fn divergence_keymap_prefix_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((keymap (32 keymap (98 . cmd-b) (97 . cmd-a))) cmd-a cmd-b nil 2)""#
     ]];
@@ -46,8 +41,6 @@ fn divergence_keymap_prefix_keys() {
 
 #[test]
 fn divergence_keymap_where_is() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -60,8 +53,6 @@ fn divergence_keymap_where_is() {
 
 #[test]
 fn divergence_command_execute_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -75,8 +66,6 @@ fn divergence_command_execute_p() {
 
 #[test]
 fn divergence_this_command_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -90,8 +79,6 @@ fn divergence_this_command_keys() {
 
 #[test]
 fn divergence_input_methods() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -106,8 +93,6 @@ fn divergence_input_methods() {
 
 #[test]
 fn divergence_key_translation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -120,8 +105,6 @@ fn divergence_key_translation() {
 
 #[test]
 fn divergence_read_key_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -135,8 +118,6 @@ fn divergence_read_key_sequence() {
 
 #[test]
 fn divergence_accessed_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -150,8 +131,6 @@ fn divergence_accessed_keymaps() {
 
 #[test]
 fn divergence_minor_mode_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

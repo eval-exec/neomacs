@@ -5,7 +5,6 @@
 //! while with condition-case, iterative algorithms (Newton's method,
 //! binary search), and while with destructuring.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_while_nested_accumulator_multiplication_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((i 1) (table nil))
   (while (<= i 5)
     (let ((j 1) (row nil))
@@ -37,8 +34,6 @@ fn oracle_prop_while_nested_accumulator_multiplication_table() {
 
 #[test]
 fn oracle_prop_while_nested_cross_accumulators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Outer loop produces Fibonacci-like seeds; inner loop generates partial sums
     let form = r#"(let ((outer 0)
       (fibs '(1 1 2 3 5 8 13))
@@ -70,8 +65,6 @@ fn oracle_prop_while_nested_cross_accumulators() {
 
 #[test]
 fn oracle_prop_while_throw_catch_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Search for first element matching multiple criteria, using catch/throw
     let form = r#"(let ((data '(3 7 12 5 20 8 15 6 25 9 30)))
   (catch 'found
@@ -96,8 +89,6 @@ fn oracle_prop_while_throw_catch_exit() {
 
 #[test]
 fn oracle_prop_while_nested_catch_throw_break() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((matrix '((1 2 3 4) (5 6 7 8) (9 10 11 12) (13 14 15 16)))
       (result nil))
   (catch 'outer-break
@@ -128,8 +119,6 @@ fn oracle_prop_while_nested_catch_throw_break() {
 
 #[test]
 fn oracle_prop_while_collect_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((words '("apple" "banana" "avocado" "blueberry" "cherry"
                         "apricot" "blackberry" "cantaloupe" "date" "elderberry"
                         "acai" "boysenberry" "coconut"))
@@ -164,8 +153,6 @@ fn oracle_prop_while_collect_hash_table() {
 
 #[test]
 fn oracle_prop_while_frequency_histogram() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((data '(1 3 2 1 4 3 2 1 5 3 2 1 4 3 5 2 1))
       (freq (make-hash-table :test 'eq))
       (rest nil)
@@ -199,8 +186,6 @@ fn oracle_prop_while_frequency_histogram() {
 
 #[test]
 fn oracle_prop_while_dynamic_binding_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-dyn-depth 0)
   (unwind-protect
@@ -232,8 +217,6 @@ fn oracle_prop_while_dynamic_binding_changes() {
 
 #[test]
 fn oracle_prop_while_buffer_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (let ((lines '("The quick brown fox" "jumps over" "the lazy dog"
                  "Pack my box with" "five dozen liquor jugs"))
@@ -268,8 +251,6 @@ fn oracle_prop_while_buffer_operations() {
 
 #[test]
 fn oracle_prop_while_buffer_delete_and_track() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "aXbXcXdXeXfXgXh")
   (goto-char (point-min))
@@ -295,8 +276,6 @@ fn oracle_prop_while_buffer_delete_and_track() {
 
 #[test]
 fn oracle_prop_while_regexp_group_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "name=Alice age=30 city=NYC name=Bob age=25 city=LA name=Eve age=28 city=SF")
   (goto-char (point-min))
@@ -328,8 +307,6 @@ fn oracle_prop_while_regexp_group_extraction() {
 
 #[test]
 fn oracle_prop_while_condition_case_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((operations '((+ 10 5) (/ 20 4) (/ 10 0) (+ 3 7)
                                       (/ 100 0) (* 6 7) (- 50 8) (/ 0 0)
                                       (+ 99 1)))
@@ -363,8 +340,6 @@ fn oracle_prop_while_condition_case_recovery() {
 
 #[test]
 fn oracle_prop_while_newtons_method_sqrt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((targets '(2.0 9.0 16.0 25.0 100.0 0.25 0.01))
       (results nil))
   (dolist (n targets)
@@ -393,8 +368,6 @@ fn oracle_prop_while_newtons_method_sqrt() {
 
 #[test]
 fn oracle_prop_while_binary_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((sorted-vec [2 5 8 12 16 23 38 42 56 72 91 105 200 340 500])
       (targets '(23 1 500 72 100 42 91 -5 340 600))
       (results nil))
@@ -428,8 +401,6 @@ fn oracle_prop_while_binary_search() {
 
 #[test]
 fn oracle_prop_while_euclidean_gcd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-gcd
     (lambda (a b)
@@ -465,8 +436,6 @@ fn oracle_prop_while_euclidean_gcd() {
 
 #[test]
 fn oracle_prop_while_destructuring_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((records '((:name "Alice" :age 30 :score 95)
                         (:name "Bob"   :age 25 :score 87)
                         (:name "Carol" :age 35 :score 92)
@@ -509,8 +478,6 @@ fn oracle_prop_while_destructuring_iteration() {
 
 #[test]
 fn oracle_prop_while_fibonacci_memo_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((memo (make-hash-table :test 'eq))
       (n 20)
       (i 0))
@@ -538,8 +505,6 @@ fn oracle_prop_while_fibonacci_memo_table() {
 
 #[test]
 fn oracle_prop_while_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a vending machine state machine
     let form = r#"(let ((transitions '((idle   coin   -> has-coin)
                         (has-coin coin   -> has-two)
@@ -593,8 +558,6 @@ fn oracle_prop_while_state_machine() {
 
 #[test]
 fn oracle_prop_while_insertion_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((data '(38 27 43 3 9 82 10 64 51 17))
       (vec (vconcat data))
       (i 1)

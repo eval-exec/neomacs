@@ -3,8 +3,6 @@
 //! TRIM parameter, separators at boundaries, consecutive separators,
 //! CSV parsing, path splitting, and log line parsing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_split_string_default_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When no separator is given, split-string uses "[ \f\t\n\r\v]+"
     // and omit-nulls defaults to t
     let form = r#"(list
@@ -46,8 +42,6 @@ fn oracle_prop_split_string_default_separator() {
 
 #[test]
 fn oracle_prop_split_string_explicit_regex_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Single character separator
   (split-string "a:b:c:d" ":")
@@ -77,8 +71,6 @@ fn oracle_prop_split_string_explicit_regex_separators() {
 
 #[test]
 fn oracle_prop_split_string_omit_nulls_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Leading separator: nil preserves empty first element
   (split-string ",a,b,c" "," nil)
@@ -113,8 +105,6 @@ fn oracle_prop_split_string_omit_nulls_combinations() {
 
 #[test]
 fn oracle_prop_split_string_trim_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Trim whitespace from each piece
   (split-string " a , b , c " "," t "[ \t]+")
@@ -144,8 +134,6 @@ fn oracle_prop_split_string_trim_parameter() {
 
 #[test]
 fn oracle_prop_split_string_boundary_and_consecutive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Only separator at start
   (split-string "/usr/local/bin" "/" nil)
@@ -179,8 +167,6 @@ fn oracle_prop_split_string_boundary_and_consecutive() {
 
 #[test]
 fn oracle_prop_split_string_csv_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Parse CSV: split rows, then fields, apply type conversion
   (fset 'neovm--csv-parse-field
@@ -234,8 +220,6 @@ fn oracle_prop_split_string_csv_parsing() {
 
 #[test]
 fn oracle_prop_split_string_path_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Path utilities using split-string
   (fset 'neovm--path-components
@@ -315,8 +299,6 @@ fn oracle_prop_split_string_path_manipulation() {
 
 #[test]
 fn oracle_prop_split_string_log_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Parse structured log lines: "TIMESTAMP LEVEL [COMPONENT] MESSAGE"
   (fset 'neovm--parse-log-line
@@ -406,8 +388,6 @@ fn oracle_prop_split_string_log_parsing() {
 
 #[test]
 fn oracle_prop_split_string_all_params_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test every combination of (separator, omit-nulls, trim)
     let form = r#"(let ((input "  [hello] , [world] , [] , [foo]  "))
   (list

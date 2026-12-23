@@ -3,8 +3,6 @@
 //! Tests sorting algorithms, searching, permutations, dynamic
 //! programming, and classic algorithmic patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_algo_merge_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   (fset 'neovm--test-merge
     (lambda (a b)
@@ -54,8 +50,6 @@ fn oracle_prop_algo_merge_sort() {
 
 #[test]
 fn oracle_prop_algo_binary_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((bsearch
                        (lambda (vec target)
                          (let ((lo 0)
@@ -84,8 +78,6 @@ fn oracle_prop_algo_binary_search() {
 
 #[test]
 fn oracle_prop_algo_memoized_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((memo (make-hash-table)))
                   (puthash 0 0 memo)
                   (puthash 1 1 memo)
@@ -114,8 +106,6 @@ fn oracle_prop_algo_memoized_fibonacci() {
 
 #[test]
 fn oracle_prop_algo_sieve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((limit 50))
                   (let ((sieve (make-vector (1+ limit) t)))
                     (aset sieve 0 nil)
@@ -144,8 +134,6 @@ fn oracle_prop_algo_sieve() {
 
 #[test]
 fn oracle_prop_algo_lcs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lcs
                      (lambda (s1 s2)
                        (let ((m (length s1))
@@ -189,8 +177,6 @@ fn oracle_prop_algo_lcs() {
 
 #[test]
 fn oracle_prop_algo_permutations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   (fset 'neovm--test-perms
     (lambda (lst)
@@ -216,8 +202,6 @@ fn oracle_prop_algo_permutations() {
 
 #[test]
 fn oracle_prop_algo_rle_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((rle-encode
                        (lambda (lst)
                          (when lst
@@ -257,8 +241,6 @@ fn oracle_prop_algo_rle_roundtrip() {
 
 #[test]
 fn oracle_prop_algo_gcd_lcm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   (fset 'neovm--test-gcd
     (lambda (a b)

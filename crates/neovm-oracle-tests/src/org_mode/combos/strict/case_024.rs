@@ -1,8 +1,7 @@
 //! combo_strict_24.rs — final fringe APIs
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_babel_ob_shell_script_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:ob-shell-loaded nil :ob-sh-loaded nil :ob-bash ob-shell :ob-eshell-loaded ob-eshell)""#
     ]];
@@ -14,7 +13,6 @@ fn strict_babel_ob_shell_script_variants() {
 }
 #[test]
 fn strict_ob_python_R_octave() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:python ob-python :R ob-R :octave ob-octave)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (list
@@ -26,7 +24,6 @@ fn strict_ob_python_R_octave() {
 }
 #[test]
 fn strict_org_table_calc_formula_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:to-lisp ((#(\"a\" 0 1 (face org-table)) #(\"a / 0\" 0 5 (face org-table))) (#(\"1\" 0 1 (face org-table)) #(\"1/0\" 0 3 (face org-table))) (#(\"3\" 0 1 (face org-table)) #(\"3/0\" 0 3 (face org-table))))))""#
     ]];
@@ -41,7 +38,6 @@ fn strict_org_table_calc_formula_error_recovery() {
 }
 #[test]
 fn strict_org_element_context_deep_nested_markup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ctx-S strike-through) (:ctx-I italic))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -55,7 +51,6 @@ fn strict_org_element_context_deep_nested_markup() {
 }
 #[test]
 fn strict_org_agenda_follow_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:follow-fbound t :sticky-bound t :auto-exclude-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -67,7 +62,6 @@ fn strict_org_agenda_follow_mode() {
 }
 #[test]
 fn strict_org_babel_hash_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:cache-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core) (list :cache-p (boundp 'org-babel-cache-seen)))"##,
@@ -76,7 +70,6 @@ fn strict_org_babel_hash_cache() {
 }
 #[test]
 fn strict_org_entity_latex_math_pairs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:forall \"\\\\forall\" :exists \"\\\\exists\" :neg \"\\\\neg{}\" :in \"\\\\in\" :ni \"\\\\ni\")""#
     ]];
@@ -89,7 +82,6 @@ fn strict_org_entity_latex_math_pairs() {
 }
 #[test]
 fn strict_org_comment_block_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:at-comment t) (:at-fixed nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -102,7 +94,6 @@ fn strict_org_comment_block_inline() {
 }
 #[test]
 fn strict_org_timestamp_inactive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -113,7 +104,6 @@ fn strict_org_timestamp_inactive() {
 }
 #[test]
 fn strict_org_element_properties_for_all_builtin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:level 1) (:todo-keyword \"TODO\") (:priority nil) (:tags (\"t\")) (:title (#(\"H\" 0 1 (:parent (headline (:standard-properties [1 1 14 69 69 0 (:title) first-section nil nil nil 63 67 1 #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 69 69 0 nil org-data nil nil nil 3 69 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #5)] :pre-blank 0 :raw-value \"H\" :title (#(\"H\" 0 1 (:parent #5))) :level 1 :priority nil :tags (\"t\") :todo-keyword \"TODO\" :todo-type todo :footnote-section-p nil :archivedp nil :commentedp nil :scheduled (timestamp (:standard-properties [25 nil nil nil 37 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-01>\" :year-start 2024 :month-start 1 :day-start 1 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 1 :hour-end nil :minute-end nil)) :ID \"x\") (section (:standard-properties [14 14 14 69 69 0 nil section nil nil nil 14 69 nil #<killed buffer> nil nil #5]) (planning (:standard-properties [14 14 nil nil 38 0 nil planning nil nil nil nil nil nil #<killed buffer> nil nil #6] :closed nil :deadline nil :scheduled (timestamp (:standard-properties [25 nil nil nil 37 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-01>\" :year-start 2024 :month-start 1 :day-start 1 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 1 :hour-end nil :minute-end nil)))) (property-drawer (:standard-properties [38 38 51 58 64 0 nil property-drawer nil nil nil nil nil nil #<killed buffer> nil nil #6]) (node-property (:standard-properties [51 51 nil nil 58 0 nil node-property nil nil nil nil nil nil #<killed buffer> nil nil #7] :key \"ID\" :value \"x\"))) (paragraph (:standard-properties [64 64 64 69 69 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #6]) #(\"Body\\n\" 0 5 (:parent #7))))))))) (:raw-value \"H\") (:begin 1) (:end 69) (:post-blank 0) (:contents-begin 14) (:contents-end 69) (:pre-blank 0) (:archived-p nil) (:commentedp nil) (:footnote-section-p nil))""#
     ]];

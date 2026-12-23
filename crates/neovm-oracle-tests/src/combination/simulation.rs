@@ -5,8 +5,6 @@
 //! motion physics, weather state machine with transitions, and a task
 //! scheduler with priority and deadlines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sim_cellular_automaton_rule30() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Rule 30: 1D cellular automaton
   ;; Rule 30 in binary: 00011110
@@ -73,8 +69,6 @@ fn oracle_prop_sim_cellular_automaton_rule30() {
 
 #[test]
 fn oracle_prop_sim_bank_accounts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Account: (id balance transaction-log)
   (fset 'neovm--test-bank-create
@@ -154,8 +148,6 @@ fn oracle_prop_sim_bank_accounts() {
 
 #[test]
 fn oracle_prop_sim_inventory_management() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Inventory: alist of (item-name . (quantity price reorder-level))
   (fset 'neovm--test-inv-create (lambda () nil))
@@ -239,8 +231,6 @@ fn oracle_prop_sim_inventory_management() {
 
 #[test]
 fn oracle_prop_sim_projectile_motion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Projectile with drag-free ballistic trajectory
   ;; State: (x y vx vy t)
@@ -313,8 +303,6 @@ fn oracle_prop_sim_projectile_motion() {
 
 #[test]
 fn oracle_prop_sim_weather_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Deterministic "probabilistic" transitions using a fixed seed LCG
     let form = r####"(progn
   ;; Simple LCG random number generator (deterministic)
@@ -419,8 +407,6 @@ fn oracle_prop_sim_weather_state_machine() {
 
 #[test]
 fn oracle_prop_sim_task_scheduler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Task: (name priority deadline duration status)
   ;; Priority: higher number = higher priority
@@ -506,8 +492,6 @@ fn oracle_prop_sim_task_scheduler() {
 
 #[test]
 fn oracle_prop_sim_cellular_automaton_rule110() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rule 110 is known to be Turing-complete
     let form = r####"(progn
   (fset 'neovm--test-rule110

@@ -2,12 +2,9 @@
 //! Tests set operations with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_cl_union_marker_overlay_textprop_buflocal_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-union)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -53,8 +50,6 @@ fn combo_cl_union_marker_overlay_textprop_buflocal_narrow_undo() {
 
 #[test]
 fn combo_cl_intersection_clone_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-intersection)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -104,8 +99,6 @@ fn combo_cl_intersection_clone_overlay_undo() {
 
 #[test]
 fn combo_cl_set_difference_multi_buffer_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-set-difference)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -174,8 +167,6 @@ fn combo_cl_set_difference_multi_buffer_undo() {
 
 #[test]
 fn combo_cl_set_difference_setf_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-set-difference)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -218,8 +209,6 @@ fn combo_cl_set_difference_setf_replace_undo() {
 
 #[test]
 fn combo_cl_subsetp_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-subsetp)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -2,12 +2,9 @@
 //! Tests struct serialization roundtrips, circular references, and collection interop.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_cl_defstruct_print_read_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -24,8 +21,6 @@ fn deficiency_cl_defstruct_print_read_round_trip() {
 
 #[test]
 fn deficiency_cl_defstruct_vector_type_with_hash_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -48,8 +43,6 @@ fn deficiency_cl_defstruct_vector_type_with_hash_key() {
 
 #[test]
 fn deficiency_nested_structs_with_print_circle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -70,8 +63,6 @@ fn deficiency_nested_structs_with_print_circle() {
 
 #[test]
 fn deficiency_struct_equal_vs_type_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -94,8 +85,6 @@ fn deficiency_struct_equal_vs_type_predicate() {
 
 #[test]
 fn deficiency_cl_defstruct_with_boa_constructor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(cl-defstruct (range (:constructor make-range (min max))\n(:type list))\nmin max label)\n(let ((r1 (make-range 0 100))\n(r2 (make-range 50 150)))\n(setf (range-label r1) 'first)\n(setf (range-label r2) 'second)\n(let ((ht (make-hash-table :test 'equal)))\n(puthash r1 'a ht)\n(puthash r2 'b ht)\n(list (range-min r1) (range-max r1) (range-label r1)\n(range-min r2) (range-max r2) (range-label r2)\n(gethash r1 ht) (gethash r2 ht)))))",
@@ -105,8 +94,6 @@ fn deficiency_cl_defstruct_with_boa_constructor() {
 
 #[test]
 fn deficiency_struct_alist_with_print_length_and_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -128,8 +115,6 @@ fn deficiency_struct_alist_with_print_length_and_level() {
 
 #[test]
 fn deficiency_hash_table_with_struct_keys_update_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -157,8 +142,6 @@ fn deficiency_hash_table_with_struct_keys_update_remove() {
 
 #[test]
 fn deficiency_struct_in_cl_loop_collect_with_nested_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -180,8 +163,6 @@ fn deficiency_struct_in_cl_loop_collect_with_nested_access() {
 
 #[test]
 fn deficiency_struct_map_and_filter_via_cl_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(cl-defstruct (pair (:type list) (:constructor pair))\nkey val)\n(let ((pairs (cl-loop for i from 1 to 10\ncollect (pair :key i :val (* i i)))))\n(let ((evens (cl-loop for p in pairs\nwhen (cl-evenp (pair-key p))\ncollect (pair-val p))))\n(let ((sum (cl-loop for v in evens sum v)))\n(let ((mapped (cl-loop for p in pairs\ncollect (pair :key (pair-key p)\n:val (1+ (pair-val p))))))\n(list evens sum\n(pair-val (nth 0 mapped))\n(pair-val (nth 4 mapped))\n(pair-val (nth 9 mapped))))))))",
@@ -191,8 +172,6 @@ fn deficiency_struct_map_and_filter_via_cl_loop() {
 
 #[test]
 fn deficiency_read_from_string_with_multiple_structs_and_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

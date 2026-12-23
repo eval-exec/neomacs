@@ -5,12 +5,9 @@
 //! `replace-regexp-in-string`, `split-string`, and `read-from-string`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_combine_and_quote_basic_space_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases
        '(("alpha" "beta" "gamma")
@@ -32,8 +29,6 @@ fn oracle_combine_and_quote_basic_space_separator() {
 
 #[test]
 fn oracle_combine_and_quote_custom_literal_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases
        '((("a,b" "c" "d,e") ",")
@@ -56,8 +51,6 @@ fn oracle_combine_and_quote_custom_literal_separators() {
 
 #[test]
 fn oracle_split_string_and_unquote_without_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (split-string-and-unquote "alpha beta  gamma")
@@ -74,8 +67,6 @@ fn oracle_split_string_and_unquote_without_quotes() {
 
 #[test]
 fn oracle_split_string_and_unquote_quoted_segments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (split-string-and-unquote "alpha \"beta gamma\" delta")
@@ -92,8 +83,6 @@ fn oracle_split_string_and_unquote_quoted_segments() {
 
 #[test]
 fn oracle_split_string_and_unquote_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases
        (list
@@ -116,8 +105,6 @@ fn oracle_split_string_and_unquote_errors() {
 
 #[test]
 fn oracle_combine_and_quote_preserves_string_properties_observably() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((a (copy-sequence "alpha beta"))
       (b (copy-sequence "gamma")))

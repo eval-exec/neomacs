@@ -1,8 +1,7 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo95_full_document_parse_interpret_compare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:orig-headlines 1) (:re-headlines 1) (:orig-bold 1) (:re-bold 1) (:stable t))""#
     ]];
@@ -25,7 +24,6 @@ fn combo95_full_document_parse_interpret_compare() {
 
 #[test]
 fn combo95_babel_multiple_blocks_dependency_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -42,7 +40,6 @@ fn combo95_babel_multiple_blocks_dependency_chain() {
 }
 #[test]
 fn combo95_export_compare_html_latex_summary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((html t) (latex t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-html) (require 'ox-latex)
@@ -54,7 +51,6 @@ fn combo95_export_compare_html_latex_summary() {
 }
 #[test]
 fn combo95_table_eval_lisp_expression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -67,7 +63,6 @@ fn combo95_table_eval_lisp_expression() {
 }
 #[test]
 fn combo95_org_edit_with_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:A \"1\") (:B \"2\") (:C \"3\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -81,7 +76,6 @@ fn combo95_org_edit_with_properties() {
 }
 #[test]
 fn combo95_cycle_global_visibility_states() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init-invis nil) (:1-invis nil) (:2-invis nil) (:show-invis nil))""#
     ]];
@@ -98,7 +92,6 @@ fn combo95_cycle_global_visibility_states() {
 }
 #[test]
 fn combo95_multi_block_src_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -113,7 +106,6 @@ fn combo95_multi_block_src_parse() {
 }
 #[test]
 fn combo95_org_babel_parse_params_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:parse-fbound t :merge-fbound t :process-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -126,7 +118,6 @@ fn combo95_org_babel_parse_params_edge() {
 }
 #[test]
 fn combo95_export_raw_snippet_backends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -139,7 +130,6 @@ fn combo95_export_raw_snippet_backends() {
 }
 #[test]
 fn combo95_org_timestamp_with_repeater_warning_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)

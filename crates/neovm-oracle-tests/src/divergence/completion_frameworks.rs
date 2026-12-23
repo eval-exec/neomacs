@@ -1,12 +1,9 @@
 //! Divergence tests: completions, corfu, vertico, ido deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_vertico() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -20,8 +17,6 @@ fn divergence_vertico() {
 
 #[test]
 fn divergence_consult() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -35,8 +30,6 @@ fn divergence_consult() {
 
 #[test]
 fn divergence_marginalia() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -48,8 +41,6 @@ fn divergence_marginalia() {
 
 #[test]
 fn divergence_orderless() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -61,8 +52,6 @@ fn divergence_orderless() {
 
 #[test]
 fn divergence_embark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -75,8 +64,6 @@ fn divergence_embark() {
 
 #[test]
 fn divergence_ido() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -90,8 +77,6 @@ fn divergence_ido() {
 
 #[test]
 fn divergence_ivy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -105,8 +90,6 @@ fn divergence_ivy() {
 
 #[test]
 fn divergence_helm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -120,8 +103,6 @@ fn divergence_helm() {
 
 #[test]
 fn divergence_perspective() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -135,8 +116,6 @@ fn divergence_perspective() {
 
 #[test]
 fn divergence_magit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

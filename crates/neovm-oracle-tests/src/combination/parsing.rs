@@ -3,8 +3,6 @@
 //! INI/config file parser, JSON-like parser, tokenizer+parser pipeline,
 //! and template string parser with variable interpolation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_parsing_recursive_descent_expr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse and evaluate arithmetic expressions with +, -, *, /, parens
     // Grammar: expr = term ((+|-) term)*
     //          term = factor ((*|/) factor)*
@@ -121,8 +117,6 @@ fn oracle_prop_parsing_recursive_descent_expr() {
 
 #[test]
 fn oracle_prop_parsing_sexp_from_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Hand-written S-expression parser operating on string characters
     // Supports: atoms (symbols/numbers), lists, nested lists, dotted pairs
     let form = r#"(progn
@@ -217,8 +211,6 @@ fn oracle_prop_parsing_sexp_from_string() {
 
 #[test]
 fn oracle_prop_parsing_ini_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse INI format: [section]\nkey=value\n...
     // Returns alist of (section . ((key . value) ...))
     let form = r#"(progn
@@ -304,8 +296,6 @@ fn oracle_prop_parsing_ini_config() {
 
 #[test]
 fn oracle_prop_parsing_json_like() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse simplified JSON: objects -> alists, arrays -> lists,
     // strings, numbers, true/false/null
     let form = r#"(progn
@@ -458,8 +448,6 @@ fn oracle_prop_parsing_json_like() {
 
 #[test]
 fn oracle_prop_parsing_tokenizer_parser_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Phase 1: tokenize a mini-language (let/set/print statements)
     // Phase 2: parse tokens into AST
     // Phase 3: interpret AST
@@ -634,8 +622,6 @@ fn oracle_prop_parsing_tokenizer_parser_pipeline() {
 
 #[test]
 fn oracle_prop_parsing_template_interpolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse "Hello ${name}, you have ${count} items" into segments
     // Then interpolate with an environment alist
     let form = r#"(progn
@@ -733,8 +719,6 @@ fn oracle_prop_parsing_template_interpolation() {
 
 #[test]
 fn oracle_prop_parsing_balanced_delimiters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validate balanced (), [], {} with position tracking for errors
     let form = r#"(progn
   (fset 'neovm--test-check-balanced

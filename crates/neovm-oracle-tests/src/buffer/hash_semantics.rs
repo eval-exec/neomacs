@@ -5,12 +5,9 @@
 //! hashed with SHA-1 over the raw buffer bytes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_buffer_hash_live_buffer_lookup_and_error_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((b (get-buffer-create " *bh-live-oracle*")))
   (with-current-buffer b

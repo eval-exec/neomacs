@@ -1,10 +1,8 @@
 //! GNU-backed regressions for lane GDN string representation and equality.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn gdn_delete_string_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((raw (concat "é" (string-to-multibyte "\352")))
                          (a (delete ?é "abé"))
                          (b (delete ?b (string-to-multibyte "abc")))
@@ -26,7 +24,6 @@ fn gdn_delete_string_representation() {
 
 #[test]
 fn gdn_reverse_string_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list (multibyte-string-p (reverse (string-to-multibyte "ab")))
                        (multibyte-string-p (nreverse (string-to-multibyte "ab")))
                        (multibyte-string-p (reverse (string-to-multibyte "")))
@@ -43,7 +40,6 @@ fn gdn_reverse_string_representation() {
 
 #[test]
 fn gdn_equal_car_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((a (list 1)) (b (list 1)) (c (list 1 2)) (d (list 1 3)))
                     (setcar a a) (setcar b b) (setcar c c) (setcar d d)
                     (list (equal a b) (equal c d) (equal-including-properties a b)
@@ -57,7 +53,6 @@ fn gdn_equal_car_cycles() {
 
 #[test]
 fn gdn_equal_depth_errors_propagate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((x 0) (y 0))
                     (dotimes (_ 300) (setq x (list x) y (list y)))
                     (mapcar (lambda (thunk) (condition-case e (funcall thunk) (error e)))

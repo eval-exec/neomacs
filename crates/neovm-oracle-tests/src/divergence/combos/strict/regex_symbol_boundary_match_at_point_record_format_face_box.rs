@@ -3,11 +3,8 @@
 //! records/structs, face :box/:underline variants, and combo search with
 //! invisible+narrow+case-fold. Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_t8_regex_symbol_boundaries_match_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (insert "foo bar baz")
@@ -27,7 +24,6 @@ fn div_t8_regex_symbol_boundaries_match_at_point() {
 
 #[test]
 fn div_t8_print_number_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((shared (list 42 3.14 "str"))
       (tree (list 1 2 3)))
@@ -44,7 +40,6 @@ fn div_t8_print_number_table() {
 
 #[test]
 fn div_t8_format_s_S_records_structs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (cl-defstruct probe-fmt-rec a b)
@@ -60,7 +55,6 @@ fn div_t8_format_s_S_records_structs() {
 
 #[test]
 fn div_t8_face_box_underline_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((f1 (make-face 'probe-box-face))
       (f2 (make-face 'probe-underline-face)))
@@ -79,7 +73,6 @@ fn div_t8_face_box_underline_variants() {
 
 #[test]
 fn div_t8_combo_search_invisible_narrow_casefold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((log nil))
   (with-temp-buffer

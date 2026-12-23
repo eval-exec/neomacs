@@ -4,11 +4,9 @@
 //! column` with complex inputs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx264_char_width_combining_marks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument characterp (decode-char 'unicode 768))""#
     ]];
@@ -26,7 +24,6 @@ fn div_cx264_char_width_combining_marks() {
 
 #[test]
 fn div_cx264_char_width_variation_selectors_and_zwj() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((65038 0) (65039 0) (8205 0) (8419 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -39,7 +36,6 @@ fn div_cx264_char_width_variation_selectors_and_zwj() {
 
 #[test]
 fn div_cx264_char_width_cjk_full_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument characterp (decode-char 'unicode 12288))""#
     ]];
@@ -56,7 +52,6 @@ fn div_cx264_char_width_cjk_full_matrix() {
 
 #[test]
 fn div_cx264_string_width_with_emoji_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 4 14 12 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +67,6 @@ fn div_cx264_string_width_with_emoji_sequences() {
 
 #[test]
 fn div_cx264_string_width_with_combining_marks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 4 4 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +83,6 @@ fn div_cx264_string_width_with_combining_marks() {
 
 #[test]
 fn div_cx264_current_column_with_tabs_and_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 10 16 17)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -112,7 +105,6 @@ fn div_cx264_current_column_with_tabs_and_multibyte() {
 
 #[test]
 fn div_cx264_move_to_column_with_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 7 9 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +124,6 @@ fn div_cx264_move_to_column_with_cjk() {
 
 #[test]
 fn div_cx264_truncate_string_to_width_with_emoji() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"café\" \"café世…\" \"😀\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -147,7 +138,6 @@ fn div_cx264_truncate_string_to_width_with_emoji() {
 
 #[test]
 fn div_cx264_window_text_pixel_width_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-text-pixel-width)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +152,6 @@ fn div_cx264_window_text_pixel_width_consistency() {
 
 #[test]
 fn div_cx264_width_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

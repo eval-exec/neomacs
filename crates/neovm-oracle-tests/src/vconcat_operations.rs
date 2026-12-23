@@ -2,8 +2,6 @@
 //! lists, strings, multiple arguments, empty/nil arguments, and complex
 //! matrix construction patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_vconcat_two_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (vconcat [1 2 3] [4 5 6])
                         (vconcat [a] [b])
                         (vconcat [1] [2 3 4 5])
@@ -28,8 +24,6 @@ fn oracle_prop_vconcat_two_vectors() {
 
 #[test]
 fn oracle_prop_vconcat_vector_and_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (vconcat [1 2] '(3 4))
                         (vconcat '(a b) [c d])
                         (vconcat [10] '(20 30 40))
@@ -44,8 +38,6 @@ fn oracle_prop_vconcat_vector_and_list() {
 
 #[test]
 fn oracle_prop_vconcat_vector_and_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (vconcat [1 2] "abc")
                         (vconcat "hello" [33])
                         (vconcat "AB" "CD")
@@ -62,8 +54,6 @@ fn oracle_prop_vconcat_vector_and_string() {
 
 #[test]
 fn oracle_prop_vconcat_multiple_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (vconcat [1] [2] [3] [4] [5])
                         (vconcat '(a) [b] '(c) [d])
                         (vconcat "A" [66] '(67) "D")
@@ -80,8 +70,6 @@ fn oracle_prop_vconcat_multiple_args() {
 
 #[test]
 fn oracle_prop_vconcat_empty_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (vconcat)
                         (vconcat [])
                         (vconcat [] [])
@@ -98,8 +86,6 @@ fn oracle_prop_vconcat_empty_args() {
 
 #[test]
 fn oracle_prop_vconcat_nil_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (vconcat nil)
                         (vconcat nil nil)
                         (vconcat nil [1 2 3])
@@ -115,8 +101,6 @@ fn oracle_prop_vconcat_nil_args() {
 
 #[test]
 fn oracle_prop_vconcat_matrix_build() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a 4x4 identity-like matrix stored as a flat vector,
     // row-by-row using vconcat.
     let form = r#"(let ((matrix [])
@@ -154,8 +138,6 @@ fn oracle_prop_vconcat_matrix_build() {
 
 #[test]
 fn oracle_prop_vconcat_flatten_chunks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((chunks '([1 2 3] [4 5] [6 7 8 9] [10])))
                     (let ((flat [])
                           (sizes nil))
@@ -183,8 +165,6 @@ fn oracle_prop_vconcat_flatten_chunks() {
 
 #[test]
 fn oracle_prop_vconcat_interleave() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((interleave
                          (lambda (v1 v2)
                            (let ((result [])

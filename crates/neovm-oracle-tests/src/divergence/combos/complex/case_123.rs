@@ -3,11 +3,9 @@
 //! geometry queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx123_frame_parameters_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"F1\" nil nil 80 25 dark mono)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx123_frame_parameters_query() {
 
 #[test]
 fn div_cx123_frame_total_size_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#<window 1 on *scratch*> #<window 1 on *scratch*> #<window 1 on *scratch*> t t)""#
     ]];
@@ -45,7 +42,6 @@ fn div_cx123_frame_total_size_query() {
 
 #[test]
 fn div_cx123_display_color_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil 80 25 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -63,7 +59,6 @@ fn div_cx123_display_color_attributes() {
 
 #[test]
 fn div_cx123_monitor_attributes_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil (mm-size nil nil) (workarea 0 0 80 25))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +76,6 @@ fn div_cx123_monitor_attributes_query() {
 
 #[test]
 fn div_cx123_frame_live_and_visible_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +90,6 @@ fn div_cx123_frame_live_and_visible_predicates() {
 
 #[test]
 fn div_cx123_modify_frame_parameters_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"value-1\" \"value-2\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -115,7 +108,6 @@ fn div_cx123_modify_frame_parameters_round_trip() {
 
 #[test]
 fn div_cx123_frame_pixel_size_vs_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (80 80 25 80 25)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +124,6 @@ fn div_cx123_frame_pixel_size_vs_size() {
 
 #[test]
 fn div_cx123_window_buffer_pixel_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-text-pixel-width)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +141,6 @@ fn div_cx123_window_buffer_pixel_size() {
 
 #[test]
 fn div_cx123_frame_char_width_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function frame-column-width)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -166,7 +156,6 @@ fn div_cx123_frame_char_width_height() {
 
 #[test]
 fn div_cx123_frame_font_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"tty\" nil 0 (font . \"tty\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +171,6 @@ fn div_cx123_frame_font_query() {
 
 #[test]
 fn div_cx123_window_total_size_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (80 24 80 23 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -200,7 +188,6 @@ fn div_cx123_window_total_size_query() {
 
 #[test]
 fn div_cx123_frame_window_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

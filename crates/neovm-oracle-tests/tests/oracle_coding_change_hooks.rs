@@ -1,6 +1,5 @@
 //! GNU parity for the change hooks around coding conversions that insert into a buffer.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 include!("change_hook_contract.rs");
 
@@ -24,7 +23,6 @@ fn attested(ok: &'static str) -> expect_test::Expect {
 
 #[test]
 fn coding_string_into_buffer_runs_change_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         CODING_STRING_BUFFER_HOOKS,
         attested(CODING_STRING_BUFFER_HOOKS_OK),
@@ -33,7 +31,6 @@ fn coding_string_into_buffer_runs_change_hooks() {
 
 #[test]
 fn deactivate_mark_from_caller_on_decode_into_other_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         DEACTIVATE_MARK_DECODE_OTHER,
         attested(DEACTIVATE_MARK_OTHER_OK),
@@ -42,7 +39,6 @@ fn deactivate_mark_from_caller_on_decode_into_other_buffer() {
 
 #[test]
 fn deactivate_mark_from_caller_on_encode_into_other_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         DEACTIVATE_MARK_ENCODE_OTHER,
         attested(DEACTIVATE_MARK_OTHER_OK),
@@ -51,7 +47,6 @@ fn deactivate_mark_from_caller_on_encode_into_other_buffer() {
 
 #[test]
 fn region_decode_into_other_buffer_keeps_previous_coding_system_in_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         REGION_DECODE_OTHER_CODING,
         attested(REGION_DECODE_OTHER_CODING_OK),
@@ -60,7 +55,6 @@ fn region_decode_into_other_buffer_keeps_previous_coding_system_in_hook() {
 
 #[test]
 fn region_encode_into_other_buffer_keeps_previous_coding_system_in_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         REGION_ENCODE_OTHER_CODING,
         attested(REGION_ENCODE_OTHER_CODING_OK),
@@ -69,7 +63,6 @@ fn region_encode_into_other_buffer_keeps_previous_coding_system_in_hook() {
 
 #[test]
 fn region_decode_into_read_only_buffer_keeps_previous_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         REGION_DECODE_OTHER_READONLY,
         attested(REGION_DECODE_OTHER_READONLY_OK),
@@ -78,7 +71,6 @@ fn region_decode_into_read_only_buffer_keeps_previous_coding_system() {
 
 #[test]
 fn region_encode_into_read_only_buffer_restores_the_caller() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         REGION_ENCODE_OTHER_READONLY,
         attested(REGION_ENCODE_OTHER_READONLY_OK),
@@ -87,7 +79,6 @@ fn region_encode_into_read_only_buffer_restores_the_caller() {
 
 #[test]
 fn string_decode_into_read_only_buffer_leaves_the_destination_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         STRING_DECODE_OTHER_READONLY,
         attested(STRING_DECODE_OTHER_READONLY_OK),
@@ -96,7 +87,6 @@ fn string_decode_into_read_only_buffer_leaves_the_destination_current() {
 
 #[test]
 fn mule_decode_into_read_only_buffer_leaves_the_destination_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         MULE_DECODE_OTHER_READONLY,
         attested(MULE_DECODE_OTHER_READONLY_OK),
@@ -105,7 +95,6 @@ fn mule_decode_into_read_only_buffer_leaves_the_destination_current() {
 
 #[test]
 fn deactivate_mark_follows_the_buffer_an_after_change_hook_selects_on_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         DEACTIVATE_MARK_SWITCH_DECODE,
         attested(DEACTIVATE_MARK_SWITCH_DECODE_OK),
@@ -114,7 +103,6 @@ fn deactivate_mark_follows_the_buffer_an_after_change_hook_selects_on_decode() {
 
 #[test]
 fn deactivate_mark_returns_to_the_destination_on_encode_after_a_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         DEACTIVATE_MARK_SWITCH_ENCODE,
         attested(DEACTIVATE_MARK_SWITCH_ENCODE_OK),
@@ -123,7 +111,6 @@ fn deactivate_mark_returns_to_the_destination_on_encode_after_a_switch() {
 
 #[test]
 fn latin1_decode_into_other_buffer_keeps_charset_across_a_collecting_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         GC_LATIN1_OTHER_BUFFER,
         attested(GC_LATIN1_OTHER_BUFFER_OK),
@@ -132,7 +119,6 @@ fn latin1_decode_into_other_buffer_keeps_charset_across_a_collecting_hook() {
 
 #[test]
 fn coding_string_after_hook_sees_point_at_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // insert_from_gap does not advance PT (insdel.c:1197). Attested on the
     // pinned oracle: after-hook point is 2, not the end of the insertion.
     common::assert_oracle_parity_expect(
@@ -150,7 +136,6 @@ fn coding_string_after_hook_sees_point_at_insertion() {
 
 #[test]
 fn coding_string_empty_insertion_runs_hooks_and_read_only_barfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
              (insert "<>")
@@ -178,7 +163,6 @@ fn coding_string_empty_insertion_runs_hooks_and_read_only_barfs() {
 
 #[test]
 fn coding_string_hooks_see_previous_coding_system_and_mark_stays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
              (insert "<>")
@@ -213,7 +197,6 @@ fn coding_string_hooks_see_previous_coding_system_and_mark_stays() {
 
 #[test]
 fn coding_string_before_hook_relocates_the_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // dst_pos is PT after prepare_to_modify_buffer (coding.c:8153). A
     // before-hook that moves point chooses the insertion, and GNU keeps it.
     common::assert_oracle_parity_expect(
@@ -233,7 +216,6 @@ fn coding_string_before_hook_relocates_the_insertion() {
 
 #[test]
 fn deactivate_mark_cons_survives_a_collecting_hook_on_six_doors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         GC_DEACTIVATE_MARK_SIX_DOORS,
         attested(GC_DEACTIVATE_MARK_SIX_DOORS_OK),
@@ -242,7 +224,6 @@ fn deactivate_mark_cons_survives_a_collecting_hook_on_six_doors() {
 
 #[test]
 fn region_coding_cons_survives_a_collecting_post_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         GC_REGION_CODING_ACROSS_POST_READ,
         attested(GC_REGION_CODING_ACROSS_POST_READ_OK),
@@ -251,13 +232,11 @@ fn region_coding_cons_survives_a_collecting_post_read() {
 
 #[test]
 fn in_place_coding_hooks_see_the_previous_coding_system_and_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(IN_PLACE_CODING_HOOKS, attested(IN_PLACE_CODING_HOOKS_OK));
 }
 
 #[test]
 fn in_place_encode_keeps_a_before_change_insert_inside_the_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         IN_PLACE_ENCODE_KEEPS_HOOK_INSERT,
         attested(IN_PLACE_ENCODE_KEEPS_HOOK_INSERT_OK),
@@ -266,7 +245,6 @@ fn in_place_encode_keeps_a_before_change_insert_inside_the_region() {
 
 #[test]
 fn in_place_mule_decode_hooks_see_the_previous_coding_system_and_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         IN_PLACE_MULE_DECODE_HOOKS,
         attested(IN_PLACE_MULE_DECODE_HOOKS_OK),
@@ -275,7 +253,6 @@ fn in_place_mule_decode_hooks_see_the_previous_coding_system_and_mark() {
 
 #[test]
 fn in_place_post_read_sees_t_and_the_caller_mark_is_restored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         IN_PLACE_POST_READ_MARK_ORDER,
         attested(IN_PLACE_POST_READ_MARK_ORDER_OK),
@@ -284,31 +261,26 @@ fn in_place_post_read_sees_t_and_the_caller_mark_is_restored() {
 
 #[test]
 fn before_change_switch_insert_edits_the_hook_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(SWITCH_HOOK_INSERT, attested(SWITCH_HOOK_INSERT_OK));
 }
 
 #[test]
 fn before_change_switch_upcase_region_edits_the_hook_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(SWITCH_HOOK_UPCASE, attested(SWITCH_HOOK_UPCASE_OK));
 }
 
 #[test]
 fn before_change_switch_transpose_regions_edits_the_hook_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(SWITCH_HOOK_TRANSPOSE, attested(SWITCH_HOOK_TRANSPOSE_OK));
 }
 
 #[test]
 fn before_change_switch_erase_buffer_edits_the_hook_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(SWITCH_HOOK_ERASE, attested(SWITCH_HOOK_ERASE_OK));
 }
 
 #[test]
 fn before_change_switch_replace_match_edits_the_hook_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         SWITCH_HOOK_REPLACE_MATCH,
         attested(SWITCH_HOOK_REPLACE_MATCH_OK),
@@ -317,7 +289,6 @@ fn before_change_switch_replace_match_edits_the_hook_buffer() {
 
 #[test]
 fn before_change_switch_insert_file_contents_replace_edits_the_hook_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         SWITCH_HOOK_INSERT_FILE,
         attested(SWITCH_HOOK_INSERT_FILE_OK),
@@ -326,7 +297,6 @@ fn before_change_switch_insert_file_contents_replace_edits_the_hook_buffer() {
 
 #[test]
 fn insert_file_contents_post_read_keeps_deactivate_mark_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         INSERT_FILE_POST_READ_MARK,
         attested(INSERT_FILE_POST_READ_MARK_OK),
@@ -335,7 +305,6 @@ fn insert_file_contents_post_read_keeps_deactivate_mark_nil() {
 
 #[test]
 fn in_place_encode_pre_write_runs_delete_hooks_before_the_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         IN_PLACE_ENCODE_PRE_WRITE_HOOKS,
         attested(IN_PLACE_ENCODE_PRE_WRITE_HOOKS_OK),
@@ -344,7 +313,6 @@ fn in_place_encode_pre_write_runs_delete_hooks_before_the_hook() {
 
 #[test]
 fn post_read_error_leaves_destination_deactivate_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         POST_READ_ERROR_LEAVES_DESTINATION_MARK,
         attested(POST_READ_ERROR_LEAVES_DESTINATION_MARK_OK),
@@ -353,7 +321,6 @@ fn post_read_error_leaves_destination_deactivate_mark() {
 
 #[test]
 fn post_read_error_in_place_emacs_mule_leaves_deactivate_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         POST_READ_ERROR_IN_PLACE_MULE_MARK,
         attested(POST_READ_ERROR_IN_PLACE_MULE_MARK_OK),
@@ -362,7 +329,6 @@ fn post_read_error_in_place_emacs_mule_leaves_deactivate_mark() {
 
 #[test]
 fn post_read_after_change_switch_inserts_in_the_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         POST_READ_AFTER_SWITCH_INSERTS_IN_THE_CURRENT_BUFFER,
         attested(POST_READ_AFTER_SWITCH_INSERTS_IN_THE_CURRENT_BUFFER_OK),
@@ -371,7 +337,6 @@ fn post_read_after_change_switch_inserts_in_the_current_buffer() {
 
 #[test]
 fn other_buffer_encode_and_decode_relocate_after_before_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         OTHER_BUFFER_CODING_RELOCATION,
         attested(OTHER_BUFFER_CODING_RELOCATION_OK),

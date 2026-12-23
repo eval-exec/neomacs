@@ -4,8 +4,6 @@
 //! topological-like ordering, bucket sort simulation, chained sort operations,
 //! and sort with side-effect-tracking predicates.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sort_stability_tagged_elements() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort tagged elements by priority; tags disambiguate original order.
     // Elements with the same priority should remain in input order IF sort is stable.
     // Emacs sort uses merge sort which is stable, so we verify that.
@@ -48,8 +44,6 @@ fn oracle_prop_sort_stability_tagged_elements() {
 
 #[test]
 fn oracle_prop_sort_multi_field_records() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Records: (department . (seniority . name))
     // Sort by department asc, then seniority desc, then name asc
     let form = r#"
@@ -93,8 +87,6 @@ fn oracle_prop_sort_multi_field_records() {
 
 #[test]
 fn oracle_prop_sort_priority_mapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort symbols by a custom priority order, not alphabetical
     let form = r#"
 (let ((priority '((critical . 0) (high . 1) (medium . 2) (low . 3) (none . 4)))
@@ -129,8 +121,6 @@ fn oracle_prop_sort_priority_mapping() {
 
 #[test]
 fn oracle_prop_sort_topological_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given dependency pairs (A depends-on B), sort items such that
     // dependencies come before dependents. This uses sort with a comparator
     // that checks the dependency graph.
@@ -194,8 +184,6 @@ fn oracle_prop_sort_topological_ordering() {
 
 #[test]
 fn oracle_prop_sort_bucket_sort_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate bucket sort: partition numbers into buckets (decades),
     // sort each bucket, then concatenate.
     let form = r#"
@@ -248,8 +236,6 @@ fn oracle_prop_sort_bucket_sort_simulation() {
 
 #[test]
 fn oracle_prop_sort_comparison_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a comparison function that counts how many times it is called.
     // Verify sorted result is correct and count is reasonable for merge sort.
     let form = r#"
@@ -281,8 +267,6 @@ fn oracle_prop_sort_comparison_counting() {
 
 #[test]
 fn oracle_prop_sort_chained_stable_sorts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // First sort by name, then stable sort by score.
     // Because merge sort is stable, the name ordering is preserved within
     // equal scores.
@@ -325,8 +309,6 @@ fn oracle_prop_sort_chained_stable_sorts() {
 
 #[test]
 fn oracle_prop_sort_schwartzian_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Schwartzian transform: decorate-sort-undecorate pattern.
     // Avoids recomputing expensive keys during comparison.
     let form = r#"
@@ -372,8 +354,6 @@ fn oracle_prop_sort_schwartzian_transform() {
 
 #[test]
 fn oracle_prop_sort_flatten_and_rebuild() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given a nested list (tree), flatten it, sort the leaves, then rebuild
     // the original structure with sorted values.
     let form = r#"

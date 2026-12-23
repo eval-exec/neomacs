@@ -3,8 +3,6 @@
 //! narrowing interactions, multi-line accuracy, line-based statistics,
 //! and paragraph counting using count-lines + search.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_count_lines_patterns_start_end_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test count-lines with various START/END combinations including
     // zero-width ranges, single-char ranges, ranges spanning multiple
     // newlines, and reversed argument order.
@@ -57,8 +53,6 @@ fn oracle_prop_count_lines_patterns_start_end_args() {
 
 #[test]
 fn oracle_prop_count_lines_patterns_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Empty buffer: point-min = point-max = 1, count-lines should be 0.
     // Also verify after inserting and erasing content.
     let form = r#"(with-temp-buffer
@@ -88,8 +82,6 @@ fn oracle_prop_count_lines_patterns_empty_buffer() {
 
 #[test]
 fn oracle_prop_count_lines_patterns_trailing_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Carefully compare count-lines behavior when content ends with
     // newline vs not, and with varying numbers of trailing newlines.
     let form = r#"(let ((results nil))
@@ -137,8 +129,6 @@ fn oracle_prop_count_lines_patterns_trailing_newline() {
 
 #[test]
 fn oracle_prop_count_lines_patterns_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test count-lines in narrowed regions and verify it counts
     // correctly within the restriction.
     let form = r#"(with-temp-buffer
@@ -193,8 +183,6 @@ fn oracle_prop_count_lines_patterns_narrowing() {
 
 #[test]
 fn oracle_prop_count_lines_patterns_accuracy_multiline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate content with varied line lengths and verify count-lines
     // at every intermediate position.
     let form = r#"(with-temp-buffer
@@ -236,8 +224,6 @@ fn oracle_prop_count_lines_patterns_accuracy_multiline() {
 
 #[test]
 fn oracle_prop_count_lines_patterns_line_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute per-line statistics: line count, average length,
     // longest line, shortest line, total characters.
     let form = r#"(progn
@@ -297,8 +283,6 @@ fn oracle_prop_count_lines_patterns_line_statistics() {
 
 #[test]
 fn oracle_prop_count_lines_patterns_paragraph_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count paragraphs (separated by blank lines) and compute
     // per-paragraph line counts using count-lines.
     let form = r#"(progn
@@ -380,8 +364,6 @@ fn oracle_prop_count_lines_patterns_paragraph_counting() {
 
 #[test]
 fn oracle_prop_count_lines_patterns_cross_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate content programmatically, then cross-validate count-lines
     // against line-number-at-pos and forward-line navigation.
     let form = r#"(with-temp-buffer

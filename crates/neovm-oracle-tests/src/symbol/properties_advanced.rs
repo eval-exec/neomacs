@@ -3,8 +3,6 @@
 //! `setplist` replacing entire plists, multiple properties on
 //! the same symbol, metadata storage, and property-based dispatch.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_symbol_props_get_put_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setplist 'neovm--test-spa-rt nil)
   (unwind-protect
@@ -44,8 +40,6 @@ fn oracle_prop_symbol_props_get_put_roundtrip() {
 
 #[test]
 fn oracle_prop_symbol_props_plist_reflects_mutations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setplist 'neovm--test-spa-mut nil)
   (unwind-protect
@@ -81,8 +75,6 @@ fn oracle_prop_symbol_props_plist_reflects_mutations() {
 
 #[test]
 fn oracle_prop_symbol_props_setplist_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setplist 'neovm--test-spa-repl nil)
   (unwind-protect
@@ -116,8 +108,6 @@ fn oracle_prop_symbol_props_setplist_replace() {
 
 #[test]
 fn oracle_prop_symbol_props_multiple_independent_updates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setplist 'neovm--test-spa-multi nil)
   (unwind-protect
@@ -153,8 +143,6 @@ fn oracle_prop_symbol_props_multiple_independent_updates() {
 
 #[test]
 fn oracle_prop_symbol_props_put_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (setplist 'neovm--test-spa-retv nil)
   (unwind-protect
@@ -176,8 +164,6 @@ fn oracle_prop_symbol_props_put_return_value() {
 
 #[test]
 fn oracle_prop_symbol_props_metadata_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use symbol properties to implement a function annotation/metadata system.
     // Annotate functions with :doc, :version, :deprecated, :args metadata
     // and query/filter by annotations.
@@ -261,8 +247,6 @@ fn oracle_prop_symbol_props_metadata_system() {
 
 #[test]
 fn oracle_prop_symbol_props_method_dispatch_with_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a simple prototype-based OOP system using symbol properties.
     // Each "type" symbol stores methods as properties. :parent enables lookup
     // chain (inheritance). dispatch walks the chain until it finds the method.
@@ -348,8 +332,6 @@ fn oracle_prop_symbol_props_method_dispatch_with_inheritance() {
 
 #[test]
 fn oracle_prop_symbol_props_property_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Snapshot symbol properties, mutate them, then compute a diff
     // (added, removed, changed properties).
     let form = r#"(progn

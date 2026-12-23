@@ -3,11 +3,9 @@
 //! symbolic computation availability.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx233_calc_eval_basic_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"3\" \"12\" \"3.33333333333\" \"1024\" \"4\" \"3628800\" \"6\")""#
     ]];
@@ -31,7 +29,6 @@ fn div_cx233_calc_eval_basic_arithmetic() {
 
 #[test]
 fn div_cx233_calc_eval_algebraic_simplification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"5 x\" \"(a + b)^2\" \"0\" \"0\" \"1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +48,6 @@ fn div_cx233_calc_eval_algebraic_simplification() {
 
 #[test]
 fn div_cx233_calc_radix_conversions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"16#FF\" \"16#10\" \"16#A\" \"16#40\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +67,6 @@ fn div_cx233_calc_radix_conversions() {
 
 #[test]
 fn div_cx233_calc_matrix_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"[[19, 22], [43, 50]]\" \"-2\" \"[5, 7, 9]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +84,6 @@ fn div_cx233_calc_matrix_operations() {
 
 #[test]
 fn div_cx233_calc_fraction_and_rational() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"0.5\" \"0.5\" \"0.0833333333333\" \"1.5\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +102,6 @@ fn div_cx233_calc_fraction_and_rational() {
 
 #[test]
 fn div_cx233_calc_eval_trigonometric() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"0\" \"1\" \"0\" \"asin(1)\" \"acos(0)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -128,7 +121,6 @@ fn div_cx233_calc_eval_trigonometric() {
 
 #[test]
 fn div_cx233_math_read_expr_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +137,6 @@ fn div_cx233_math_read_expr_availability() {
 
 #[test]
 fn div_cx233_calc_modes_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -163,7 +154,6 @@ fn div_cx233_calc_modes_query() {
 
 #[test]
 fn div_cx233_calc_log_and_exponential() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"2\" \"2\" \"1.\" \"2.71828182846\" \"1000\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +173,6 @@ fn div_cx233_calc_log_and_exponential() {
 
 #[test]
 fn div_cx233_calc_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

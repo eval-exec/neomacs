@@ -6,13 +6,11 @@
 //! so eight-bit chars (3 vs 2 byte width) are the likely divergence vector.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- print-escape-nonascii --------------------------------------------------
 
 #[test]
 fn div_utf8_print_escape_nonascii_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\\"café\\\"\" \"\\\"世界\\\"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -26,7 +24,6 @@ fn div_utf8_print_escape_nonascii_basic() {
 
 #[test]
 fn div_utf8_print_escape_nonascii_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\\"\\\\310\\\"\" \"\\\"\\\\310\\\"\")""#]];
     // Escaped octal of an eight-bit char exposes the 2-vs-3 byte divergence.
     crate::common::assert_oracle_parity_expect(
@@ -43,7 +40,6 @@ fn div_utf8_print_escape_nonascii_eightbit() {
 
 #[test]
 fn div_utf8_print_escape_multibyte_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\"caf\\\\x00e9\\\"\" \"\\\"\\\\x4e16\\\\x754c\\\"\" \"\\\"\\\\310\\\"\")""#
     ]];
@@ -62,7 +58,6 @@ fn div_utf8_print_escape_multibyte_basic() {
 
 #[test]
 fn div_utf8_encode_hex_string_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function encode-hex-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -76,7 +71,6 @@ fn div_utf8_encode_hex_string_multibyte() {
 
 #[test]
 fn div_utf8_encode_hex_string_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function encode-hex-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -91,7 +85,6 @@ fn div_utf8_encode_hex_string_eightbit() {
 
 #[test]
 fn div_utf8_set_buffer_multibyte_toggle_with_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café\" 5 nil (99 97 102 195 169))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -110,7 +103,6 @@ fn div_utf8_set_buffer_multibyte_toggle_with_multibyte() {
 
 #[test]
 fn div_utf8_set_buffer_multibyte_toggle_with_raw_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 (4194248 4194249 65) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -130,7 +122,6 @@ fn div_utf8_set_buffer_multibyte_toggle_with_raw_bytes() {
 
 #[test]
 fn div_utf8_prin1_roundtrip_eightbit_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"\\\"\\\\310\\\\311\\\\377\\\"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

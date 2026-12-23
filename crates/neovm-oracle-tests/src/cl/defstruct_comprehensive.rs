@@ -4,8 +4,6 @@
 //! `:include` (inheritance), `:conc-name`, `:constructor` with custom
 //! args, `cl-struct-slot-info`, `cl-struct-slot-value`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cl_defstruct_basic_constructor_and_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (cl-defstruct neovm--test-point x y z)
@@ -57,8 +53,6 @@ fn oracle_prop_cl_defstruct_basic_constructor_and_access() {
 
 #[test]
 fn oracle_prop_cl_defstruct_setf_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (cl-defstruct neovm--test-counter name value step)
@@ -96,8 +90,6 @@ fn oracle_prop_cl_defstruct_setf_slots() {
 
 #[test]
 fn oracle_prop_cl_defstruct_type_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (cl-defstruct (neovm--test-pair (:type list)) first second)
@@ -132,8 +124,6 @@ fn oracle_prop_cl_defstruct_type_list() {
 
 #[test]
 fn oracle_prop_cl_defstruct_type_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (cl-defstruct (neovm--test-rgb (:type vector)) red green blue)
@@ -170,8 +160,6 @@ fn oracle_prop_cl_defstruct_type_vector() {
 
 #[test]
 fn oracle_prop_cl_defstruct_named_option() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   ;; :named with :type list includes the type tag as first element
@@ -218,8 +206,6 @@ fn oracle_prop_cl_defstruct_named_option() {
 
 #[test]
 fn oracle_prop_cl_defstruct_initial_offset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   ;; :initial-offset 2 leaves first 2 slots as nil padding
@@ -254,8 +240,6 @@ fn oracle_prop_cl_defstruct_initial_offset() {
 
 #[test]
 fn oracle_prop_cl_defstruct_conc_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   ;; Custom prefix for accessors
@@ -289,8 +273,6 @@ fn oracle_prop_cl_defstruct_conc_name() {
 
 #[test]
 fn oracle_prop_cl_defstruct_boa_constructor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   ;; BOA (By Order of Arguments) constructor
@@ -333,8 +315,6 @@ fn oracle_prop_cl_defstruct_boa_constructor() {
 
 #[test]
 fn oracle_prop_cl_defstruct_include_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   ;; Base struct
@@ -394,8 +374,6 @@ fn oracle_prop_cl_defstruct_include_inheritance() {
 
 #[test]
 fn oracle_prop_cl_defstruct_slot_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (cl-defstruct neovm--test-config
@@ -448,8 +426,6 @@ fn oracle_prop_cl_defstruct_slot_defaults() {
 
 #[test]
 fn oracle_prop_cl_defstruct_slot_info_and_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (cl-defstruct neovm--test-record
@@ -494,8 +470,6 @@ fn oracle_prop_cl_defstruct_slot_info_and_value() {
 
 #[test]
 fn oracle_prop_cl_defstruct_as_data_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   ;; Binary tree node

@@ -3,8 +3,6 @@
 //! division, containment/overlap predicates, union/intersection, interval
 //! Newton's method for root finding, and uncertainty propagation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interval_arith_basic_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Interval: (lo . hi) as a cons cell
   (fset 'neovm--ia-make (lambda (lo hi) (cons (float lo) (float hi))))
@@ -97,8 +93,6 @@ fn oracle_prop_interval_arith_basic_operations() {
 
 #[test]
 fn oracle_prop_interval_arith_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ia-make (lambda (lo hi) (cons (float lo) (float hi))))
   (fset 'neovm--ia-lo (lambda (iv) (car iv)))
@@ -165,8 +159,6 @@ fn oracle_prop_interval_arith_predicates() {
 
 #[test]
 fn oracle_prop_interval_arith_union_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ia-make (lambda (lo hi) (cons (float lo) (float hi))))
   (fset 'neovm--ia-lo (lambda (iv) (car iv)))
@@ -262,8 +254,6 @@ fn oracle_prop_interval_arith_union_intersection() {
 
 #[test]
 fn oracle_prop_interval_arith_newton_root_finding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interval Newton's method: given f and f', and an initial interval,
     // iteratively narrow the interval containing a root.
     // For f(x) = x^2 - 2 (root at sqrt(2) ~= 1.41421356...)
@@ -353,8 +343,6 @@ fn oracle_prop_interval_arith_newton_root_finding() {
 
 #[test]
 fn oracle_prop_interval_arith_uncertainty_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Model physical measurements with uncertainty as intervals,
     // propagate through formulas, observe uncertainty growth.
     let form = r#"(progn
@@ -472,8 +460,6 @@ fn oracle_prop_interval_arith_uncertainty_propagation() {
 
 #[test]
 fn oracle_prop_interval_arith_bisection_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use interval arithmetic to do bisection: evaluate function over interval,
     // if result interval doesn't contain 0, no root in that half.
     // Find root of f(x) = x^3 - x - 1 (real root near 1.3247...)
@@ -573,8 +559,6 @@ fn oracle_prop_interval_arith_bisection_search() {
 
 #[test]
 fn oracle_prop_interval_arith_polynomial_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Evaluate polynomials using interval arithmetic with Horner's method
     // to reduce dependency problem.
     let form = r#"(progn

@@ -3,11 +3,8 @@
 //! is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_this_last_command_prefix_arg_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'this-command)
       (boundp 'last-command)
@@ -28,7 +25,6 @@ fn div_v8_this_last_command_prefix_arg_var_sweep() {
 
 #[test]
 fn div_v8_disable_command_interprogram_clipboard_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'enable-recursive-minibuffers)
       (boundp 'enable-dir-local-variables)
@@ -49,7 +45,6 @@ fn div_v8_disable_command_interprogram_clipboard_var_sweep() {
 
 #[test]
 fn div_v8_interactive_history_saved_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'history-length)
       (boundp 'history-delete-duplicates)

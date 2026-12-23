@@ -3,11 +3,8 @@
 //! derived-mode-p over special-mode, and tabulated-list-print.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_tabulated_list_mode_format_entries_init() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'tabulated-list)
 (with-current-buffer (get-buffer-create " *probe-tl*")
@@ -32,7 +29,6 @@ fn div_v8_tabulated_list_mode_format_entries_init() {
 
 #[test]
 fn div_v8_tabulated_list_print_entries_renders() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'tabulated-list)
 (with-current-buffer (get-buffer-create " *probe-tl2*")
@@ -54,7 +50,6 @@ fn div_v8_tabulated_list_print_entries_renders() {
 
 #[test]
 fn div_v8_tabulated_list_get_entry_id_at_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'tabulated-list)
 (with-current-buffer (get-buffer-create " *probe-tl3*")

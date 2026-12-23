@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_k0_register_various_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_k0_register_various_types() {
 
 #[test]
 fn div_k0_register_point_and_increment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"The mark is not set now, so there is no region\")""#
     ]];
@@ -51,7 +48,6 @@ fn div_k0_register_point_and_increment() {
 
 #[test]
 fn div_k0_char_validity_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-valid-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +67,6 @@ fn div_k0_char_validity_edges() {
 
 #[test]
 fn div_k0_window_frame_configuration_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -88,7 +83,6 @@ fn div_k0_window_frame_configuration_objects() {
 
 #[test]
 fn div_k0_decode_char_charset_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (4194176 4194303 nil unicode-bmp unicode-bmp unicode-bmp 128512 128512)""#
     ]];

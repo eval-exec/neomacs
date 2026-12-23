@@ -4,8 +4,6 @@
 //! signal normalization (min-max scaling), discrete convolution,
 //! and signal differentiation (finite differences).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sigproc_moving_average() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--sp-ma-state nil)
 
@@ -90,8 +86,6 @@ Returns a list of averaged values (shorter by window-size - 1)."
 
 #[test]
 fn oracle_prop_sigproc_exponential_smoothing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--sp-exp-smooth
     (lambda (signal alpha)
@@ -161,8 +155,6 @@ ALPHA is in [0, 1]. Returns smoothed signal (same length)."
 
 #[test]
 fn oracle_prop_sigproc_peak_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--sp-peak-state nil)
 
@@ -265,8 +257,6 @@ Returns list of (index . value) pairs."
 
 #[test]
 fn oracle_prop_sigproc_normalization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--sp-normalize
     (lambda (signal new-min new-max)
@@ -342,8 +332,6 @@ Returns list of floats."
 
 #[test]
 fn oracle_prop_sigproc_convolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--sp-conv-state nil)
 
@@ -419,8 +407,6 @@ Output length = len(signal) + len(kernel) - 1."
 
 #[test]
 fn oracle_prop_sigproc_differentiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--sp-diff
     (lambda (signal)
@@ -533,8 +519,6 @@ Inverse of differentiation."
 
 #[test]
 fn oracle_prop_sigproc_full_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate a noisy signal, smooth it, detect peaks, normalize,
     // and compute statistics
     let form = r#"(progn

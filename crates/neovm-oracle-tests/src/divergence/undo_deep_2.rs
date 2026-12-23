@@ -1,12 +1,9 @@
 //! Divergence tests: undo deep part 2 - buffer-undo-tree, undo limits, redo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_undo_boundary_amalgamation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t (nil (4 . 7) nil (1 . 4) (t . 0)) 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -26,8 +23,6 @@ fn divergence_undo_boundary_amalgamation() {
 
 #[test]
 fn divergence_undo_after_multiple_inserts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"AAA\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -49,8 +44,6 @@ fn divergence_undo_after_multiple_inserts() {
 
 #[test]
 fn divergence_undo_with_markers_tracked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -69,8 +62,6 @@ fn divergence_undo_with_markers_tracked() {
 
 #[test]
 fn divergence_undo_in_narrowed_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -90,8 +81,6 @@ fn divergence_undo_in_narrowed_buffer() {
 
 #[test]
 fn divergence_undo_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -106,8 +95,6 @@ fn divergence_undo_limit() {
 
 #[test]
 fn divergence_undo_in_read_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Hello\" t ((1 . 6) (t . 0)))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -123,8 +110,6 @@ fn divergence_undo_in_read_only() {
 
 #[test]
 fn divergence_undo_after_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -142,8 +127,6 @@ fn divergence_undo_after_replace() {
 
 #[test]
 fn divergence_buffer_undo_list_torture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"01234\" \"0123\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -164,8 +147,6 @@ fn divergence_buffer_undo_list_torture() {
 
 #[test]
 fn divergence_undo_nil_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((nil (1 . 4) (t . 0)) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -182,8 +163,6 @@ fn divergence_undo_nil_boundary() {
 
 #[test]
 fn divergence_undo_only_inserts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

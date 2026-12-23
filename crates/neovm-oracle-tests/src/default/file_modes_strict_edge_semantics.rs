@@ -5,12 +5,9 @@
 //! the low 9 permission bits are observable through `default-file-modes`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_default_file_modes_low_bits_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((original (default-file-modes)))
   (unwind-protect

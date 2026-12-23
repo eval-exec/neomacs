@@ -4,11 +4,8 @@
 //! interaction with text-property search.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_text_property_set_after_narrow_copy_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAAABBBBBCCCCCDDDDD")
@@ -30,7 +27,6 @@ fn div_v8_text_property_set_after_narrow_copy_with_props() {
 
 #[test]
 fn div_v8_delete_region_merge_adjacent_face_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAAABBBBBCCCCC")
@@ -54,7 +50,6 @@ fn div_v8_delete_region_merge_adjacent_face_prop() {
 
 #[test]
 fn div_v8_copy_region_as_kill_with_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "Hello World")

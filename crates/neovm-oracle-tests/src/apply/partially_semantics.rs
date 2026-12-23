@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` `apply-partially`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_apply_partially_fixed_args_and_late_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:apply-partially returns a closure that applies FUN to
     // (append fixed-args later-args).  Fixed argument forms are evaluated at
     // closure creation, not at each later call.

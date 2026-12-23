@@ -1,13 +1,9 @@
 //! Oracle parity tests for `with-temp-buffer` and buffer manipulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_with_temp_buffer_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (buffer-string))"####;
@@ -18,8 +14,6 @@ fn oracle_prop_with_temp_buffer_basic() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_point_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (goto-char (point-min))
@@ -32,8 +26,6 @@ fn oracle_prop_with_temp_buffer_point_operations() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (goto-char 6)
@@ -47,8 +39,6 @@ fn oracle_prop_with_temp_buffer_insert_delete() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_multiple_inserts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "a")
                     (insert "b")
@@ -61,8 +51,6 @@ fn oracle_prop_with_temp_buffer_multiple_inserts() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_point_min_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "12345")
                     (list (point-min) (point-max)))"####;
@@ -73,8 +61,6 @@ fn oracle_prop_with_temp_buffer_point_min_max() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_buffer_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "hello world")
                     (buffer-substring 1 6))"####;
@@ -85,8 +71,6 @@ fn oracle_prop_with_temp_buffer_buffer_substring() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_returns_last_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "ignored")
                     42)"####;
@@ -97,8 +81,6 @@ fn oracle_prop_with_temp_buffer_returns_last_value() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_re_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "foo bar baz")
                     (goto-char (point-min))
@@ -111,8 +93,6 @@ fn oracle_prop_with_temp_buffer_re_search() {
 
 #[test]
 fn oracle_prop_with_temp_buffer_line_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "line1\nline2\nline3")
                     (goto-char (point-min))

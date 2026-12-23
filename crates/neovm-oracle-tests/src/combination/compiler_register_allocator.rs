@@ -5,8 +5,6 @@
 //! heuristic, coalescing move-related nodes, split-everywhere strategy,
 //! and register assignment verification.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_combination_regalloc_liveness_defuse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build def/use chains from instruction sequences.
     // Each instruction: (op dest src1 src2) or (op dest src) or (ret src)
     let form = r#"(progn (require (quote cl-lib))
@@ -122,8 +118,6 @@ fn oracle_prop_combination_regalloc_liveness_defuse() {
 
 #[test]
 fn oracle_prop_combination_regalloc_interference_graph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two variables interfere if they are both live at the same program point
     let form = r#"(progn (require (quote cl-lib))
 (progn
@@ -190,8 +184,6 @@ fn oracle_prop_combination_regalloc_interference_graph() {
 
 #[test]
 fn oracle_prop_combination_regalloc_graph_coloring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chaitin's algorithm: iteratively remove nodes with degree < k,
     // push onto stack, then pop and assign colors.
     let form = r#"(progn (require (quote cl-lib))
@@ -292,8 +284,6 @@ fn oracle_prop_combination_regalloc_graph_coloring() {
 
 #[test]
 fn oracle_prop_combination_regalloc_spill_cost() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Spill cost = (uses + defs) * loop_depth / degree
     // Lower spill cost = better candidate for spilling
     let form = r#"(progn (require (quote cl-lib))
@@ -351,8 +341,6 @@ fn oracle_prop_combination_regalloc_spill_cost() {
 
 #[test]
 fn oracle_prop_combination_regalloc_coalescing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Coalescing: merge two non-interfering move-related variables
     // into one to eliminate MOV instructions.
     let form = r#"(progn (require (quote cl-lib))
@@ -442,8 +430,6 @@ fn oracle_prop_combination_regalloc_coalescing() {
 
 #[test]
 fn oracle_prop_combination_regalloc_split_everywhere() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Split-everywhere: for each use of a spilled variable, insert a reload
     // before the use and a spill after the definition.
     let form = r#"(progn (require (quote cl-lib))
@@ -531,8 +517,6 @@ fn oracle_prop_combination_regalloc_split_everywhere() {
 
 #[test]
 fn oracle_prop_combination_regalloc_assignment_verification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that a register assignment is valid: no two simultaneously
     // live variables share the same register.
     let form = r#"(progn (require (quote cl-lib))

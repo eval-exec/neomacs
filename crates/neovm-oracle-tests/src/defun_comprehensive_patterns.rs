@@ -2,7 +2,6 @@
 //! docstrings, interactive specs, nested defuns, overwriting, mutual recursion,
 //! symbol-function inspection, fmakunbound, and complex body side effects.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,7 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_defun_optional_args_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-opt1 (a &optional b c)
     "Function with two optional args."
@@ -49,7 +47,6 @@ fn oracle_prop_defun_optional_args_comprehensive() {
 
 #[test]
 fn oracle_prop_defun_rest_args_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-rest1 (a &rest args)
     "One required, rest collected."
@@ -89,7 +86,6 @@ fn oracle_prop_defun_rest_args_comprehensive() {
 
 #[test]
 fn oracle_prop_defun_docstring_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-doc1 (x)
     "This function doubles X."
@@ -126,7 +122,6 @@ fn oracle_prop_defun_docstring_patterns() {
 
 #[test]
 fn oracle_prop_defun_overwrite_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-overwrite (x) (+ x 1))
 
@@ -153,7 +148,6 @@ fn oracle_prop_defun_overwrite_redefinition() {
 
 #[test]
 fn oracle_prop_defun_returning_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-make-adder (n)
     "Return a function that adds N to its argument."
@@ -197,7 +191,6 @@ fn oracle_prop_defun_returning_lambda() {
 
 #[test]
 fn oracle_prop_defun_mutual_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-my-even-p (n)
     "Check if N is even via mutual recursion."
@@ -249,7 +242,6 @@ fn oracle_prop_defun_mutual_recursion() {
 
 #[test]
 fn oracle_prop_defun_nested_definitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-outer (x)
     "Define inner helper and use it."
@@ -285,7 +277,6 @@ fn oracle_prop_defun_nested_definitions() {
 
 #[test]
 fn oracle_prop_defun_symbol_function_fmakunbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-sf1 (x) (+ x 1))
   (defun neovm--test-sf2 (x) (* x 2))
@@ -324,7 +315,6 @@ fn oracle_prop_defun_symbol_function_fmakunbound() {
 
 #[test]
 fn oracle_prop_defun_complex_arglists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Required + optional + rest
   (defun neovm--test-complex1 (a b &optional c d &rest more)
@@ -370,7 +360,6 @@ fn oracle_prop_defun_complex_arglists() {
 
 #[test]
 fn oracle_prop_defun_body_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--test-counter 0)
 
@@ -414,7 +403,6 @@ fn oracle_prop_defun_body_side_effects() {
 
 #[test]
 fn oracle_prop_defun_interactive_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-interactive1 (x)
     "A command with interactive spec."
@@ -459,7 +447,6 @@ fn oracle_prop_defun_interactive_spec() {
 
 #[test]
 fn oracle_prop_defun_recursive_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun neovm--test-factorial (n)
     "Naive recursive factorial."

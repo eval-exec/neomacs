@@ -10,13 +10,10 @@
 //! The control case pins that the guard is narrow: an ordinary buffer still
 //! dies and reports t.
 
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn kill_buffer_refuses_the_buffer_displayed_in_the_minibuffer_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"(let* ((mini (minibuffer-window))
        (original (window-buffer mini))
        (victim (generate-new-buffer "neb-kill-mini-victim"))

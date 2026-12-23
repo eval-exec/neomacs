@@ -3,11 +3,9 @@
 //! custom test prin1, seq/map extensions, process thread combo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx26_read_malformed_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (end-of-file end-of-file end-of-file invalid-read-syntax)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -23,7 +21,6 @@ fn div_cx26_read_malformed_error_handling() {
 
 #[test]
 fn div_cx26_format_s_hash_table_compiled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#s(hash-table test equal data (a 1))\" 3 \"#[257 \\\\211\\\\300_\\\\207 [2] 3 \\n\\n(fn X)]\" nil)""##
     ]];
@@ -43,7 +40,6 @@ fn div_cx26_format_s_hash_table_compiled() {
 
 #[test]
 fn div_cx26_hash_table_custom_test_prin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Invalid hash table test\" equal-including-properties)""#
     ]];
@@ -62,7 +58,6 @@ fn div_cx26_hash_table_custom_test_prin1() {
 
 #[test]
 fn div_cx26_cl_coerce_edge_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-coerce)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx26_cl_coerce_edge_types() {
 
 #[test]
 fn div_cx26_window_resize_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +93,6 @@ fn div_cx26_window_resize_effect() {
 
 #[test]
 fn div_cx26_syntax_pp_after_modification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +113,6 @@ fn div_cx26_syntax_pp_after_modification() {
 
 #[test]
 fn div_cx26_seq_reduce_max_extensions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-evenp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +129,6 @@ fn div_cx26_seq_reduce_max_extensions() {
 
 #[test]
 fn div_cx26_process_thread_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (exit t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -160,7 +151,6 @@ fn div_cx26_process_thread_combo() {
 
 #[test]
 fn div_cx26_condition_case_no_debug() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function condition-case-no-debug)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -178,7 +168,6 @@ fn div_cx26_condition_case_no_debug() {
 
 #[test]
 fn div_cx26_decode_encode_string_no_conversion_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\0\u{1}\u{7f}���\" \"\\0\u{1}\u{7f}���\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -193,7 +182,6 @@ fn div_cx26_decode_encode_string_no_conversion_consistency() {
 
 #[test]
 fn div_cx26_overlay_after_string_then_buffer_substring_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((face bold mouse-face highlight) (face bold mouse-face highlight) \"bcd\" nil)""#
     ]];
@@ -217,7 +205,6 @@ fn div_cx26_overlay_after_string_then_buffer_substring_props() {
 
 #[test]
 fn div_cx26_cl_setf_on_aref_vector_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-rotatef)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -233,7 +220,6 @@ fn div_cx26_cl_setf_on_aref_vector_chain() {
 
 #[test]
 fn div_cx26_char_table_default_value_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Invalid RANGE argument to ‘char-table-range’\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -251,7 +237,6 @@ fn div_cx26_char_table_default_value_access() {
 
 #[test]
 fn div_cx26_buffer_undo_list_format_overlay_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -273,7 +258,6 @@ fn div_cx26_buffer_undo_list_format_overlay_entry() {
 
 #[test]
 fn div_cx26_format_escape_combined_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"\\\"caf\\\\x00e9\\\\n\t\\\\x4e16\\\\x754c\\\"\" 26 \"#1=(1 . #1#)\")""##
     ]];
@@ -293,7 +277,6 @@ fn div_cx26_format_escape_combined_edge() {
 
 #[test]
 fn div_cx26_process_environment_set_then_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"test-value\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -309,7 +292,6 @@ fn div_cx26_process_environment_set_then_restore() {
 
 #[test]
 fn div_cx26_marker_buffer_after_kill_buffer_marker_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil #<killed buffer> 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -328,7 +310,6 @@ fn div_cx26_marker_buffer_after_kill_buffer_marker_buffer() {
 
 #[test]
 fn div_cx26_string_bytes_of_format_c_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"aéあ\" 3 6 (97 233 12354) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -343,7 +324,6 @@ fn div_cx26_string_bytes_of_format_c_output() {
 
 #[test]
 fn div_cx26_overlay_evaporate_after_delete_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -366,7 +346,6 @@ fn div_cx26_overlay_evaporate_after_delete_undo_restore() {
 
 #[test]
 fn div_cx26_coding_system_mime_charset_broad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (utf-8 utf-16 utf-16be utf-16le iso-8859-1 iso-8859-15 iso-8859-7 big5 gb2312 shift_jis euc-jp nil)""#
     ]];

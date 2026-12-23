@@ -1,12 +1,9 @@
 //! Divergence tests: real string/regex behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_re_search_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((\"2024\" \"01\" \"15\") (\"2025\" \"12\" \"31\") 16 26)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -26,8 +23,6 @@ fn divergence_re_search_groups() {
 
 #[test]
 fn divergence_string_multibyte_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 12 \"Hello\" \" 世界\" 32 19990 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((s \"Hello \\u4e16\\u754c\"))
@@ -45,8 +40,6 @@ fn divergence_string_multibyte_operations() {
 
 #[test]
 fn divergence_regex_anchored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"abc\" \"def\" \"ghi\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -62,8 +55,6 @@ fn divergence_regex_anchored() {
 
 #[test]
 fn divergence_case_fold_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 0 \"Bar BAR BAR\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((case-fold-search t))
@@ -76,8 +67,6 @@ fn divergence_case_fold_replacement() {
 
 #[test]
 fn divergence_string_split_join_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"foo, bar, baz\" (\"foo\" \"bar\" \"baz\") t 3)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -94,8 +83,6 @@ fn divergence_string_split_join_roundtrip() {
 
 #[test]
 fn divergence_unicode_string_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 5 \"CAFÉ\" \"café\" t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((s \"caf\\u00e9\"))
@@ -112,8 +99,6 @@ fn divergence_unicode_string_ops() {
 
 #[test]
 fn divergence_regex_word_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 4 8 0)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((text \"foo-bar baz\"))
@@ -127,8 +112,6 @@ fn divergence_regex_word_boundary() {
 
 #[test]
 fn divergence_string_replace_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"f00 b00 m00\" \"abc NUM def NUM ghi\" \"PREFIX: hello\" \"hello SUFFIX\")""#
     ]];
@@ -144,8 +127,6 @@ fn divergence_string_replace_all() {
 
 #[test]
 fn divergence_string_format_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"(1 \\\"two\\\" three (nested))\" t \"3.14\" \"0007\" \"hi        |\")""#
     ]];
@@ -164,8 +145,6 @@ fn divergence_string_format_roundtrip() {
 
 #[test]
 fn divergence_rx_composition_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"\\\\`\\\\([a-z]+\\\\)-\\\\([[:digit:]]+\\\\)\\\\'\" 0 \"hello\" \"42\" 0)""#
     ]];

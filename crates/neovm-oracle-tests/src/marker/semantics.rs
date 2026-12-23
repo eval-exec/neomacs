@@ -5,12 +5,9 @@
 //! copy-marker edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_marker_set_clips_to_accessible_buffer_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc")
@@ -31,8 +28,6 @@ fn oracle_marker_set_clips_to_accessible_buffer_bounds() {
 
 #[test]
 fn oracle_marker_detach_and_last_position_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdef")
@@ -56,8 +51,6 @@ fn oracle_marker_detach_and_last_position_semantics() {
 
 #[test]
 fn oracle_marker_dead_buffer_becomes_nowhere_but_keeps_last_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((buf (generate-new-buffer " *marker-dead-oracle*"))
       marker before-pos before-last)
@@ -81,8 +74,6 @@ fn oracle_marker_dead_buffer_becomes_nowhere_but_keeps_last_position() {
 
 #[test]
 fn oracle_copy_marker_nil_number_marker_and_insertion_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abc")
@@ -107,8 +98,6 @@ fn oracle_copy_marker_nil_number_marker_and_insertion_type() {
 
 #[test]
 fn oracle_copy_marker_number_clips_to_buffer_bounds_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs marker.c:Fcopy_marker creates a marker and delegates numeric
     // positions to Fset_marker, so out-of-range fixnums are clipped to the
     // current buffer's full bounds.
@@ -130,8 +119,6 @@ fn oracle_copy_marker_number_clips_to_buffer_bounds_like_gnu() {
 
 #[test]
 fn oracle_set_marker_insertion_type_returns_requested_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((m (make-marker)))
   (list
@@ -151,8 +138,6 @@ fn oracle_set_marker_insertion_type_returns_requested_type() {
 
 #[test]
 fn oracle_set_marker_from_marker_in_other_buffer_recomputes_target_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs marker.c:set_marker_internal copies charpos from a marker in
     // another buffer, but recomputes bytepos in the target buffer.
     let form = r#"

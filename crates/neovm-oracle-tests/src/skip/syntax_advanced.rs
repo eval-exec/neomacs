@@ -4,8 +4,6 @@
 //! mixed syntax classes, backward scanning, return values, identifier parsing,
 //! and word extraction via syntax-based scanning.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_skip_syntax_adv_word_constituents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // skip-syntax-forward "w" should skip letters and digits (word constituents)
     // but stop at punctuation, whitespace, and symbol chars
     let form = r#"(with-temp-buffer
@@ -58,8 +54,6 @@ fn oracle_prop_skip_syntax_adv_word_constituents() {
 
 #[test]
 fn oracle_prop_skip_syntax_adv_whitespace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Whitespace skipping: spaces, tabs, newlines all have whitespace syntax
     let form = r#"(with-temp-buffer
                     (insert "   \t\t  \n  \n\t  hello   \t  world  \n ")
@@ -90,8 +84,6 @@ fn oracle_prop_skip_syntax_adv_whitespace() {
 
 #[test]
 fn oracle_prop_skip_syntax_adv_symbol_constituents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In a syntax table where _ and - are symbol constituents,
     // skip-syntax-forward "_" should skip them but not word chars
     let form = r#"(with-temp-buffer
@@ -127,8 +119,6 @@ fn oracle_prop_skip_syntax_adv_symbol_constituents() {
 
 #[test]
 fn oracle_prop_skip_syntax_adv_mixed_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Passing "w_" to skip-syntax-forward should skip both word and symbol chars
     let form = r#"(with-temp-buffer
                     (let ((st (make-syntax-table)))
@@ -168,8 +158,6 @@ fn oracle_prop_skip_syntax_adv_mixed_classes() {
 
 #[test]
 fn oracle_prop_skip_syntax_adv_backward_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test skip-syntax-backward from end, middle, and after whitespace
     let form = r#"(with-temp-buffer
                     (let ((st (make-syntax-table)))
@@ -220,8 +208,6 @@ fn oracle_prop_skip_syntax_adv_backward_positions() {
 
 #[test]
 fn oracle_prop_skip_syntax_adv_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify exact return values for forward (positive) and backward (negative)
     let form = r#"(with-temp-buffer
                     (let ((st (make-syntax-table)))
@@ -261,8 +247,6 @@ fn oracle_prop_skip_syntax_adv_return_values() {
 
 #[test]
 fn oracle_prop_skip_syntax_adv_parse_expression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use skip-syntax-forward with different classes to tokenize an expression
     // into identifier/operator/number/whitespace tokens
     let form = r#"(progn
@@ -339,8 +323,6 @@ fn oracle_prop_skip_syntax_adv_parse_expression() {
 
 #[test]
 fn oracle_prop_skip_syntax_adv_extract_words() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Scan buffer, collecting all word-syntax runs and their positions,
     // then group by first letter and count occurrences
     let form = r#"(progn

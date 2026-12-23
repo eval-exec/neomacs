@@ -5,8 +5,6 @@
 //! string interning behavior, string builder with undo, and template
 //! string expansion.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_concat_arity_variations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; 0 args
       (concat)
@@ -48,8 +44,6 @@ fn oracle_prop_concat_arity_variations() {
 
 #[test]
 fn oracle_prop_concat_mixed_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       ;; list of chars -> string
       (concat '(104 101 108 108 111))
@@ -77,8 +71,6 @@ fn oracle_prop_concat_mixed_types() {
 
 #[test]
 fn oracle_prop_concat_bool_vector_rejected_as_sequence_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/fns.c:concat_to_string accepts strings, vectors, nil, and
     // conses as character sequences.  A bool-vector is rejected at the argument
     // kind check with `sequencep`, while `vconcat` and `append` still accept it.
@@ -99,8 +91,6 @@ fn oracle_prop_concat_bool_vector_rejected_as_sequence_like_gnu() {
 
 #[test]
 fn oracle_prop_char_table_is_not_sequence_for_concat_vconcat_append_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/fns.c:concat_to_string, concat_to_vector, and
     // concat_to_list all reject char-tables as non-sequences.
     let form = r#"
@@ -128,8 +118,6 @@ fn oracle_prop_char_table_is_not_sequence_for_concat_vconcat_append_like_gnu() {
 
 #[test]
 fn oracle_prop_concat_vs_mapconcat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((words '("hello" "world" "foo" "bar" "baz"))
              (numbers '(1 2 3 4 5))
              ;; mapconcat with various separators
@@ -168,8 +156,6 @@ fn oracle_prop_concat_vs_mapconcat() {
 
 #[test]
 fn oracle_prop_incremental_vs_batch_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((parts '("the" " " "quick" " " "brown" " " "fox"))
              ;; Method 1: incremental concat in loop
              (incremental
@@ -206,8 +192,6 @@ fn oracle_prop_incremental_vs_batch_building() {
 
 #[test]
 fn oracle_prop_concat_identity_and_equality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // concat always returns a new string (not eq to inputs), but equal content
     let form = r#"(let* ((a "hello")
              (b "hello")
@@ -241,8 +225,6 @@ fn oracle_prop_concat_identity_and_equality() {
 
 #[test]
 fn oracle_prop_string_builder_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a string builder that tracks operations for undo
     let form = r#"(progn
   (fset 'neovm--test-sb-create
@@ -315,8 +297,6 @@ fn oracle_prop_string_builder_with_undo() {
 
 #[test]
 fn oracle_prop_template_string_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple template engine: replace {{key}} with value from alist
     let form = r#"(progn
   (fset 'neovm--test-tmpl-expand
@@ -387,8 +367,6 @@ fn oracle_prop_template_string_expansion() {
 
 #[test]
 fn oracle_prop_csv_builder_and_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build CSV row from list of fields (quoting fields with commas)
   (fset 'neovm--test-csv-quote-field

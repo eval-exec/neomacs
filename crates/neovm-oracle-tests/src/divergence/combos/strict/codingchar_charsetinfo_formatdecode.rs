@@ -6,11 +6,9 @@
 
 use crate::common::assert_oracle_parity;
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_p7_decode_encode_coding_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function decode-coding-char)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_p7_decode_encode_coding_char() {
 
 #[test]
 fn div_p7_charset_info_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function charset-id)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_p7_charset_info_introspection() {
 
 #[test]
 fn div_p7_format_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Unknown format unix\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"

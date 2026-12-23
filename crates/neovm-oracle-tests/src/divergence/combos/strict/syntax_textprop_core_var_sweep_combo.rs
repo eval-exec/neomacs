@@ -2,11 +2,8 @@
 //! existence sweep. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_text_property_nonsticky_wrap_line_prefix_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'text-property-default-nonsticky)
       (boundp 'wrap-prefix)
@@ -25,7 +22,6 @@ fn div_v8_text_property_nonsticky_wrap_line_prefix_var_sweep() {
 
 #[test]
 fn div_v8_defun_prompt_regexp_page_outline_regexp_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'open-paren-in-column-0-is-defun-start)
       (boundp 'defun-prompt-regexp)
@@ -45,7 +41,6 @@ fn div_v8_defun_prompt_regexp_page_outline_regexp_var_sweep() {
 
 #[test]
 fn div_v8_syntax_category_table_core_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'standard-syntax-table)
       (boundp 'text-mode-syntax-table)

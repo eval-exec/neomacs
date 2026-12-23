@@ -1,12 +1,10 @@
 use crate::common;
 #[path = "../../../test/support/tls_loopback.rs"]
 mod loopback;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 use std::time::Duration;
 
 #[test]
 fn trusted_tls_encrypted_io_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let peer = loopback::TlsPeer::spawn(2, Duration::ZERO, true);
     let expression = format!(
         r#"(let ((client (make-network-process :name "tls-oracle" :host "127.0.0.1" :service {} :buffer (generate-new-buffer " *tls*"))))
@@ -26,7 +24,6 @@ fn trusted_tls_encrypted_io_matches_gnu() {
 
 #[test]
 fn tls_hostname_and_ca_verification_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     for (hostname, roots) in [
         (
             "wrong.example",
@@ -56,7 +53,6 @@ fn tls_hostname_and_ca_verification_match_gnu() {
 
 #[test]
 fn timer_quit_propagates_to_the_wait_caller_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn (require 'timer)
               (let* ((inhibit-quit nil)

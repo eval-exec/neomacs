@@ -7,11 +7,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_g6_byte_compile_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 15 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_g6_byte_compile_arithmetic() {
 
 #[test]
 fn div_g6_byte_compile_closure_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_g6_byte_compile_closure_counter() {
 
 #[test]
 fn div_g6_byte_compile_dolist_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 4 9 16) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +53,6 @@ fn div_g6_byte_compile_dolist_loop() {
 
 #[test]
 fn div_g6_byte_compile_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 caught)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +69,6 @@ fn div_g6_byte_compile_condition_case() {
 
 #[test]
 fn div_g6_byte_compile_named_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (720 1 3628800)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

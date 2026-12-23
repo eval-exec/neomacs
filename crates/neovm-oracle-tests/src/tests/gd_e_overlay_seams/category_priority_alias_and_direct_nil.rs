@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_overlay_category_priority_alias_and_direct_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((char-property-alias-alist '((probe alias))) out)
   (unwind-protect
       (progn

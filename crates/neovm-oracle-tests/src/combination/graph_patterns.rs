@@ -3,8 +3,6 @@
 //! tracking, DFS with cycle detection, shortest path, connected
 //! components, and bipartite graph checking.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_graph_pattern_weighted_adjacency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a weighted directed graph using hash tables.
     // Each adjacency entry is (neighbor . weight).
     // Compute total weight of all edges, find heaviest edge,
@@ -65,8 +61,6 @@ fn oracle_prop_graph_pattern_weighted_adjacency() {
 
 #[test]
 fn oracle_prop_graph_pattern_bfs_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BFS from a source, recording which level (distance) each node
     // is discovered at. Returns nodes grouped by level.
     let form = r#"(progn
@@ -123,8 +117,6 @@ fn oracle_prop_graph_pattern_bfs_levels() {
 
 #[test]
 fn oracle_prop_graph_pattern_dfs_cycle_report() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Iterative DFS on directed graph with tri-color marking.
     // Reports all back edges found (not just presence of cycle).
     let form = r#"(progn
@@ -191,8 +183,6 @@ fn oracle_prop_graph_pattern_dfs_cycle_report() {
 
 #[test]
 fn oracle_prop_graph_pattern_shortest_path_reconstruct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BFS shortest path from every node to every other node (all-pairs).
     // Returns a distance matrix and the actual paths for selected pairs.
     let form = r#"(progn
@@ -260,8 +250,6 @@ fn oracle_prop_graph_pattern_shortest_path_reconstruct() {
 
 #[test]
 fn oracle_prop_graph_pattern_connected_components_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find connected components, compute statistics: number of components,
     // sizes, largest component, isolated nodes.
     let form = r#"(progn
@@ -331,8 +319,6 @@ fn oracle_prop_graph_pattern_connected_components_stats() {
 
 #[test]
 fn oracle_prop_graph_pattern_bipartite_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Check if an undirected graph is bipartite using BFS 2-coloring.
     // If bipartite, return the two partitions. If not, return the
     // odd-cycle evidence (the conflicting edge).
@@ -427,8 +413,6 @@ fn oracle_prop_graph_pattern_bipartite_check() {
 
 #[test]
 fn oracle_prop_graph_pattern_topological_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Kahn's algorithm for topological sort on a DAG.
     // Computes in-degrees, repeatedly removes zero-indegree nodes.
     // Verifies correctness: every edge (u,v), u appears before v in result.

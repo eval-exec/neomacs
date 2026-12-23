@@ -1,15 +1,11 @@
 //! Oracle parity tests for string manipulation primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-width "hello")"#, expect);
     let expect = expect_test::expect![[r#""OK 0""#]];
@@ -20,8 +16,6 @@ fn oracle_prop_string_width() {
 
 #[test]
 fn oracle_prop_string_prefix_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(string-prefix-p "hel" "hello")"#, expect);
@@ -40,8 +34,6 @@ fn oracle_prop_string_prefix_p() {
 
 #[test]
 fn oracle_prop_string_suffix_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(string-suffix-p "llo" "hello")"#, expect);
@@ -55,8 +47,6 @@ fn oracle_prop_string_suffix_p() {
 
 #[test]
 fn oracle_prop_string_trim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-trim "  hello  ")"#, expect);
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
@@ -69,24 +59,18 @@ fn oracle_prop_string_trim() {
 
 #[test]
 fn oracle_prop_string_trim_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello  \"""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-trim-left "  hello  ")"#, expect);
 }
 
 #[test]
 fn oracle_prop_string_trim_right() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"  hello\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-trim-right "  hello  ")"#, expect);
 }
 
 #[test]
 fn oracle_prop_string_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"a-b-c\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-join '("a" "b" "c") "-")"#, expect);
     let expect = expect_test::expect![[r#""OK \"abc\"""#]];
@@ -99,8 +83,6 @@ fn oracle_prop_string_join() {
 
 #[test]
 fn oracle_prop_split_string_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a\" \"b\" \"c\")""#]];
     crate::common::assert_oracle_parity_expect(r#"(split-string "a-b-c" "-")"#, expect);
     let expect = expect_test::expect![[r#""OK (\"hello\" \"world\")""#]];
@@ -111,8 +93,6 @@ fn oracle_prop_split_string_basic() {
 
 #[test]
 fn oracle_prop_string_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello emacs\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(string-replace "world" "emacs" "hello world")"#,
@@ -126,8 +106,6 @@ fn oracle_prop_string_replace() {
 
 #[test]
 fn oracle_prop_string_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 6""#]];
     crate::common::assert_oracle_parity_expect(r#"(string-search "world" "hello world")"#, expect);
     let expect = expect_test::expect![[r#""OK nil""#]];
@@ -144,8 +122,6 @@ proptest! {
         a_len in 0usize..20usize,
         b_len in 0usize..20usize,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             r#"(length (concat (make-string {} ?a) (make-string {} ?b)))"#,
             a_len, b_len

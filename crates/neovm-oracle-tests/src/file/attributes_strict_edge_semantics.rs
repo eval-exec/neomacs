@@ -6,12 +6,9 @@
 //! `file-attributes-lessp` compares the car strings of directory entries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_attributes_shape_id_format_missing_bad_filename_and_lessp_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((dir (make-temp-file "neomacs-oracle-fileattrs-" t)))
   (unwind-protect
@@ -77,8 +74,6 @@ fn oracle_file_attributes_shape_id_format_missing_bad_filename_and_lessp_edges()
 
 #[test]
 fn oracle_file_attributes_symlink_type_and_dangling_link_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-fileattrs-link-" t))
        (file (expand-file-name "target.txt" dir))
@@ -129,8 +124,6 @@ fn oracle_file_attributes_symlink_type_and_dangling_link_edges() {
 
 #[test]
 fn oracle_file_attributes_handler_and_expand_error_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (setq neomacs--oracle-fileattrs-calls nil)

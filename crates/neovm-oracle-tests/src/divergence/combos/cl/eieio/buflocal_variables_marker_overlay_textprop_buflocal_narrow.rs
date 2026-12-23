@@ -2,12 +2,9 @@
 //! Tests buffer-local variable interactions with EIEIO objects and editing operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_buflocal_set_make_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -73,8 +70,6 @@ fn combo_eieio_buflocal_set_make_variable() {
 
 #[test]
 fn combo_eieio_buflocal_default_value_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -141,8 +136,6 @@ fn combo_eieio_buflocal_default_value_edit() {
 
 #[test]
 fn combo_eieio_buflocal_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -209,8 +202,6 @@ fn combo_eieio_buflocal_with_narrowing() {
 
 #[test]
 fn combo_eieio_buflocal_eieio_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -267,8 +258,6 @@ fn combo_eieio_buflocal_eieio_slots() {
 
 #[test]
 fn combo_eieio_buflocal_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -3,7 +3,6 @@
 use crate::common;
 
 use common::oracle_sandbox::{OracleSandbox, project_root};
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn run_active_gnu(form: &str) -> String {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
@@ -88,7 +87,6 @@ fn assert_active_mode_line_parity(form: &str, expected: expect_test::Expect) {
 
 #[test]
 fn format_mode_line_detached_tail_follows_live_spine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A\" 2)""#]];
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
@@ -104,7 +102,6 @@ fn format_mode_line_detached_tail_follows_live_spine() {
 
 #[test]
 fn format_mode_line_detached_tail_preserves_accumulated_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A\" 73 2)""#]];
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
@@ -124,7 +121,6 @@ fn format_mode_line_detached_tail_preserves_accumulated_properties() {
 
 #[test]
 fn format_mode_line_replaced_tail_follows_live_spine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"AC\" 3)""#]];
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))

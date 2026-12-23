@@ -2,12 +2,9 @@
 //! Tests eval of defclass/defmethod forms, macro expansion generating EIEIO code, with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_eval_defclass_defmethod() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -66,8 +63,6 @@ fn combo_eieio_eval_defclass_defmethod() {
 
 #[test]
 fn combo_eieio_defmacro_generates_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -136,8 +131,6 @@ fn combo_eieio_defmacro_generates_class() {
 
 #[test]
 fn combo_eieio_eval_string_with_instances() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable obj)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -190,8 +183,6 @@ fn combo_eieio_eval_string_with_instances() {
 
 #[test]
 fn combo_eieio_macrolet_with_generics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -249,8 +240,6 @@ fn combo_eieio_macrolet_with_generics() {
 
 #[test]
 fn combo_eieio_symbol_macrolet_slot_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 27 35)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -3,8 +3,6 @@
 //! plist/put, priority-list, encode/decode roundtrips, and
 //! cross-coding-system comparisons.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_or
 
 #[test]
 fn oracle_prop_coding_advanced_system_p_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (coding-system-p 'utf-8)
   (coding-system-p 'utf-8-unix)
@@ -39,8 +35,6 @@ fn oracle_prop_coding_advanced_system_p_various() {
 
 #[test]
 fn oracle_prop_coding_advanced_check_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Successful checks return the coding system symbol
     let form = r#"(list
   (check-coding-system 'utf-8)
@@ -56,8 +50,6 @@ fn oracle_prop_coding_advanced_check_coding_system() {
 
 #[test]
 fn oracle_prop_coding_advanced_check_coding_system_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (coding-system-error nonexistent-coding-xyz)""#]];
     let (oracle_bad, neovm_bad) = crate::common::eval_oracle_and_neovm_expect(
         "(check-coding-system 'nonexistent-coding-xyz)",
@@ -77,8 +69,6 @@ fn oracle_prop_coding_advanced_check_coding_system_errors() {
 
 #[test]
 fn oracle_prop_coding_advanced_base_and_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Base extraction
   (coding-system-base 'utf-8-unix)
@@ -102,8 +92,6 @@ fn oracle_prop_coding_advanced_base_and_eol() {
 
 #[test]
 fn oracle_prop_coding_advanced_aliases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Aliases should be a list containing the coding system itself
     let form = r#"(let ((aliases (coding-system-aliases 'utf-8)))
   (list
@@ -129,8 +117,6 @@ fn oracle_prop_coding_advanced_aliases() {
 
 #[test]
 fn oracle_prop_coding_advanced_plist_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read plist properties and modify with put
     let form = r#"(let ((plist (coding-system-plist 'utf-8)))
   (let ((name (plist-get plist :name))
@@ -151,8 +137,6 @@ fn oracle_prop_coding_advanced_plist_put() {
 
 #[test]
 fn oracle_prop_coding_advanced_priority_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((plist (coding-system-priority-list)))
   (list
    ;; Should be a non-empty list
@@ -181,8 +165,6 @@ fn oracle_prop_coding_advanced_priority_list() {
 
 #[test]
 fn oracle_prop_coding_advanced_encode_decode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII roundtrip with utf-8
   (let* ((orig "hello world")
@@ -217,8 +199,6 @@ fn oracle_prop_coding_advanced_encode_decode_roundtrip() {
 
 #[test]
 fn oracle_prop_decode_coding_region_ascii_identity_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((cases '((utf-8 . "f00001")
                                  (utf-8 . "f00001\n")
                                  (utf-8 . "f00001\r\n")
@@ -283,8 +263,6 @@ fn oracle_prop_decode_coding_region_ascii_identity_parity() {
 
 #[test]
 fn oracle_prop_dired_read_regex_and_text_props_fast_paths_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; (read BUFFER) ASCII fixnums, delimiters, point position, and fallback forms
   (with-temp-buffer

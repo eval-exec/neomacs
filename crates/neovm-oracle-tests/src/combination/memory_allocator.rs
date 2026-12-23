@@ -5,8 +5,6 @@
 //! next-fit), memory fragmentation analysis, coalescing adjacent free blocks,
 //! and allocation statistics tracking.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_memalloc_buddy_allocator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Buddy allocator state: (total-size free-blocks allocated)
   ;; free-blocks: alist of (size . list-of-offsets)
@@ -141,8 +137,6 @@ fn oracle_prop_memalloc_buddy_allocator() {
 
 #[test]
 fn oracle_prop_memalloc_slab_allocator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Slab allocator: size-classes, each class has a pool of fixed-size objects
   ;; State: ((class-size . (free-list allocated-count total-count)) ...)
@@ -252,8 +246,6 @@ fn oracle_prop_memalloc_slab_allocator() {
 
 #[test]
 fn oracle_prop_memalloc_arena_allocator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Arena: (capacity next-offset allocations)
   (defvar neovm--arena-state nil)
@@ -347,8 +339,6 @@ Returns (offset . new-arena) or (nil . arena) if full."
 
 #[test]
 fn oracle_prop_memalloc_free_list_strategies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Free list: sorted list of (offset . size) entries
   (defvar neovm--fl-state nil)
@@ -445,8 +435,6 @@ fn oracle_prop_memalloc_free_list_strategies() {
 
 #[test]
 fn oracle_prop_memalloc_fragmentation_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--frag-state nil)
 
@@ -533,8 +521,6 @@ Returns fragmentation metrics."
 
 #[test]
 fn oracle_prop_memalloc_coalescing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--coal-state nil)
 
@@ -615,8 +601,6 @@ Returns sorted, merged list."
 
 #[test]
 fn oracle_prop_memalloc_statistics_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Stats tracker: records allocation/free events and computes metrics
   (defvar neovm--astats-state nil)

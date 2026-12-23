@@ -3,12 +3,10 @@
 //! These tests document behavior confirmed against local GNU Emacs source and
 //! oracle runs.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_regexp_gnu_mid_pattern_anchors_are_literals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((probe (lambda (regexp string)
                        (let ((pos (string-match regexp string)))
                          (list regexp string pos
@@ -27,8 +25,6 @@ fn oracle_prop_regexp_gnu_mid_pattern_anchors_are_literals() {
 
 #[test]
 fn oracle_prop_regexp_gnu_backslash_d_is_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((probe (lambda (regexp string)
                        (let ((pos (string-match regexp string)))
                          (list regexp string pos
@@ -48,8 +44,6 @@ fn oracle_prop_regexp_gnu_backslash_d_is_literal() {
 
 #[test]
 fn oracle_prop_regexp_gnu_escaped_control_letters_are_literals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((probe (lambda (regexp string)
                        (let ((pos (string-match regexp string)))
                          (list regexp string pos
@@ -75,8 +69,6 @@ fn oracle_prop_regexp_gnu_escaped_control_letters_are_literals() {
 
 #[test]
 fn oracle_prop_regexp_gnu_at_point_anchor_is_not_for_string_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((probe (lambda (regexp string &optional start)
                        (let ((pos (string-match regexp string start)))
                          (list regexp string start pos
@@ -94,8 +86,6 @@ fn oracle_prop_regexp_gnu_at_point_anchor_is_not_for_string_match() {
 
 #[test]
 fn oracle_prop_regexp_gnu_bare_intervals_are_literals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((probe (lambda (regexp string)
                        (let ((pos (string-match regexp string)))
                          (list regexp string pos
@@ -112,8 +102,6 @@ fn oracle_prop_regexp_gnu_bare_intervals_are_literals() {
 
 #[test]
 fn oracle_prop_regexp_gnu_malformed_symbol_boundary_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (condition-case err
           (string-match "\\_x" "_x")
@@ -129,8 +117,6 @@ fn oracle_prop_regexp_gnu_malformed_symbol_boundary_errors() {
 
 #[test]
 fn oracle_prop_regexp_gnu_invalid_syntax_class_designators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((probe (lambda (regexp string)
                        (condition-case err
                            (let ((pos (string-match regexp string)))
@@ -152,8 +138,6 @@ fn oracle_prop_regexp_gnu_invalid_syntax_class_designators() {
 
 #[test]
 fn oracle_prop_regexp_gnu_unknown_group_extension_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (condition-case err
           (string-match "\\(?x:a\\)" "(?x:a)")
@@ -172,8 +156,6 @@ fn oracle_prop_regexp_gnu_unknown_group_extension_errors() {
 
 #[test]
 fn oracle_prop_regexp_gnu_category_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((probe (lambda (regexp string)
                        (let ((pos (string-match regexp string)))
                          (list regexp string pos
@@ -192,8 +174,6 @@ fn oracle_prop_regexp_gnu_category_tables() {
 
 #[test]
 fn oracle_prop_regexp_gnu_unicode_case_folding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((case-fold-search t)
       (probe (lambda (regexp string)
                (let ((pos (string-match regexp string)))
@@ -213,8 +193,6 @@ fn oracle_prop_regexp_gnu_unicode_case_folding() {
 
 #[test]
 fn oracle_prop_regexp_gnu_custom_case_table_folding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((tbl (make-char-table 'case-table nil)))
   (set-char-table-range tbl ?X ?q)
   (set-case-table tbl)

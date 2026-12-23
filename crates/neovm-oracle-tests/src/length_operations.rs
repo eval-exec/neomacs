@@ -1,8 +1,6 @@
 //! Oracle parity tests for `length`, `safe-length`, `proper-list-p`,
 //! `string-bytes`, `string-width`, and length comparison operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_length_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (length nil)
                         (length '(a))
                         (length '(a b c))
@@ -23,8 +19,6 @@ fn oracle_prop_length_list() {
 
 #[test]
 fn oracle_prop_length_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (length "")
                         (length "hello")
                         (length "café")
@@ -35,8 +29,6 @@ fn oracle_prop_length_string() {
 
 #[test]
 fn oracle_prop_length_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (length [])
                         (length [1 2 3])
                         (length (make-vector 100 0)))"#;
@@ -46,8 +38,6 @@ fn oracle_prop_length_vector() {
 
 #[test]
 fn oracle_length_and_sequencep_vectorlike_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:Flength accepts char-tables, bool-vectors, closures, and
     // records.  GNU data.c:Fsequencep is narrower: lists or arrays only, so
     // records and closures are not sequences even though `length` accepts them.
@@ -72,8 +62,6 @@ fn oracle_length_and_sequencep_vectorlike_boundaries() {
 
 #[test]
 fn oracle_length_comparison_vectorlike_and_error_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:length<, length>, and length= validate LENGTH as a fixnum,
     // use a list-specific bounded traversal for conses, and otherwise compare
     // against Flength.  This preserves the same record/closure/char-table
@@ -107,8 +95,6 @@ fn oracle_length_comparison_vectorlike_and_error_boundaries() {
 
 #[test]
 fn oracle_prop_safe_length_normal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (safe-length nil)
                         (safe-length '(a b c))
                         (safe-length '(1 2 3 4 5))
@@ -120,8 +106,6 @@ fn oracle_prop_safe_length_normal() {
 
 #[test]
 fn oracle_prop_safe_length_dotted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dotted list: (a b . c) has safe-length 2
     let form = r#"(list (safe-length '(a . b))
                         (safe-length '(a b . c))
@@ -136,8 +120,6 @@ fn oracle_prop_safe_length_dotted() {
 
 #[test]
 fn oracle_prop_proper_list_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (proper-list-p nil)
                         (proper-list-p '(a b c))
                         (proper-list-p '(1))
@@ -156,8 +138,6 @@ fn oracle_prop_proper_list_p() {
 
 #[test]
 fn oracle_prop_string_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (string-bytes "")
                         (string-bytes "hello")
                         (string-bytes "café")
@@ -169,8 +149,6 @@ fn oracle_prop_string_bytes() {
 
 #[test]
 fn oracle_prop_string_bytes_vs_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-bytes >= length; equality only for ASCII
     let form = r#"(let ((ascii "hello world")
                         (multi "héllo wörld")
@@ -190,8 +168,6 @@ fn oracle_prop_string_bytes_vs_length() {
 
 #[test]
 fn oracle_prop_string_width_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (string-width "")
                         (string-width "hello")
                         (string-width "café"))"#;
@@ -201,8 +177,6 @@ fn oracle_prop_string_width_basic() {
 
 #[test]
 fn oracle_prop_string_width_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CJK characters are typically double-width
     let form = r#"(list (string-width "日本語")
                         (string-width "Abc")
@@ -217,8 +191,6 @@ fn oracle_prop_string_width_cjk() {
 
 #[test]
 fn oracle_prop_length_string_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute various statistics about a list of strings
     let form = r#"(let ((strings '("hello" "world" "café" "日本語" "" "a")))
                     (let ((total-chars 0)
@@ -249,8 +221,6 @@ fn oracle_prop_length_string_statistics() {
 
 #[test]
 fn oracle_prop_length_group_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group a list of strings by their length
     let form = r#"(let ((words '("a" "bb" "cc" "ddd" "ee" "f" "ggg" "hh")))
                     (let ((groups nil))
@@ -277,8 +247,6 @@ fn oracle_prop_length_group_by() {
 
 #[test]
 fn oracle_prop_proper_list_filter_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Filter and classify a heterogeneous collection
     let form = r#"(let ((items (list nil
                                     '(a b c)
@@ -319,8 +287,6 @@ fn oracle_prop_proper_list_filter_pipeline() {
 
 #[test]
 fn oracle_prop_string_width_column_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Format entries to align in columns based on display width
     let form = r#"(let ((entries '(("Name" "Age" "City")
                                     ("Alice" "30" "Boston")

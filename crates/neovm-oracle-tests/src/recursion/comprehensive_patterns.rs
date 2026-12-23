@@ -5,8 +5,6 @@
 //! recursive data structure processing (nested lists, trees), memoized
 //! recursion via hash tables, and indirect recursion via funcall.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_recursion_comprehensive_direct_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Integer power: base^exp via repeated multiplication
   (fset 'neovm--rcp-power
@@ -87,8 +83,6 @@ fn oracle_prop_recursion_comprehensive_direct_multi() {
 
 #[test]
 fn oracle_prop_recursion_comprehensive_mutual_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two mutually recursive functions that classify a list of tokens:
     // neovm--rcp-parse-value reads a value (number or nested list),
     // neovm--rcp-parse-seq reads a sequence of values until a sentinel.
@@ -178,8 +172,6 @@ fn oracle_prop_recursion_comprehensive_mutual_parser() {
 
 #[test]
 fn oracle_prop_recursion_comprehensive_tail_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Tail-recursive factorial with accumulator
   (fset 'neovm--rcp-fact-tail
@@ -278,8 +270,6 @@ fn oracle_prop_recursion_comprehensive_tail_recursive() {
 
 #[test]
 fn oracle_prop_recursion_comprehensive_tree_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Coin change: count ways to make amount from given coins
   (fset 'neovm--rcp-coin-change
@@ -362,8 +352,6 @@ fn oracle_prop_recursion_comprehensive_tree_recursive() {
 
 #[test]
 fn oracle_prop_recursion_comprehensive_nested_list_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Count all atoms at all levels of nesting
   (fset 'neovm--rcp-deep-count
@@ -450,8 +438,6 @@ fn oracle_prop_recursion_comprehensive_nested_list_ops() {
 
 #[test]
 fn oracle_prop_recursion_comprehensive_memoized() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Memoized fibonacci
   (fset 'neovm--rcp-fib-memo
@@ -535,8 +521,6 @@ fn oracle_prop_recursion_comprehensive_memoized() {
 
 #[test]
 fn oracle_prop_recursion_comprehensive_indirect_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Generic recursive map that works on both flat and nested lists,
   ;; dispatching via funcall to a strategy function
@@ -627,8 +611,6 @@ fn oracle_prop_recursion_comprehensive_indirect_funcall() {
 
 #[test]
 fn oracle_prop_recursion_comprehensive_mathematical_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Pascal's triangle: each row computed recursively from the previous
   (fset 'neovm--rcp-pascal-row
@@ -718,8 +700,6 @@ fn oracle_prop_recursion_comprehensive_mathematical_structures() {
 
 #[test]
 fn oracle_prop_recursion_comprehensive_sorting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Merge sort
   (fset 'neovm--rcp-merge
@@ -805,8 +785,6 @@ fn oracle_prop_recursion_comprehensive_sorting() {
 
 #[test]
 fn oracle_prop_recursion_comprehensive_bst_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; BST node: (value left right)
   (fset 'neovm--rcp-bst-insert

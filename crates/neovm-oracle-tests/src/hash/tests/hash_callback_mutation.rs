@@ -1,11 +1,9 @@
 //! GNU callback immutability, GC inhibition, and test-designator parity.
 //!
 //! Refresh expectations only with `NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1`.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_hash_callback_gc_settings_localize_during_active_guard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (callback '(hash compare))
@@ -81,7 +79,6 @@ fn oracle_hash_callback_gc_settings_localize_during_active_guard() {
 
 #[test]
 fn oracle_hash_callback_gc_settings_aliases_and_assignment_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (defvaralias 'gp-alias-threshold 'gc-cons-threshold)
@@ -138,7 +135,6 @@ fn oracle_hash_callback_gc_settings_aliases_and_assignment_paths() {
 
 #[test]
 fn oracle_hash_callback_gc_settings_variable_watcher_nested_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Watchers reenter a table before variable publication. The zero-percent
     // GC query exercises accounting without depending on allocation volume.
     let form = r#"
@@ -193,7 +189,6 @@ fn oracle_hash_callback_gc_settings_variable_watcher_nested_lookup() {
 
 #[test]
 fn oracle_hash_callback_gc_maybe_preserves_entry_accounting_after_live_settings_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (callback '(hash compare))
@@ -254,7 +249,6 @@ fn oracle_hash_callback_gc_maybe_preserves_entry_accounting_after_live_settings_
 
 #[test]
 fn oracle_hash_callback_gc_maybe_nested_other_table_restores_outer_accounting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (callback '(hash compare))
@@ -344,7 +338,6 @@ fn oracle_hash_callback_gc_maybe_nested_other_table_restores_outer_accounting() 
 
 #[test]
 fn oracle_hash_callback_user_mutation_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // 42 cases. Equal but distinct strings ensure the comparison callback runs.
     let form = r#"
 (let ((answers nil))
@@ -396,7 +389,6 @@ fn oracle_hash_callback_user_mutation_matrix() {
 
 #[test]
 fn oracle_hash_callback_empty_clear_and_missing_remove_are_rejected() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (mutation '(clear rem-missing))
@@ -423,7 +415,6 @@ fn oracle_hash_callback_empty_clear_and_missing_remove_are_rejected() {
 
 #[test]
 fn oracle_hash_callback_nested_reads_other_writes_and_caught_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (callback '(hash compare))
@@ -467,7 +458,6 @@ fn oracle_hash_callback_nested_reads_other_writes_and_caught_errors() {
 
 #[test]
 fn oracle_hash_callback_signal_and_throw_restore_mutability_and_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (callback '(hash compare))
@@ -511,7 +501,6 @@ fn oracle_hash_callback_signal_and_throw_restore_mutability_and_gc() {
 
 #[test]
 fn oracle_hash_callback_interpreted_gc_and_gc_maybe_are_inhibited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (callback '(hash compare))
@@ -555,7 +544,6 @@ fn oracle_hash_callback_interpreted_gc_and_gc_maybe_are_inhibited() {
 
 #[test]
 fn oracle_hash_callback_bytecode_hash_and_compare_suppress_explicit_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // This call-zero opcode reaches the registered native GC entry.
     let form = r#"
 (progn
@@ -591,7 +579,6 @@ fn oracle_hash_callback_bytecode_hash_and_compare_suppress_explicit_gc() {
 
 #[test]
 fn oracle_hash_callback_bytecompiled_gc_maybe_is_inhibited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (require 'bytecomp)
@@ -641,7 +628,6 @@ fn oracle_hash_callback_bytecompiled_gc_maybe_is_inhibited() {
 
 #[test]
 fn oracle_hash_callback_copy_is_mutable_and_original_stays_guarded() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (callback '(hash compare))
@@ -685,7 +671,6 @@ fn oracle_hash_callback_copy_is_mutable_and_original_stays_guarded() {
 
 #[test]
 fn oracle_hash_callback_canonical_names_and_comparison_designators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (answers)
   (dolist (canonical '(eq eql equal))

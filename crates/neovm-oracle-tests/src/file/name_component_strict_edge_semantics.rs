@@ -5,12 +5,9 @@
 //! structure in the returned component.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_name_directory_and_nondirectory_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (file-name-directory "")
@@ -49,8 +46,6 @@ fn oracle_file_name_directory_and_nondirectory_edges() {
 
 #[test]
 fn oracle_file_name_directory_handler_result_contract_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defun neomacs--oracle-file-name-component-handler (operation &rest args)
@@ -88,8 +83,6 @@ fn oracle_file_name_directory_handler_result_contract_edges() {
 
 #[test]
 fn oracle_file_name_extension_and_version_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (mapcar (lambda (name)
@@ -140,8 +133,6 @@ fn oracle_file_name_extension_and_version_edges() {
 
 #[test]
 fn oracle_file_name_with_extension_strict_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (file-name-with-extension "plain" "el")
@@ -184,8 +175,6 @@ fn oracle_file_name_with_extension_strict_edges() {
 
 #[test]
 fn oracle_file_name_split_and_parent_directory_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((default-directory "/tmp/neomacs-oracle-parent/base/"))
   (list

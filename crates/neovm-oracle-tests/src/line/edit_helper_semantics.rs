@@ -5,12 +5,10 @@
 //! helpers are small, but their point and buffer side effects are used by
 //! startup/help/package code.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_delete_line_uses_current_line_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases nil))
   (dolist (case '((1 . "one\ntwo\nthree")
@@ -37,8 +35,6 @@ fn oracle_prop_gnu_delete_line_uses_current_line_bounds() {
 
 #[test]
 fn oracle_prop_gnu_ensure_empty_lines_adjusts_prefix_newlines_and_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases nil))
   (dolist (case '((1 2 "foo")

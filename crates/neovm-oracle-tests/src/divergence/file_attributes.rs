@@ -6,13 +6,11 @@
 //! inode/device. Plus file-attribute-modes and the file-* predicates.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn _u() {}
 
 #[test]
 fn div_fa_attributes_full_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     _u();
     let expect = expect_test::expect![[
         r#""OK (:nil :num :num :num :cons :cons :cons :num :str :other :num :num)""#
@@ -33,7 +31,6 @@ fn div_fa_attributes_full_structure() {
 
 #[test]
 fn div_fa_uid_gid_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_fa_uid_gid_type() {
 
 #[test]
 fn div_fa_mode_string_and_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 \"-rw-------\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -67,7 +63,6 @@ fn div_fa_mode_string_and_size() {
 
 #[test]
 fn div_fa_mod_time_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_fa_mod_time_format() {
 
 #[test]
 fn div_fa_attribute_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"-rw-------\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -100,7 +94,6 @@ fn div_fa_attribute_modes() {
 
 #[test]
 fn div_fa_directory_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"drwx------\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +109,6 @@ fn div_fa_directory_attributes() {
 
 #[test]
 fn div_fa_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +124,6 @@ fn div_fa_predicates() {
 
 #[test]
 fn div_fa_file_modes_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (384 493)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

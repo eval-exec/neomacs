@@ -6,12 +6,9 @@
 //! portable dumper preserves `own_text.gpt` and `own_text.gap_size`.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_gap_size_keeps_minimum_gap_on_startup_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(mapcar (lambda (name)
   (with-current-buffer name
     (list name (gap-size) (buffer-size))))

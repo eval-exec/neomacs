@@ -2,8 +2,6 @@
 //! verification, longest common substring, string rotation detection,
 //! run-length encoding, Huffman frequency, and advanced formatting.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_stralgos_edit_distance_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify our DP edit distance matches string-distance builtin
     let form = r#"(let ((pairs '(("kitten" "sitting")
                                    ("" "abc")
@@ -39,8 +35,6 @@ fn oracle_prop_stralgos_edit_distance_verify() {
 
 #[test]
 fn oracle_prop_stralgos_longest_common_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lcp
                          (lambda (strings)
                            (if (null strings) ""
@@ -74,8 +68,6 @@ fn oracle_prop_stralgos_longest_common_prefix() {
 
 #[test]
 fn oracle_prop_stralgos_is_rotation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A is a rotation of B if A appears in B+B
     let form = r#"(let ((is-rotation
                          (lambda (a b)
@@ -98,8 +90,6 @@ fn oracle_prop_stralgos_is_rotation() {
 
 #[test]
 fn oracle_prop_stralgos_rle_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((rle-encode
                          (lambda (s)
                            (if (= (length s) 0) nil
@@ -149,8 +139,6 @@ fn oracle_prop_stralgos_rle_roundtrip() {
 
 #[test]
 fn oracle_prop_stralgos_caesar_cipher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((caesar
                          (lambda (text shift)
                            (let ((result (make-string (length text) ?\ ))
@@ -194,8 +182,6 @@ fn oracle_prop_stralgos_caesar_cipher() {
 
 #[test]
 fn oracle_prop_stralgos_word_frequency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((text "the cat sat on the mat the cat ate the rat"))
                     (let ((words (split-string text " "))
                           (freq (make-hash-table :test 'equal)))
@@ -224,8 +210,6 @@ fn oracle_prop_stralgos_word_frequency() {
 
 #[test]
 fn oracle_prop_stralgos_template_engine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Substitute {{key}} patterns in a template string
     let form = r#"(let ((template "Dear {{name}},\nYour order #{{id}} of {{qty}} items is {{status}}.\nTotal: ${{total}}")
                         (vars '(("name" . "Alice")
@@ -253,8 +237,6 @@ fn oracle_prop_stralgos_template_engine() {
 
 #[test]
 fn oracle_prop_stralgos_palindrome() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((is-palindrome
                          (lambda (s)
                            ;; Normalize: lowercase, keep only alphanumeric

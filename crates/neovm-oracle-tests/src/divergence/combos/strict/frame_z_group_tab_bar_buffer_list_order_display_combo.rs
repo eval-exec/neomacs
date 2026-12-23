@@ -3,11 +3,8 @@
 //! custom action, and window-text-representation.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u8_frame_z_group_and_tab_bar_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (frame-parameter nil 'z-group)
       (default-value 'tab-bar-lines)
@@ -24,7 +21,6 @@ fn div_u8_frame_z_group_and_tab_bar_lines() {
 
 #[test]
 fn div_u8_buffer_list_order_after_bury_unbury() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((a (get-buffer-create " *probe-blo2-a*"))
       (b (get-buffer-create " *probe-blo2-b*"))
@@ -51,7 +47,6 @@ fn div_u8_buffer_list_order_after_bury_unbury() {
 
 #[test]
 fn div_u8_display_buffer_alist_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-dba*"))
       (display-buffer-alist
@@ -74,7 +69,6 @@ fn div_u8_display_buffer_alist_custom() {
 
 #[test]
 fn div_u8_window_text_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wtr*")))
   (unwind-protect
@@ -96,7 +90,6 @@ fn div_u8_window_text_representation() {
 
 #[test]
 fn div_u8_cl_loop_with_hash_and_accumulate_and_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((h (make-hash-table :test 'equal)))
   (puthash 'x 10 h)

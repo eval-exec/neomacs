@@ -1,7 +1,6 @@
 //! More strict combo tests covering advanced org-mode scenarios.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Advanced: org-element with complex table structures
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn advanced_table_with_formulas_and_alignment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (org 6 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -54,7 +52,6 @@ fn advanced_table_with_formulas_and_alignment() {
 
 #[test]
 fn advanced_complex_list_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (17 7 (unordered unordered unordered unordered ordered descriptive unordered) (nil nil nil nil nil nil nil nil nil nil nil nil nil nil off on trans) (nil nil nil nil nil nil nil nil nil nil nil \"tag\" \"tag2\" nil nil nil nil))""#
     ]];
@@ -109,7 +106,6 @@ fn advanced_complex_list_nesting() {
 
 #[test]
 fn advanced_complex_link_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (11 (\"https\" \"https\" \"file\" \"file\" \"id\" \"custom-id\" \"fuzzy\" \"coderef\" \"https\" \"mailto\" \"fuzzy\") (\"//example.org\" \"//example.org\" \"path/to/file.org\" \"path/to/file.org\" \"uuid-1234\"))""#
     ]];
@@ -150,7 +146,6 @@ mailto:user@example.org
 
 #[test]
 fn advanced_complex_citation_formats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (7 11 (nil nil \"style\" nil nil nil nil) (\"key1\" \"a\" \"b\" \"c\" \"key\" \"key\" \"key\" \"a\" \"b\" \"outer\" \"ref\"))""#
     ]];
@@ -190,7 +185,6 @@ Nested [cite:@outer; inner @ref].")
 
 #[test]
 fn advanced_complex_footnote_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (6 3 (standard inline inline standard inline standard) (1 2 3 4 5 6))""#
     ]];
@@ -237,7 +231,6 @@ Body[fn:4:nested[fn:5]].
 
 #[test]
 fn advanced_complex_timestamp_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (7 (active inactive inactive active-range active-range inactive diary) (nil nil nil timerange daterange nil nil) ((nil nil nil) (nil nil nil) (nil nil nil) (nil nil nil) (nil nil nil) (nil nil nil) (nil nil nil)) ((all 3 day) (nil nil nil) (nil nil nil) (nil nil nil) (nil nil nil) (nil nil nil) (nil nil nil)))""#
     ]];
@@ -298,7 +291,6 @@ DEADLINE: <2024-01-22 Mon>
 
 #[test]
 fn advanced_complex_block_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((center-block quote-block src-block example-block export-block verse-block comment-block) (src-block quote-block center-block section org-data))""#
     ]];
@@ -354,7 +346,6 @@ Comment block
 
 #[test]
 fn advanced_complex_property_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (4 3 (1 2 3 4) (\"p\") (\"c\") (\"gc\") (\"ggc\") (1 \"p\" 2 3))""#
     ]];
@@ -394,7 +385,6 @@ fn advanced_complex_property_inheritance() {
 
 #[test]
 fn advanced_complex_export_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"Complex Document\" 0 16 (:parent (#(\"Complex Document\" 0 16 (:parent #4)))))) (#(\"Test Author\" 0 11 (:parent (#(\"Test Author\" 0 11 (:parent #4)))))) ((1) (1 1) (1 1 1) (1 2) (2) (2 1)) (1 2 3 2 1 2) (t t t t t t) ((\"ch1\") (\"s11\") nil (\"s12\") (\"ch2\") nil))""#
     ]];
@@ -455,7 +445,6 @@ Content with [fn:1].
 
 #[test]
 fn advanced_complex_agenda_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"TODO\" \"DONE\" nil \"TODO\" nil \"TODO\") (65 66 67 65 nil 66) (((timestamp (:standard-properties [36 nil nil nil 52 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) nil) (nil nil) ((timestamp (:standard-properties [170 nil nil nil 186 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-20 Sat>\" :year-start 2024 :month-start 1 :day-start 20 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 20 :hour-end nil :minute-end nil)) nil) (nil (timestamp (:standard-properties [225 nil nil nil 241 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-22 Mon>\" :year-start 2024 :month-start 1 :day-start 22 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 22 :hour-end nil :minute-end nil))) nil nil))""#
     ]];
@@ -504,7 +493,6 @@ DEADLINE: <2024-01-22 Mon>
 
 #[test]
 fn advanced_complex_clock_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (5 (closed closed closed closed running) (\"1:30\" \"1:00\" \"2:00\" \"1:30\" nil) ((2024 1 15 9 0) (2024 1 15 11 0) (2024 1 14 14 0) (2024 1 13 10 0) (2024 1 15 13 0)))""#
     ]];
@@ -556,7 +544,6 @@ CLOCK: [2024-01-15 Mon 13:00]")
 
 #[test]
 fn advanced_complex_drawer_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 (\"LOGBOOK\" \"MYDRAWER\") 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -600,7 +587,6 @@ Body text.")
 
 #[test]
 fn advanced_complex_dynamic_block_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 (\"clocktable\" \"myblock\") 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -638,7 +624,6 @@ Content
 
 #[test]
 fn advanced_complex_latex_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 (\"alpha\" \"beta\" \"gamma\" \"Omega\") 4 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -684,7 +669,6 @@ y &= 2
 
 #[test]
 fn advanced_complex_macro_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (5 (\"{{{greeting}}}\" \"{{{greet(Beautiful)}}}\" \"{{{name}}}\" \"{{{greet}}}\" \"{{{name}}}\"))""#
     ]];
@@ -718,7 +702,6 @@ fn advanced_complex_macro_scenarios() {
 
 #[test]
 fn advanced_complex_entity_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (46 (\"alpha\" \"beta\" \"gamma\" \"delta\" \"epsilon\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -751,7 +734,6 @@ fn advanced_complex_entity_scenarios() {
 
 #[test]
 fn advanced_complex_radio_target_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (5 (radio-target radio-target radio-target radio-target radio-target))""#
     ]];
@@ -783,7 +765,6 @@ See radio1, radio2, radio3.")
 
 #[test]
 fn advanced_complex_statistics_cookie_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 (\"[1/3]\" \"[50%]\" \"[2/4]\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -822,7 +803,6 @@ fn advanced_complex_statistics_cookie_scenarios() {
 
 #[test]
 fn advanced_complex_inlinetask_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (2 3 ((\"TODO\" (\"tag1\")) (\"DONE\" (\"tag2\")) (nil nil)))""#
     ]];
@@ -868,7 +848,6 @@ Body
 
 #[test]
 fn advanced_complex_export_snippet_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (6 (\"html\" \"html\" \"latex\" \"latex\" \"ascii\" \"mybackend\") (\"<b>bold</b>\" \"<i>italic</i>\" \"\\\\textbf{bold}\" \"\\\\textit{italic}\" \"plain text\" \"custom content\"))""#
     ]];
@@ -902,7 +881,6 @@ Custom: @@mybackend:custom content@@.")
 
 #[test]
 fn advanced_complex_diary_sexp_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (4 (diary-sexp diary-sexp diary-sexp diary-sexp))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -932,7 +910,6 @@ fn advanced_complex_diary_sexp_scenarios() {
 
 #[test]
 fn advanced_complex_horizontal_rule_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (3 (horizontal-rule horizontal-rule horizontal-rule))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -971,7 +948,6 @@ End")
 
 #[test]
 fn advanced_complex_line_break_scenarios() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (5 (line-break line-break line-break line-break line-break))""#
     ]];

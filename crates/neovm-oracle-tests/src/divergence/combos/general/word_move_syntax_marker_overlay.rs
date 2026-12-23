@@ -2,12 +2,9 @@
 //! Tests word movement across syntax-modified boundaries with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_word_move_syntax_marker_overlay_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -42,8 +39,6 @@ fn combo_word_move_syntax_marker_overlay_narrow() {
 
 #[test]
 fn combo_word_move_syntax_change_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -71,8 +66,6 @@ fn combo_word_move_syntax_change_marker() {
 
 #[test]
 fn combo_word_move_narrow_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -108,8 +101,6 @@ fn combo_word_move_narrow_overlay_undo() {
 
 #[test]
 fn combo_word_move_undo_insert_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -145,8 +136,6 @@ fn combo_word_move_undo_insert_marker() {
 
 #[test]
 fn combo_word_move_textprop_overlay_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

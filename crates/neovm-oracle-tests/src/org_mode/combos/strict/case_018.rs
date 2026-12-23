@@ -4,11 +4,9 @@
 //! org-babel-calc integration, org-timestamp-change with units.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_table_eval_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:result nil :buffer-after #(\"| 5 | 15 |   |\\n#+TBLFM: $2=$1*$2\\n\" 0 14 (face org-table) 14 15 (face org-table-row)))""#
     ]];
@@ -31,7 +29,6 @@ fn strict_table_eval_formula() {
 
 #[test]
 fn strict_element_type_on_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:bold nil) (:headline nil) (:org-data nil) (:nil nil) (:bold-elem bold))""#
     ]];
@@ -56,7 +53,6 @@ fn strict_element_type_on_all() {
 
 #[test]
 fn strict_footnote_goto_definition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:goto-fbound t) (:point-after-goto 17))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -80,7 +76,6 @@ fn strict_footnote_goto_definition() {
 
 #[test]
 fn strict_babel_calc_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:ob-calc-loaded t :ob-calc-execute-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -96,7 +91,6 @@ fn strict_babel_calc_integration() {
 
 #[test]
 fn strict_timestamp_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:change-fbound t) (:after-day \"<2024-06-16 Sun>\\n\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -119,7 +113,6 @@ fn strict_timestamp_change() {
 
 #[test]
 fn strict_org_export_dictionary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:dictionary-fbound t :dictionary-keys (\"%e %n: %c\" \"Author\" \"Continued from previous page\" \"Continued on next page\" \"Created\" \"Date\" \"Equation\" \"Figure\" \"Figure %d:\" \"Footnotes\" \"List of Listings\" \"List of Tables\" \"Listing\" \"Listing %d:\" \"References\" \"See figure %s\" \"See listing %s\" \"See section %s\" \"See table %s\" \"Table\" \"Table %d:\" \"Table of Contents\" \"Unknown reference\") :translations-available t)""#
     ]];
@@ -139,7 +132,6 @@ fn strict_org_export_dictionary() {
 
 #[test]
 fn strict_habit_insert_graph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:graph-fbound t :parse-fbound t :habit-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -156,7 +148,6 @@ fn strict_habit_insert_graph() {
 
 #[test]
 fn strict_org_table_header_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:header-line-fbound t :toggle-coordinate-fbound t :toggle-formula-debugger-fbound t)""#
     ]];
@@ -174,7 +165,6 @@ fn strict_org_table_header_line() {
 
 #[test]
 fn strict_refile_get_location() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:get-location-fbound t :refile-fbound t :targets-fbound t :target-verify-fbound t)""#
     ]];
@@ -193,7 +183,6 @@ fn strict_refile_get_location() {
 
 #[test]
 fn strict_org_src_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:fontify-block-fbound t :fontify-natively-bound nil :edit-src-fbound t :exit-src-fbound t)""#
     ]];

@@ -3,11 +3,8 @@
 //! call-process-region pipeline, and process-coding-system on async process.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_call_process_stderr_stdout_split_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((out (generate-new-buffer " *probe-cp-out*"))
       (err (generate-new-buffer " *probe-cp-err*")))
@@ -27,7 +24,6 @@ fn div_v8_call_process_stderr_stdout_split_buffer() {
 
 #[test]
 fn div_v8_call_process_region_sort_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((out (generate-new-buffer " *probe-cpr-out*")))
   (unwind-protect
@@ -46,7 +42,6 @@ fn div_v8_call_process_region_sort_pipeline() {
 
 #[test]
 fn div_v8_process_environment_inherit_env_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-env*"))
        (proc (make-process :name "probe-env"

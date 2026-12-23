@@ -3,8 +3,6 @@
 //! in funcall, generic dispatch, middleware chains, and higher-order
 //! composition patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_apply_varying_trailing_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 6""#];
     // 0 trailing args
     crate::common::assert_oracle_parity_expect("(apply #'+ '(1 2 3))", expect);
@@ -44,8 +40,6 @@ fn oracle_prop_apply_varying_trailing_args() {
 
 #[test]
 fn oracle_prop_apply_nested_function_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // symbol-function indirection
     let form = r#"(progn
                     (fset 'neovm--test-afa-add #'+)
@@ -80,8 +74,6 @@ fn oracle_prop_apply_nested_function_arg() {
 
 #[test]
 fn oracle_prop_funcall_direct_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 25""#];
     // Simple direct lambda
     crate::common::assert_oracle_parity_expect(
@@ -126,8 +118,6 @@ fn oracle_prop_funcall_direct_lambda() {
 
 #[test]
 fn oracle_prop_funcall_symbol_function_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chain of fset aliases
     let form = r#"(progn
                     (fset 'neovm--test-afa-f1 (lambda (x) (* x 2)))
@@ -151,8 +141,6 @@ fn oracle_prop_funcall_symbol_function_chain() {
 
 #[test]
 fn oracle_prop_apply_mapcar_flatten() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic flatten-one-level: (apply #'append (mapcar ...))
     let form = r#"(let ((data '((1 2) (3 4 5) (6) nil (7 8 9 10))))
                     (apply #'append
@@ -184,8 +172,6 @@ fn oracle_prop_apply_mapcar_flatten() {
 
 #[test]
 fn oracle_prop_funcall_rest_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Variadic function that accumulates into a hash table
     let form = r#"(let ((make-collector
                          (lambda ()
@@ -223,8 +209,6 @@ fn oracle_prop_funcall_rest_accumulator() {
 
 #[test]
 fn oracle_prop_apply_method_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A method table: object is a plist, methods in a hash table.
     // Dispatch calls the method with the object + extra args via apply.
     let form = r#"(let ((methods (make-hash-table :test 'eq)))
@@ -278,8 +262,6 @@ fn oracle_prop_apply_method_dispatch() {
 
 #[test]
 fn oracle_prop_funcall_middleware_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Middleware pattern: each middleware wraps the next handler.
     // We build a chain and run a "request" through it, collecting a log.
     let form = r#"(let ((log nil))

@@ -4,11 +4,8 @@
 //! chaining.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_generic_multi_dispatch_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-generic)
 (cl-defgeneric probe-md (a b))
@@ -31,7 +28,6 @@ fn div_v8_cl_generic_multi_dispatch_precedence() {
 
 #[test]
 fn div_v8_cl_generic_eql_specializer_call_next_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-generic)
 (cl-defgeneric probe-eq (x))
@@ -57,7 +53,6 @@ fn div_v8_cl_generic_eql_specializer_call_next_method() {
 
 #[test]
 fn div_v8_cl_generic_hierarchy_overrides_no_applicable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-generic)
 (cl-defgeneric probe-h (x))

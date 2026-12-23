@@ -5,12 +5,8 @@
 //! These tests guard the primitive's GNU-compatible interactive metadata and
 //! the read path reached through `call-interactively`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_builtin_command_metadata_matches_gnu_subr_interactive_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((kill-buffer t (interactive \"bKill buffer: \")) (widen t (interactive \"\")) (abort-minibuffers t (interactive \"\")) (delete-frame t (interactive \"\")))""#
     ]];
@@ -28,8 +24,6 @@ fn div_builtin_command_metadata_matches_gnu_subr_interactive_specs() {
 
 #[test]
 fn div_kill_buffer_c_x_k_is_bound_to_kill_buffer_not_kill_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (kill-buffer kill-buffer t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,8 +38,6 @@ fn div_kill_buffer_c_x_k_is_bound_to_kill_buffer_not_kill_current_buffer() {
 
 #[test]
 fn div_kill_buffer_interactive_form_preserves_the_read_buffer_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Root cause of the whole divergence, isolated to a single, fully
     // deterministic value (no stdin / EOF / prompt-text dependence):
     //
@@ -68,8 +60,6 @@ fn div_kill_buffer_interactive_form_preserves_the_read_buffer_spec() {
 
 #[test]
 fn div_kill_buffer_interactive_uses_read_buffer_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     crate::common::assert_oracle_parity(
         r##"
 (let* ((current (get-buffer-create "kb-rbf-current"))
@@ -98,8 +88,6 @@ fn div_kill_buffer_interactive_uses_read_buffer_function() {
 
 #[test]
 fn div_kill_buffer_interactive_eof_preserves_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     crate::common::assert_oracle_parity(
         r##"
 (let* ((current (get-buffer-create "kb-eof-current"))

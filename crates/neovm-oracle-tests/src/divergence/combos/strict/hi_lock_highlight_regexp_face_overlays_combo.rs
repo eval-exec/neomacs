@@ -3,11 +3,8 @@
 //! patterns, highlight-symbol, and hi-lock-mode cleanup.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_highlight_regexp_overlays_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'hi-lock)
 (with-temp-buffer
@@ -27,7 +24,6 @@ fn div_v8_highlight_regexp_overlays_face() {
 
 #[test]
 fn div_v8_highlight_lines_matching_regexp_full_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'hi-lock)
 (with-temp-buffer
@@ -43,7 +39,6 @@ fn div_v8_highlight_lines_matching_regexp_full_line() {
 
 #[test]
 fn div_v8_hi_lock_mode_interactive_patterns_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'hi-lock)
 (with-current-buffer (get-buffer-create " *probe-hilock*")

@@ -3,11 +3,8 @@
 //! and set-window-scroll-bars / window-scroll-bars round-trips.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_fringes_margins_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -27,7 +24,6 @@ fn div_v8_window_fringes_margins_roundtrip() {
 
 #[test]
 fn div_v8_window_scroll_bars_hscroll_vscroll() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -45,7 +41,6 @@ fn div_v8_window_scroll_bars_hscroll_vscroll() {
 
 #[test]
 fn div_v8_window_edges_body_pixel_geometry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)

@@ -1,12 +1,9 @@
 //! Divergence tests: frame parameters deep, display attrs, font specs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_frame_font() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"tty\" \"unspecified-fg\" \"unspecified-bg\" \"white\" nil)""#
     ]];
@@ -23,8 +20,6 @@ fn divergence_frame_font() {
 
 #[test]
 fn divergence_frame_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((f (selected-frame)))
@@ -40,8 +35,6 @@ fn divergence_frame_size() {
 
 #[test]
 fn divergence_frame_title() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((f (selected-frame)))
@@ -55,8 +48,6 @@ fn divergence_frame_title() {
 
 #[test]
 fn divergence_frame_terminal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((f (selected-frame)))
@@ -69,8 +60,6 @@ fn divergence_frame_terminal() {
 
 #[test]
 fn divergence_frame_child_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
 
     crate::common::assert_oracle_parity_expect(
@@ -88,8 +77,6 @@ fn divergence_frame_child_frames() {
 
 #[test]
 fn divergence_display_color_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -103,8 +90,6 @@ fn divergence_display_color_cells() {
 
 #[test]
 fn divergence_font_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
 
     crate::common::assert_oracle_parity_expect(
@@ -120,8 +105,6 @@ fn divergence_font_spec() {
 
 #[test]
 fn divergence_cursor_appearance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -136,8 +119,6 @@ fn divergence_cursor_appearance() {
 
 #[test]
 fn divergence_pointer_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -151,8 +132,6 @@ fn divergence_pointer_shape() {
 
 #[test]
 fn divergence_tooltips() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

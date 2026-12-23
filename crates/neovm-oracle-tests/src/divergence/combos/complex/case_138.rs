@@ -2,11 +2,9 @@
 //! `patience` / `merge` parsing and conflict resolution.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx138_ediff_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx138_ediff_availability() {
 
 #[test]
 fn div_cx138_smerge_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx138_smerge_mode_availability() {
 
 #[test]
 fn div_cx138_diff_mode_parse_hunks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t diff-header diff-removed 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +60,6 @@ fn div_cx138_diff_mode_parse_hunks() {
 
 #[test]
 fn div_cx138_smerge_parse_conflict() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_cx138_smerge_parse_conflict() {
 
 #[test]
 fn div_cx138_ediff_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -100,7 +94,6 @@ fn div_cx138_ediff_predicates() {
 
 #[test]
 fn div_cx138_diff_hunk_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 29)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +113,6 @@ fn div_cx138_diff_hunk_metadata() {
 
 #[test]
 fn div_cx138_smerge_resolve_keep_mine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"mine\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +133,6 @@ fn div_cx138_smerge_resolve_keep_mine() {
 
 #[test]
 fn div_cx138_smerge_resolve_keep_other() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"theirs\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +153,6 @@ fn div_cx138_smerge_resolve_keep_other() {
 
 #[test]
 fn div_cx138_diff_apply_hunk_to_source() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -179,7 +169,6 @@ fn div_cx138_diff_apply_hunk_to_source() {
 
 #[test]
 fn div_cx138_diff_reversed_direction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -199,7 +188,6 @@ fn div_cx138_diff_reversed_direction() {
 
 #[test]
 fn div_cx138_ediff_get_remote_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +203,6 @@ fn div_cx138_ediff_get_remote_buffer() {
 
 #[test]
 fn div_cx138_diff_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -3,8 +3,6 @@
 //! open/closed sets using hash tables, path reconstruction, multiple grid
 //! configurations, and diagonal movement variant.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_a_star_simple_grid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A* on a 5x5 grid with no obstacles. Verify path and cost.
     let form = r#"(progn
   ;; Grid: 0 = open, 1 = obstacle
@@ -132,8 +128,6 @@ fn oracle_prop_a_star_simple_grid() {
 
 #[test]
 fn oracle_prop_a_star_with_obstacles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--as2-key (lambda (p) (format "%d,%d" (car p) (cdr p))))
   (fset 'neovm--as2-h (lambda (a b) (+ (abs (- (car a) (car b))) (abs (- (cdr a) (cdr b))))))
@@ -225,8 +219,6 @@ fn oracle_prop_a_star_with_obstacles() {
 
 #[test]
 fn oracle_prop_a_star_unreachable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--as3-key (lambda (p) (format "%d,%d" (car p) (cdr p))))
   (fset 'neovm--as3-h (lambda (a b) (+ (abs (- (car a) (car b))) (abs (- (cdr a) (cdr b))))))
@@ -308,8 +300,6 @@ fn oracle_prop_a_star_unreachable() {
 
 #[test]
 fn oracle_prop_a_star_diagonal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--as4-key (lambda (p) (format "%d,%d" (car p) (cdr p))))
   ;; Chebyshev distance for 8-directional movement
@@ -400,8 +390,6 @@ fn oracle_prop_a_star_diagonal() {
 
 #[test]
 fn oracle_prop_a_star_maze() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--as5-key (lambda (p) (format "%d,%d" (car p) (cdr p))))
   (fset 'neovm--as5-h (lambda (a b) (+ (abs (- (car a) (car b))) (abs (- (cdr a) (cdr b))))))
@@ -503,8 +491,6 @@ fn oracle_prop_a_star_maze() {
 
 #[test]
 fn oracle_prop_a_star_compare_4dir_vs_8dir() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--as6-key (lambda (p) (format "%d,%d" (car p) (cdr p))))
   (fset 'neovm--as6-manhattan (lambda (a b) (+ (abs (- (car a) (car b))) (abs (- (cdr a) (cdr b))))))

@@ -3,8 +3,6 @@
 //! targets, &rest and &optional parameters, nested chains, higher-order
 //! function results as arguments, and error edge cases.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_apply_spread_args_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 60""#];
     // 0 spread args, just a list
     crate::common::assert_oracle_parity_expect("(apply #'+ '(10 20 30))", expect);
@@ -56,8 +52,6 @@ fn oracle_prop_apply_spread_args_comprehensive() {
 
 #[test]
 fn oracle_prop_apply_empty_final_list_and_only_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 6""#];
     // Empty final list with spread args: all args come from spread
     crate::common::assert_oracle_parity_expect("(apply #'+ 1 2 3 '())", expect);
@@ -91,8 +85,6 @@ fn oracle_prop_apply_empty_final_list_and_only_list() {
 
 #[test]
 fn oracle_prop_funcall_lambda_closure_subr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 60""#];
     // funcall with a built-in subr
     crate::common::assert_oracle_parity_expect("(funcall #'+ 10 20 30)", expect);
@@ -150,8 +142,6 @@ fn oracle_prop_funcall_lambda_closure_subr() {
 
 #[test]
 fn oracle_prop_funcall_rest_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK (1 2 3 4 5)""#];
     // Simple &rest: collect all args
     crate::common::assert_oracle_parity_expect(
@@ -202,8 +192,6 @@ fn oracle_prop_funcall_rest_parameters() {
 
 #[test]
 fn oracle_prop_funcall_optional_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK ((1 nil) (1 2))""#];
     // Single optional, supplied and not supplied
     crate::common::assert_oracle_parity_expect(
@@ -256,8 +244,6 @@ fn oracle_prop_funcall_optional_parameters() {
 
 #[test]
 fn oracle_prop_nested_apply_funcall_chains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK 42""#];
     // funcall returning function, called again
     crate::common::assert_oracle_parity_expect(
@@ -327,8 +313,6 @@ fn oracle_prop_nested_apply_funcall_chains() {
 
 #[test]
 fn oracle_prop_apply_funcall_higher_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK (1 1 2 4 3 9 4 16 5 25)""#];
     // apply #'append on mapcar result (flatten one level)
     crate::common::assert_oracle_parity_expect(
@@ -390,8 +374,6 @@ fn oracle_prop_apply_funcall_higher_order() {
 
 #[test]
 fn oracle_prop_apply_funcall_error_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK (wrong-number ((closure (t) (a b) (+ a b)) 1))""#];
     // funcall with too few args => error
     crate::common::assert_oracle_parity_expect(
@@ -461,8 +443,6 @@ fn oracle_prop_apply_funcall_error_cases() {
 
 #[test]
 fn oracle_prop_apply_funcall_y_combinator_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![r#""OK (1 1 120 3628800)""#];
     // Implement factorial via a self-passing pattern (poor man's Y combinator)
     crate::common::assert_oracle_parity_expect(

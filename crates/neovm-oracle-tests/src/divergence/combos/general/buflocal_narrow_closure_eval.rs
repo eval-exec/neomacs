@@ -1,12 +1,9 @@
 //! Divergence tests: buflocal + narrowing + closure + eval deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_buflocal_narrow_eval_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 42 42 42 42 42 nil t t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -37,8 +34,6 @@ fn divergence_buflocal_narrow_eval_closure() {
 
 #[test]
 fn divergence_let_shadow_buflocal_eval_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 t (20 t 30 t) t 10 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -62,8 +57,6 @@ fn divergence_let_shadow_buflocal_eval_sequence() {
 
 #[test]
 fn divergence_buflocal_kill_buffer_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 99 t t 10 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -87,8 +80,6 @@ fn divergence_buflocal_kill_buffer_restore() {
 
 #[test]
 fn divergence_closure_over_buflocal_with_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((5 7) nil t 5 t 7 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -117,8 +108,6 @@ fn divergence_closure_over_buflocal_with_marker() {
 
 #[test]
 fn divergence_default_value_vs_buflocal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((100 42 200) t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -143,8 +132,6 @@ fn divergence_default_value_vs_buflocal() {
 
 #[test]
 fn divergence_narrowed_eval_with_closures_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((outer outer) outer (outer outer) outer nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -171,8 +158,6 @@ fn divergence_narrowed_eval_with_closures_nested() {
 
 #[test]
 fn divergence_buflocal_with_set_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 20 999 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -197,8 +182,6 @@ fn divergence_buflocal_with_set_default() {
 
 #[test]
 fn divergence_closure_capture_with_eval_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 nil 999 999 nil 999 t 999 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -220,8 +203,6 @@ fn divergence_closure_capture_with_eval_redefinition() {
 
 #[test]
 fn divergence_buflocal_with_undo_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable test-bui-xyz)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -251,8 +232,6 @@ fn divergence_buflocal_with_undo_insert() {
 
 #[test]
 fn divergence_multiple_buflocal_vars_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 60 t t 1 2 3 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

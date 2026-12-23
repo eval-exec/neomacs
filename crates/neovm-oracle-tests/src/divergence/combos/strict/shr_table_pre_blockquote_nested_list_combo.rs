@@ -2,11 +2,8 @@
 //! blockquote, nested lists). shr-insert-document over complex HTML structures.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_shr_table_pre_render() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'shr)
 (with-temp-buffer
@@ -22,7 +19,6 @@ fn div_v8_shr_table_pre_render() {
 
 #[test]
 fn div_v8_shr_blockquote_nested_ul_ol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'shr)
 (with-temp-buffer
@@ -38,7 +34,6 @@ fn div_v8_shr_blockquote_nested_ul_ol() {
 
 #[test]
 fn div_v8_shr_strong_em_code_links() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'shr)
 (with-temp-buffer

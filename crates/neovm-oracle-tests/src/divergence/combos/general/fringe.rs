@@ -3,12 +3,9 @@
 //! overlay fringe display specs, and fringe-mode customization.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_define_fringe_bitmap_known() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil error nil test-dfbk2-xxx t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -33,8 +30,6 @@ fn divergence_define_fringe_bitmap_known() {
 
 #[test]
 fn divergence_window_fringes_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t (nil) (nil) t t (0 0 nil nil) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -56,8 +51,6 @@ fn divergence_window_fringes_default() {
 
 #[test]
 fn divergence_set_window_fringes_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (0 0 nil nil t t nil ((0 0 nil nil) (0 0 nil nil) t t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -85,8 +78,6 @@ fn divergence_set_window_fringes_roundtrip() {
 
 #[test]
 fn divergence_fringe_buffer_local_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (20 t 15 t t t t t t t t left-fringe-width right-fringe-width fringes-outside-margins t t)""#
     ]];
@@ -123,8 +114,6 @@ fn divergence_fringe_buffer_local_vars() {
 
 #[test]
 fn divergence_fringe_indicator_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t t t t t t ((test-custom-indicator-xxx right-triangle left-triangle) (truncation left-arrow right-arrow) (continuation left-curly-arrow right-curly-arrow) (overlay-arrow . right-triangle) (up . up-arrow) (down . down-arrow) (top top-left-angle top-right-angle) (bottom bottom-left-angle bottom-right-angle top-right-angle top-left-angle) (top-bottom left-bracket right-bracket top-right-angle top-left-angle) (empty-line . empty-line) (unknown . question-mark)) t t t ((truncation left-arrow right-arrow) (continuation left-curly-arrow right-curly-arrow) (overlay-arrow . right-triangle) (up . up-arrow) (down . down-arrow) (top top-left-angle top-right-angle) (bottom bottom-left-angle bottom-right-angle top-right-angle top-left-angle) (top-bottom left-bracket right-bracket top-right-angle top-left-angle) (empty-line . empty-line) (unknown . question-mark)) t)""#
     ]];
@@ -159,8 +148,6 @@ fn divergence_fringe_indicator_alist() {
 
 #[test]
 fn divergence_fringe_cursor_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t t t t t t t ((test-custom-cursor-xxx . filled-square) (box . filled-rectangle) (hollow . hollow-rectangle) (bar . vertical-bar) (hbar . horizontal-bar) (hollow-small . hollow-square)) t t ((box . filled-rectangle) (hollow . hollow-rectangle) (bar . vertical-bar) (hbar . horizontal-bar) (hollow-small . hollow-square)) t)""#
     ]];
@@ -190,8 +177,6 @@ fn divergence_fringe_cursor_alist() {
 
 #[test]
 fn divergence_frame_fringe_width_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t 0 0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -212,8 +197,6 @@ fn divergence_frame_fringe_width_calls() {
 
 #[test]
 fn divergence_fringe_bitmaps_at_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -238,8 +221,6 @@ fn divergence_fringe_bitmaps_at_pos() {
 
 #[test]
 fn divergence_fringe_overlay_display_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t left-fringe-marker t right-fringe-marker t left-fringe-filled t 5 t 9 t (left-fringe right-triangle) t (right-fringe left-arrow) t (left-fringe filled-square warning) t \"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF\" t)""#
     ]];
@@ -291,8 +272,6 @@ fn divergence_fringe_overlay_display_spec() {
 
 #[test]
 fn divergence_fringe_mode_customization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t nil t 0 t (nil . 0) t (0) t (8 . 8) t nil t t ((funcall #'#[0 \"��\" [nil] 1])) t)""#
     ]];
@@ -326,8 +305,6 @@ fn divergence_fringe_mode_customization() {
 
 #[test]
 fn divergence_fringe_display_measurement_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((4 . 1) (4 . 1) (4 . 1) (4 . 1) (3 . 1) (4 . 1) (4 . 1) (5 . 1) (5 . 1) (0 . 0) (0 . 1) (2 . 1) (3 . 1) (5 . 1) (0 . 0) (4 . 1) (7 . 1) (4 . 1) (5 . 1) (4 . 1) (4 . 1) (5 . 1) 0 2 2)""#
     ]];
@@ -397,8 +374,6 @@ fn divergence_fringe_display_measurement_batch() {
 
 #[test]
 fn divergence_display_string_measurement_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((6 . 1) (4 . 1) (0 . 0) (0 . 1) (6 . 1) (6 . 1) (4 . 1) (7 . 1) (6 . 1) (4 . 1) (6 . 1) (6 . 1) (6 . 1) (6 . 1) (6 . 1) (5 . 1) (5 . 1) (6 . 1) (6 . 1) (5 . 1) (6 . 2) (3 . 1) (13 . 1) (6 . 1) (6 . 1) (5 . 1) (7 . 1) 4 2 2 0 0 3)""#
     ]];
@@ -479,8 +454,6 @@ fn divergence_display_string_measurement_batch() {
 
 #[test]
 fn divergence_margin_display_measurement_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((4 . 1) (4 . 1) (4 . 1) (4 . 1) (6 . 1) (7 . 1) (6 . 1) (6 . 1) (6 . 1) (0 . 1) (6 . 1) (5 . 1) (6 . 1) (4 . 1) (0 . 0) (0 . 1) (0 . 1) (0 . 0))""#
     ]];
@@ -536,8 +509,6 @@ fn divergence_margin_display_measurement_batch() {
 
 #[test]
 fn divergence_invisible_display_string_measurement_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((4 . 1) (6 . 1) (4 . 1) (7 . 1) (7 . 1) (7 . 1) (0 . 0) (5 . 1) (5 . 1) 0)""#
     ]];
@@ -586,8 +557,6 @@ fn divergence_invisible_display_string_measurement_batch() {
 
 #[test]
 fn divergence_newline_display_string_at_from_measurement_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((4 . 1) (4 . 1) (4 . 1) (4 . 1) (0 . 0) (0 . 1) (4 . 1) (4 . 1) (4 . 1) (6 . 2) (4 . 2) (4 . 1) (3 . 1) (0 . 1) (1 . 1) (3 . 1) (2 . 2) (4 . 1) 0 4)""#
     ]];
@@ -645,8 +614,6 @@ fn divergence_newline_display_string_at_from_measurement_batch() {
 
 #[test]
 fn divergence_newline_overlay_string_at_from_measurement_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((5 . 1) (5 . 1) (5 . 1) (5 . 1) (5 . 1) (0 . 1) (0 . 0) (7 . 1) (5 . 1) (5 . 1) (5 . 1) (7 . 2) (5 . 2) (5 . 1) (5 . 1) (7 . 2) (2 . 2) (1 . 2) (1 . 2) (7 . 1) (7 . 1) (5 . 1) (1 . 1) (6 . 2) (5 . 3) (4 . 1) (3 . 1) (10 . 3) (13 . 1))""#
     ]];
@@ -737,8 +704,6 @@ fn divergence_newline_overlay_string_at_from_measurement_batch() {
 
 #[test]
 fn divergence_measurement_hotpath_textget_and_from_defer_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 . 1) (11 . 1) (6 . 1) (4 . 1) (14 . 1) (0 . 0) (1 . 1) (0 . 0) (5 . 1) (5 . 1) (5 . 1) (8 . 1) (7 . 1) (6 . 1))""#
     ]];
@@ -799,8 +764,6 @@ fn divergence_measurement_hotpath_textget_and_from_defer_batch() {
 
 #[test]
 fn divergence_from_rewind_f5_and_nits_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((5 . 1) (7 . 1) (4 . 1) (5 . 1) (5 . 1) (5 . 1) (4 . 1) (4 . 1) (14 . 1) (14 . 1) (4 . 1) (4 . 1) (6 . 1))""#
     ]];
@@ -868,8 +831,6 @@ fn divergence_from_rewind_f5_and_nits_batch() {
 
 #[test]
 fn divergence_display_before_invisible_and_tty_fringe_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 . 1) (3 . 1) (4 . 1) (4 . 1) (8 . 1) (8 . 1) (8 . 1) (5 . 1) (6 . 1) (4 . 1) (4 . 1) (4 . 1) (6 . 1) (6 . 1))""#
     ]];
@@ -927,8 +888,6 @@ fn divergence_display_before_invisible_and_tty_fringe_batch() {
 
 #[test]
 fn divergence_unified_tty_fringe_when_and_space_list_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((4 . 1) (7 . 1) (7 . 1) (4 . 1) (4 . 1) (7 . 1) (7 . 1) (6 . 1) (6 . 1) (4 . 1) (7 . 1) (6 . 1) (4 . 1) (6 . 1) (8 . 1) (9 . 1) (8 . 1) (7 . 2) (4 . 1) (8 . 1) (3 . 1) (3 . 1) (3 . 1) (0 . 1) (0 . 1) (3 . 1) (5 . 1) (5 . 1) (5 . 1))""#
     ]];
@@ -1039,8 +998,6 @@ fn divergence_unified_tty_fringe_when_and_space_list_batch() {
 
 #[test]
 fn divergence_window_text_pixel_size_x_limit_from_rewind_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((4 . 3) (4 . 2) (3 . 4) (4 . 3) (4 . 2) (3 . 3) (4 . 3) (4 . 2) (4 . 3) (4 . 2) (4 . 3) (3 . 3) (4 . 3) (4 . 2) (4 . 2) (4 . 2) (4 . 3) (-1 . 1) (4 . 1) (-1 . 1) (4 . 2) (5 . 1) (5 . 1) (4 . 1) (4 . 1) (4 . 1) (4 . 2) (2 . 1) (2 . 1) (3 . 3) (3 . 3) (4 . 2))""#
     ]];
@@ -1141,8 +1098,6 @@ fn divergence_window_text_pixel_size_x_limit_from_rewind_batch() {
 
 #[test]
 fn divergence_window_text_pixel_size_replacing_display_on_newline_at_from() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((4 . 2) (4 . 1) (4 . 2) (4 . 2) (4 . 2) (2 . 1) (2 . 2) (0 . 1) (1 . 1) (2 . 1))""#
     ]];

@@ -3,11 +3,8 @@
 //! and process-file-side-effects query. Shared tempdir.
 //! Uses assert_oracle_parity_with_shared_tempdir_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_process_file_output_to_file_sync() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
        (out (expand-file-name "probe-pf-out.txt" dir)))
@@ -30,7 +27,6 @@ fn div_v8_process_file_output_to_file_sync() {
 
 #[test]
 fn div_v8_process_file_output_to_buffer_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (generate-new-buffer " *probe-pf-buf*")
   (let ((code (process-file shell-file-name nil t nil
@@ -47,7 +43,6 @@ fn div_v8_process_file_output_to_buffer_current() {
 
 #[test]
 fn div_v8_process_file_exit_code_nonzero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((code1 (process-file shell-file-name nil nil nil
                            shell-command-switch "exit 0"))

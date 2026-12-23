@@ -3,11 +3,8 @@
 //! text-properties, and window-configuration-to-register roundtrip.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v2_save_match_data_deep_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let (outer-match)
   (with-temp-buffer
@@ -30,7 +27,6 @@ fn div_v2_save_match_data_deep_combo() {
 
 #[test]
 fn div_v2_overlay_categories_through_delete_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (with-temp-buffer
@@ -55,7 +51,6 @@ fn div_v2_overlay_categories_through_delete_undo() {
 
 #[test]
 fn div_v2_kill_yank_with_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((kill-ring nil))
   (with-temp-buffer
@@ -81,7 +76,6 @@ fn div_v2_kill_yank_with_text_properties() {
 
 #[test]
 fn div_v2_window_config_register_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((register-alist nil)
       (b1 (get-buffer-create " *probe-wcr-a*"))
@@ -113,7 +107,6 @@ fn div_v2_window_config_register_roundtrip() {
 
 #[test]
 fn div_v2_buffer_swap_text_with_overlays_and_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((a (generate-new-buffer " *probe-bst-a*"))
       (b (generate-new-buffer " *probe-bst-b*"))

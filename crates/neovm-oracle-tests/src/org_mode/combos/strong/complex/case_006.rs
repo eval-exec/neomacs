@@ -2,7 +2,7 @@
 //!
 //! Every test chains multiple operations capturing deep mutable state.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Build doc → complex heading with all properties → verify
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo6_heading_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:level 1) (:todo \"TODO\") (:priority 65) (:tags (\"t1\" \"t2\")) (:raw \"Heading\") (:custom-id nil) (:effort nil) (:planning ((\"S\" nil))) (:inline (\"bold\")) (:after-todo \"DONE\") (:after-tags (\"t1\" \"t2\" \"newtag\")) (:after-effort \"3h\") (:content #(\"* DONE [#A] Heading                                            :t1:t2:newtag:\\nSCHEDULED: <2026-01-15>\\n:PROPERTIES:\\n:EFFORT:   3h\\n:END:\\nDEADLINE: <2026-01-20>\\n:PROPERTIES:\\n:CUSTOM_ID: myid\\n:EFFORT: 2h\\n:END:\\nBody *bold* text\" 0 77 (org-todo-head \"TODO\"))))""#
     ]];
@@ -61,7 +60,6 @@ fn combo6_heading_full() {
 
 #[test]
 fn combo6_table_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a table\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -95,7 +93,6 @@ fn combo6_table_full() {
 
 #[test]
 fn combo6_list_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init ((off nil \"A\") (off nil \"B\") (off nil \"C\") (off nil \"D\"))) (:after-check ((on \"A\") (on \"B\") (off \"C\") (off \"D\"))) (:after-indent ((nil on \"A\") (nil off \"B\\n  - [ ] C\") (nil off \"C\") (nil off \"D\"))) (:stats \"* T [1/3]\"))""#
     ]];
@@ -146,7 +143,6 @@ fn combo6_list_full() {
 
 #[test]
 fn combo6_src_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""Evaluate this emacs-lisp code block on your system? (yes or no) OK nil""#
     ]];
@@ -182,7 +178,6 @@ fn combo6_src_full() {
 
 #[test]
 fn combo6_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 2) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -223,7 +218,6 @@ fn combo6_navigation() {
 
 #[test]
 fn combo6_visibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:overview \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\\n*** H3b\\nDeep\") (:global1 \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\\n*** H3b\\nDeep\") (:global2 \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\\n*** H3b\\nDeep\") (:global3 \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\\n*** H3b\\nDeep\") (:local-children \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\\n*** H3b\\nDeep\") (:local-subtree \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\\n*** H3b\\nDeep\") (:reveal \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\\nSub\\n*** H3b\\nDeep\"))""#
     ]];
@@ -265,7 +259,6 @@ fn combo6_visibility() {
 
 #[test]
 fn combo6_export_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-export-string-as)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((src "#+TITLE: T\n* TODO [#A] H1 :t1:\nBody *bold* /italic/\n** H2\n- [X] a\n- [ ] b\n| x | y |\n| 1 | 2 |\n#+BEGIN_SRC emacs-lisp\n(+ 1)\n#+END_SRC\n* DONE H3\n:PROPERTIES:\n:A: 1\n:END:"))
@@ -287,7 +280,6 @@ fn combo6_export_all() {
 
 #[test]
 fn combo6_map_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:element-count 0) (:element-types nil) (:object-count 0) (:object-types nil) (:headlines 3) (:paragraphs 3) (:items 2) (:tables 1) (:src-blocks 1))""#
     ]];
@@ -321,7 +313,6 @@ fn combo6_map_all() {
 
 #[test]
 fn combo6_clock_planning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid date: \")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -358,7 +349,6 @@ fn combo6_clock_planning() {
 
 #[test]
 fn combo6_footnotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:refs (\"1\" \"2\" \"3\" \"1\")) (:defs ((\"1\" \"First def\") (\"2\" \"Second def\") (\"3\" \"Third def\"))) (:ref-count 4) (:def-count 3))""#
     ]];

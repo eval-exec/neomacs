@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_g4_cl_generic_basic_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 \"AB\" (fallback (1)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_g4_cl_generic_basic_dispatch() {
 
 #[test]
 fn div_g4_cl_generic_qualifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((primary after) (before primary after))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_g4_cl_generic_qualifiers() {
 
 #[test]
 fn div_g4_cl_generic_call_next_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function call-next-method)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -63,7 +59,6 @@ fn div_g4_cl_generic_call_next_method() {
 
 #[test]
 fn div_g4_cl_generic_eql_specializer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (matched-special matched-42 fallback fallback)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_g4_cl_generic_eql_specializer() {
 
 #[test]
 fn div_g4_cl_generic_multiple_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (num-num str-str fallback)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -5,8 +5,6 @@
 //! `time-convert`. Tests arithmetic, comparison, formatting, and
 //! round-trip encoding/decoding.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,7 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_time_add_subtract_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (let* ((base '(0 100 0 0))
          (delta '(0 50 0 0))
@@ -51,7 +48,6 @@ fn oracle_prop_time_add_subtract_arithmetic() {
 
 #[test]
 fn oracle_prop_time_less_p_comparisons() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (list
    ;; Basic comparisons with integer seconds
@@ -81,7 +77,6 @@ fn oracle_prop_time_less_p_comparisons() {
 
 #[test]
 fn oracle_prop_time_equal_p_representations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (list
    ;; Same list representation
@@ -111,7 +106,6 @@ fn oracle_prop_time_equal_p_representations() {
 
 #[test]
 fn oracle_prop_time_format_time_string_specifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Use a fixed known time: 2000-01-15 10:30:45 UTC (epoch 947933445)
     let form = r#"(progn
   (let ((fixed-time (encode-time '(45 30 10 15 1 2000 nil nil t))))
@@ -154,7 +148,6 @@ fn oracle_prop_time_format_time_string_specifiers() {
 
 #[test]
 fn oracle_prop_time_decode_encode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (let* ((original-time (encode-time '(0 0 12 25 6 2020 nil nil t)))
          (decoded (decode-time original-time t))
@@ -189,7 +182,6 @@ fn oracle_prop_time_decode_encode_roundtrip() {
 
 #[test]
 fn oracle_prop_time_convert_representations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (list
    ;; Convert integer to list representation
@@ -221,7 +213,6 @@ fn oracle_prop_time_convert_representations() {
 
 #[test]
 fn oracle_prop_time_current_time_string_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Use a fixed time to get deterministic output
     let form = r#"(progn
   (let* ((fixed-time (encode-time '(30 15 9 4 7 2023 nil nil t)))
@@ -247,7 +238,6 @@ fn oracle_prop_time_current_time_string_format() {
 
 #[test]
 fn oracle_prop_time_float_time_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (list
    ;; float-time of integer
@@ -279,7 +269,6 @@ fn oracle_prop_time_float_time_arithmetic() {
 
 #[test]
 fn oracle_prop_time_format_composite_specifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Use a fixed time: 2023-03-05 08:05:03 UTC
     let form = r#"(progn
   (let ((t1 (encode-time '(3 5 8 5 3 2023 nil nil t))))
@@ -316,7 +305,6 @@ fn oracle_prop_time_format_composite_specifiers() {
 
 #[test]
 fn oracle_prop_time_encode_time_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (list
    ;; Epoch time

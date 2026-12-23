@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Giga: complete project workflow
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn strong_complete_project_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"Project\" 0 7 (:parent (#(\"Project\" 0 7 (:parent #4)))))) ((\"Planning\" \"TODO\" nil) (\"Design\" \"TODO\" nil) (\"Implement\" \"TODO\" nil) (\"Review\" \"DONE\" nil) (\"Code review\" \"DONE\" nil) (\"Test review\" \"DONE\" nil)))""#
     ]];
@@ -35,7 +34,6 @@ fn strong_complete_project_workflow() {
 
 #[test]
 fn strong_multi_step_property_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"CATEGORY\" . \"???\") (\"B\" . \"2\") (\"A\" . \"1\")) ((\"CATEGORY\" . \"???\") (\"C\" . \"3\") (\"A\" . \"10\")) ((\"CATEGORY\" . \"???\") (\"D\" . \"4\") (\"C\" . \"3\") (\"A\" . \"10\")))""#
     ]];
@@ -62,7 +60,6 @@ fn strong_multi_step_property_chain() {
 
 #[test]
 fn strong_table_all_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-table-transpose)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -86,7 +83,6 @@ fn strong_table_all_operations() {
 
 #[test]
 fn strong_checkbox_statistics_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"* Task [0%]\" \"* Task [33%]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -115,7 +111,6 @@ fn strong_checkbox_statistics_update() {
 
 #[test]
 fn strong_sparse_tree_multi_criteria() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"T1\" \"T2\" \"T3\" \"T4\") nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -142,7 +137,6 @@ fn strong_sparse_tree_multi_criteria() {
 
 #[test]
 fn strong_headline_all_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"TODO\" 65 (\"tag\") (timestamp (:standard-properties [36 nil nil nil 48 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2026-01-15>\" :year-start 2026 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2026 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) nil (\"PROPERTIES\" \"LOGBOOK\"))""#
     ]];
@@ -172,7 +166,6 @@ fn strong_headline_all_metadata() {
 
 #[test]
 fn strong_export_all_features() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"T\" 0 1 (:parent (#(\"T\" 0 1 (:parent #4)))))) nil nil (\"H\") ((\"emacs-lisp\" (\":options [f]\"))))""#
     ]];
@@ -202,7 +195,6 @@ fn strong_export_all_features() {
 
 #[test]
 fn strong_element_hierarchy_all_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 \"L1\" 2) (2 \"L2a\" 2) (3 \"L3a\" 0) (3 \"L3b\" 0) (2 \"L2b\" 1) (3 \"L3c\" 2) (4 \"L4a\" 0) (4 \"L4b\" 0) (1 \"L1b\" 1) (2 \"L2c\" 0))""#
     ]];
@@ -225,7 +217,6 @@ fn strong_element_hierarchy_all_ops() {
 
 #[test]
 fn strong_table_complex_formulas() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range [nil 0 1 2 4] 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -244,7 +235,6 @@ fn strong_table_complex_formulas() {
 
 #[test]
 fn strong_list_all_features() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* Task [66%]\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -263,7 +253,6 @@ fn strong_list_all_features() {
 
 #[test]
 fn strong_footnote_markup_links() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"1\" \"2\") (\"1\" \"2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -285,7 +274,6 @@ fn strong_footnote_markup_links() {
 
 #[test]
 fn strong_clock_effort_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-sum-current-entry)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -305,7 +293,6 @@ fn strong_clock_effort_property() {
 
 #[test]
 fn strong_link_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"i.png\" (((#(\"C\" 0 1 (:parent (#(\"C\" 0 1 (:parent #6)))))))) (\":width 300\") \"n\")""#
     ]];
@@ -330,7 +317,6 @@ fn strong_link_attributes() {
 
 #[test]
 fn strong_element_chain_all_mods() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:type headline :todo \"TODO\" :pri 65 :tags (\"tag\") :var \"val\") (:type headline :todo \"DONE\" :pri 66 :tags (\"new\") :var \"new\" :title \"Changed\"))""#
     ]];
@@ -368,7 +354,6 @@ fn strong_element_chain_all_mods() {
 
 #[test]
 fn strong_multi_buffer_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"A\" \"A1\") (\"B\" \"B1\" \"B2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r '()))
@@ -395,7 +380,6 @@ fn strong_multi_buffer_parse() {
 
 #[test]
 fn strong_planning_repeaters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((cumulate 1 nil nil) (nil nil cumulate 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -419,7 +403,6 @@ fn strong_planning_repeaters() {
 
 #[test]
 fn strong_block_switches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((src-block \"emacs-lisp\" \"-n\" \":results value :exports both\") (example-block nil \"-n\" nil))""#
     ]];
@@ -443,7 +426,6 @@ fn strong_block_switches() {
 
 #[test]
 fn strong_timestamp_range_repeater() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((active-range 2026 15 10 nil) (active-range 2026 16 nil nil) (active 2026 25 nil cumulate))""#
     ]];
@@ -468,7 +450,6 @@ fn strong_timestamp_range_repeater() {
 
 #[test]
 fn strong_drawer_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"LOGBOOK\" 30 50) (\"CUSTOM\" 50 69))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -489,7 +470,6 @@ fn strong_drawer_types() {
 
 #[test]
 fn strong_inline_task() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -511,7 +491,6 @@ fn strong_inline_task() {
 
 #[test]
 fn strong_entity_radio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\\alpha \\\\beta\\n<<<target>>>\\nSee target\" \"\\\\alpha \\\\beta\\n<<<target>>>\\nSee target\" (\"target\"))""#
     ]];
@@ -535,7 +514,6 @@ fn strong_entity_radio() {
 
 #[test]
 fn strong_outline_refile() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"P\" \"T1\" \"S1\") 4 \"SS1\" 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -557,7 +535,6 @@ fn strong_outline_refile() {
 
 #[test]
 fn strong_agenda_colview() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-columns-get-format)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -581,7 +558,6 @@ fn strong_agenda_colview() {
 
 #[test]
 fn strong_pcomplete_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 (\"B1\" \"S1\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r '()))
@@ -606,7 +582,6 @@ fn strong_pcomplete_parse() {
 
 #[test]
 fn strong_dynamic_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK #(\"#+BEGIN: clocktable :maxlevel 2\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00]\\n| Headline     | Time   |\\n|--------------+--------|\\n| *Total time* | *0:00* |\\n#+END:\" 83 84 (face org-table) 84 85 (face org-table rear-nonsticky t display (space :relative-width 1)) 85 93 (face org-table) 93 97 (face org-table) 97 98 (face org-table display (space :relative-width 1.001)) 98 99 (face org-table) 99 100 (face org-table rear-nonsticky t display (space :relative-width 1)) 100 104 (face org-table) 104 106 (face org-table) 106 107 (face org-table display (space :relative-width 1.001)) 107 108 (face org-table) 108 109 (face org-table-row) 109 110 (face org-table) 110 134 (face org-table) 134 135 (face org-table-row) 135 136 (face org-table) 136 137 (face org-table rear-nonsticky t display (space :relative-width 1)) 137 149 (org-emphasis t font-lock-multiline t face (bold org-table)) 149 150 (face org-table display (space :relative-width 1.001)) 150 151 (face org-table) 151 152 (face org-table rear-nonsticky t display (space :relative-width 1)) 152 158 (org-emphasis t font-lock-multiline t face (bold org-table)) 158 159 (face org-table display (space :relative-width 1.001)) 159 160 (face org-table) 160 161 (face org-table-row))""##
     ]];
@@ -627,7 +602,6 @@ fn strong_dynamic_block() {
 
 #[test]
 fn strong_structure_template() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-try-structure-completion)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -645,7 +619,6 @@ fn strong_structure_template() {
 
 #[test]
 fn strong_comment_fixed_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"Comment\") (\"Fixed\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -667,7 +640,6 @@ fn strong_comment_fixed_width() {
 
 #[test]
 fn strong_affiliated_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (paragraph (((#(\"Cap\" 0 3 (:parent (#(\"Cap\" 0 3 (:parent #6)))))))) (\":width 300\") \"n\")""#
     ]];
@@ -692,7 +664,6 @@ fn strong_affiliated_keywords() {
 
 #[test]
 fn strong_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"TITLE\" \"T\") (\"AUTHOR\" \"A\") (\"EMAIL\" \"e\") (\"DATE\" \"d\") (\"OPTIONS\" \"toc:nil\"))""#
     ]];
@@ -713,7 +684,6 @@ fn strong_keywords() {
 
 #[test]
 fn strong_macro_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Undefined Org macro: g; aborting\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -732,7 +702,6 @@ fn strong_macro_expansion() {
 
 #[test]
 fn strong_link_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"https\" \"//x.com\") (\"file\" \"f.org\") (\"id\" \"abc\") (\"elisp\" \"(+ 1)\"))""#
     ]];
@@ -753,7 +722,6 @@ fn strong_link_types() {
 
 #[test]
 fn strong_property_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"CATEGORY\" . \"???\") (\"B\" . \"2\") (\"A\" . \"1\")) ((\"CATEGORY\" . \"???\") (\"C\" . \"3\") (\"A\" . \"1\")))""#
     ]];
@@ -777,7 +745,6 @@ fn strong_property_ops() {
 
 #[test]
 fn strong_tag_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"a\" \"b\") (\"c\" \"d\") (\"c\" \"d\" \"e\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -801,7 +768,6 @@ fn strong_tag_ops() {
 
 #[test]
 fn strong_priority_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -825,7 +791,6 @@ fn strong_priority_ops() {
 
 #[test]
 fn strong_todo_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"TODO\" #(\"DONE\" 0 4 (org-todo-head \"TODO\")) nil #(\"TODO\" 0 4 (org-todo-head \"TODO\")))""#
     ]];
@@ -851,7 +816,6 @@ fn strong_todo_cycle() {
 
 #[test]
 fn strong_visibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (0 . 0) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -876,7 +840,6 @@ fn strong_visibility() {
 
 #[test]
 fn strong_sparse_tree_dates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"T1\" \"T2\" \"T3\" \"T4\") (\"T1\" \"T2\" \"T3\"))""#]];
     crate::common::assert_oracle_parity_expect(

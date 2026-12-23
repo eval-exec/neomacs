@@ -7,8 +7,6 @@
 //! `move-overlay`, `overlay-recenter`, overlay priority ordering,
 //! and face overlays.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -17,8 +15,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_overlay_make_and_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "Hello, World! This is a test buffer with some content.")
   (let* ((ov (make-overlay 1 6))
@@ -54,8 +50,6 @@ fn oracle_prop_overlay_make_and_predicates() {
 
 #[test]
 fn oracle_prop_overlay_put_evaporate_owner_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "abcd")
   (let* ((empty (make-overlay 2 2))
@@ -88,8 +82,6 @@ fn oracle_prop_overlay_put_evaporate_owner_boundary() {
 
 #[test]
 fn oracle_prop_overlay_put_get_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "Property testing for overlays in a buffer.")
   (let ((ov (make-overlay 1 20)))
@@ -134,8 +126,6 @@ fn oracle_prop_overlay_put_get_properties() {
 
 #[test]
 fn oracle_prop_overlay_overlays_at_and_in() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "abcdefghijklmnopqrstuvwxyz")
   (let ((ov1 (make-overlay 1 6))    ;; covers a-e
@@ -181,8 +171,6 @@ fn oracle_prop_overlay_overlays_at_and_in() {
 
 #[test]
 fn oracle_prop_overlay_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "Delete overlay testing buffer content here.")
   (let ((ov1 (make-overlay 1 10))
@@ -220,8 +208,6 @@ fn oracle_prop_overlay_delete() {
 
 #[test]
 fn oracle_prop_overlay_move() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "Move overlay around in this buffer with enough text.")
   (let ((ov (make-overlay 1 10)))
@@ -258,8 +244,6 @@ fn oracle_prop_overlay_move() {
 
 #[test]
 fn oracle_prop_overlay_move_to_other_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(let ((buf1 (generate-new-buffer " *test-ov-buf1*"))
       (buf2 (generate-new-buffer " *test-ov-buf2*")))
   (unwind-protect
@@ -299,8 +283,6 @@ fn oracle_prop_overlay_move_to_other_buffer() {
 
 #[test]
 fn oracle_prop_overlay_change_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "0123456789abcdefghijklmnopqrstuvwxyz")
   (let ((ov1 (make-overlay 5 10))
@@ -338,8 +320,6 @@ fn oracle_prop_overlay_change_positions() {
 
 #[test]
 fn oracle_prop_overlay_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "Overlay lists test: enough content for multiple overlays here.")
   ;; overlay-lists returns (BEFORE . AFTER) relative to point
@@ -373,8 +353,6 @@ fn oracle_prop_overlay_lists() {
 
 #[test]
 fn oracle_prop_overlay_recenter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert (make-string 200 ?x))
   (let ((ovs nil))
@@ -408,8 +386,6 @@ fn oracle_prop_overlay_recenter() {
 
 #[test]
 fn oracle_prop_overlay_priority_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "Priority testing with overlapping overlays for ordering.")
   ;; Create overlapping overlays with different priorities
@@ -462,8 +438,6 @@ fn oracle_prop_overlay_priority_ordering() {
 
 #[test]
 fn oracle_prop_overlay_face_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "Face overlay testing with various face specs applied.")
   (let ((ov1 (make-overlay 1 10))
@@ -504,8 +478,6 @@ fn oracle_prop_overlay_face_property() {
 
 #[test]
 fn oracle_prop_overlay_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "abcdefghij0123456789")
   ;; Evaporate overlay: deleted when region becomes empty
@@ -534,8 +506,6 @@ fn oracle_prop_overlay_evaporate() {
 
 #[test]
 fn oracle_prop_overlay_category_evaporate_not_triggered_by_put_text_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "abcdef")
   (let ((cat (make-symbol "neomacs-evap-cat")))
@@ -572,8 +542,6 @@ fn oracle_prop_overlay_category_evaporate_not_triggered_by_put_text_property() {
 
 #[test]
 fn oracle_prop_overlay_complex_nested_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghij")
   (let ((outer (make-overlay 1 40))
@@ -624,8 +592,6 @@ fn oracle_prop_overlay_complex_nested_boundaries() {
 
 #[test]
 fn oracle_prop_overlay_tie_two_equal_overlays_use_creation_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "AAAAA")
   (let ((first (make-overlay 1 6))
@@ -644,8 +610,6 @@ fn oracle_prop_overlay_tie_two_equal_overlays_use_creation_order() {
 
 #[test]
 fn oracle_prop_overlay_tie_three_equal_overlays_use_creation_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "AAAAA")
   (let ((first (make-overlay 1 6))
@@ -666,8 +630,6 @@ fn oracle_prop_overlay_tie_three_equal_overlays_use_creation_order() {
 
 #[test]
 fn oracle_prop_overlay_tie_delete_and_recreate_uses_the_new_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "AAAAA")
   (let ((first (make-overlay 1 6))
@@ -689,8 +651,6 @@ fn oracle_prop_overlay_tie_delete_and_recreate_uses_the_new_creation() {
 
 #[test]
 fn oracle_prop_overlay_tie_copy_overlay_is_a_new_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
   (insert "AAAAA")
   (let* ((first (make-overlay 1 6))

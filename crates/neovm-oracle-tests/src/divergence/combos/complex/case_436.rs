@@ -4,12 +4,10 @@
 //! org-choose, org-checklist, org-collector, org-toc.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// org-bibtex: BibTeX integration.
 #[test]
 fn div_cx436_org_bibtex_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-bibtex\")""#
     ]];
@@ -25,7 +23,6 @@ fn div_cx436_org_bibtex_ops() {
 /// org-eshell: eshell integration.
 #[test]
 fn div_cx436_org_eshell_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-eshell\")""#
     ]];
@@ -39,7 +36,6 @@ fn div_cx436_org_eshell_ops() {
 /// org-feed: feed aggregation.
 #[test]
 fn div_cx436_org_feed_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-feed)
@@ -53,7 +49,6 @@ fn div_cx436_org_feed_ops() {
 /// org-gnus: Gnus integration.
 #[test]
 fn div_cx436_org_gnus_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-gnus\")""#
     ]];
@@ -67,7 +62,6 @@ fn div_cx436_org_gnus_ops() {
 /// org-info: Info integration.
 #[test]
 fn div_cx436_org_info_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-info\")""#
     ]];
@@ -83,7 +77,6 @@ fn div_cx436_org_info_ops() {
 /// org-irc: IRC integration.
 #[test]
 fn div_cx436_org_irc_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-irc\")""#
     ]];
@@ -97,7 +90,6 @@ fn div_cx436_org_irc_ops() {
 /// org-mouse: mouse-enabled org mode.
 #[test]
 fn div_cx436_org_mouse_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-mouse)
@@ -111,7 +103,6 @@ fn div_cx436_org_mouse_ops() {
 /// org-pcomplete: completion for org.
 #[test]
 fn div_cx436_org_pcomplete_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-pcomplete)
@@ -125,7 +116,6 @@ fn div_cx436_org_pcomplete_ops() {
 /// org-sudoku: sudoku puzzle in org-mode.
 #[test]
 fn div_cx436_org_sudoku_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-sudoku\")""#
     ]];
@@ -141,7 +131,6 @@ fn div_cx436_org_sudoku_ops() {
 /// org-w3m: w3m browser integration.
 #[test]
 fn div_cx436_org_w3m_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-w3m\")""#
     ]];
@@ -155,7 +144,6 @@ fn div_cx436_org_w3m_ops() {
 /// org-wl: Wanderlust mail integration.
 #[test]
 fn div_cx436_org_wl_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-wl\")""#
     ]];
@@ -170,7 +158,6 @@ fn div_cx436_org_wl_ops() {
 /// org-protocol: protocol handling.
 #[test]
 fn div_cx436_org_protocol_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-protocol)
@@ -184,7 +171,6 @@ fn div_cx436_org_protocol_ops() {
 /// org-choose: choose macro/tracking.
 #[test]
 fn div_cx436_org_choose_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-choose\")""#
     ]];
@@ -200,7 +186,6 @@ fn div_cx436_org_choose_ops() {
 /// org-checklist: checklist handling.
 #[test]
 fn div_cx436_org_checklist_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-checklist\")""#
     ]];
@@ -215,7 +200,6 @@ fn div_cx436_org_checklist_ops() {
 /// org-collector: property collector.
 #[test]
 fn div_cx436_org_collector_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-collector\")""#
     ]];
@@ -231,7 +215,6 @@ fn div_cx436_org_collector_ops() {
 /// org-toc: table of contents in org.
 #[test]
 fn div_cx436_org_toc_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-toc\")""#
     ]];

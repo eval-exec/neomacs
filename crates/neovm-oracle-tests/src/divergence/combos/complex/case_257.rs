@@ -4,11 +4,9 @@
 //! `type-of` accuracy for all built-in types.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx257_type_of_all_builtin_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((integer 42) (float 3.14) (string \"string\") (symbol symbol) (cons (1 2 3)) (vector [1 2 3]) (integer 97) (symbol 1/3) (cons (expt 2 128)) (cons (cons 1 2)) (symbol nil) (cons (make-hash-table)))""#
     ]];
@@ -27,7 +25,6 @@ fn div_cx257_type_of_all_builtin_types() {
 
 #[test]
 fn div_cx257_vconcat_append_copy_sequence_type_preservation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (vector cons cons vector string nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -48,7 +45,6 @@ fn div_cx257_vconcat_append_copy_sequence_type_preservation() {
 
 #[test]
 fn div_cx257_mapcar_mapc_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((2 3 4 5 6) (1 2 3 4 5) (1 2 3 4 5) (1 2 3 4 5) t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -66,7 +62,6 @@ fn div_cx257_mapcar_mapc_return_values() {
 
 #[test]
 fn div_cx257_sxhash_distribution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-remove-duplicates)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +77,6 @@ fn div_cx257_sxhash_distribution() {
 
 #[test]
 fn div_cx257_append_with_strings_and_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((97 98 99) (1 2 3) (97 98 99 d e f) (97 98 99 . 120) [97 98 99 100] 3 6)""#
     ]];
@@ -102,7 +96,6 @@ fn div_cx257_append_with_strings_and_vectors() {
 
 #[test]
 fn div_cx257_copy_sequence_deep_vs_shallow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (((99 2 3) (99 2 3)) ((99 2 3) (99 2 3)) t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +113,6 @@ fn div_cx257_copy_sequence_deep_vs_shallow() {
 
 #[test]
 fn div_cx257_char_to_string_byte_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"a\" \"à\" \"世\" \"😀\" \"A\" \"�\" 97 99 19990)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -141,7 +133,6 @@ fn div_cx257_char_to_string_byte_to_string() {
 
 #[test]
 fn div_cx257_number_to_string_string_to_number_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +155,6 @@ fn div_cx257_number_to_string_string_to_number_edge_cases() {
 
 #[test]
 fn div_cx257_format_type_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -186,7 +176,6 @@ fn div_cx257_format_type_round_trip() {
 
 #[test]
 fn div_cx257_type_semantics_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

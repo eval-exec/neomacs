@@ -5,12 +5,9 @@
 //! substitute-command-keys curve quotes) and require error-message text.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn charset_after_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (ascii unicode-bmp unicode-bmp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -22,8 +19,6 @@ fn charset_after_buffer() {
 
 #[test]
 fn charset_descriptions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument charsetp 'ascii)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (stringp (charset-description 'ascii))
@@ -34,8 +29,6 @@ fn charset_descriptions() {
 
 #[test]
 fn charset_dimension_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 128 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (charset-dimension 'ascii) (charset-dimension 'japanese-jisx0208)
@@ -46,8 +39,6 @@ fn charset_dimension_chars() {
 
 #[test]
 fn charset_id_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t ascii ascii)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (integerp (charset-id-internal 'ascii))
@@ -59,8 +50,6 @@ fn charset_id_plist() {
 
 #[test]
 fn charsetp_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(mapcar #'charsetp '(ascii unicode latin-iso8859-1 big5 chinese-gb2312
@@ -71,8 +60,6 @@ fn charsetp_many() {
 
 #[test]
 fn decode_char_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (65 t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (decode-char 'ascii 65)
@@ -84,8 +71,6 @@ fn decode_char_cjk() {
 
 #[test]
 fn encode_char_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (65 65 105)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (encode-char ?A 'ascii) (encode-char ?A 'unicode)
@@ -96,8 +81,6 @@ fn encode_char_various() {
 
 #[test]
 fn map_charset_chars_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((n 0))
@@ -109,8 +92,6 @@ fn map_charset_chars_ascii() {
 
 #[test]
 fn string_charsets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"ascii\" \"unicode-bmp\") t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (sort (mapcar #'symbol-name (find-charset-string "Aé")) #'string<)
@@ -121,8 +102,6 @@ fn string_charsets() {
 
 #[test]
 fn require_error_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK \"Cannot open load file: No such file or directory, neo-no-such-feature-xyz\"""#
     ]];
@@ -135,8 +114,6 @@ fn require_error_quotes() {
 
 #[test]
 fn text_quoting_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (nil \"use ‘foo’ here\" \"type \\\\‘C-c\\\\’ now\")""#]];
     crate::common::assert_oracle_parity_expect(

@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_org_special_block_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -16,7 +15,6 @@ fn strict_org_special_block_types() {
 }
 #[test]
 fn strict_org_description_list_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -31,7 +29,6 @@ fn strict_org_description_list_parse() {
 }
 #[test]
 fn strict_org_empty_heading_with_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -47,7 +44,6 @@ fn strict_org_empty_heading_with_tags() {
 }
 #[test]
 fn strict_org_heading_with_just_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -63,7 +59,6 @@ fn strict_org_heading_with_just_priority() {
 }
 #[test]
 fn strict_org_table_zero_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:to-lisp ((#(\"0\" 0 1 (face org-table))) (#(\"0\" 0 1 (face org-table :org-untouchable t)))))""#
     ]];
@@ -78,7 +73,6 @@ fn strict_org_table_zero_cells() {
 }
 #[test]
 fn strict_org_babel_empty_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-emacs-lisp)
@@ -92,7 +86,6 @@ fn strict_org_babel_empty_body() {
 }
 #[test]
 fn strict_org_link_abbreviation_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:expand \"https://github.com/foo/bar\" :no-expand \"no:such\")""#
     ]];
@@ -106,7 +99,6 @@ fn strict_org_link_abbreviation_lookup() {
 }
 #[test]
 fn strict_org_timestamp_iso_8601() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -120,7 +112,6 @@ fn strict_org_timestamp_iso_8601() {
 }
 #[test]
 fn strict_org_paragraph_with_trailing_spaces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -137,7 +128,6 @@ fn strict_org_paragraph_with_trailing_spaces() {
 }
 #[test]
 fn strict_org_tag_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:tag-groups-fbound t :tag-sort-fbound nil :tag-column-bound t)""#
     ]];

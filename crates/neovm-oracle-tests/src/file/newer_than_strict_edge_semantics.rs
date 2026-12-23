@@ -4,12 +4,9 @@
 //! FILE2 returns t, and existing files compare their last modification times.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_newer_than_file_p_missing_and_timestamp_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-file-newer-" t))
        (old (expand-file-name "old" dir))

@@ -4,8 +4,6 @@
 //! skip-chars-forward/backward complex patterns, word-by-word navigation,
 //! paragraph detection, and balanced expression navigation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_goto_char_adv_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test goto-char at, before, and beyond buffer boundaries.
     // Emacs clamps to [point-min, point-max].
     let form = r#"(with-temp-buffer
@@ -49,8 +45,6 @@ fn oracle_prop_goto_char_adv_boundaries() {
 
 #[test]
 fn oracle_prop_goto_char_adv_forward_backward_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // forward-char and backward-char with various counts including
     // boundary overflow behavior.
     let form = r#"(with-temp-buffer
@@ -104,8 +98,6 @@ fn oracle_prop_goto_char_adv_forward_backward_char() {
 
 #[test]
 fn oracle_prop_goto_char_adv_bol_eol_with_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // beginning-of-line and end-of-line accept an optional N parameter
     // that moves to the Nth line first.
     let form = r#"(with-temp-buffer
@@ -140,8 +132,6 @@ fn oracle_prop_goto_char_adv_bol_eol_with_n() {
 
 #[test]
 fn oracle_prop_goto_char_adv_forward_line_directions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // forward-line returns the number of lines NOT moved (0 = success).
     // Negative N moves backward.
     let form = r#"(with-temp-buffer
@@ -192,8 +182,6 @@ fn oracle_prop_goto_char_adv_forward_line_directions() {
 
 #[test]
 fn oracle_prop_goto_char_adv_skip_chars_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test skip-chars with ranges, negation, special chars, and limits.
     let form = r#"(with-temp-buffer
       (insert "abc123!@#DEF456_-+xyz")
@@ -242,8 +230,6 @@ fn oracle_prop_goto_char_adv_skip_chars_complex() {
 
 #[test]
 fn oracle_prop_goto_char_adv_word_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate extracting each word by navigating forward word-by-word,
     // using skip-chars to skip whitespace and non-word chars.
     let form = r#"(with-temp-buffer
@@ -289,8 +275,6 @@ fn oracle_prop_goto_char_adv_word_navigation() {
 
 #[test]
 fn oracle_prop_goto_char_adv_paragraph_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Split text into paragraphs (separated by blank lines) using
     // forward-line and point movement.
     let form = r#"(with-temp-buffer
@@ -338,8 +322,6 @@ fn oracle_prop_goto_char_adv_paragraph_navigation() {
 
 #[test]
 fn oracle_prop_goto_char_adv_balanced_parens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Navigate and extract balanced parenthesized expressions from a
     // string using manual character-by-character scanning.
     let form = r#"(with-temp-buffer

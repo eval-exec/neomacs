@@ -3,11 +3,9 @@
 //! `visual-line`/`which-func`/`so-long` availability and behavior.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx397_electric_modes_availability_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx397_electric_modes_availability_full() {
 
 #[test]
 fn div_cx397_electric_pair_pairs_table_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable electric-pair-pairs)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_cx397_electric_pair_pairs_table_query() {
 
 #[test]
 fn div_cx397_electric_indent_rules_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -55,7 +51,6 @@ fn div_cx397_electric_indent_rules_query() {
 
 #[test]
 fn div_cx397_subword_mode_word_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 7 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +72,6 @@ fn div_cx397_subword_mode_word_navigation() {
 
 #[test]
 fn div_cx397_repeat_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -94,7 +88,6 @@ fn div_cx397_repeat_mode_availability() {
 
 #[test]
 fn div_cx397_display_line_numbers_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +102,6 @@ fn div_cx397_display_line_numbers_availability() {
 
 #[test]
 fn div_cx397_visual_line_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +115,6 @@ fn div_cx397_visual_line_mode_availability() {
 
 #[test]
 fn div_cx397_so_long_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +132,6 @@ fn div_cx397_so_long_mode_availability() {
 
 #[test]
 fn div_cx397_which_function_mode_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -159,7 +149,6 @@ fn div_cx397_which_function_mode_query() {
 
 #[test]
 fn div_cx397_electric_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

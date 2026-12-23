@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_obj_object_print_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#<marker at 2 in  *temp*>\" \"#<overlay from 1 to 3 in  *temp*>\" \"#^[nil nil display-table nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil]\" t t t t)""##
     ]];
@@ -33,7 +31,6 @@ fn div_obj_object_print_forms() {
 
 #[test]
 fn div_obj_standard_table_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 0 category-table t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_obj_standard_table_predicates() {
 
 #[test]
 fn div_obj_coding_system_introspect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t t nil utf-8 iso-2022 emacs-mule 0 1 2 utf-8 utf-8 utf-8 utf-8)""#
     ]];
@@ -75,7 +71,6 @@ fn div_obj_coding_system_introspect() {
 
 #[test]
 fn div_obj_check_coding_systems_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

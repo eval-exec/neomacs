@@ -3,11 +3,9 @@
 //! `exchange-point-and-mark`, transposing across narrowing boundaries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx74_save_excursion_with_text_changes_does_not_restore_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"0123AAA456789\" 14)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_cx74_save_excursion_with_text_changes_does_not_restore_buffer() {
 
 #[test]
 fn div_cx74_save_restriction_with_text_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 18 \"X0123456789ABCDEF\") 6 11 \"45678\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +48,6 @@ fn div_cx74_save_restriction_with_text_changes() {
 
 #[test]
 fn div_cx74_exchange_point_and_mark_in_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 3 3 7 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +70,6 @@ fn div_cx74_exchange_point_and_mark_in_region() {
 
 #[test]
 fn div_cx74_save_excursion_after_kill_buffer_does_not_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -94,7 +89,6 @@ fn div_cx74_save_excursion_after_kill_buffer_does_not_restore() {
 
 #[test]
 fn div_cx74_transpose_chars_words_lines_at_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"acbdef\" \"world hello\" \"line1\\nline2\\n\\nline3\\n\")""#
     ]];
@@ -123,7 +117,6 @@ fn div_cx74_transpose_chars_words_lines_at_boundaries() {
 
 #[test]
 fn div_cx74_narrow_widen_marker_position_relative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((5 20 15) (5 18 13) 1 25 13)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +136,6 @@ fn div_cx74_narrow_widen_marker_position_relative() {
 
 #[test]
 fn div_cx74_set_marker_with_different_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 t 3 t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -169,7 +161,6 @@ fn div_cx74_set_marker_with_different_buffer() {
 
 #[test]
 fn div_cx74_save_excursion_persists_point_across_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -190,7 +181,6 @@ fn div_cx74_save_excursion_persists_point_across_undo() {
 
 #[test]
 fn div_cx74_region_active_p_and_use_region_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 2 7 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -212,7 +202,6 @@ fn div_cx74_region_active_p_and_use_region_p() {
 
 #[test]
 fn div_cx74_buffer_narrowing_with_text_props_undo_marker_overlay_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -253,7 +242,6 @@ fn div_cx74_buffer_narrowing_with_text_props_undo_marker_overlay_mega() {
 
 #[test]
 fn div_cx74_field_property_constraints_at_motion_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (9 1 t t 21 #(\"field-tw\" 0 8 (field b)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

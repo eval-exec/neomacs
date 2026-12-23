@@ -9,12 +9,9 @@
 //! alone (`search.c:2608-2611`).
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_string_replace_match_follows_case_table_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (progn (string-match "İ" "İ") (replace-match "ab" nil nil "İ"))
   (progn (string-match "ǅ" "ǅ") (replace-match "ab" nil nil "ǅ"))

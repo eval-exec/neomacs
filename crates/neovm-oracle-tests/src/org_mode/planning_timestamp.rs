@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_timestamp_change_toggle_repeater_delay_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* TODO Task\\nSCHEDULED: <2026-05-27 Wed 10:15-11:30 +1w -2d>\\n\" \"* TODO Task\\nSCHEDULED: <2026-06-27 Sat 10:15-11:30 +1w -2d>\\n\" \"* TODO Task\\nSCHEDULED: [2026-06-27 Sat 10:15-11:30 +1w -2d]\\n\")""#
     ]];
@@ -38,8 +35,6 @@ fn org_timestamp_change_toggle_repeater_delay_combo() {
 
 #[test]
 fn org_read_date_relative_default_time_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"2026-06-10\" \"2026-05-30\" \"2026-07-15 08:15\" ((\"<2026-05-27 Wed>\" \"2026-05-27 00:00\" nil) (\"[2026-05-27 Wed 09:30]\" \"2026-05-27 09:30\" 9) (\"<2026-05-27 Wed 09:30-10:45>\" \"2026-05-27 09:30\" 9)))""#
     ]];
@@ -73,8 +68,6 @@ fn org_read_date_relative_default_time_combo() {
 
 #[test]
 fn org_timestamp_time_range_eval_parse_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"2 hours 30 minutes \" \"Reverse <2026-05-28 Thu 14:00>--<2026-05-28 Thu 12:30> - 01:30\" \"| A    | <2026-05-27 Wed 10:00>--<2026-05-29 Fri 12:30> | 2d 02:30 |\" (\"09:15\" \"09:15+2:30\" \"23:50+-24:20\" nil) ((\"<2026-05-27 Wed>\" 739763 \"2026-05-27 00:00\" 1779854400.0) (\"<2026-05-27 Wed 09:15>\" 739763 \"2026-05-27 09:15\" 1779887700.0)) (org-diary-sexp-no-match \"%%(diary-date 5 27 2026)\") (\"2 hours 30 minutes \" \"Time difference inserted\" \"Time difference inserted\") \"* Ranges\\nInline <2026-05-27 Wed 09:15>--<2026-05-27 Wed 11:45>\\nReverse <2026-05-28 Thu 14:00>--<2026-05-28 Thu 12:30> - 01:30\\n| Task | Range                                          | Diff     |\\n| A    | <2026-05-27 Wed 10:00>--<2026-05-29 Fri 12:30> | 2d 02:30 |\\n\")""#
     ]];
@@ -136,8 +129,6 @@ fn org_timestamp_time_range_eval_parse_combo() {
 
 #[test]
 fn org_planning_repeater_warning_element_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((((\"<2026-05-27 Wed .+2d/4d>\" restart 2 day nil nil nil) (\"<2026-06-01 Mon +1w -3d>\" cumulate 1 week all 3 day)) t \"2026-05-27\" \"2026-06-01\"))""#
     ]];
@@ -181,8 +172,6 @@ fn org_planning_repeater_warning_element_combo() {
 
 #[test]
 fn org_todo_auto_repeat_planning_logbook_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"NEXT\" 0 4 (org-todo-head \"TODO\")) \".+2d\" \"[2026-05-27 Wed 12:00]\" ((#(\"Repeating task\" 0 14 (org-todo-head \"TODO\")) #(\"NEXT\" 0 4 (org-todo-head \"TODO\")) \"<2026-06-17 Wed .+2d>\" \"<2026-05-27 Wed +1w -2d>\" \"[2026-05-27 Wed 12:00]\")) \"* NEXT Repeating task\\nSCHEDULED: <2026-06-17 Wed .+2d> DEADLINE: <2026-05-27 Wed +1w -2d>\\n:PROPERTIES:\\n:REPEAT_TO_STATE: NEXT\\n:LAST_REPEAT: [2026-05-27 Wed 12:00]\\n:END:\\nBody timestamp <2026-06-20 Sat +1m>\\n:LOGBOOK:\\nCLOCK: [2026-05-26 Tue 09:00]--[2026-05-26 Tue 10:15] =>  1:15\\n:END:\\n\" \"* NEXT Repeating task\\nSCHEDULED: <2026-06-17 Wed .+0d> DEADLINE: <2026-05-27 Wed +0w -2d>\\n:PROPERTIES:\\n:REPEAT_TO_STATE: NEXT\\n:LAST_REPEAT: [2026-05-27 Wed 12:00]\\n:END:\\nBody timestamp <2026-06-20 Sat +0m>\\n:LOGBOOK:\\nCLOCK: [2026-05-26 Tue 09:00]--[2026-05-26 Tue 10:15] =>  1:15\\n:END:\\n\" ((headline \"NEXT\" \"Repeating task\") (planning \"<2026-06-17 Wed .+0d>\" \"<2026-05-27 Wed +0w -2d>\") (property \"REPEAT_TO_STATE\" \"NEXT\") (property \"LAST_REPEAT\" \"[2026-05-27 Wed 12:00]\") (timestamp \"<2026-06-20 Sat +0m>\" cumulate 0 month nil nil)))""#
     ]];
@@ -274,8 +263,6 @@ fn org_todo_auto_repeat_planning_logbook_combo() {
 
 #[test]
 fn org_schedule_deadline_timestamp_range_shift_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* TODO Task\\nDEADLINE: <2026-06-10 Wed> SCHEDULED: <2026-06-03 Wed 08:15>\\nBody with <2026-05-27 Wed 09:30-10:45> and [2026-05-28 Thu].\\n\" (\"<2026-05-27 Wed 09:30> \" \"<2026-05-27 Wed 10:45> \") \"<2026-05-27 Wed 09:30-10:45> \" \"<2026-05-27 Wed 09:30-10:45> \" ((\"<2026-05-27 Wed 09:30-10:45>\" \"<2026-05-27 Wed 09:30-10:45>\" 9 \"2026-05-27 09:30\" \"2026-05-27 10:45\") (\"<2026-06-03 Wed 08:15>\" \"<2026-06-03 Wed 08:15>\" 8 \"2026-06-03 08:15\" \"2026-06-03 08:15\") (\"[2026-05-28 Thu]\" \"[2026-05-28 Thu]\" nil \"2026-05-28 00:00\" \"2026-05-28 00:00\")) \"* TODO Task\\nDEADLINE: [stamp] SCHEDULED: [stamp]\\nBody with [stamp] and [stamp].\\n\\n[stamp]\\n[stamp]\")""#
     ]];
@@ -345,8 +332,6 @@ fn org_schedule_deadline_timestamp_range_shift_combo() {
 
 #[test]
 fn org_planning_agenda_repeat_logbook_cookie_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((#(\"TODO\" 0 4 (org-todo-head \"TODO\")) \"<2026-06-17 Wed 08:30 .+2d>\" \"<2026-06-06 Sat +1w -2d>\" \"[2026-05-27 Wed 13:45]\" \"Ada\" \"+1w\") (#(\"DONE\" 0 4 (org-todo-head \"TODO\")) #(\"Checklist [2/2]\" 0 15 (org-todo-head \"TODO\")) nil) ((t nil nil t) \"3 days-agenda (W22):\\nWednesday  27 May 2026\\n  Plan:       11:00-12:15 TODO Repeat                                   :work::\\n\") nil \"3 days-agenda (W22):\\nWednesday  27 May 2026\\n  Plan:       11:00-12:15 TODO Repeat                                   :work::\\n\")""#
     ]];
@@ -486,8 +471,6 @@ Body <2026-05-27 Wed 11:00-12:15>
 
 #[test]
 fn org_timestamp_parse_shift_range_element_extract_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((headline \"Alpha\" \"TODO\") (planning \"<2026-05-27 Wed 10:00-11:30 +1w -3d>\" nil nil) (timestamp active \"<2026-05-29 Fri>\" 2026 5 29 nil nil nil nil nil nil nil nil nil) (timestamp inactive \"[2026-05-26 Mon 15:30]\" 2026 5 26 15 30 15 30 nil nil nil nil nil) (headline \"WAIT Beta\" \"\") (planning \"<2026-05-28 Thu .+2d/5d>\" nil nil) (timestamp active \"<2026-06-01 Mon 09:00>\" 2026 6 1 9 0 9 0 nil nil nil nil nil) (headline \"Meeting\" \"\") (timestamp active-range \"<2026-05-30 Fri 14:00-15:00>\" 2026 5 30 14 0 15 0 nil nil nil nil nil) (timestamp inactive \"[2026-05-27 Wed]\" 2026 5 27 nil nil nil nil nil nil nil nil nil)) \"* TODO Alpha\\nSCHEDULED: <2026-05-27 Wed 10:00-11:30 +1w -3d>\\nDEADLINE: <2026-05-29 Fri>\\nCLOSED: [2026-05-26 Mon 15:30]\\n\\n* WAIT Beta\\nSCHEDULED: <2026-05-28 Thu .+2d/5d>\\nDEADLINE: <2026-06-01 Mon 09:00>\\n\\n* Meeting\\n<2026-05-31 Sun 14:00-15:00>\\n[2026-05-27 Wed]\\n\" ((\"<2026-05-29 Fri>\" 29 5) (\"[2026-05-26 Mon 15:30]\" 26 5) (\"<2026-06-01 Mon 09:00>\" 1 6) (\"<2026-05-31 Sun 14:00-15:00>\" 31 5) (\"[2026-05-27 Wed]\" 27 5)))""#
     ]];
@@ -565,8 +548,6 @@ fn org_timestamp_parse_shift_range_element_extract_combo() {
 
 #[test]
 fn org_planning_timestamp_shift_edit_recurring_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a timestamp\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

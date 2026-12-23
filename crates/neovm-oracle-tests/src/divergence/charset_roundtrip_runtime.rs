@@ -3,12 +3,9 @@
 //! charset-text-property gap.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn charset_encode_specific() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"A\" 233 nil 65)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (encode-coding-char ?A 'utf-8)
@@ -21,8 +18,6 @@ fn charset_encode_specific() {
 
 #[test]
 fn euc_jp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "テスト123"))
@@ -34,8 +29,6 @@ fn euc_jp() {
 
 #[test]
 fn gb_big5() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s1 "中文") (s2 "繁體"))
@@ -47,8 +40,6 @@ fn gb_big5() {
 
 #[test]
 fn iso2022_jp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "漢字テスト"))
@@ -59,8 +50,6 @@ fn iso2022_jp() {
 
 #[test]
 fn koi8_cyrillic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "Привет"))
@@ -72,8 +61,6 @@ fn koi8_cyrillic() {
 
 #[test]
 fn shift_jis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "日本語 abc"))
@@ -85,8 +72,6 @@ fn shift_jis() {
 
 #[test]
 fn divergence_decode_iso8859_15_charset_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (#(\"é€\" 0 2 (charset iso-8859-15)) iso-8859-15)""#]];
     crate::common::assert_oracle_parity_expect(

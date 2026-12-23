@@ -3,11 +3,9 @@
 //! marker arithmetic after insert/delete.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx189_marker_creation_and_basic_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 5 8 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx189_marker_creation_and_basic_query() {
 
 #[test]
 fn div_cx189_marker_adjusts_on_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 \"01XXX23456789\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx189_marker_adjusts_on_insert() {
 
 #[test]
 fn div_cx189_marker_adjusts_on_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 \"01456789\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_cx189_marker_adjusts_on_delete() {
 
 #[test]
 fn div_cx189_marker_insertion_type_front_vs_rear() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil 6 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_cx189_marker_insertion_type_front_vs_rear() {
 
 #[test]
 fn div_cx189_copy_marker_independent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 5 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +96,6 @@ fn div_cx189_copy_marker_independent() {
 
 #[test]
 fn div_cx189_marker_in_different_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +117,6 @@ fn div_cx189_marker_in_different_buffer() {
 
 #[test]
 fn div_cx189_marker_after_kill_buffer_is_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_cx189_marker_after_kill_buffer_is_nil() {
 
 #[test]
 fn div_cx189_marker_buffer_narrowing_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (15 5 20 \"EFGHIJKLMNOPQRS\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -160,7 +151,6 @@ fn div_cx189_marker_buffer_narrowing_interaction() {
 
 #[test]
 fn div_cx189_multiple_markers_track_same_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 8 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +171,6 @@ fn div_cx189_multiple_markers_track_same_insert() {
 
 #[test]
 fn div_cx189_marker_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable m2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -6,13 +6,11 @@
 //! multibyte content.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- char-table range get/set over multibyte --------------------------------
 
 #[test]
 fn div_utf8_char_table_range_set_get_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (hira cjk 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -30,7 +28,6 @@ fn div_utf8_char_table_range_set_get_multibyte() {
 
 #[test]
 fn div_utf8_char_table_range_full_table_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (all emoji all)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -49,7 +46,6 @@ fn div_utf8_char_table_range_full_table_default() {
 
 #[test]
 fn div_utf8_aref_standard_syntax_table_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((2) (2) (2) (2))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -66,7 +62,6 @@ fn div_utf8_aref_standard_syntax_table_multibyte() {
 
 #[test]
 fn div_utf8_map_char_table_multibyte_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((12354 hira) (19968 19970 cjk))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -88,7 +83,6 @@ fn div_utf8_map_char_table_multibyte_range() {
 
 #[test]
 fn div_utf8_category_table_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-category)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -107,7 +101,6 @@ fn div_utf8_category_table_membership() {
 
 #[test]
 fn div_utf8_file_append_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café世界\" 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

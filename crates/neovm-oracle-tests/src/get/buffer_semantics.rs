@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `get-buffer`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_get_buffer_ignores_text_properties_in_name_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/buffer.c:get-buffer uses assoc_ignore_text_properties, so a
     // propertized string names the same buffer as its plain string contents.
     let form = r#"

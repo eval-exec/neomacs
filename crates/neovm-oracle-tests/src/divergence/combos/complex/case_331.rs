@@ -3,11 +3,9 @@
 //! specializer, class-allocated slots, print-object, initialize-instance.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx331_eieio_4_level_inheritance_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -38,7 +36,6 @@ fn div_cx331_eieio_4_level_inheritance_chain() {
 
 #[test]
 fn div_cx331_eieio_method_combination_plus() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +56,6 @@ fn div_cx331_eieio_method_combination_plus() {
 
 #[test]
 fn div_cx331_eieio_eql_specializer_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:eql-special :class :default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +78,6 @@ fn div_cx331_eieio_eql_specializer_dispatch() {
 
 #[test]
 fn div_cx331_eieio_class_allocated_slots_shared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5 10 10 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +104,6 @@ fn div_cx331_eieio_class_allocated_slots_shared() {
 
 #[test]
 fn div_cx331_eieio_print_object_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +128,6 @@ fn div_cx331_eieio_print_object_override() {
 
 #[test]
 fn div_cx331_eieio_initialize_instance_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :init-ran""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +148,6 @@ fn div_cx331_eieio_initialize_instance_after() {
 
 #[test]
 fn div_cx331_eieio_slot_boundp_and_makunbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t 0 unbound eieio--unbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -180,7 +172,6 @@ fn div_cx331_eieio_slot_boundp_and_makunbound() {
 
 #[test]
 fn div_cx331_eieio_with_slots_and_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable e)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -204,7 +195,6 @@ fn div_cx331_eieio_with_slots_and_accessors() {
 
 #[test]
 fn div_cx331_eieio_class_parents_children_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#s(eieio--class neo-cx331-mid nil (#s(eieio--class neo-cx331-root nil (#s(eieio--class eieio-default-superclass \"Default parent class for classes with no specified parent class.\\nIts slots are automatically adopted by classes with no specified parents.\" (#s(built-in-class record \"Abstract type of objects with slots.\" (#s(built-in-class atom \"Abstract supertype of anything but cons cells.\" (#s(built-in-class t \"Abstract supertype of everything.\" nil nil nil nil)) nil nil nil)) nil nil nil)) [] #s(hash-table test eq) (neo-cx331-root) nil [] [] #s(#6) (:custom-groups nil :documentation \"Default parent class for classes with no specified parent class.\\nIts slots are automatically adopted by classes with no specified parents.\" :abstract t))) [] #s(hash-table test eq) (neo-cx331-mid) nil [] [] #s(#4) (:custom-groups nil))) [] #s(hash-table test eq) (neo-cx331-leaf) nil [] [] #s(#2) (:custom-groups nil))) (#s(eieio--class neo-cx331-root nil (#s(eieio--class eieio-default-superclass \"Default parent class for classes with no specified parent class.\\nIts slots are automatically adopted by classes with no specified parents.\" (#s(built-in-class record \"Abstract type of objects with slots.\" (#s(built-in-class atom \"Abstract supertype of anything but cons cells.\" (#s(built-in-class t \"Abstract supertype of everything.\" nil nil nil nil)) nil nil nil)) nil nil nil)) [] #s(hash-table test eq) (neo-cx331-root) nil [] [] #s(#4) (:custom-groups nil :documentation \"Default parent class for classes with no specified parent class.\\nIts slots are automatically adopted by classes with no specified parents.\" :abstract t))) [] #s(hash-table test eq) (neo-cx331-mid) nil [] [] #s(#2) (:custom-groups nil))) nil (neo-cx331-mid))""#
     ]];
@@ -228,7 +218,6 @@ fn div_cx331_eieio_class_parents_children_query() {
 
 #[test]
 fn div_cx331_eieio_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

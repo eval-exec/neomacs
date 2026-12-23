@@ -3,11 +3,8 @@
 //! cl-nsubstitute, and cl-fill.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_coerce_ldiff_tailp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-extra)
 (list (cl-coerce "abc" 'list)
@@ -26,7 +23,6 @@ fn div_v8_cl_coerce_ldiff_tailp() {
 
 #[test]
 fn div_v8_cl_rempf_getf_substitute_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-extra)
 (let ((p (copy-list '(a 1 b 2 c 3))))
@@ -45,7 +41,6 @@ fn div_v8_cl_rempf_getf_substitute_fill() {
 
 #[test]
 fn div_v8_cl_pairlis_pairlis_adjoin_tree_equal_copy_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-extra)
 (list (cl-pairlis '(a b c) '(1 2 3))

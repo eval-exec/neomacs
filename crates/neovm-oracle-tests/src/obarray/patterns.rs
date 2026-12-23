@@ -3,8 +3,6 @@
 //! unintern from custom obarrays, mapatoms on custom obarrays,
 //! namespace isolation using separate obarrays, and symbol table statistics.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_obarray_custom_intern_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a custom obarray with make-vector, intern symbols into it,
     // and verify they are found by intern-soft in that obarray but NOT
     // in the default obarray (using unique names).
@@ -51,8 +47,6 @@ fn oracle_prop_obarray_custom_intern_basic() {
 
 #[test]
 fn oracle_prop_obarray_custom_intern_soft_absent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // intern-soft on a custom obarray returns nil for names that were never
     // interned there, even if they exist in the default obarray.
     let form = r#"(let ((my-ob (make-vector 11 0)))
@@ -84,8 +78,6 @@ fn oracle_prop_obarray_custom_intern_soft_absent() {
 
 #[test]
 fn oracle_prop_obarray_unintern_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // unintern a symbol from a custom obarray, then verify intern-soft
     // no longer finds it.
     let form = r#"(let ((my-ob (make-vector 13 0)))
@@ -124,8 +116,6 @@ fn oracle_prop_obarray_unintern_custom() {
 
 #[test]
 fn oracle_prop_obarray_mapatoms_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use mapatoms on a custom obarray to collect all symbol names.
     let form = r#"(let ((my-ob (make-vector 7 0)))
   ;; Intern several symbols
@@ -161,8 +151,6 @@ fn oracle_prop_obarray_mapatoms_custom() {
 
 #[test]
 fn oracle_prop_obarray_property_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Symbols with the same name in different obarrays have independent plists.
     let form = r#"(let ((ob1 (make-vector 11 0))
       (ob2 (make-vector 11 0)))
@@ -206,8 +194,6 @@ fn oracle_prop_obarray_property_isolation() {
 
 #[test]
 fn oracle_prop_obarray_namespace_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a namespace system where each namespace has its own obarray,
     // with intern, lookup, define, and cross-namespace import operations.
     let form = r#"(progn
@@ -310,8 +296,6 @@ fn oracle_prop_obarray_namespace_system() {
 
 #[test]
 fn oracle_prop_obarray_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute statistics about a custom obarray: count symbols, count
     // bound symbols, count symbols with functions, average name length,
     // and find the longest/shortest name.
@@ -377,8 +361,6 @@ fn oracle_prop_obarray_statistics() {
 
 #[test]
 fn oracle_prop_obarray_different_sizes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that obarrays of various sizes all work correctly for intern/lookup.
     let form = r#"(let ((sizes '(1 3 7 13 31))
       (results nil))

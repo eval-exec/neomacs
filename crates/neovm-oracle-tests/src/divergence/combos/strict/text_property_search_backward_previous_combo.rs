@@ -4,11 +4,8 @@
 //! and get-pos-property at boundaries.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_text_property_search_backward_prop_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAAABBBBBCCCCCDDDDD")
@@ -26,7 +23,6 @@ fn div_v8_text_property_search_backward_prop_match() {
 
 #[test]
 fn div_v8_previous_single_char_property_change_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789ABCDEFGHIJ")
@@ -44,7 +40,6 @@ fn div_v8_previous_single_char_property_change_ranges() {
 
 #[test]
 fn div_v8_text_property_search_predicate_not_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAAABBBBBCCCCC")

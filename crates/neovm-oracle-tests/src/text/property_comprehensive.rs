@@ -4,8 +4,6 @@
 //! previous-property-change, next-single-property-change,
 //! propertize, set-text-properties, and text properties on buffer text vs strings.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_text_prop_comp_put_text_property_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test put-text-property with various start/end/property/value combos
     // including zero-length ranges, overlapping overwrites, and multiple properties.
     let form = r#"(let ((s (copy-sequence "abcdefghijklmnop")))
@@ -73,8 +69,6 @@ fn oracle_prop_text_prop_comp_put_text_property_all_params() {
 
 #[test]
 fn oracle_prop_text_prop_comp_get_text_property_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test get-text-property at boundaries, with non-existent properties,
     // on empty strings, and with compound property values.
     let form = r#"(let ((s1 (propertize "hello" 'face 'bold 'custom '(a b c)))
@@ -116,8 +110,6 @@ fn oracle_prop_text_prop_comp_get_text_property_edge_cases() {
 
 #[test]
 fn oracle_prop_text_prop_comp_add_text_properties_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // add-text-properties adds properties without replacing existing ones.
     // Test with multiple overlapping additions, return value semantics.
     let form = r#"(let ((s (copy-sequence "0123456789ABCDEF")))
@@ -163,8 +155,6 @@ fn oracle_prop_text_prop_comp_add_text_properties_complex() {
 
 #[test]
 fn oracle_prop_text_prop_comp_remove_text_properties_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test partial removal, removal of non-existent properties,
     // removal from subranges, and return value semantics.
     let form = r#"(let ((s (copy-sequence "ABCDEFGHIJKLMNOP")))
@@ -218,8 +208,6 @@ fn oracle_prop_text_prop_comp_remove_text_properties_advanced() {
 
 #[test]
 fn oracle_prop_text_prop_comp_text_properties_at_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // text-properties-at returns the full plist at a position.
     // Test with multiple properties, at boundaries, and with no properties.
     let form = r#"(let ((s (copy-sequence "ABCDEFGHIJ")))
@@ -267,8 +255,6 @@ fn oracle_prop_text_prop_comp_text_properties_at_full() {
 
 #[test]
 fn oracle_prop_text_prop_comp_property_change_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive traversal of property boundaries in both directions,
     // with and without LIMIT parameter, and on strings with complex property layouts.
     let form = r#"(let ((s (copy-sequence "0123456789ABCDEFGHIJ")))
@@ -334,8 +320,6 @@ fn oracle_prop_text_prop_comp_property_change_navigation() {
 
 #[test]
 fn oracle_prop_text_prop_comp_next_single_property_change_detailed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track individual property boundaries independently.
     let form = r#"(let ((s (copy-sequence "ABCDEFGHIJKLMNOPQRST")))
   ;; face: bold 0-5, italic 5-10, underline 10-15
@@ -395,8 +379,6 @@ fn oracle_prop_text_prop_comp_next_single_property_change_detailed() {
 
 #[test]
 fn oracle_prop_text_prop_comp_propertize_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test propertize with various property types, concatenation of propertized
     // strings, nested propertize, and interaction with copy-sequence.
     let form = r#"(let* ((s1 (propertize "hello" 'face 'bold 'help-echo "greeting"))
@@ -452,8 +434,6 @@ fn oracle_prop_text_prop_comp_propertize_comprehensive() {
 
 #[test]
 fn oracle_prop_text_prop_comp_set_text_properties_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // set-text-properties replaces ALL properties in the range, unlike
     // put-text-property which only affects one property.
     let form = r#"(let ((s (copy-sequence "ABCDEFGHIJKL")))
@@ -501,8 +481,6 @@ fn oracle_prop_text_prop_comp_set_text_properties_replace() {
 
 #[test]
 fn oracle_prop_text_prop_comp_buffer_vs_string_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that text property operations work identically on buffer text
     // and strings, including extraction via buffer-substring and insertion.
     let form = r#"(with-temp-buffer
@@ -558,8 +536,6 @@ fn oracle_prop_text_prop_comp_buffer_vs_string_properties() {
 
 #[test]
 fn oracle_prop_text_prop_comp_interval_merge_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that setting the same value on adjacent regions merges intervals,
     // and different values split them properly.
     let form = r#"(let ((s (copy-sequence "ABCDEFGHIJKLMNOP")))

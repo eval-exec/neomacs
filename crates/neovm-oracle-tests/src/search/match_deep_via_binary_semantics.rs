@@ -2,14 +2,12 @@
 //! Tests multi-group match-string, posix-string-match, replace-match, looking-at.
 //! GNU src/search.c.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 // --- string-match with multiple groups ---
 
 #[test]
 fn oracle_string_match_three_groups_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello world 42\" \"hello\" \"world\" \"42\")""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -27,7 +25,6 @@ fn oracle_string_match_three_groups_via_binary() {
 
 #[test]
 fn oracle_posix_string_match_vs_string_match_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(list (posix-string-match "[a-z]+" "hello")
@@ -41,7 +38,6 @@ fn oracle_posix_string_match_vs_string_match_via_binary() {
 
 #[test]
 fn oracle_looking_at_alternation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*laa*")) (erase-buffer) (insert "foobar") (goto-char 1) (looking-at "foo"))"#,
@@ -52,7 +48,6 @@ fn oracle_looking_at_alternation() {
 
 #[test]
 fn oracle_looking_at_alternation_no_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*lab*")) (erase-buffer) (insert "foobar") (goto-char 1) (looking-at "bar\\|baz"))"#,
@@ -65,7 +60,6 @@ fn oracle_looking_at_alternation_no_match() {
 
 #[test]
 fn oracle_replace_match_literal_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"X world\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -85,7 +79,6 @@ fn oracle_replace_match_literal_via_binary() {
 
 #[test]
 fn oracle_match_data_is_marker_list_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -104,7 +97,6 @@ fn oracle_match_data_is_marker_list_via_binary() {
 
 #[test]
 fn oracle_search_forward_with_bound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 8""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*sf*")) (erase-buffer) (insert "abc def ghi") (goto-char 1) (search-forward "def" nil t))"#,
@@ -115,7 +107,6 @@ fn oracle_search_forward_with_bound() {
 
 #[test]
 fn oracle_search_backward_finds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*sb*")) (erase-buffer) (insert "abc def ghi") (goto-char 11) (search-backward "def" nil t))"#,

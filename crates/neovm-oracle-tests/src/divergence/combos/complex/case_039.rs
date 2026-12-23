@@ -3,11 +3,9 @@
 //! auto-fill + subword, plus remaining minor-mode interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx39_subword_forward_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 10 16)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx39_subword_forward_explicit() {
 
 #[test]
 fn div_cx39_subword_backward_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_cx39_subword_backward_explicit() {
 
 #[test]
 fn div_cx39_subword_upcase_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"CAMELCaseString\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_cx39_subword_upcase_explicit() {
 
 #[test]
 fn div_cx39_subword_downcase_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"camelCaseString\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -84,7 +79,6 @@ fn div_cx39_subword_downcase_explicit() {
 
 #[test]
 fn div_cx39_subword_capitalize_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"CamelCaseString\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_cx39_subword_capitalize_explicit() {
 
 #[test]
 fn div_cx39_transpose_words_subword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Casecamel firstWord\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +115,6 @@ fn div_cx39_transpose_words_subword() {
 
 #[test]
 fn div_cx39_word_search_forward_subword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +133,6 @@ fn div_cx39_word_search_forward_subword() {
 
 #[test]
 fn div_cx39_electric_indent_mode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"line one\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -160,7 +151,6 @@ fn div_cx39_electric_indent_mode_basic() {
 
 #[test]
 fn div_cx39_auto_fill_subword_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"camelCaseStringVariableHere that is long\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -179,7 +169,6 @@ fn div_cx39_auto_fill_subword_interaction() {
 
 #[test]
 fn div_cx39_superword_forward_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (15 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -198,7 +187,6 @@ fn div_cx39_superword_forward_explicit() {
 
 #[test]
 fn div_cx39_subword_mark_more() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -217,7 +205,6 @@ fn div_cx39_subword_mark_more() {
 
 #[test]
 fn div_cx39_subword_transpose_explicit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"CasecamelString\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -236,7 +223,6 @@ fn div_cx39_subword_transpose_explicit() {
 
 #[test]
 fn div_cx39_forward_word_in_fundamental_vs_subword_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (13 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -257,7 +243,6 @@ fn div_cx39_forward_word_in_fundamental_vs_subword_consistency() {
 
 #[test]
 fn div_cx39_display_property_text_width_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -272,7 +257,6 @@ fn div_cx39_display_property_text_width_column() {
 
 #[test]
 fn div_cx39_process_exit_code_make_exit_3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -286,7 +270,6 @@ fn div_cx39_process_exit_code_make_exit_3() {
 
 #[test]
 fn div_cx39_encode_coding_region_utf8_world() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 6""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -302,7 +285,6 @@ fn div_cx39_encode_coding_region_utf8_world() {
 
 #[test]
 fn div_cx39_set_buffer_multibyte_raw_byte_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 6""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -318,7 +300,6 @@ fn div_cx39_set_buffer_multibyte_raw_byte_count() {
 
 #[test]
 fn div_cx39_fill_paragraph_long_multibyte_word() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"café 非常に長い日本語の単語 end\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -334,7 +315,6 @@ fn div_cx39_fill_paragraph_long_multibyte_word() {
 
 #[test]
 fn div_cx39_abbrev_expansion_count_increment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function abbrev-expansion-count)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -356,7 +336,6 @@ fn div_cx39_abbrev_expansion_count_increment() {
 
 #[test]
 fn div_cx39_cl_loop_for_in_hashtable_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

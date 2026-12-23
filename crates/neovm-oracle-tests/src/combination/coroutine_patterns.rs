@@ -4,8 +4,6 @@
 //! bounded buffer, interleaved execution of multiple generators,
 //! pipeline of generators.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_coroutine_basic_generator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-range-gen
     (lambda (start end &optional step)
@@ -101,8 +97,6 @@ fn oracle_prop_coroutine_basic_generator() {
 
 #[test]
 fn oracle_prop_coroutine_stateful_generators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-fib-gen
     (lambda ()
@@ -201,8 +195,6 @@ fn oracle_prop_coroutine_stateful_generators() {
 
 #[test]
 fn oracle_prop_coroutine_cooperative_scheduler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-task
     (lambda (name steps)
@@ -287,8 +279,6 @@ fn oracle_prop_coroutine_cooperative_scheduler() {
 
 #[test]
 fn oracle_prop_coroutine_producer_consumer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-buffer
     (lambda (capacity)
@@ -393,8 +383,6 @@ fn oracle_prop_coroutine_producer_consumer() {
 
 #[test]
 fn oracle_prop_coroutine_interleaved_generators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-counter-gen
     (lambda (name start step limit)
@@ -484,8 +472,6 @@ fn oracle_prop_coroutine_interleaved_generators() {
 
 #[test]
 fn oracle_prop_coroutine_generator_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-gen-from-list
     (lambda (lst)
@@ -628,8 +614,6 @@ fn oracle_prop_coroutine_generator_pipeline() {
 
 #[test]
 fn oracle_prop_coroutine_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-state-machine
     (lambda (transitions initial-state)
@@ -719,8 +703,6 @@ fn oracle_prop_coroutine_state_machine() {
 
 #[test]
 fn oracle_prop_coroutine_gen_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-gen-from-list
     (lambda (lst)

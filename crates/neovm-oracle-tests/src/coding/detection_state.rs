@@ -1,12 +1,9 @@
 //! Coding identity, compiled signature attributes, and stream continuation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// GNU changes the candidate id during priority detection before deciding
 /// whether to replace the decoder (coding.c:6627, 6743).
 #[test]
 fn coding_priority_nil_bom_target_keeps_candidate_and_original_decoder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (defun neovm-priority-probe (door coding bytes)
@@ -53,7 +50,6 @@ fn coding_priority_nil_bom_target_keeps_candidate_and_original_decoder() {
 /// to inherit the request and resolve after decoding (coding.c:6471).
 #[test]
 fn coding_priority_fixed_eol_is_distinct_from_observed_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (mapcar
@@ -84,7 +80,6 @@ fn coding_priority_fixed_eol_is_distinct_from_observed_eol() {
 
 #[test]
 fn coding_custom_utf8_signature_metadata_preserves_conversion_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (defvar neovm-signature-hooks nil)
@@ -180,7 +175,6 @@ const STREAM_FIXTURE: &str = r#"
 
 #[test]
 fn coding_utf8_signature_is_consumed_once_per_process_stream() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         &format!(
             r#"(progn {STREAM_FIXTURE}
@@ -202,7 +196,6 @@ fn coding_utf8_signature_is_consumed_once_per_process_stream() {
 
 #[test]
 fn coding_utf8_signature_split_initial_and_explicit_reset_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         &format!(
             r#"(progn {STREAM_FIXTURE}
@@ -228,7 +221,6 @@ fn coding_utf8_signature_split_initial_and_explicit_reset_boundaries() {
 /// descriptors separately, but their delivery must share that continuation.
 #[test]
 fn coding_utf8_signature_continues_across_captured_stdout_and_stderr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         &format!(
             r#"(progn {STREAM_FIXTURE}
@@ -253,7 +245,6 @@ fn coding_utf8_signature_continues_across_captured_stdout_and_stderr() {
 /// category binding still selects the actual coding (coding.c:6619-6657).
 #[test]
 fn coding_prefer_utf8_keeps_registered_category_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (define-coding-system 'neovm-prefer-review "UTF8 category preference"
@@ -296,7 +287,6 @@ fn coding_prefer_utf8_keeps_registered_category_binding() {
 /// validity; an incomplete non-final block follows detect_coding's tail rule.
 #[test]
 fn coding_bom_auto_uses_gnu_utf8_grammar_and_partial_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         &format!(
             r#"(progn {STREAM_FIXTURE}
@@ -340,7 +330,6 @@ fn coding_bom_auto_uses_gnu_utf8_grammar_and_partial_tail() {
 /// pending byte tail survives (process.c:1312, 1404, 6312).
 #[test]
 fn coding_process_setup_preserves_pending_multibyte_carryover() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (defvar neovm-carry-pieces nil)
@@ -387,7 +376,6 @@ fn coding_process_setup_preserves_pending_multibyte_carryover() {
 /// only the prefix before a trailing CR (coding.c:5267).
 #[test]
 fn coding_identity_only_raw_dos_keeps_trailing_cr_for_next_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (defvar neovm-retained-pieces nil)

@@ -3,11 +3,8 @@
 //! previous-window across the frame.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_walk_windows_next_previous_balance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-walk2*")))
   (unwind-protect
@@ -33,7 +30,6 @@ fn div_v8_walk_windows_next_previous_balance() {
 
 #[test]
 fn div_v8_window_combination_resize_after_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-resize*")))
   (unwind-protect
@@ -55,7 +51,6 @@ fn div_v8_window_combination_resize_after_split() {
 
 #[test]
 fn div_v8_get_lru_window_get_largest_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-lru*")))
   (unwind-protect

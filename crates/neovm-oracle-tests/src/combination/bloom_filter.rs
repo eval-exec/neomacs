@@ -5,8 +5,6 @@
 //! estimation, and HyperLogLog-like cardinality estimation -- all in
 //! pure Elisp.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_bloom_filter_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a bloom filter using a bool-vector and multiple
     // hash functions based on polynomial rolling hash with different primes.
     let form = r#"(progn
@@ -122,8 +118,6 @@ fn oracle_prop_bloom_filter_basic() {
 
 #[test]
 fn oracle_prop_bloom_filter_false_positive_rate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a bloom filter, add N items, then test M non-member items
     // and measure the empirical false positive rate.
     // Compare with theoretical rate: (1 - e^(-kn/m))^k
@@ -218,8 +212,6 @@ fn oracle_prop_bloom_filter_false_positive_rate() {
 
 #[test]
 fn oracle_prop_bloom_filter_membership_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate the core bloom filter property: if check returns nil,
     // the element is DEFINITELY not in the set. If it returns t, the
     // element MIGHT be in the set.
@@ -328,8 +320,6 @@ fn oracle_prop_bloom_filter_membership_semantics() {
 
 #[test]
 fn oracle_prop_count_min_sketch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count-Min Sketch: a probabilistic frequency table.
     // Uses d hash functions and w counters per row.
     // Estimate = min across all rows of counter[h_i(x)].
@@ -435,8 +425,6 @@ fn oracle_prop_count_min_sketch() {
 
 #[test]
 fn oracle_prop_hyperloglog_cardinality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplified HyperLogLog: use a set of registers, each tracking the
     // maximum number of leading zeros seen in hash values for items
     // hashing to that register. Estimate cardinality using harmonic mean.
@@ -562,8 +550,6 @@ fn oracle_prop_hyperloglog_cardinality() {
 
 #[test]
 fn oracle_prop_bloom_filter_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two bloom filters of the same size/hash-count can be combined:
     //   union = bitwise OR (element in A or B)
     //   intersection estimate via inclusion-exclusion on bit counts

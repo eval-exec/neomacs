@@ -1,7 +1,6 @@
 //! Epsilon-strict combo tests for org-mode complex interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Epsilon: org-element with complex headline parsing
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn epsilon_headline_todo_keyword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"TODO\" \"DONE\" nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -26,7 +24,6 @@ fn epsilon_headline_todo_keyword() {
 
 #[test]
 fn epsilon_headline_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"tag1\" \"tag2\") (\"tag3\") nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -43,7 +40,6 @@ fn epsilon_headline_tags() {
 
 #[test]
 fn epsilon_headline_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (65 66 67 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -60,7 +56,6 @@ fn epsilon_headline_priority() {
 
 #[test]
 fn epsilon_headline_commented() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"Hidden\" nil) (\"Visible\" nil) (\"Also hidden\" nil))""#
     ]];
@@ -81,7 +76,6 @@ fn epsilon_headline_commented() {
 
 #[test]
 fn epsilon_headline_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Project [1/3]\" \"S1\" \"S2\" \"S3\" \"Progress [50%]\" \"Done\" \"Todo\")""#
     ]];
@@ -104,7 +98,6 @@ fn epsilon_headline_statistics() {
 
 #[test]
 fn epsilon_planning_deadline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (timestamp (:standard-properties [15 nil nil nil 31 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil))""#
     ]];
@@ -124,7 +117,6 @@ fn epsilon_planning_deadline() {
 
 #[test]
 fn epsilon_planning_scheduled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (timestamp (:standard-properties [16 nil nil nil 32 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil))""#
     ]];
@@ -144,7 +136,6 @@ fn epsilon_planning_scheduled() {
 
 #[test]
 fn epsilon_planning_closed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (timestamp (:standard-properties [18 nil nil nil 34 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type inactive :range-type nil :raw-value \"[2024-01-14 Sun]\" :year-start 2024 :month-start 1 :day-start 14 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 14 :hour-end nil :minute-end nil))""#
     ]];
@@ -164,7 +155,6 @@ fn epsilon_planning_closed() {
 
 #[test]
 fn epsilon_planning_all_three() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((timestamp (:standard-properties [15 nil nil nil 32 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-15 Mon>\" :year-start 2024 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) (timestamp (:standard-properties [43 nil nil nil 60 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-01-14 Sun>\" :year-start 2024 :month-start 1 :day-start 14 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 14 :hour-end nil :minute-end nil)) (timestamp (:standard-properties [68 nil nil nil 84 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type inactive :range-type nil :raw-value \"[2024-01-13 Sat]\" :year-start 2024 :month-start 1 :day-start 13 :hour-start nil :minute-start nil :year-end 2024 :month-end 1 :day-end 13 :hour-end nil :minute-end nil)))""#
     ]];
@@ -186,7 +176,6 @@ fn epsilon_planning_all_three() {
 
 #[test]
 fn epsilon_planning_with_repeater() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (cumulate 1 week)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -207,7 +196,6 @@ fn epsilon_planning_with_repeater() {
 
 #[test]
 fn epsilon_planning_with_warning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (all 3 day)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -232,7 +220,6 @@ fn epsilon_planning_with_warning() {
 
 #[test]
 fn epsilon_property_drawer_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK property-drawer""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -250,7 +237,6 @@ fn epsilon_property_drawer_basic() {
 
 #[test]
 fn epsilon_property_drawer_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK property-drawer""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -268,7 +254,6 @@ fn epsilon_property_drawer_empty() {
 
 #[test]
 fn epsilon_property_drawer_with_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"1 2 3\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -284,7 +269,6 @@ fn epsilon_property_drawer_with_extended() {
 
 #[test]
 fn epsilon_property_drawer_custom_id() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"myid\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -300,7 +284,6 @@ fn epsilon_property_drawer_custom_id() {
 
 #[test]
 fn epsilon_property_drawer_effort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"2:30\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -320,7 +303,6 @@ fn epsilon_property_drawer_effort() {
 
 #[test]
 fn epsilon_drawer_logbook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"LOGBOOK\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -338,7 +320,6 @@ fn epsilon_drawer_logbook() {
 
 #[test]
 fn epsilon_drawer_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"MYDRAWER\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -360,7 +341,6 @@ fn epsilon_drawer_custom() {
 
 #[test]
 fn epsilon_clock_closed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (closed \"1:30\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -379,7 +359,6 @@ fn epsilon_clock_closed() {
 
 #[test]
 fn epsilon_clock_running() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK running""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -397,7 +376,6 @@ fn epsilon_clock_running() {
 
 #[test]
 fn epsilon_clock_in_logbook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -419,7 +397,6 @@ fn epsilon_clock_in_logbook() {
 
 #[test]
 fn epsilon_src_block_with_language() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"emacs-lisp\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -437,7 +414,6 @@ fn epsilon_src_block_with_language() {
 
 #[test]
 fn epsilon_src_block_with_switches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"-n -r\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -455,7 +431,6 @@ fn epsilon_src_block_with_switches() {
 
 #[test]
 fn epsilon_src_block_with_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \":results output :exports code\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -473,7 +448,6 @@ fn epsilon_src_block_with_parameters() {
 
 #[test]
 fn epsilon_quote_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -490,7 +464,6 @@ fn epsilon_quote_block() {
 
 #[test]
 fn epsilon_center_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -507,7 +480,6 @@ fn epsilon_center_block() {
 
 #[test]
 fn epsilon_example_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -524,7 +496,6 @@ fn epsilon_example_block() {
 
 #[test]
 fn epsilon_export_block_html() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"HTML\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -542,7 +513,6 @@ fn epsilon_export_block_html() {
 
 #[test]
 fn epsilon_verse_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -559,7 +529,6 @@ fn epsilon_verse_block() {
 
 #[test]
 fn epsilon_comment_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -580,7 +549,6 @@ fn epsilon_comment_block() {
 
 #[test]
 fn epsilon_list_unordered() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -598,7 +566,6 @@ fn epsilon_list_unordered() {
 
 #[test]
 fn epsilon_list_ordered() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (ordered)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -616,7 +583,6 @@ fn epsilon_list_ordered() {
 
 #[test]
 fn epsilon_list_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"tag1\" \"tag2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -637,7 +603,6 @@ fn epsilon_list_description() {
 
 #[test]
 fn epsilon_list_checkboxes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (off on trans nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -659,7 +624,6 @@ fn epsilon_list_checkboxes() {
 
 #[test]
 fn epsilon_table_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -678,7 +642,6 @@ fn epsilon_table_basic() {
 
 #[test]
 fn epsilon_table_with_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (standard rule standard)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -696,7 +659,6 @@ fn epsilon_table_with_separator() {
 
 #[test]
 fn epsilon_table_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK org""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -718,7 +680,6 @@ fn epsilon_table_type() {
 
 #[test]
 fn epsilon_link_https() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"https\" \"//orgmode.org\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -737,7 +698,6 @@ fn epsilon_link_https() {
 
 #[test]
 fn epsilon_link_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"file\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -755,7 +715,6 @@ fn epsilon_link_file() {
 
 #[test]
 fn epsilon_link_id() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"id\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -773,7 +732,6 @@ fn epsilon_link_id() {
 
 #[test]
 fn epsilon_link_custom_id() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"custom-id\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -791,7 +749,6 @@ fn epsilon_link_custom_id() {
 
 #[test]
 fn epsilon_link_plain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -813,7 +770,6 @@ fn epsilon_link_plain() {
 
 #[test]
 fn epsilon_timestamp_active() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK active""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -831,7 +787,6 @@ fn epsilon_timestamp_active() {
 
 #[test]
 fn epsilon_timestamp_inactive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK inactive""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -849,7 +804,6 @@ fn epsilon_timestamp_inactive() {
 
 #[test]
 fn epsilon_timestamp_with_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (14 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -868,7 +822,6 @@ fn epsilon_timestamp_with_time() {
 
 #[test]
 fn epsilon_timestamp_active_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (active-range 2024 2024)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -888,7 +841,6 @@ fn epsilon_timestamp_active_range() {
 
 #[test]
 fn epsilon_timestamp_timerange() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (14 30 15 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -909,7 +861,6 @@ fn epsilon_timestamp_timerange() {
 
 #[test]
 fn epsilon_timestamp_with_repeater() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (cumulate 1 week)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -929,7 +880,6 @@ fn epsilon_timestamp_with_repeater() {
 
 #[test]
 fn epsilon_timestamp_with_warning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (all 3 day)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -949,7 +899,6 @@ fn epsilon_timestamp_with_warning() {
 
 #[test]
 fn epsilon_timestamp_diary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK diary""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -971,7 +920,6 @@ fn epsilon_timestamp_diary() {
 
 #[test]
 fn epsilon_entity_alpha() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"alpha\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -989,7 +937,6 @@ fn epsilon_entity_alpha() {
 
 #[test]
 fn epsilon_entity_beta() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"beta\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1007,7 +954,6 @@ fn epsilon_entity_beta() {
 
 #[test]
 fn epsilon_entity_with_braces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1029,7 +975,6 @@ fn epsilon_entity_with_braces() {
 
 #[test]
 fn epsilon_latex_fragment_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1047,7 +992,6 @@ fn epsilon_latex_fragment_inline() {
 
 #[test]
 fn epsilon_latex_fragment_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1065,7 +1009,6 @@ fn epsilon_latex_fragment_display() {
 
 #[test]
 fn epsilon_latex_environment_equation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1087,7 +1030,6 @@ fn epsilon_latex_environment_equation() {
 
 #[test]
 fn epsilon_footnote_standard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1105,7 +1047,6 @@ fn epsilon_footnote_standard() {
 
 #[test]
 fn epsilon_footnote_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (inline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1123,7 +1064,6 @@ fn epsilon_footnote_inline() {
 
 #[test]
 fn epsilon_footnote_anonymous() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (inline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1145,7 +1085,6 @@ fn epsilon_footnote_anonymous() {
 
 #[test]
 fn epsilon_target_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1163,7 +1102,6 @@ fn epsilon_target_basic() {
 
 #[test]
 fn epsilon_radio_target() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1185,7 +1123,6 @@ fn epsilon_radio_target() {
 
 #[test]
 fn epsilon_statistics_cookie_fraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"[1/3]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1203,7 +1140,6 @@ fn epsilon_statistics_cookie_fraction() {
 
 #[test]
 fn epsilon_statistics_cookie_percent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"[50%]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1225,7 +1161,6 @@ fn epsilon_statistics_cookie_percent() {
 
 #[test]
 fn epsilon_macro_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1243,7 +1178,6 @@ fn epsilon_macro_basic() {
 
 #[test]
 fn epsilon_macro_with_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"{{{test(arg1,arg2)}}}\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1265,7 +1199,6 @@ fn epsilon_macro_with_args() {
 
 #[test]
 fn epsilon_export_snippet_html() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"html\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1283,7 +1216,6 @@ fn epsilon_export_snippet_html() {
 
 #[test]
 fn epsilon_export_snippet_latex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"latex\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1305,7 +1237,6 @@ fn epsilon_export_snippet_latex() {
 
 #[test]
 fn epsilon_inlinetask_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"TODO\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1329,7 +1260,6 @@ fn epsilon_inlinetask_basic() {
 
 #[test]
 fn epsilon_diary_sexp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1351,7 +1281,6 @@ fn epsilon_diary_sexp_basic() {
 
 #[test]
 fn epsilon_horizontal_rule_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1373,7 +1302,6 @@ fn epsilon_horizontal_rule_basic() {
 
 #[test]
 fn epsilon_line_break_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

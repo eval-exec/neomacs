@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_f7_display_metrics_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (80 25 nil nil 1 3 0 nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_f7_display_metrics_batch() {
 
 #[test]
 fn div_f7_fontset_and_default_font() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1 \"-*-*-*-*-*-*-*-*-*-*-*-*-fontset-default\" unspecified \"default\" 1)""#
     ]];
@@ -49,7 +46,6 @@ fn div_f7_fontset_and_default_font() {
 
 #[test]
 fn div_f7_face_box_underline_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil bold italic t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -68,7 +64,6 @@ fn div_f7_face_box_underline_attributes() {
 
 #[test]
 fn div_f7_image_type_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function image-types)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -86,7 +81,6 @@ fn div_f7_image_type_availability() {
 
 #[test]
 fn div_f7_x_display_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error error error error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -101,7 +95,6 @@ fn div_f7_x_display_introspection() {
 
 #[test]
 fn div_f7_category_table_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t category-table \"ASCII\\nASCII graphic characters 32-126 (ISO646 IRV:1983[4/0])\" \"a\" nil)""#
     ]];

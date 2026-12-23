@@ -4,7 +4,7 @@
 //! tab/control chars, emoji, variation selectors, and integration with
 //! string-width for alignment and padding calculations.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
 // char-width across the full ASCII range and special categories
@@ -12,8 +12,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn oracle_prop_char_width_ascii_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test char-width on printable ASCII, space, digits, letters,
     // punctuation, and verify consistency with string-width of single-char strings.
     let form = r#"(let ((results nil))
@@ -50,8 +48,6 @@ fn oracle_prop_char_width_ascii_exhaustive() {
 
 #[test]
 fn oracle_prop_char_width_cjk_wide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CJK Unified Ideographs, Hiragana, Katakana, Hangul Syllables,
     // fullwidth Latin, and other East Asian wide characters.
     let form = r#"(list
@@ -94,8 +90,6 @@ fn oracle_prop_char_width_cjk_wide() {
 
 #[test]
 fn oracle_prop_char_width_combining_marks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Combining characters take no additional column space.
     // Test combining accents, diacritics, and verify string-width behavior.
     let form = r#"(list
@@ -134,8 +128,6 @@ fn oracle_prop_char_width_combining_marks() {
 
 #[test]
 fn oracle_prop_char_width_control_and_tab() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Control chars (0-31, 127) have special display widths.
     // Tab width depends on tab-width variable. Test both char-width and string-width.
     let form = r#"(list
@@ -182,8 +174,6 @@ fn oracle_prop_char_width_control_and_tab() {
 
 #[test]
 fn oracle_prop_char_width_emoji_variation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Emoji can be narrow or wide depending on Unicode properties.
     // Variation selectors (U+FE00-U+FE0F) have width 0.
     let form = r#"(list
@@ -217,8 +207,6 @@ fn oracle_prop_char_width_emoji_variation() {
 
 #[test]
 fn oracle_prop_char_width_truncation_algorithm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a display-width-aware truncation function that uses char-width
     // per character, handles CJK, combining marks, and partial-width edge cases.
     let form = r#"(progn
@@ -312,8 +300,6 @@ fn oracle_prop_char_width_truncation_algorithm() {
 
 #[test]
 fn oracle_prop_char_width_word_wrap_ascii_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = char_width_word_wrap_form(r#"(funcall 'neovm--cw-wrap "hello world foo bar" 10)"#);
     let expect = expect_test::expect![[r#""OK (\" hello\" \"dlrow foo\" \"rab\")""#]];
     crate::common::assert_oracle_parity_expect(&form, expect);
@@ -395,8 +381,6 @@ fn char_width_word_wrap_form(body: &str) -> String {
 
 #[test]
 fn oracle_prop_char_width_word_wrap_cjk_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = char_width_word_wrap_form(
         r#"(funcall 'neovm--cw-wrap "\u4e16\u754c\u4f60\u597d\u4e2d\u6587\u6d4b\u8bd5" 6)"#,
     );
@@ -406,8 +390,6 @@ fn oracle_prop_char_width_word_wrap_cjk_case() {
 
 #[test]
 fn oracle_prop_char_width_word_wrap_mixed_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = char_width_word_wrap_form(
         r#"(funcall 'neovm--cw-wrap "Hi\u4e16\u754cWorld\u4f60\u597d" 8)"#,
     );
@@ -417,8 +399,6 @@ fn oracle_prop_char_width_word_wrap_mixed_case() {
 
 #[test]
 fn oracle_prop_char_width_word_wrap_long_word_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = char_width_word_wrap_form(r#"(funcall 'neovm--cw-wrap "abcdefghij" 5)"#);
     let expect = expect_test::expect![[r#""OK (\"jihgfedcba\")""#]];
     crate::common::assert_oracle_parity_expect(&form, expect);
@@ -426,8 +406,6 @@ fn oracle_prop_char_width_word_wrap_long_word_case() {
 
 #[test]
 fn oracle_prop_char_width_word_wrap_empty_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = char_width_word_wrap_form(r#"(funcall 'neovm--cw-wrap "" 10)"#);
     let expect = expect_test::expect![r#""OK nil""#];
     crate::common::assert_oracle_parity_expect(&form, expect);
@@ -435,8 +413,6 @@ fn oracle_prop_char_width_word_wrap_empty_case() {
 
 #[test]
 fn oracle_prop_char_width_word_wrap_width_bound_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = char_width_word_wrap_form(
         r#"(let ((lines (funcall 'neovm--cw-wrap "The \u4e16\u754c is \u7f8e\u4e3d" 8))
          (all-ok t))
@@ -455,8 +431,6 @@ fn oracle_prop_char_width_word_wrap_width_bound_case() {
 
 #[test]
 fn oracle_prop_char_width_halfwidth_fullwidth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare halfwidth vs fullwidth forms, halfwidth Katakana,
     // and build a width-class categorizer.
     let form = r#"(progn

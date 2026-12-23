@@ -1,10 +1,8 @@
 /// Batch 534: record, type-of, cl-struct, cl-typep deep probes.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx534_record_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t test-type 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r (record 'test-type 1 2 3)))
@@ -16,7 +14,6 @@ fn div_cx534_record_basic() {
 
 #[test]
 fn div_cx534_record_aref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (aref-test a c)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r (record 'aref-test 'a 'b 'c)))
@@ -28,7 +25,6 @@ fn div_cx534_record_aref() {
 
 #[test]
 fn div_cx534_record_aset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 99""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r (record 'aset-test 1 2 3)))
@@ -41,7 +37,6 @@ fn div_cx534_record_aset() {
 
 #[test]
 fn div_cx534_type_of_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (type-of 42) (type-of 3.14) (type-of 1/3) (type-of most-positive-fixnum))
@@ -52,7 +47,6 @@ fn div_cx534_type_of_numbers() {
 
 #[test]
 fn div_cx534_type_of_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (string cons vector symbol)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (type-of "hello") (type-of '(1 2)) (type-of [1 2]) (type-of nil))
@@ -63,7 +57,6 @@ fn div_cx534_type_of_types() {
 
 #[test]
 fn div_cx534_cl_typep_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-typep)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (cl-typep 42 'integer) (cl-typep "a" 'string) (cl-typep 3.14 'float))
@@ -74,7 +67,6 @@ fn div_cx534_cl_typep_check() {
 
 #[test]
 fn div_cx534_cl_typep_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-typep)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (cl-typep '(1 2) 'list) (cl-typep [1 2] 'vector) (cl-typep "abc" 'sequence))
@@ -85,7 +77,6 @@ fn div_cx534_cl_typep_sequence() {
 
 #[test]
 fn div_cx534_cl_typep_number() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-typep)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (cl-typep 42 'number) (cl-typep 42 'fixnum) (cl-typep (expt 2 100) 'bignum))
@@ -96,7 +87,6 @@ fn div_cx534_cl_typep_number() {
 
 #[test]
 fn div_cx534_cl_struct_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -110,7 +100,6 @@ fn div_cx534_cl_struct_type() {
 
 #[test]
 fn div_cx534_cl_struct_constructor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -125,7 +114,6 @@ fn div_cx534_cl_struct_constructor() {
 
 #[test]
 fn div_cx534_record_typeof_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (buffer window frame)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (type-of (current-buffer))
@@ -138,7 +126,6 @@ fn div_cx534_record_typeof_deep() {
 
 #[test]
 fn div_cx534_cl_typep_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -151,7 +138,6 @@ fn div_cx534_cl_typep_struct() {
 
 #[test]
 fn div_cx534_record_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r1 (record 'copy 1 2 3)))
@@ -165,7 +151,6 @@ fn div_cx534_record_copy() {
 
 #[test]
 fn div_cx534_cl_struct_copier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -181,7 +166,6 @@ fn div_cx534_cl_struct_copier() {
 
 #[test]
 fn div_cx534_record_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r1 (record 'type1 1))

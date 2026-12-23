@@ -2,11 +2,9 @@
 //! `page` / `newsticker` / `eww` rendering hooks.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx134_outline_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx134_outline_mode_availability() {
 
 #[test]
 fn div_cx134_outline_basic_hide_reveal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* Top\\n** Sub1\\n** Sub2\\n*** SubSub1\\n* Second\\nbody\\n\" \"* Top\\n** Sub1\\n** Sub2\\n*** SubSub1\\n* Second\\nbody\\n\" ((outline . t) t))""#
     ]];
@@ -49,7 +46,6 @@ fn div_cx134_outline_basic_hide_reveal() {
 
 #[test]
 fn div_cx134_outline_visible_only_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* Top\\nhidden body 1\\n* Second\\nhidden body 2\\n\" \"* Top\\nhidden body 1\\n* Second\\nhidden body 2\\n\")""#
     ]];
@@ -72,7 +68,6 @@ fn div_cx134_outline_visible_only_substring() {
 
 #[test]
 fn div_cx134_allout_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -90,7 +85,6 @@ fn div_cx134_allout_availability() {
 
 #[test]
 fn div_cx134_foldout_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +100,6 @@ fn div_cx134_foldout_availability() {
 
 #[test]
 fn div_cx134_hideif_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +116,6 @@ fn div_cx134_hideif_availability() {
 
 #[test]
 fn div_cx134_page_delimiter_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"^\\f\" 17 33 17 112)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -144,7 +136,6 @@ fn div_cx134_page_delimiter_navigation() {
 
 #[test]
 fn div_cx134_outline_promote_demote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +158,6 @@ fn div_cx134_outline_promote_demote() {
 
 #[test]
 fn div_cx134_newsticker_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -184,7 +174,6 @@ fn div_cx134_newsticker_availability() {
 
 #[test]
 fn div_cx134_outline_next_prev_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (14 28 14 14)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -207,7 +196,6 @@ fn div_cx134_outline_next_prev_heading() {
 
 #[test]
 fn div_cx134_eww_render_hook_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -225,7 +213,6 @@ fn div_cx134_eww_render_hook_availability() {
 
 #[test]
 fn div_cx134_outline_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored outline-before-first-heading)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

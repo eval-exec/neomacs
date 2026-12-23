@@ -2,11 +2,9 @@
 //! read-event / read-char-exclusive / unread-command-events interplay.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx113_unread_command_events_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (97 98 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -23,7 +21,6 @@ fn div_cx113_unread_command_events_basic() {
 
 #[test]
 fn div_cx113_this_command_and_last_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -39,7 +36,6 @@ fn div_cx113_this_command_and_last_command() {
 
 #[test]
 fn div_cx113_read_key_sequence_with_kbd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\u{18}\u{6}\" \"C-x C-f\" 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +53,6 @@ fn div_cx113_read_key_sequence_with_kbd() {
 
 #[test]
 fn div_cx113_event_start_and_posn_decomposition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx113_event_start_and_posn_decomposition() {
 
 #[test]
 fn div_cx113_kbd_parse_special_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"RET\" \"RET\" 1) (\"TAB\" \"TAB\" 1) (\"ESC\" \"ESC\" 1) (\"DEL\" \"DEL\" 1) (\"SPC\" \"SPC\" 1) (\"NUL\" \"C-@\" 1) (\"<f1>\" \"<f1>\" 1) (\"<f12>\" \"<f12>\" 1) (\"<home>\" \"<home>\" 1) (\"<end>\" \"<end>\" 1) (\"<prior>\" \"<prior>\" 1) (\"<next>\" \"<next>\" 1) (\"<up>\" \"<up>\" 1) (\"<down>\" \"<down>\" 1) (\"<left>\" \"<left>\" 1) (\"<right>\" \"<right>\" 1) (\"C-M-a\" \"C-M-a\" 1) (\"M-x\" \"M-x\" 1) (\"C-c C-c\" \"C-c C-c\" 2) (\"C-u M-x\" \"C-u M-x\" 2))""#
     ]];
@@ -101,7 +95,6 @@ fn div_cx113_kbd_parse_special_keys() {
 
 #[test]
 fn div_cx113_recent_keys_and_key_history() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +110,6 @@ fn div_cx113_recent_keys_and_key_history() {
 
 #[test]
 fn div_cx113_input_method_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +126,6 @@ fn div_cx113_input_method_predicate() {
 
 #[test]
 fn div_cx113_translate_key_via_key_translation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([24] nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -151,7 +142,6 @@ fn div_cx113_translate_key_via_key_translation() {
 
 #[test]
 fn div_cx113_recursive_minibuffer_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -166,7 +156,6 @@ fn div_cx113_recursive_minibuffer_depth() {
 
 #[test]
 fn div_cx113_input_method_activate_deactivate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +172,6 @@ fn div_cx113_input_method_activate_deactivate() {
 
 #[test]
 fn div_cx113_mouse_position_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -203,7 +191,6 @@ fn div_cx113_mouse_position_query() {
 
 #[test]
 fn div_cx113_set_transient_map_and_overriding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-cx113-cmd t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -221,7 +208,6 @@ fn div_cx113_set_transient_map_and_overriding() {
 
 #[test]
 fn div_cx113_input_event_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

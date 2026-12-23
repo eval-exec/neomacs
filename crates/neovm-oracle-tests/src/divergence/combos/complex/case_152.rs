@@ -2,11 +2,9 @@
 //! listing, marking, deletion, compression, recursive operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx152_dired_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx152_dired_availability() {
 
 #[test]
 fn div_cx152_dired_listing_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"alpha.txt\" \"beta.dat\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx152_dired_listing_format() {
 
 #[test]
 fn div_cx152_dired_x_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx152_dired_x_availability() {
 
 #[test]
 fn div_cx152_directory_files_full_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a.txt\" \"b.txt\" \"sub\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +77,6 @@ fn div_cx152_directory_files_full_paths() {
 
 #[test]
 fn div_cx152_dired_recursive_compress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (20 (\"file.txt\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +99,6 @@ fn div_cx152_dired_recursive_compress() {
 
 #[test]
 fn div_cx152_dired_mode_buffer_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +120,6 @@ fn div_cx152_dired_mode_buffer_creation() {
 
 #[test]
 fn div_cx152_dired_filename_quoting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"file with spaces.txt\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +141,6 @@ fn div_cx152_dired_filename_quoting() {
 
 #[test]
 fn div_cx152_dired_sort_by_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -166,7 +157,6 @@ fn div_cx152_dired_sort_by_various() {
 
 #[test]
 fn div_cx152_dired_create_directory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +173,6 @@ fn div_cx152_dired_create_directory() {
 
 #[test]
 fn div_cx152_dired_writable_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -202,7 +191,6 @@ fn div_cx152_dired_writable_check() {
 
 #[test]
 fn div_cx152_dired_recursive_find() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 (\"a.txt\" \"b.txt\" \"c.txt\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -227,7 +215,6 @@ fn div_cx152_dired_recursive_find() {
 
 #[test]
 fn div_cx152_dired_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

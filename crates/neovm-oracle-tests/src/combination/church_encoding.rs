@@ -4,8 +4,6 @@
 //! cdr), Church-to-integer conversion, predecessor (Kleene's method),
 //! and Church list operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_church_encoding_numerals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* (;; Church numeral 0: apply f zero times
            (c0 (lambda (f) (lambda (x) x)))
            ;; Successor: given n, apply f one more time
@@ -66,8 +62,6 @@ fn oracle_prop_church_encoding_numerals() {
 
 #[test]
 fn oracle_prop_church_encoding_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((c0 (lambda (f) (lambda (x) x)))
            (succ (lambda (n) (lambda (f) (lambda (x) (funcall f (funcall (funcall n f) x))))))
            (to-int (lambda (n) (funcall (funcall n #'1+) 0)))
@@ -122,8 +116,6 @@ fn oracle_prop_church_encoding_arithmetic() {
 
 #[test]
 fn oracle_prop_church_encoding_booleans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* (;; Church true: select first
            (ctrue  (lambda (a) (lambda (b) a)))
            ;; Church false: select second
@@ -189,8 +181,6 @@ fn oracle_prop_church_encoding_booleans() {
 
 #[test]
 fn oracle_prop_church_encoding_pairs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((ctrue  (lambda (a) (lambda (b) a)))
            (cfalse (lambda (a) (lambda (b) b)))
            ;; Church pair: store two values, select with a boolean
@@ -242,8 +232,6 @@ fn oracle_prop_church_encoding_pairs() {
 
 #[test]
 fn oracle_prop_church_encoding_predecessor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Predecessor is the famously tricky Church encoding operation.
     // Uses the pair trick: start with (0,0), apply n times: (snd, succ(snd)),
     // then take fst. This gives pred(n) = n-1, with pred(0) = 0.
@@ -313,8 +301,6 @@ fn oracle_prop_church_encoding_predecessor() {
 
 #[test]
 fn oracle_prop_church_encoding_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church lists (Scott encoding): a list is a function that takes
     // two args (for cons and nil cases) and selects the appropriate one.
     let form = r#"(let* ((ctrue  (lambda (a) (lambda (b) a)))
@@ -433,8 +419,6 @@ fn oracle_prop_church_encoding_lists() {
 
 #[test]
 fn oracle_prop_church_encoding_comparisons() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((c0 (lambda (f) (lambda (x) x)))
            (succ (lambda (n) (lambda (f) (lambda (x) (funcall f (funcall (funcall n f) x))))))
            (to-int (lambda (n) (funcall (funcall n #'1+) 0)))
@@ -513,8 +497,6 @@ fn oracle_prop_church_encoding_comparisons() {
 
 #[test]
 fn oracle_prop_church_encoding_roundtrip_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that Church arithmetic identities hold for a range of values
     let form = r#"(let* ((c0 (lambda (f) (lambda (x) x)))
            (succ (lambda (n) (lambda (f) (lambda (x) (funcall f (funcall (funcall n f) x))))))

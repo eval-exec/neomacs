@@ -2,12 +2,9 @@
 //! Tests complex multi-buffer interactions with buffer-local variables.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_buflocal_multi_buffer_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +75,6 @@ fn combo_buflocal_multi_buffer_marker_overlay_undo() {
 
 #[test]
 fn combo_buflocal_multi_buffer_narrow_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -140,8 +135,6 @@ fn combo_buflocal_multi_buffer_narrow_overlay() {
 
 #[test]
 fn combo_buflocal_multi_buffer_clone_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable c1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -193,8 +186,6 @@ fn combo_buflocal_multi_buffer_clone_undo() {
 
 #[test]
 fn combo_buflocal_multi_buffer_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -261,8 +252,6 @@ fn combo_buflocal_multi_buffer_replace_undo() {
 
 #[test]
 fn combo_buflocal_multi_buffer_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

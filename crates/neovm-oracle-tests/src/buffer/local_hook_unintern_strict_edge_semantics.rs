@@ -1,14 +1,12 @@
 //! Oracle parity for other-buffer, buffer-local-value, unintern, run-hook-wrapped.
 //! GNU src/buffer.c, src/lread.c, src/eval.c.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 // --- other-buffer ---
 
 #[test]
 fn oracle_other_buffer_no_args_returns_live_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(buffer-live-p (other-buffer))"#, expect);
@@ -17,7 +15,6 @@ fn oracle_other_buffer_no_args_returns_live_buffer() {
 
 #[test]
 fn oracle_other_buffer_no_args_returns_bufferp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(bufferp (other-buffer))"#, expect);
     assert_ok_eq("t", &o, &n);
@@ -25,7 +22,6 @@ fn oracle_other_buffer_no_args_returns_bufferp() {
 
 #[test]
 fn oracle_other_buffer_exclude_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(buffer-live-p (other-buffer (current-buffer)))"#,
@@ -36,7 +32,6 @@ fn oracle_other_buffer_exclude_current() {
 
 #[test]
 fn oracle_other_buffer_returns_different_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(not (eq (current-buffer) (other-buffer (current-buffer))))"#,
@@ -49,7 +44,6 @@ fn oracle_other_buffer_returns_different_buffer() {
 
 #[test]
 fn oracle_buffer_local_value_global_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 123""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (setq blv-test-var 123) (buffer-local-value 'blv-test-var (current-buffer)))"#,
@@ -60,7 +54,6 @@ fn oracle_buffer_local_value_global_var() {
 
 #[test]
 fn oracle_buffer_local_value_nil_buffer_signals_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"wrong-type-argument\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case err (progn (buffer-local-value 'x nil) nil) (error (symbol-name (car err))))"#,
@@ -74,7 +67,6 @@ fn oracle_buffer_local_value_nil_buffer_signals_error() {
 
 #[test]
 fn oracle_unintern_nonexistent_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(unintern "nonexistent-sym-xyz-123" obarray)"#,
@@ -85,7 +77,6 @@ fn oracle_unintern_nonexistent_returns_nil() {
 
 #[test]
 fn oracle_unintern_existing_returns_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (intern "test-sym-to-unintern-42") (unintern "test-sym-to-unintern-42" obarray))"#,
@@ -96,7 +87,6 @@ fn oracle_unintern_existing_returns_t() {
 
 #[test]
 fn oracle_unintern_with_symbol_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (intern "sym-for-unintern-via-sym") (unintern 'sym-for-unintern-via-sym obarray))"#,
@@ -107,7 +97,6 @@ fn oracle_unintern_with_symbol_arg() {
 
 #[test]
 fn oracle_unintern_removes_from_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (intern "unintern-rm-test") (unintern "unintern-rm-test" obarray) (intern-soft "unintern-rm-test"))"#,
@@ -121,7 +110,6 @@ fn oracle_unintern_removes_from_obarray() {
 
 #[test]
 fn oracle_run_hook_wrapped_empty_hook_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(run-hook-wrapped 'undefined-hook-xyz (lambda (f) f))"#,

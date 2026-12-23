@@ -1,12 +1,9 @@
 //! Divergence tests: byte-compile, byte-optimize, disassemble deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_byte_compile_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -21,8 +18,6 @@ fn divergence_byte_compile_functions() {
 
 #[test]
 fn divergence_byte_optimize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -36,8 +31,6 @@ fn divergence_byte_optimize() {
 
 #[test]
 fn divergence_disassemble() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -51,8 +44,6 @@ fn divergence_disassemble() {
 
 #[test]
 fn divergence_byte_compile_warn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -66,8 +57,6 @@ fn divergence_byte_compile_warn() {
 
 #[test]
 fn divergence_byte_compile_macroexpand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -81,8 +70,6 @@ fn divergence_byte_compile_macroexpand() {
 
 #[test]
 fn divergence_byte_compile_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -96,8 +83,6 @@ fn divergence_byte_compile_inline() {
 
 #[test]
 fn divergence_compiled_function_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -111,8 +96,6 @@ fn divergence_compiled_function_p() {
 
 #[test]
 fn divergence_byte_compile_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -126,8 +109,6 @@ fn divergence_byte_compile_dynamic() {
 
 #[test]
 fn divergence_byte_stack_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable byte-code-meter)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -141,8 +122,6 @@ fn divergence_byte_stack_ops() {
 
 #[test]
 fn divergence_byte_out_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

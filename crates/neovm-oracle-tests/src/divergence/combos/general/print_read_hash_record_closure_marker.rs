@@ -7,12 +7,9 @@
 //! to expose subtle divergences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_print_read_hash_table_marker_overlay_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil (1 2 3) ((1 2) (3 4)) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -44,8 +41,6 @@ fn combo_print_read_hash_table_marker_overlay_roundtrip() {
 
 #[test]
 fn combo_print_read_record_closure_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t my-tag (x y z) (1 2 3) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -70,8 +65,6 @@ fn combo_print_read_record_closure_roundtrip() {
 
 #[test]
 fn combo_print_read_circular_structure_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -90,8 +83,6 @@ fn combo_print_read_circular_structure_marker() {
 
 #[test]
 fn combo_print_read_hash_table_nested_with_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -110,8 +101,6 @@ fn combo_print_read_hash_table_nested_with_symbols() {
 
 #[test]
 fn combo_print_read_vector_with_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 1 \"hello\" sym (a b) [x y z])""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -130,8 +119,6 @@ fn combo_print_read_vector_with_text_properties() {
 
 #[test]
 fn combo_print_read_bool_vector_special_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 5 t nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -151,8 +138,6 @@ fn combo_print_read_bool_vector_special_syntax() {
 
 #[test]
 fn combo_print_read_char_table_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -173,8 +158,6 @@ fn combo_print_read_char_table_roundtrip() {
 
 #[test]
 fn combo_print_read_overlapping_hash_obarray_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

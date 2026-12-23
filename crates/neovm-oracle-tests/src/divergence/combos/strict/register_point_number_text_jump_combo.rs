@@ -4,11 +4,8 @@
 //! marker position retrieval (avoids printing raw marker objects).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_register_point_number_string_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "hello world")
@@ -33,7 +30,6 @@ fn div_v8_register_point_number_string_text() {
 
 #[test]
 fn div_v8_register_increment_window_config_rect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789ABCDEFGHIJ")
@@ -54,7 +50,6 @@ fn div_v8_register_increment_window_config_rect() {
 
 #[test]
 fn div_v8_register_kbd_insert_register_named() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (set-register ?i "inserted text")

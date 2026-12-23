@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo85_call_org_links_delete_glue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ol)
@@ -14,7 +13,6 @@ fn combo85_call_org_links_delete_glue() {
 }
 #[test]
 fn combo85_call_org_insert_date() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ts-count 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -26,7 +24,6 @@ fn combo85_call_org_insert_date() {
 }
 #[test]
 fn combo85_call_org_babel_go_to_header_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:goto-fbound t :previous-fbound t :next-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -38,7 +35,6 @@ fn combo85_call_org_babel_go_to_header_arg() {
 }
 #[test]
 fn combo85_call_org_property_action() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:A \"10\") (:B \"20\") (:sum 30))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -51,7 +47,6 @@ fn combo85_call_org_property_action() {
 }
 #[test]
 fn combo85_call_org_table_sum_all_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p \"a\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -65,7 +60,6 @@ fn combo85_call_org_table_sum_all_variants() {
 }
 #[test]
 fn combo85_call_org_sort_entries_by_todo_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (insert "* DONE Z\n* TODO A\n* TODO C\n* DONE B\n")
@@ -78,7 +72,6 @@ fn combo85_call_org_sort_entries_by_todo_key() {
 }
 #[test]
 fn combo85_call_org_self_insert_command_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:after \"aXbc\\n\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (insert "abc\n")
@@ -90,7 +83,6 @@ fn combo85_call_org_self_insert_command_effect() {
 }
 #[test]
 fn combo85_call_org_fill_paragraph_in_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:filled \"- aaaa bbbb cccc\\n  dddd eeee ffff\\n  gggg hhhh\\n\"))""#
     ]];
@@ -104,7 +96,6 @@ fn combo85_call_org_fill_paragraph_in_list() {
 }
 #[test]
 fn combo85_call_org_increase_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:after ((1 \"A\") (3 \"B\"))))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (insert "* A\n** B\n")
@@ -118,7 +109,6 @@ fn combo85_call_org_increase_level() {
 }
 #[test]
 fn combo85_call_org_renumber_ordered_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:after \"1. first\\n3. third\\n2. second\\n\"))""#]];
     crate::common::assert_oracle_parity_expect(

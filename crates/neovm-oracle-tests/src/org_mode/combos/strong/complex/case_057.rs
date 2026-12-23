@@ -7,11 +7,10 @@
 //! org-toggle-* display state, org-paste-subtree with level adjust,
 //! and org-meta-return context-dependent heading insertion.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo57_sparse_tree_date_tag_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:match-work+urgent (\"A\" \"B\" \"C\")) (:match-work-or-home (\"A\" \"A1\" \"B\" \"C\")) (:date-match (\"A\" \"B\" \"C\")))""#
     ]];
@@ -43,7 +42,6 @@ fn combo57_sparse_tree_date_tag_combo() {
 
 #[test]
 fn combo57_clock_report_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:clocktable-created t) (:tables 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -71,7 +69,6 @@ fn combo57_clock_report_simple() {
 
 #[test]
 fn combo57_todo_custom_sequence_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init \"TODO\") (:1 #(\"DONE\" 0 4 (org-todo-head \"TODO\"))) (:2 nil) (:3-right #(\"TODO\" 0 4 (org-todo-head \"TODO\"))) (:cycle-states (#(\"DONE\" 0 4 (org-todo-head \"TODO\")) nil #(\"TODO\" 0 4 (org-todo-head \"TODO\")))))""#
     ]];
@@ -105,7 +102,6 @@ fn combo57_todo_custom_sequence_cycle() {
 
 #[test]
 fn combo57_babel_exports_both_results_code() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (3 \"output text\" (1 2) (:exports-values (\":results value :exports both\" \":results output :exports results\" \":results value :exports code\")) (:result-count 0))""#
     ]];
@@ -138,7 +134,6 @@ fn combo57_babel_exports_both_results_code() {
 
 #[test]
 fn combo57_export_subtree_body_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -168,7 +163,6 @@ fn combo57_export_subtree_body_only() {
 
 #[test]
 fn combo57_element_cache_repeated_parse_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:t1-headlines 2) (:t2-headlines 3) (:t3-headlines 4) (:t3-levels (1 1 1 2)) (:at-bob headline) (:at-eob paragraph))""#
     ]];
@@ -207,7 +201,6 @@ fn combo57_element_cache_repeated_parse_modify() {
 
 #[test]
 fn combo57_paste_subtree_level_adjust() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-paste-level1 ((1 \"A\") (2 \"A1\") (1 \"B\") (1 \"A1\"))) (:after-paste-level2 ((1 \"A\") (2 \"B\") (2 \"A1\") (1 \"B\") (1 \"A1\"))) (:buffer \"* A\\n** B\\n** A1\\nBody A1.\\n* B\\n* A1\\nBody A1.\\n\"))""#
     ]];
@@ -248,7 +241,6 @@ fn combo57_paste_subtree_level_adjust() {
 
 #[test]
 fn combo57_meta_return_context_dependent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-heading (\"New Heading\" \"Heading\")) (:after-item (\"\" \"\" \"\")) (:buffer \"* New Heading\\n* Heading\\n- new item\\n- item1\\n- item2\\n\"))""#
     ]];
@@ -282,7 +274,6 @@ fn combo57_meta_return_context_dependent() {
 
 #[test]
 fn combo57_toggle_checkbox_nested_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"[-] Parent\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -318,7 +309,6 @@ fn combo57_toggle_checkbox_nested_deep() {
 
 #[test]
 fn combo57_property_drawer_duplicate_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:A-value \"2\") (:B-value \"3\") (:A-after-put \"2\") (:all-keys (\"CATEGORY\")))""#
     ]];

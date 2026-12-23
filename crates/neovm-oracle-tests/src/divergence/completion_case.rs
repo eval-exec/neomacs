@@ -6,11 +6,9 @@
 //! across several ignore-case scenarios.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_ccase_prefix_upper_input_lower_candidates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"ab\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_ccase_prefix_upper_input_lower_candidates() {
 
 #[test]
 fn div_ccase_prefix_lower_input_upper_candidates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"AB\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -34,7 +31,6 @@ fn div_ccase_prefix_lower_input_upper_candidates() {
 
 #[test]
 fn div_ccase_mixed_case_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"ab\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +42,6 @@ fn div_ccase_mixed_case_input() {
 
 #[test]
 fn div_ccase_all_completions_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"apple\" \"APPLE\" \"apricot\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -58,7 +53,6 @@ fn div_ccase_all_completions_case() {
 
 #[test]
 fn div_ccase_exact_match_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"abc\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -70,7 +64,6 @@ fn div_ccase_exact_match_case() {
 
 #[test]
 fn div_ccase_single_candidate_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"apple\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +75,6 @@ fn div_ccase_single_candidate_case() {
 
 #[test]
 fn div_ccase_flex_style_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -94,7 +86,6 @@ fn div_ccase_flex_style_case() {
 
 #[test]
 fn div_ccase_test_completion_ignore_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t \"FOOBAR\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +100,6 @@ fn div_ccase_test_completion_ignore_case() {
 
 #[test]
 fn div_ccase_upper_collection_diverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"BA\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +112,6 @@ fn div_ccase_upper_collection_diverse() {
 
 #[test]
 fn div_ccase_completion_pcm_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

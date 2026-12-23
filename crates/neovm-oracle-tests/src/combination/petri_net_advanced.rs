@@ -5,8 +5,6 @@
 //! P/T-invariant verification (conservation laws), and conflict detection
 //! (shared input places between transitions).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -70,8 +68,6 @@ fn pn_cleanup() -> &'static str {
 
 #[test]
 fn oracle_prop_petri_net_adv_firing_sequence_deterministic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -117,8 +113,6 @@ fn oracle_prop_petri_net_adv_firing_sequence_deterministic() {
 
 #[test]
 fn oracle_prop_petri_net_adv_reachability_bfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -198,8 +192,6 @@ fn oracle_prop_petri_net_adv_reachability_bfs() {
 
 #[test]
 fn oracle_prop_petri_net_adv_deadlock_detection_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -271,8 +263,6 @@ fn oracle_prop_petri_net_adv_deadlock_detection_comprehensive() {
 
 #[test]
 fn oracle_prop_petri_net_adv_p_invariant_verification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   (require 'cl-lib)
@@ -358,8 +348,6 @@ fn oracle_prop_petri_net_adv_p_invariant_verification() {
 
 #[test]
 fn oracle_prop_petri_net_adv_conflict_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -468,8 +456,6 @@ fn oracle_prop_petri_net_adv_conflict_detection() {
 
 #[test]
 fn oracle_prop_petri_net_adv_coverability_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -552,8 +538,6 @@ fn oracle_prop_petri_net_adv_coverability_check() {
 
 #[test]
 fn oracle_prop_petri_net_adv_boundedness_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -633,8 +617,6 @@ fn oracle_prop_petri_net_adv_boundedness_check() {
 
 #[test]
 fn oracle_prop_petri_net_adv_chemical_reaction_network() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -712,8 +694,6 @@ fn oracle_prop_petri_net_adv_chemical_reaction_network() {
 
 #[test]
 fn oracle_prop_petri_net_adv_liveness_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -785,8 +765,6 @@ fn oracle_prop_petri_net_adv_liveness_analysis() {
 
 #[test]
 fn oracle_prop_petri_net_adv_concurrent_interleaving() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}
@@ -854,8 +832,6 @@ fn oracle_prop_petri_net_adv_concurrent_interleaving() {
 
 #[test]
 fn oracle_prop_petri_net_adv_state_space_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {defs}

@@ -3,8 +3,6 @@
 //! Tests stack with min/max tracking, deque, ordered map (BST),
 //! multimap, circular buffer with iterator, and immutable persistent lists.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_adt_min_max_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each stack frame stores (value . (current-min . current-max))
     let form = r#"(progn
   (fset 'neovm--adt-mms-push
@@ -77,8 +73,6 @@ fn oracle_prop_adt_min_max_stack() {
 
 #[test]
 fn oracle_prop_adt_deque() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Deque as (front-list . rear-list) with lazy transfer
     let form = r#"(progn
   (fset 'neovm--adt-dq-make (lambda () (cons nil nil)))
@@ -165,8 +159,6 @@ fn oracle_prop_adt_deque() {
 
 #[test]
 fn oracle_prop_adt_bst_ordered_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BST node: (key value left right)
     let form = r#"(progn
   (fset 'neovm--adt-bst-insert
@@ -276,8 +268,6 @@ fn oracle_prop_adt_bst_ordered_map() {
 
 #[test]
 fn oracle_prop_adt_multimap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multimap using hash table where each value is a list
     let form = r#"(progn
   (fset 'neovm--adt-mm-make
@@ -356,8 +346,6 @@ fn oracle_prop_adt_multimap() {
 
 #[test]
 fn oracle_prop_adt_circular_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Circular buffer: (vector write-idx count capacity)
     let form = r#"(progn
   (fset 'neovm--adt-cb-make
@@ -433,8 +421,6 @@ fn oracle_prop_adt_circular_buffer() {
 
 #[test]
 fn oracle_prop_adt_persistent_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate structural sharing: multiple "versions" of a list
     // that share common tails, simulating persistent data structures
     let form = r#"(let* (;; Base list
@@ -487,8 +473,6 @@ fn oracle_prop_adt_persistent_list() {
 
 #[test]
 fn oracle_prop_adt_union_find() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Union-Find with path compression and union by rank
     let form = r#"(progn
   (fset 'neovm--adt-uf-make
@@ -584,8 +568,6 @@ fn oracle_prop_adt_union_find() {
 
 #[test]
 fn oracle_prop_adt_interval_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple interval collection with overlap query (not a balanced tree,
     // but uses sorted insertion and scan for correctness testing).
     let form = r#"(progn

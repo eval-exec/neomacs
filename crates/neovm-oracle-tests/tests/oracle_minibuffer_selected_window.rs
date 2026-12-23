@@ -1,10 +1,8 @@
 //! Issue #560: the saved minibuffer caller must still be usable.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deleted_caller_allows_the_selected_window_fallback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((executing-kbd-macro t)
       (origin (split-window))
@@ -30,7 +28,6 @@ fn deleted_caller_allows_the_selected_window_fallback() {
 
 #[test]
 fn only_a_selected_active_minibuffer_exposes_its_caller() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((executing-kbd-macro t)
       (origin (split-window))

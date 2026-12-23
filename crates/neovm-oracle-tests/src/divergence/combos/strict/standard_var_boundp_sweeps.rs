@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_i0_isearch_search_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil t t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_i0_isearch_search_var_sweep() {
 
 #[test]
 fn div_i0_standard_hooks_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_i0_standard_hooks_sweep() {
 
 #[test]
 fn div_i0_window_scroll_functions_missing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK t
@@ -67,7 +63,6 @@ fn div_i0_window_scroll_functions_missing() {
 
 #[test]
 fn div_i0_misc_standard_vars_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t nil t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -90,7 +85,6 @@ fn div_i0_misc_standard_vars_sweep() {
 
 #[test]
 fn div_i0_face_and_display_vars_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil t nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +103,6 @@ fn div_i0_face_and_display_vars_sweep() {
 
 #[test]
 fn div_i0_coding_charset_vars_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

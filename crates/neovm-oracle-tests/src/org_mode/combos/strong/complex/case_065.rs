@@ -4,11 +4,10 @@
 //! babel with :dir header, org-element interpretation after
 //! deep content replacement, and org-mode-hook interaction.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo65_clock_report_time_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:report-created t) (:tables 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -33,7 +32,6 @@ fn combo65_clock_report_time_range() {
 
 #[test]
 fn combo65_element_deep_content_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:before-paras 1) (:after-paras 1) (:after-tables 1) (:re-paras 1) (:re-tables 1))""#
     ]];
@@ -72,7 +70,6 @@ fn combo65_element_deep_content_replacement() {
 
 #[test]
 fn combo65_export_option_toggle_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:with-toc nil) (:without-toc t) (:without-numbers 0))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -102,7 +99,6 @@ fn combo65_export_option_toggle_cycle() {
 
 #[test]
 fn combo65_agenda_sort_strategies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -131,7 +127,6 @@ fn combo65_agenda_sort_strategies() {
 
 #[test]
 fn combo65_babel_dir_header() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"ob-sh\")""#
     ]];
@@ -154,7 +149,6 @@ fn combo65_babel_dir_header() {
 
 #[test]
 fn combo65_font_lock_basic_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:font-lock-fbound t) (:fontify-fbound nil) (:fontify-like-fbound t) (:font-lock-defaults-set t))""#
     ]];
@@ -182,7 +176,6 @@ fn combo65_font_lock_basic_interaction() {
 
 #[test]
 fn combo65_babel_results_drawer_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (300 (:drawer-count 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -203,7 +196,6 @@ fn combo65_babel_results_drawer_type() {
 
 #[test]
 fn combo65_export_with_creator_and_email() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:email \"test@example.com\") (:creator-is-string t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -227,7 +219,6 @@ fn combo65_export_with_creator_and_email() {
 
 #[test]
 fn combo65_org_todo_cycle_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init \"TODO\") (:after-1 #(\"DONE\" 0 4 (org-todo-head \"TODO\"))) (:after-2 nil) (:after-right #(\"TODO\" 0 4 (org-todo-head \"TODO\"))) (:after-left nil))""#
     ]];
@@ -257,7 +248,6 @@ fn combo65_org_todo_cycle_simple() {
 
 #[test]
 fn combo65_org_show_setting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:headlines 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

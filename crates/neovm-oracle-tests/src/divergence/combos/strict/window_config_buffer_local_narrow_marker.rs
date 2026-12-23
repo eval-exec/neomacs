@@ -2,11 +2,8 @@
 //! configuration + buffer-local + narrowing + marker + save-excursion.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_combo_window_config_buffer_local_narrow_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-combo-wc*")))
   (unwind-protect
@@ -38,7 +35,6 @@ fn div_v8_combo_window_config_buffer_local_narrow_marker() {
 
 #[test]
 fn div_v8_combo_indirect_buffer_narrow_independent_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((base (generate-new-buffer " *probe-combo-ind-base*"))
        (ind (make-indirect-buffer base " *probe-combo-ind*")))
@@ -63,7 +59,6 @@ fn div_v8_combo_indirect_buffer_narrow_independent_marker() {
 
 #[test]
 fn div_v8_combo_save_excursion_restriction_match_data_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789ABCDEFGHIJ")

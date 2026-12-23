@@ -3,11 +3,8 @@
 //! fraction), case-fold + char-fold combined, and char-fold multi-char.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_char_fold_compatibility_ligature_circled_fraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'char-fold)
 (let ((pairs '(("fi" . "ﬁ") ("ff" . "ﬀ") ("1" . "①") ("2" . "②")
@@ -26,7 +23,6 @@ fn div_v8_char_fold_compatibility_ligature_circled_fraction() {
 
 #[test]
 fn div_v8_char_fold_case_fold_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'char-fold)
 (let ((case-fold-search t))
@@ -45,7 +41,6 @@ fn div_v8_char_fold_case_fold_combined() {
 
 #[test]
 fn div_v8_char_fold_table_sparse_inclusion_exclusion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'char-fold)
 (list (char-table-p char-fold-table)

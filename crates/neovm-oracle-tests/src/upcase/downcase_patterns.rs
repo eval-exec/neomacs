@@ -5,8 +5,6 @@
 //! characters, case-fold-search interaction, and combined case + string
 //! operations for real-world text processing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_upcase_downcase_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test upcase/downcase on chars (integers), empty strings, single-char
     // strings, strings with only non-alpha characters, and verify
     // idempotence: upcase(upcase(x)) == upcase(x).
@@ -62,8 +58,6 @@ fn oracle_prop_upcase_downcase_comprehensive() {
 
 #[test]
 fn oracle_prop_capitalize_complex_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // capitalize treats various non-alpha chars as word separators.
     // Test with multiple consecutive separators, leading/trailing
     // separators, digits at word start, and all-uppercase input.
@@ -120,8 +114,6 @@ fn oracle_prop_capitalize_complex_boundaries() {
 
 #[test]
 fn oracle_prop_upcase_initials_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // upcase-initials only uppercases the first letter of each word,
     // leaving all other characters exactly as they are (unlike capitalize
     // which lowercases the rest).
@@ -175,8 +167,6 @@ fn oracle_prop_upcase_initials_advanced() {
 
 #[test]
 fn oracle_prop_upcase_downcase_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test upcase-region and downcase-region on buffer regions:
     // partial region, whole buffer, overlapping with point, region
     // at buffer boundaries, and empty region.
@@ -227,8 +217,6 @@ fn oracle_prop_upcase_downcase_region() {
 
 #[test]
 fn oracle_prop_case_multibyte_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test case conversion on Latin extended, accented characters,
     // and strings mixing ASCII with multibyte characters.
     let form = r#"(list
@@ -275,8 +263,6 @@ fn oracle_prop_case_multibyte_chars() {
 
 #[test]
 fn oracle_prop_case_combined_string_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a text normalizer that combines case conversion with
     // string splitting, trimming, joining, and comparison.
     let form = r#"(progn
@@ -378,8 +364,6 @@ fn oracle_prop_case_combined_string_ops() {
 
 #[test]
 fn oracle_prop_case_fold_search_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test case-fold-search with string-match, re-search-forward, and
     // compare operations, toggling the variable.
     let form = r#"(with-temp-buffer
@@ -437,8 +421,6 @@ fn oracle_prop_case_fold_search_interaction() {
 
 #[test]
 fn oracle_prop_case_slug_generator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A URL slug generator: downcase, replace non-alnum with hyphens,
     // collapse consecutive hyphens, trim leading/trailing hyphens.
     let form = r#"(progn

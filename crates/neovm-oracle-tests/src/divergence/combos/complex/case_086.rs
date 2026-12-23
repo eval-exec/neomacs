@@ -2,11 +2,9 @@
 //! `with-eval-after-load` / `eval-after-load` semantics.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx86_require_already_loaded_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx86_require_already_loaded_returns_nil() {
 
 #[test]
 fn div_cx86_with_eval_after_load_runs_once() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // The callback and membership boolean are portable.  The raw `memq' tail
     // would only expose incidental backend inventory.
     let expect = expect_test::expect![[r#""OK ((:after-load) t)""#]];
@@ -46,7 +43,6 @@ fn div_cx86_with_eval_after_load_runs_once() {
 
 #[test]
 fn div_cx86_locate_library_for_known_libs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Suffix search pinned to ".el" so the result no longer depends on
     // whether the checkout has been byte-compiled (.elc present) — per GNU
     // lisp/subr.el `locate-library` -> `locate-file` with
@@ -74,7 +70,6 @@ fn div_cx86_locate_library_for_known_libs() {
 
 #[test]
 fn div_cx86_load_file_path_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t \"elc\" (\"cl-lib.elc\" \"cl-lib.el.gz\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -90,7 +85,6 @@ fn div_cx86_load_file_path_resolution() {
 
 #[test]
 fn div_cx86_featurep_with_subfeature() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +101,6 @@ fn div_cx86_featurep_with_subfeature() {
 
 #[test]
 fn div_cx86_provide_features_with_subfeature() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp sub1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +119,6 @@ fn div_cx86_provide_features_with_subfeature() {
 
 #[test]
 fn div_cx86_load_suffixes_and_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t (\".elc\" \".el\") (\".el\") t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +135,6 @@ fn div_cx86_load_suffixes_and_path() {
 
 #[test]
 fn div_cx86_autoload_function_definition_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t \"forward-char\" (0 . 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +153,6 @@ fn div_cx86_autoload_function_definition_form() {
 
 #[test]
 fn div_cx86_define_autoload_then_use() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((t) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -178,7 +168,6 @@ fn div_cx86_define_autoload_then_use() {
 
 #[test]
 fn div_cx86_load_history_after_require() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -197,7 +186,6 @@ fn div_cx86_load_history_after_require() {
 
 #[test]
 fn div_cx86_loaded_features_consistent_after_re_require() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Compare identity and membership invariants, not the platform-specific
     // tails returned by `memq'.
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
@@ -219,7 +207,6 @@ fn div_cx86_loaded_features_consistent_after_re_require() {
 
 #[test]
 fn div_cx86_load_features_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

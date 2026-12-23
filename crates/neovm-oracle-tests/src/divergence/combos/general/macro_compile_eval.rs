@@ -1,12 +1,9 @@
 //! Divergence tests: macro + compile-time + eval + defmacro combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_defmacro_gentemp_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 10 t 20 30 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -28,8 +25,6 @@ fn divergence_defmacro_gentemp_expansion() {
 
 #[test]
 fn divergence_macro_nested_backquote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 99 t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -49,8 +44,6 @@ fn divergence_macro_nested_backquote() {
 
 #[test]
 fn divergence_macro_expands_to_defun_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 50 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -70,8 +63,6 @@ fn divergence_macro_expands_to_defun_closure() {
 
 #[test]
 fn divergence_macro_with_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (invalid-function (closure (t) ((a b c) &rest body) (list 'let (list (list 'x (list '+ a b c))) (cons 'progn body) 'x)))""#
     ]];
@@ -91,8 +82,6 @@ fn divergence_macro_with_destructuring() {
 
 #[test]
 fn divergence_macro_recursive_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 t 6 t 100 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -112,8 +101,6 @@ fn divergence_macro_recursive_accumulate() {
 
 #[test]
 fn divergence_eval_after_macro_def() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (49 t 121 t (* 5 5) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -130,8 +117,6 @@ fn divergence_eval_after_macro_def() {
 
 #[test]
 fn divergence_macro_winds_binding_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 t 2 2 t 4 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -153,8 +138,6 @@ fn divergence_macro_winds_binding_stack() {
 
 #[test]
 fn divergence_macro_error_in_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-oddp)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -173,8 +156,6 @@ fn divergence_macro_error_in_expansion() {
 
 #[test]
 fn divergence_macro_symbol_macro_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function symbol-macrolet)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -191,8 +172,6 @@ fn divergence_macro_symbol_macro_let() {
 
 #[test]
 fn divergence_inline_function_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

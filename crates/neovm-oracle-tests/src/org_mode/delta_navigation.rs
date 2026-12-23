@@ -1,7 +1,6 @@
 //! Delta-strict combo tests for org-mode edit/navigation edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Delta: org-element with all beginning-of-line edge cases
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn delta_beginning_of_line_standard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -23,7 +21,6 @@ fn delta_beginning_of_line_standard() {
 
 #[test]
 fn delta_beginning_of_line_invisible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38,7 +35,6 @@ fn delta_beginning_of_line_invisible() {
 
 #[test]
 fn delta_beginning_of_line_special_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -56,7 +52,6 @@ fn delta_beginning_of_line_special_headline() {
 
 #[test]
 fn delta_beginning_of_line_special_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -73,7 +68,6 @@ fn delta_beginning_of_line_special_item() {
 
 #[test]
 fn delta_beginning_of_line_reversed_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -91,7 +85,6 @@ fn delta_beginning_of_line_reversed_headline() {
 
 #[test]
 fn delta_beginning_of_line_reversed_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -109,7 +102,6 @@ fn delta_beginning_of_line_reversed_item() {
 
 #[test]
 fn delta_beginning_of_line_at_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -130,7 +122,6 @@ fn delta_beginning_of_line_at_link() {
 
 #[test]
 fn delta_beginning_of_line_single_asterisk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -153,7 +144,6 @@ fn delta_beginning_of_line_single_asterisk() {
 
 #[test]
 fn delta_end_of_line_standard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -167,7 +157,6 @@ fn delta_end_of_line_standard() {
 
 #[test]
 fn delta_end_of_line_special_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -188,7 +177,6 @@ fn delta_end_of_line_special_headline() {
 
 #[test]
 fn delta_fill_element_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK #(\"| a |\\n\" 0 1 (face org-table) 1 2 (face org-table rear-nonsticky t display (space :relative-width 1)) 2 3 (face org-table) 3 4 (face org-table display (space :relative-width 1.001)) 4 5 (face org-table) 5 6 (face org-table-row))""#
     ]];
@@ -204,7 +192,6 @@ fn delta_fill_element_table() {
 
 #[test]
 fn delta_fill_element_paragraph_with_line_break() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"some \\\\\\\\\\nlong text\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -219,7 +206,6 @@ fn delta_fill_element_paragraph_with_line_break() {
 
 #[test]
 fn delta_fill_element_at_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"A B\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -234,7 +220,6 @@ fn delta_fill_element_at_end() {
 
 #[test]
 fn delta_fill_element_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"- A B\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -249,7 +234,6 @@ fn delta_fill_element_item() {
 
 #[test]
 fn delta_fill_element_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"  # A B\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -264,7 +248,6 @@ fn delta_fill_element_comment() {
 
 #[test]
 fn delta_fill_element_comment_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r##""OK \"#+BEGIN_COMMENT\\nSome text\\n#+END_COMMENT\"""##]];
     crate::common::assert_oracle_parity_expect(
@@ -280,7 +263,6 @@ fn delta_fill_element_comment_block() {
 
 #[test]
 fn delta_fill_element_affiliated_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK \"#+NAME: para\\nSome\\ntext.\"""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -295,7 +277,6 @@ fn delta_fill_element_affiliated_keywords() {
 
 #[test]
 fn delta_fill_element_n_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"123456789 {{{n}}}.\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -314,7 +295,6 @@ fn delta_fill_element_n_macro() {
 
 #[test]
 fn delta_indent_line_diary_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -328,7 +308,6 @@ fn delta_indent_line_diary_sexp() {
 
 #[test]
 fn delta_indent_line_footnote_definition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -343,7 +322,6 @@ fn delta_indent_line_footnote_definition() {
 
 #[test]
 fn delta_indent_line_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -357,7 +335,6 @@ fn delta_indent_line_headline() {
 
 #[test]
 fn delta_indent_line_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -371,7 +348,6 @@ fn delta_indent_line_empty() {
 
 #[test]
 fn indent_line_with_adapt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -387,7 +363,6 @@ fn indent_line_with_adapt() {
 
 #[test]
 fn delta_indent_line_without_adapt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -403,7 +378,6 @@ fn delta_indent_line_without_adapt() {
 
 #[test]
 fn delta_indent_line_preserves_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -419,7 +393,6 @@ fn delta_indent_line_preserves_point() {
 
 #[test]
 fn delta_indent_line_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -435,7 +408,6 @@ fn delta_indent_line_item() {
 
 #[test]
 fn delta_indent_line_latex_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -451,7 +423,6 @@ fn delta_indent_line_latex_environment() {
 
 #[test]
 fn delta_indent_line_blank_at_list_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -467,7 +438,6 @@ fn delta_indent_line_blank_at_list_end() {
 
 #[test]
 fn indent_line_after_paragraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -482,7 +452,6 @@ fn indent_line_after_paragraph() {
 
 #[test]
 fn delta_indent_line_property_alignment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"* H\\n:PROPERTIES:\\n:key:      value\\n:END:\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -500,7 +469,6 @@ fn delta_indent_line_property_alignment() {
 
 #[test]
 fn delta_indent_line_property_empty_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H\\n:PROPERTIES:\\n:key:\\n:END:\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -521,7 +489,6 @@ fn delta_indent_line_property_empty_value() {
 
 #[test]
 fn delta_return_regular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Para\\n<point>graph\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -535,7 +502,6 @@ fn delta_return_regular() {
 
 #[test]
 fn delta_return_with_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"  Para\\n  <point>graph\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -549,7 +515,6 @@ fn delta_return_with_indent() {
 
 #[test]
 fn delta_return_on_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -563,7 +528,6 @@ fn delta_return_on_table() {
 
 #[test]
 fn delta_return_on_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H :tag:\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -577,7 +541,6 @@ fn delta_return_on_tags() {
 
 #[test]
 fn delta_return_before_headline_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* TODO H :tag:\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -591,7 +554,6 @@ fn delta_return_before_headline_text() {
 
 #[test]
 fn delta_return_at_bol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\\n* h\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -609,7 +571,6 @@ fn delta_return_at_bol() {
 
 #[test]
 fn delta_meta_return_in_paragraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* a\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -623,7 +584,6 @@ fn delta_meta_return_in_paragraph() {
 
 #[test]
 fn delta_meta_return_in_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"- \\n- a\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -637,7 +597,6 @@ fn delta_meta_return_in_item() {
 
 #[test]
 fn delta_meta_return_in_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK #(\"|   |\\n| a |\\n\" 0 1 (face org-table) 1 2 (face org-table rear-nonsticky t display (space :relative-width 1)) 2 3 (face org-table) 3 4 (face org-table display (space :relative-width 1.001)) 4 5 (face org-table) 5 6 (face org-table-row) 6 7 (face org-table) 7 8 (face org-table rear-nonsticky t display (space :relative-width 1)) 8 9 (face org-table) 9 10 (face org-table display (space :relative-width 1.001)) 10 11 (face org-table) 11 12 (face org-table-row))""#
     ]];
@@ -657,7 +616,6 @@ fn delta_meta_return_in_table() {
 
 #[test]
 fn delta_entry_blocked_children_not_done() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -673,7 +631,6 @@ fn delta_entry_blocked_children_not_done() {
 
 #[test]
 fn delta_entry_blocked_all_done() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -689,7 +646,6 @@ fn delta_entry_blocked_all_done() {
 
 #[test]
 fn delta_entry_blocked_no_todo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -705,7 +661,6 @@ fn delta_entry_blocked_no_todo() {
 
 #[test]
 fn delta_entry_blocked_done_keyword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -721,7 +676,6 @@ fn delta_entry_blocked_done_keyword() {
 
 #[test]
 fn delta_entry_blocked_ordered() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -746,7 +700,6 @@ fn delta_entry_blocked_ordered() {
 
 #[test]
 fn delta_find_olp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#<marker in no buffer> #<marker in no buffer> #<marker in no buffer> #<marker in no buffer> #<marker in no buffer> #<marker in no buffer> #<marker in no buffer>)""#
     ]];
@@ -775,7 +728,6 @@ fn delta_find_olp_basic() {
 
 #[test]
 fn delta_map_entries_full_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -789,7 +741,6 @@ fn delta_map_entries_full_match() {
 
 #[test]
 fn delta_map_entries_level_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -804,7 +755,6 @@ fn delta_map_entries_level_match() {
 
 #[test]
 fn delta_map_entries_todo_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -819,7 +769,6 @@ fn delta_map_entries_todo_match() {
 
 #[test]
 fn delta_map_entries_tag_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (11)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -833,7 +782,6 @@ fn delta_map_entries_tag_match() {
 
 #[test]
 fn delta_map_entries_priority_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -848,7 +796,6 @@ fn delta_map_entries_priority_match() {
 
 #[test]
 fn delta_map_entries_property_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -863,7 +810,6 @@ fn delta_map_entries_property_match() {
 
 #[test]
 fn delta_map_entries_and_criteria() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (23)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -879,7 +825,6 @@ fn delta_map_entries_and_criteria() {
 
 #[test]
 fn delta_map_entries_or_criteria() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -894,7 +839,6 @@ fn delta_map_entries_or_criteria() {
 
 #[test]
 fn delta_map_entries_and_tag_criteria() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (22)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -913,7 +857,6 @@ fn delta_map_entries_and_tag_criteria() {
 
 #[test]
 fn delta_edit_headline_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* B\" \"* \" \"* A\" \"* TODO B\" \"* [#A] B\" \"* TODO [#A] B\" \"* B :tag:\")""#
     ]];
@@ -947,7 +890,6 @@ fn delta_edit_headline_basic() {
 
 #[test]
 fn delta_insert_heading_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -960,7 +902,6 @@ fn delta_insert_heading_empty_buffer() {
 
 #[test]
 fn delta_insert_heading_at_bol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* P\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -974,7 +915,6 @@ fn delta_insert_heading_at_bol() {
 
 #[test]
 fn delta_insert_heading_at_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* \\n* H\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -988,7 +928,6 @@ fn delta_insert_heading_at_headline() {
 
 #[test]
 fn delta_insert_heading_level_depends_on_above() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"** H\\nP\\n** \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1002,7 +941,6 @@ fn delta_insert_heading_level_depends_on_above() {
 
 #[test]
 fn delta_insert_heading_with_blank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\\n* \\n\\n* H1\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1018,7 +956,6 @@ fn delta_insert_heading_with_blank() {
 
 #[test]
 fn delta_insert_heading_empty_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* \\n* \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1036,7 +973,6 @@ fn delta_insert_heading_empty_headline() {
 
 #[test]
 fn delta_kill_line_at_beginning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1050,7 +986,6 @@ fn delta_kill_line_at_beginning() {
 
 #[test]
 fn delta_kill_line_in_middle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"ab\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1064,7 +999,6 @@ fn delta_kill_line_in_middle() {
 
 #[test]
 fn delta_kill_line_no_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\\n123\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1078,7 +1012,6 @@ fn delta_kill_line_no_newline() {
 
 #[test]
 fn delta_kill_line_special_ctrl_k() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* A :tag:\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1098,7 +1031,6 @@ fn delta_kill_line_special_ctrl_k() {
 
 #[test]
 fn delta_sort_entries_alphabetical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\n* abc\\n* def\\n* xyz\\n\" \"\\n* xyz\\n* def\\n* abc\\n\")""#
     ]];
@@ -1117,7 +1049,6 @@ fn delta_sort_entries_alphabetical() {
 
 #[test]
 fn delta_sort_entries_numerical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\\n* 1\\n* 2\\n* 10\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1131,7 +1062,6 @@ fn delta_sort_entries_numerical() {
 
 #[test]
 fn delta_sort_entries_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\n* [#A] h2\\n* [#B] h3\\n* [#C] h1\\n\" \"\\n* [#C] h1\\n* [#B] h3\\n* [#A] h2\\n\")""#
     ]];
@@ -1154,7 +1084,6 @@ fn delta_sort_entries_priority() {
 
 #[test]
 fn delta_mark_element_paragraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1169,7 +1098,6 @@ fn delta_mark_element_paragraph() {
 
 #[test]
 fn delta_mark_element_between_paragraphs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1190,7 +1118,6 @@ fn delta_mark_element_between_paragraphs() {
 
 #[test]
 fn delta_mark_subtree_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12 32)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1205,7 +1132,6 @@ fn delta_mark_subtree_basic() {
 
 #[test]
 fn delta_mark_subtree_with_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 32)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1224,7 +1150,6 @@ fn delta_mark_subtree_with_arg() {
 
 #[test]
 fn delta_collect_keywords_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"TITLE\" \"My Title\") (\"AUTHOR\" \"Me\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1238,7 +1163,6 @@ fn delta_collect_keywords_basic() {
 
 #[test]
 fn delta_collect_keywords_not_in_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1256,7 +1180,6 @@ fn delta_collect_keywords_not_in_block() {
 
 #[test]
 fn delta_shiftright_heading_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"* TODO a1\\n** a2\\n* DONE b1\\n\" 0 9 (org-todo-head \"TODO\")) #(\"* TODO a1\\n** a2\\n* b1\\n\" 0 9 (org-todo-head \"TODO\") 16 20 (org-todo-head nil)))""#
     ]];
@@ -1284,7 +1207,6 @@ fn delta_shiftright_heading_basic() {
 
 #[test]
 fn delta_toggle_heading_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"* Item\" \"Heading\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

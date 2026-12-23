@@ -3,8 +3,6 @@
 //! Tests a register machine, SECD machine, abstract stack machine with
 //! local variables, simple Turing machine simulation, and CEK machine.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_abstract_machine_register() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Register machine with 8 registers (vector), a program (list of instructions),
   ;; and a program counter. Instructions are lists: (op . args)
@@ -120,8 +116,6 @@ fn oracle_prop_abstract_machine_register() {
 
 #[test]
 fn oracle_prop_abstract_machine_secd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Minimal SECD machine for arithmetic expressions.
   ;; Control instructions: (ldc val) (ld idx) (add) (sub) (mul)
@@ -232,8 +226,6 @@ fn oracle_prop_abstract_machine_secd() {
 
 #[test]
 fn oracle_prop_abstract_machine_stack_with_locals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Stack machine with local variable slots and call/ret for subroutines.
   ;; Instructions: (push val) (pop) (dup) (swap) (add) (sub) (mul) (mod)
@@ -369,8 +361,6 @@ fn oracle_prop_abstract_machine_stack_with_locals() {
 
 #[test]
 fn oracle_prop_abstract_machine_turing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Turing machine: tape (alist of pos->symbol), head position, state,
   ;; transition table (alist of (state . symbol) -> (new-symbol new-dir new-state))
@@ -475,8 +465,6 @@ fn oracle_prop_abstract_machine_turing() {
 
 #[test]
 fn oracle_prop_abstract_machine_cek() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; CEK machine for a tiny lambda calculus with integers and arithmetic.
   ;; Expressions: integer | symbol (var) | (lam var body) | (app fn arg)
@@ -636,8 +624,6 @@ fn oracle_prop_abstract_machine_cek() {
 
 #[test]
 fn oracle_prop_abstract_machine_compiler_to_register() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Compile simple arithmetic expressions to register machine instructions.
   ;; Expressions: integer | (+ e1 e2) | (* e1 e2) | (- e1 e2)

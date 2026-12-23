@@ -1,12 +1,9 @@
 //! Divergence tests: complex read/print + eval + circular structure combinations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_circular_list_print_read_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t (a b c a b . #2))""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((print-circle t)
@@ -23,8 +20,6 @@ fn divergence_circular_list_print_read_roundtrip() {
 
 #[test]
 fn divergence_shared_substructure_print_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 12 ((1 2 3) (1 2 3) ((1 2 3))))""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((print-circle t)
@@ -40,8 +35,6 @@ fn divergence_shared_substructure_print_read() {
 
 #[test]
 fn divergence_eval_defun_closure_print_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable captured)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((lexical-binding t))
@@ -59,8 +52,6 @@ fn divergence_eval_defun_closure_print_read() {
 
 #[test]
 fn divergence_record_print_read_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t cl-struct-tag cl-struct-tag 1 1 (3) (3) 5 5)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((r (record 'cl-struct-tag 1 \"two\" (list 3) [4 5])))
@@ -77,8 +68,6 @@ fn divergence_record_print_read_roundtrip() {
 
 #[test]
 fn divergence_print_length_level_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"((... ...) (... ...))\" \"(... ...)\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((data '(((a b) (c d)) ((e f) (g h))))
@@ -93,8 +82,6 @@ fn divergence_print_length_level_nested() {
 
 #[test]
 fn divergence_string_with_special_chars_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-every)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((strings (list \"hello\\nworld\"
@@ -115,8 +102,6 @@ fn divergence_string_with_special_chars_roundtrip() {
 
 #[test]
 fn divergence_hash_table_print_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (32 47 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((ht (make-hash-table :test 'equal)))
@@ -132,8 +117,6 @@ fn divergence_hash_table_print_read() {
 
 #[test]
 fn divergence_eval_nested_quote_backquote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\`)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((x 42)
@@ -149,8 +132,6 @@ fn divergence_eval_nested_quote_backquote() {
 
 #[test]
 fn divergence_print_read_multibyte_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((syms (list 'hello 'world 'test-sym-xxx))
@@ -165,8 +146,6 @@ fn divergence_print_read_multibyte_symbols() {
 
 #[test]
 fn divergence_format_spec_with_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"Name: Alice, Age: 30\" \"Score: 95.5%\" \"((name . \\\"Alice\\\") (age . 30) (score . 95.5))\" \"(:a 1 :b 2 :c 3)\")""#
     ]];

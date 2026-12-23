@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` string conversion helpers.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_string_to_list_vector_byte_and_property_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:string-to-list is `(append string nil)` and
     // string-to-vector is `(vconcat string)`.  Multibyte strings produce
     // characters, unibyte strings produce bytes, NUL bytes are preserved, and
@@ -33,8 +31,6 @@ fn oracle_prop_gnu_string_to_list_vector_byte_and_property_edges() {
 
 #[test]
 fn oracle_string_make_multibyte_unibyte_identity_copy_and_low_byte_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:string-make-multibyte returns the original object for
     // multibyte strings and all-ASCII unibyte strings, but copies non-ASCII
     // unibyte storage into multibyte raw-byte characters with no properties.
@@ -83,8 +79,6 @@ fn oracle_string_make_multibyte_unibyte_identity_copy_and_low_byte_edges() {
 
 #[test]
 fn oracle_byte_to_string_unibyte_boundaries_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/editfns.c:byte-to-string accepts only fixnums in 0..255,
     // signals a plain "Invalid byte" error outside that range, and always
     // returns a one-byte unibyte string.
@@ -129,8 +123,6 @@ fn oracle_byte_to_string_unibyte_boundaries_and_errors() {
 
 #[test]
 fn oracle_string_as_vs_to_multibyte_utf8_byte_sequence_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fstring_as_multibyte parses valid UTF-8 byte sequences
     // from a unibyte string into characters, while Fstring_to_multibyte maps
     // every non-ASCII byte to an eight-bit character.  Converted copies have

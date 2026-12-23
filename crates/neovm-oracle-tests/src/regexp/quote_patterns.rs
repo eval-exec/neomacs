@@ -4,8 +4,6 @@
 //! strings, integration with string-match/re-search-forward, dynamic
 //! pattern building, and use within replace-regexp-in-string.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_regexp_quote_individual_metacharacters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each regex metacharacter must be properly escaped by regexp-quote.
     // The quoted version should match the literal character in string-match.
     let form = r#"(let ((metas '("." "*" "+" "?" "[" "]" "^" "$" "\\" "(" ")" "{" "}" "|")))
@@ -39,8 +35,6 @@ fn oracle_prop_regexp_quote_individual_metacharacters() {
 
 #[test]
 fn oracle_prop_regexp_quote_no_metacharacters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Strings containing only letters, digits, and non-metachar punctuation
     // should pass through regexp-quote unchanged.
     let form = r#"(let ((safe-strings '("hello" "world" "abc123" "foobar"
@@ -71,8 +65,6 @@ fn oracle_prop_regexp_quote_no_metacharacters() {
 
 #[test]
 fn oracle_prop_regexp_quote_empty_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty string quoted should remain empty
   (regexp-quote "")
@@ -93,8 +85,6 @@ fn oracle_prop_regexp_quote_empty_string() {
 
 #[test]
 fn oracle_prop_regexp_quote_in_search_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that regexp-quote produces patterns usable in all search functions.
     let form = r#"(list
   ;; string-match with quoted metachar-heavy string
@@ -138,8 +128,6 @@ fn oracle_prop_regexp_quote_in_search_functions() {
 
 #[test]
 fn oracle_prop_regexp_quote_dynamic_pattern_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate building search patterns from arbitrary user input strings
     // that contain metacharacters.
     let form = r#"(progn
@@ -184,8 +172,6 @@ fn oracle_prop_regexp_quote_dynamic_pattern_building() {
 
 #[test]
 fn oracle_prop_regexp_quote_in_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use regexp-quote to safely replace literal substrings that contain
     // regex metacharacters.
     let form = r#"(list
@@ -220,8 +206,6 @@ fn oracle_prop_regexp_quote_in_replace() {
 
 #[test]
 fn oracle_prop_regexp_quote_combined_with_anchors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build patterns that combine quoted literals with regex anchors
     // and grouping constructs.
     let form = r#"(list

@@ -3,8 +3,6 @@
 //! (unweighted), Bellman-Ford (negative edges), Floyd-Warshall (all-pairs),
 //! path reconstruction, and cycle detection.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_graph_sp_dijkstra() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dijkstra using a simple list-based priority queue (scan for min).
     // Returns distance map and predecessor map for path reconstruction.
     let form = r#"(progn
@@ -121,8 +117,6 @@ fn oracle_prop_graph_sp_dijkstra() {
 
 #[test]
 fn oracle_prop_graph_sp_bfs_unweighted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BFS on unweighted undirected graph: finds shortest path by edge count.
     // Returns distances and reconstructed paths for multiple targets.
     let form = r#"(let ((g (make-hash-table)))
@@ -183,8 +177,6 @@ fn oracle_prop_graph_sp_bfs_unweighted() {
 
 #[test]
 fn oracle_prop_graph_sp_bellman_ford() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Bellman-Ford: returns (distances predecessors has-negative-cycle)
   (fset 'neovm--bf-run
@@ -265,8 +257,6 @@ fn oracle_prop_graph_sp_bellman_ford() {
 
 #[test]
 fn oracle_prop_graph_sp_floyd_warshall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Floyd-Warshall using a 2D vector (matrix). Nodes mapped to indices.
     let form = r#"(progn
   (defvar neovm--fw-inf 999999)
@@ -388,8 +378,6 @@ fn oracle_prop_graph_sp_floyd_warshall() {
 
 #[test]
 fn oracle_prop_graph_sp_path_reconstruction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Larger graph with multiple shortest-path queries and full path reconstruction.
     let form = r#"(progn
   (fset 'neovm--pr-add
@@ -499,8 +487,6 @@ fn oracle_prop_graph_sp_path_reconstruction() {
 
 #[test]
 fn oracle_prop_graph_sp_cycle_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DFS-based cycle detection on directed graphs using tri-coloring
     // (0=white/unvisited, 1=gray/in-progress, 2=black/done).
     // A back edge (to gray node) indicates a cycle.
@@ -583,8 +569,6 @@ fn oracle_prop_graph_sp_cycle_detection() {
 
 #[test]
 fn oracle_prop_graph_sp_dijkstra_disconnected() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test Dijkstra on a graph where some nodes are unreachable from the source.
     let form = r#"(progn
   (fset 'neovm--dd-add

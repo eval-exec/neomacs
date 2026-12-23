@@ -2,8 +2,6 @@
 //! LRU cache, LFU cache, TTL-based cache, write-through vs
 //! write-back simulation, multi-level cache, and cache statistics.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cache_lru_fixed_capacity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LRU cache: on access, move to front. On eviction, drop tail.
     // Cache is an alist (key . value), ordered by recency.
     let form = r#"(let ((make-lru
@@ -98,8 +94,6 @@ fn oracle_prop_cache_lru_fixed_capacity() {
 
 #[test]
 fn oracle_prop_cache_lfu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LFU cache: each entry has a frequency counter.
     // On eviction, remove the entry with lowest frequency.
     let form = r#"(let ((make-lfu
@@ -190,8 +184,6 @@ fn oracle_prop_cache_lfu() {
 
 #[test]
 fn oracle_prop_cache_ttl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulated clock. Each entry has an expiry time.
     // get checks expiry and returns nil + removes entry if expired.
     let form = r#"(let ((make-ttl-cache
@@ -279,8 +271,6 @@ fn oracle_prop_cache_ttl() {
 
 #[test]
 fn oracle_prop_cache_write_through_vs_write_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Write-through: every write goes to both cache and "store" immediately.
     // Write-back: writes go to cache only; flushed to store on demand.
     let form = r#"(let ((make-store (lambda () nil))  ;; alist
@@ -398,8 +388,6 @@ fn oracle_prop_cache_write_through_vs_write_back() {
 
 #[test]
 fn oracle_prop_cache_multi_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // L1: capacity 2, L2: capacity 4, backing store.
     // Read: try L1, then L2 (promote to L1), then store (populate both).
     // L1 evicts to L2 on overflow.
@@ -511,8 +499,6 @@ fn oracle_prop_cache_multi_level() {
 
 #[test]
 fn oracle_prop_cache_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A cache that tracks detailed statistics: hits, misses, evictions,
     // hit rate calculation, per-key access counts.
     let form = r#"(let ((make-stats-cache

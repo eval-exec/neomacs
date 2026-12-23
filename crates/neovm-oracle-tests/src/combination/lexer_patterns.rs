@@ -6,8 +6,6 @@
 //! (if, else, while, return). Tracks line/column. Tests with
 //! multi-line input.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_lexer_basic_tokens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Lexer produces list of (TYPE VALUE LINE COL) tokens
   (fset 'neovm--lex-keywords '("if" "else" "while" "return" "fn" "let" "true" "false"))
@@ -147,8 +143,6 @@ fn oracle_prop_lexer_basic_tokens() {
 
 #[test]
 fn oracle_prop_lexer_string_literals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lex2-keywords '("if" "else" "while" "return"))
 
@@ -292,8 +286,6 @@ fn oracle_prop_lexer_string_literals() {
 
 #[test]
 fn oracle_prop_lexer_multiline_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lex3-keywords '("if" "else" "while" "return" "fn" "let"))
 
@@ -395,8 +387,6 @@ fn oracle_prop_lexer_multiline_tracking() {
 
 #[test]
 fn oracle_prop_lexer_with_comments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lex4-keywords '("if" "else" "while" "return" "let"))
 
@@ -536,8 +526,6 @@ fn oracle_prop_lexer_with_comments() {
 
 #[test]
 fn oracle_prop_lexer_token_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lex5-keywords '("if" "else" "while" "return" "let" "fn"))
 
@@ -659,8 +647,6 @@ fn oracle_prop_lexer_token_analysis() {
 
 #[test]
 fn oracle_prop_lexer_regexp_based() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Regexp-based lexer: try patterns in order at current point
   (fset 'neovm--lex6-token-specs
@@ -748,8 +734,6 @@ fn oracle_prop_lexer_regexp_based() {
 
 #[test]
 fn oracle_prop_lexer_full_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--lex7-keywords '("if" "else" "while" "return" "let" "fn" "true" "false"))
 

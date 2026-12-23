@@ -4,8 +4,6 @@
 //! (positive/negative/zero), end-of-buffer, nested comments, combined
 //! with skip-syntax-forward, and complex non-comment extraction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_forward_comment_single_line_elisp_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In emacs-lisp-mode syntax, ; starts a comment to end-of-line.
     // forward-comment(1) should skip over the comment and trailing newline.
     let form = r#"(with-temp-buffer
@@ -39,8 +35,6 @@ fn oracle_prop_forward_comment_single_line_elisp_comment() {
 
 #[test]
 fn oracle_prop_forward_comment_multiline_c_style() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set up /* */ as two-char comment delimiters.
     let form = r#"(with-temp-buffer
   (let ((st (make-syntax-table)))
@@ -62,8 +56,6 @@ fn oracle_prop_forward_comment_multiline_c_style() {
 
 #[test]
 fn oracle_prop_forward_comment_count_variations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test COUNT=0 (no movement), COUNT=2 (skip 2 comments),
     // COUNT=-1 (backward), all in one form.
     let form = r#"(with-temp-buffer
@@ -97,8 +89,6 @@ fn oracle_prop_forward_comment_count_variations() {
 
 #[test]
 fn oracle_prop_forward_comment_at_eob_and_no_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When point is at end of buffer, forward-comment returns nil.
     // When point is on non-comment text, forward-comment returns nil.
     let form = r#"(with-temp-buffer
@@ -133,8 +123,6 @@ fn oracle_prop_forward_comment_at_eob_and_no_comment() {
 
 #[test]
 fn oracle_prop_forward_comment_whitespace_plus_comments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // forward-comment skips both whitespace and comments together.
     // Multiple whitespace + comment blocks should be consumed by COUNT=1.
     let form = r#"(with-temp-buffer
@@ -158,8 +146,6 @@ fn oracle_prop_forward_comment_whitespace_plus_comments() {
 
 #[test]
 fn oracle_prop_forward_comment_backward_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Place point after several comments and skip backward through them.
     let form = r#"(with-temp-buffer
   (let ((st (make-syntax-table)))
@@ -186,8 +172,6 @@ fn oracle_prop_forward_comment_backward_multiple() {
 
 #[test]
 fn oracle_prop_forward_comment_extract_code_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk through a buffer with mixed code and comments,
     // collecting only the non-comment, non-empty lines.
     let form = r#"(with-temp-buffer

@@ -5,7 +5,6 @@
 //! divergences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Export: all 24+ options parsed correctly
@@ -13,7 +12,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strong_export_all_options_parsed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"Test\" 0 4 (:parent (#(\"Test\" 0 4 (:parent #4)))))) (#(\"Author\" 0 6 (:parent (#(\"Author\" 0 6 (:parent #4)))))) \"e@e.org\" 3 t t t t t t t t t t t t t t t nil t t)""#
     ]];
@@ -50,7 +48,6 @@ fn strong_export_all_options_parsed() {
 
 #[test]
 fn strong_export_headline_numbers_all_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1) (1 1) (1 1 1) (1 1 2) (1 2) (1 2 1) (2) (2 1) (2 1 1) (2 2)) (1 2 3 3 2 3 1 2 3 2) (t t t t t t t t t t) (nil nil nil nil nil nil nil nil nil nil))""#
     ]];
@@ -85,7 +82,6 @@ fn strong_export_headline_numbers_all_levels() {
 
 #[test]
 fn strong_export_footnote_numbers_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 2 3 4 5 6) (t t t t t t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -114,7 +110,6 @@ fn strong_export_footnote_numbers_nested() {
 
 #[test]
 fn strong_export_tags_categories_all_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"tag1\") (\"tag2\") (\"tag3\") (\"tag1\" \"tag2\") (\"tag3\") (\"tag1\" \"tag3\")) (\"work\" \"work\" \"work\" \"work\" \"work\" \"work\"))""#
     ]];
@@ -145,7 +140,6 @@ fn strong_export_tags_categories_all_levels() {
 
 #[test]
 fn strong_export_sibling_detection_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -168,7 +162,6 @@ fn strong_export_sibling_detection_all() {
 
 #[test]
 fn strong_export_filter_chain_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"210\" \"20\" \"0\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -196,7 +189,6 @@ fn strong_export_filter_chain_all() {
 
 #[test]
 fn strong_export_backend_inheritance_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((parent) t nil ((lambda (h c i) (format \"C: %s\" (org-element-property :raw-value h))) (lambda (s c i) c)))""#
     ]];
@@ -228,7 +220,6 @@ fn strong_export_backend_inheritance_chain() {
 
 #[test]
 fn strong_export_read_attribute_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:a \"1\" :b \"2\") nil (:a nil :b nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -257,7 +248,6 @@ fn strong_export_read_attribute_edge() {
 
 #[test]
 fn strong_export_caption_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"Long caption\" 0 12 (:parent (#(\"Long caption\" 0 12 (:parent #4)))))) ((#(\"Long caption\" 0 12 (:parent (#(\"Long caption\" 0 12 (:parent #5)))))) (#(\"short\" 0 5 (:parent (#(\"short\" 0 5 (:parent #5))))))))""#
     ]];
@@ -289,7 +279,6 @@ fn strong_export_caption_handling() {
 
 #[test]
 fn strong_export_optional_title() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-export-get-optional-title)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -315,7 +304,6 @@ fn strong_export_optional_title() {
 
 #[test]
 fn strong_export_node_property_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"myid\" \"2h\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -338,7 +326,6 @@ fn strong_export_node_property_access() {
 
 #[test]
 fn strong_export_tag_filtering_both() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"H1\" \"H2\" \"H3\") (\"H1\" \"H2\" \"H3\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -379,7 +366,6 @@ fn strong_export_tag_filtering_both() {
 
 #[test]
 fn strong_export_footnote_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((standard inline inline) (1 2 3) (t t t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -410,7 +396,6 @@ fn strong_export_footnote_edge_cases() {
 
 #[test]
 fn strong_cjk_content_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"日本語見出し\" \"中文标题\" \"한국어 제목\") 3 \"* 日本語見出し\\n本文の段落です。\\n** 中文标题\\n这是一个段落。\\n* 한국어 제목\\n한국어 단락입니다.\\n\")""#
     ]];
@@ -437,7 +422,6 @@ fn strong_cjk_content_parsing() {
 
 #[test]
 fn special_chars_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -461,7 +445,6 @@ fn special_chars_parsing() {
 
 #[test]
 fn complex_list_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (8 4 (unordered unordered unordered ordered) (nil nil nil nil nil nil nil nil))""#
     ]];
@@ -490,7 +473,6 @@ fn complex_list_nesting() {
 
 #[test]
 fn complex_table_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 6 2 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -515,7 +497,6 @@ fn complex_table_structure() {
 
 #[test]
 fn complex_timestamp_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (6 (active inactive active active-range active-range diary) (nil nil nil daterange timerange nil))""#
     ]];
@@ -542,7 +523,6 @@ fn complex_timestamp_parsing() {
 
 #[test]
 fn citation_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 7 (nil \"style\" nil nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -568,7 +548,6 @@ fn citation_parsing() {
 
 #[test]
 fn clock_in_logbook_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 (closed closed) (\"1:30\" \"2:00\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -593,7 +572,6 @@ fn clock_in_logbook_parsing() {
 
 #[test]
 fn drawer_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 (\"LOGBOOK\" \"MYDRAWER\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -618,7 +596,6 @@ fn drawer_parsing() {
 
 #[test]
 fn dynamic_block_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"clocktable\" \"myblock\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -640,7 +617,6 @@ fn dynamic_block_parsing() {
 
 #[test]
 fn inlinetask_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 1 ((\"TODO\" (\"tag\"))))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -667,7 +643,6 @@ fn inlinetask_parsing() {
 
 #[test]
 fn export_snippet_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"html\" \"<b>bold</b>\") (\"latex\" \"\\\\textbf{bold}\"))""#
     ]];
@@ -693,7 +668,6 @@ fn export_snippet_parsing() {
 
 #[test]
 fn statistics_cookie_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"[1/3]\" \"[50%]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -715,7 +689,6 @@ fn statistics_cookie_parsing() {
 
 #[test]
 fn radio_target_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -736,7 +709,6 @@ fn radio_target_parsing() {
 
 #[test]
 fn diary_sexp_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -757,7 +729,6 @@ fn diary_sexp_parsing() {
 
 #[test]
 fn horizontal_rules_and_line_breaks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -780,7 +751,6 @@ fn horizontal_rules_and_line_breaks() {
 
 #[test]
 fn macro_with_args_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"{{{greet}}}\" \"{{{greet(Beautiful)}}}\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -802,7 +772,6 @@ fn macro_with_args_parsing() {
 
 #[test]
 fn entities_in_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 (\"alpha\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -826,7 +795,6 @@ fn entities_in_headline() {
 
 #[test]
 fn latex_fragments_and_environments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"$x^2$\" \"$E=mc^2$\" \"$$\\\\int_0^1 f(x)dx$$\") (\"\\\\begin{equation}\\nx^2 + y^2 = z^2\\n\\\\end{equation}\"))""#
     ]];
@@ -853,7 +821,6 @@ fn latex_fragments_and_environments() {
 
 #[test]
 fn links_in_headlines_and_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -876,7 +843,6 @@ fn links_in_headlines_and_tables() {
 
 #[test]
 fn footnotes_in_lists_and_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 2) (1 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -905,7 +871,6 @@ fn footnotes_in_lists_and_tables() {
 
 #[test]
 fn overlapping_inline_markup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 (\"*bold /italic/ bold* \"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -931,7 +896,6 @@ fn overlapping_inline_markup() {
 
 #[test]
 fn empty_buffer_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (org-data nil ((org-data (:standard-properties [1 1 1 1 1 0 nil org-data nil nil nil nil 1 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil))))""#
     ]];
@@ -950,7 +914,6 @@ fn empty_buffer_parse() {
 
 #[test]
 fn single_star_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (org-data nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -973,7 +936,6 @@ fn single_star_parse() {
 
 #[test]
 fn parse_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"H2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -995,7 +957,6 @@ fn parse_with_narrowing() {
 
 #[test]
 fn at_point_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (paragraph center-block center-block headline paragraph)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -1025,7 +986,6 @@ fn at_point_edge_cases() {
 
 #[test]
 fn context_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic link paragraph)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1052,7 +1012,6 @@ fn context_edge_cases() {
 
 #[test]
 fn secondary_string_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t (plain-text bold plain-text italic))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1076,7 +1035,6 @@ fn secondary_string_parsing() {
 
 #[test]
 fn element_set_keep_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bar bar2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1097,7 +1055,6 @@ fn element_set_keep_props() {
 
 #[test]
 fn element_uniq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-uniq)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1119,7 +1076,6 @@ fn element_uniq() {
 
 #[test]
 fn element_secondary_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:title :foo nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1151,7 +1107,6 @@ fn element_secondary_p() {
 
 #[test]
 fn element_deferred_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (cl-assertion-failed (listp args))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1185,7 +1140,6 @@ fn element_deferred_full() {
 
 #[test]
 fn element_map_various_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (16 1 1 (bold italic) \"H1\" 0 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1216,7 +1170,6 @@ fn element_map_various_options() {
 
 #[test]
 fn element_ast_map_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((anon plain-text plain-text bold) (anon plain-text plain-text) (bold bold) (bold))""#
     ]];
@@ -1249,7 +1202,6 @@ fn element_ast_map_various() {
 
 #[test]
 fn element_properties_mapc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1276,7 +1228,6 @@ fn element_properties_mapc() {
 
 #[test]
 fn element_properties_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 2 3) (1 2 nil) (1 2 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

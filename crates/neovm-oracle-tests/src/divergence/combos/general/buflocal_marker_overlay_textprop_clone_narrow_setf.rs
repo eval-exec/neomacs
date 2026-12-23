@@ -2,12 +2,9 @@
 //! Tests 7 subsystems in different order.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_clone_narrow_setf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -57,8 +54,6 @@ fn combo_buflocal_marker_overlay_textprop_clone_narrow_setf() {
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_clone_narrow_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -108,8 +103,6 @@ fn combo_buflocal_marker_overlay_textprop_clone_narrow_replace() {
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_clone_narrow_multi_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -163,8 +156,6 @@ fn combo_buflocal_marker_overlay_textprop_clone_narrow_multi_overlay() {
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_clone_narrow_textprop_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -216,8 +207,6 @@ fn combo_buflocal_marker_overlay_textprop_clone_narrow_textprop_replace() {
 
 #[test]
 fn combo_buflocal_marker_overlay_textprop_clone_narrow_setf_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

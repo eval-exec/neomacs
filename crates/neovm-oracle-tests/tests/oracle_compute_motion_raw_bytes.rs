@@ -2,11 +2,9 @@
 //! a byte >= 0x80 of a unibyte buffer.  GNU displays each such byte as
 //! `\NNN`, four columns (indent.c `compute_motion`).
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn compute_motion_counts_raw_bytes_by_length_and_display_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(list
              (with-temp-buffer
@@ -29,7 +27,6 @@ fn compute_motion_counts_raw_bytes_by_length_and_display_width() {
 /// `compute_motion`, `wide_column_end_hpos`).
 #[test]
 fn compute_motion_continues_wide_multibyte_characters_whole() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((truncate-partial-width-windows nil))
              (list
@@ -52,7 +49,6 @@ fn compute_motion_continues_wide_multibyte_characters_whole() {
 /// stays on the current line instead of wrapping early.
 #[test]
 fn compute_motion_does_not_continue_at_exact_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((truncate-partial-width-windows nil))
              (list

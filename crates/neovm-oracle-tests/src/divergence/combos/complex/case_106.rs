@@ -2,11 +2,9 @@
 //! / process-file / remote-file access metadata.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx106_eshell_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx106_eshell_availability() {
 
 #[test]
 fn div_cx106_eshell_basic_command_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\\n\" \"hello\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -41,7 +38,6 @@ fn div_cx106_eshell_basic_command_output() {
 
 #[test]
 fn div_cx106_shell_command_with_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"3\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_cx106_shell_command_with_input() {
 
 #[test]
 fn div_cx106_call_process_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"hello\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_cx106_call_process_basic() {
 
 #[test]
 fn div_cx106_call_process_region_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"alpha\\nbeta\\ngamma\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +92,6 @@ fn div_cx106_call_process_region_basic() {
 
 #[test]
 fn div_cx106_process_file_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +107,6 @@ fn div_cx106_process_file_predicate() {
 
 #[test]
 fn div_cx106_tramp_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +124,6 @@ fn div_cx106_tramp_availability() {
 
 #[test]
 fn div_cx106_remote_file_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"/method:host:\" \"/ssh:localhost:\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -148,7 +139,6 @@ fn div_cx106_remote_file_predicate() {
 
 #[test]
 fn div_cx106_make_network_process_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored file-error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -169,7 +159,6 @@ fn div_cx106_make_network_process_basic() {
 
 #[test]
 fn div_cx106_term_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +176,6 @@ fn div_cx106_term_availability() {
 
 #[test]
 fn div_cx106_vterm_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -203,7 +191,6 @@ fn div_cx106_vterm_availability() {
 
 #[test]
 fn div_cx106_shell_environment_persistence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"value-1\" \"value-2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -224,7 +211,6 @@ fn div_cx106_shell_environment_persistence() {
 
 #[test]
 fn div_cx106_subprocess_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

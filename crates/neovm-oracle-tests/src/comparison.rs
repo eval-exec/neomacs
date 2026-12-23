@@ -1,15 +1,11 @@
 //! Oracle parity tests for numeric comparison primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_err_kind, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_compare_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(< 1 "x")"#;
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -24,8 +20,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(= {} {})", a, b);
         let expected = if a == b { "OK t" } else { "OK nil" };
 
@@ -41,8 +35,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(/= {} {})", a, b);
         let expected = if a != b { "OK t" } else { "OK nil" };
 
@@ -58,8 +50,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(< {} {})", a, b);
         let expected = if a < b { "OK t" } else { "OK nil" };
 
@@ -75,8 +65,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(<= {} {})", a, b);
         let expected = if a <= b { "OK t" } else { "OK nil" };
 
@@ -92,8 +80,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(> {} {})", a, b);
         let expected = if a > b { "OK t" } else { "OK nil" };
 
@@ -109,8 +95,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(>= {} {})", a, b);
         let expected = if a >= b { "OK t" } else { "OK nil" };
 
@@ -126,8 +110,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000.0f64..100_000.0f64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let forms = [
             format!("(= {} {})", a, b),
             format!("(< {} {})", a, b),

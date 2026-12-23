@@ -1,12 +1,9 @@
 //! Divergence tests: deep eval edge cases, throw/catch, save-excursion, match data.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_catch_throw_with_nested_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (cleanup)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((result nil))
@@ -21,8 +18,6 @@ fn divergence_catch_throw_with_nested_unwind() {
 
 #[test]
 fn divergence_throw_across_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 99""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(catch 'outer
@@ -35,8 +30,6 @@ fn divergence_throw_across_condition_case() {
 
 #[test]
 fn divergence_save_excursion_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"in other buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((buf1 (current-buffer)))
@@ -53,8 +46,6 @@ fn divergence_save_excursion_buffer() {
 
 #[test]
 fn divergence_save_restriction_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -71,8 +62,6 @@ fn divergence_save_restriction_nested() {
 
 #[test]
 fn divergence_save_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"28.2\" (8 12 8 10) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -89,8 +78,6 @@ fn divergence_save_match_data() {
 
 #[test]
 fn divergence_match_data_across_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"123\" 4 7 nil \"abcNUMdef\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -108,8 +95,6 @@ fn divergence_match_data_across_replace() {
 
 #[test]
 fn divergence_dynamic_binding_across_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -124,8 +109,6 @@ fn divergence_dynamic_binding_across_buffers() {
 
 #[test]
 fn divergence_deep_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (done done)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -139,8 +122,6 @@ fn divergence_deep_recursion() {
 
 #[test]
 fn divergence_mutual_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -154,8 +135,6 @@ fn divergence_mutual_recursion() {
 
 #[test]
 fn divergence_defmacro_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (if t (progn (list 1 2 3)))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -168,8 +147,6 @@ fn divergence_defmacro_expansion() {
 
 #[test]
 fn divergence_apply_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7 13 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((add3 (apply-partially #'+ 3)))
@@ -182,8 +159,6 @@ fn divergence_apply_partial() {
 
 #[test]
 fn divergence_compose_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((double (lambda (x) (* x 2)))

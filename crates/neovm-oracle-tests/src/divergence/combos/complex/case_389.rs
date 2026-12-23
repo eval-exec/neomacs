@@ -4,11 +4,9 @@
 //! process-mark, network-interface, serial-process.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx389_process_filter_chunked_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 18 \"line1\\nline2\\nline3\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -38,7 +36,6 @@ fn div_cx389_process_filter_chunked_capture() {
 
 #[test]
 fn div_cx389_process_sentinel_exit_signal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 exit 15 signal)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +58,6 @@ fn div_cx389_process_sentinel_exit_signal() {
 
 #[test]
 fn div_cx389_process_coding_environment_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Process neo-cx389-env finished\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +81,6 @@ fn div_cx389_process_coding_environment_override() {
 
 #[test]
 fn div_cx389_process_stderr_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"OUT\\n\\nProcess neo-cx389-stderr finished\" \"ERR\\n\\nProcess neo-cx389-stderr stderr finished\")""#
     ]];
@@ -113,7 +108,6 @@ fn div_cx389_process_stderr_capture() {
 
 #[test]
 fn div_cx389_process_send_string_eof_pipe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +133,6 @@ fn div_cx389_process_send_string_eof_pipe() {
 
 #[test]
 fn div_cx389_process_plist_and_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 42 t :val1 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -171,7 +164,6 @@ fn div_cx389_process_plist_and_mark() {
 
 #[test]
 fn div_cx389_network_interface_list_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +179,6 @@ fn div_cx389_network_interface_list_query() {
 
 #[test]
 fn div_cx389_serial_process_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -200,7 +191,6 @@ fn div_cx389_serial_process_availability() {
 
 #[test]
 fn div_cx389_process_query_before_after_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((run open listen connect stop) \"neo-cx389-q\" (\"sh\" \"-c\" \"echo start; cat >/dev/null; exit 5\") t t t nil exit 5)""#
     ]];
@@ -233,7 +223,6 @@ fn div_cx389_process_query_before_after_exit() {
 
 #[test]
 fn div_cx389_process_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments widen 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

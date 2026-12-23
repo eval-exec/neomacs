@@ -1,12 +1,9 @@
 //! Divergence tests: package system, dired, and ELP (Emacs Lisp Profiler).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_package_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable package-alist)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -23,8 +20,6 @@ fn divergence_package_functions() {
 
 #[test]
 fn divergence_package_archives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable package-archives)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -37,8 +32,6 @@ fn divergence_package_archives() {
 
 #[test]
 fn divergence_package_desc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -51,8 +44,6 @@ fn divergence_package_desc() {
 
 #[test]
 fn divergence_use_package() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -65,8 +56,6 @@ fn divergence_use_package() {
 
 #[test]
 fn divergence_dired_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -81,8 +70,6 @@ fn divergence_dired_functions() {
 
 #[test]
 fn divergence_dired_mode_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -96,8 +83,6 @@ fn divergence_dired_mode_vars() {
 
 #[test]
 fn divergence_elp_profiler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -111,8 +96,6 @@ fn divergence_elp_profiler() {
 
 #[test]
 fn divergence_elisp_benchmark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -125,8 +108,6 @@ fn divergence_elisp_benchmark() {
 
 #[test]
 fn divergence_info_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments fboundp 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -139,8 +120,6 @@ fn divergence_info_functions() {
 
 #[test]
 fn divergence_eshell_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

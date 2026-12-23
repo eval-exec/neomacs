@@ -1,15 +1,11 @@
 //! Oracle parity tests for `while`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_while_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 10""#]];
     // counter accumulation
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
@@ -55,8 +51,6 @@ proptest! {
     fn oracle_prop_while_countdown(
         limit in 1i64..15i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((i {}) (c 0)) (while (> i 0) (setq c (1+ c) i (1- i))) c)",
             limit

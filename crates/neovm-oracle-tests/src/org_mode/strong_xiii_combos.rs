@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Xiii: document
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn strong_xiii_doc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (3 . 8) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -29,7 +28,6 @@ fn strong_xiii_doc() {
 
 #[test]
 fn strong_xiii_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"CATEGORY\" . \"???\") (\"B\" . \"2\") (\"A\" . \"1\")) ((\"CATEGORY\" . \"???\") (\"C\" . \"3\") (\"A\" . \"1\")))""#
     ]];
@@ -52,7 +50,6 @@ fn strong_xiii_prop() {
 
 #[test]
 fn strong_xiii_tbl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-table-transpose)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -75,7 +72,6 @@ fn strong_xiii_tbl() {
 
 #[test]
 fn strong_xiii_cb() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"* T [0%]\" \"* T [33%]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -99,7 +95,6 @@ fn strong_xiii_cb() {
 
 #[test]
 fn strong_xiii_sp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"T1\" \"T2\" \"T3\" \"T4\") nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -126,7 +121,6 @@ fn strong_xiii_sp() {
 
 #[test]
 fn strong_xiii_hl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"TODO\" 65 (\"t\") (timestamp (:standard-properties [30 nil nil nil 42 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2026-01-15>\" :year-start 2026 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2026 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) nil)""#
     ]];
@@ -153,7 +147,6 @@ fn strong_xiii_hl() {
 
 #[test]
 fn strong_xiii_exp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"T\" 0 1 (:parent (#(\"T\" 0 1 (:parent #4)))))) nil)""#
     ]];
@@ -173,7 +166,6 @@ fn strong_xiii_exp() {
 
 #[test]
 fn strong_xiii_ec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:todo \"TODO\" :pri 65 :tags (\"t\")) (:todo \"DONE\" :pri 66 :tags (\"n\") :title \"C\"))""#
     ]];
@@ -206,7 +198,6 @@ fn strong_xiii_ec() {
 
 #[test]
 fn strong_xiii_mb() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"A\" \"A1\") (\"B\" \"B1\" \"B2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r '()))
@@ -233,7 +224,6 @@ fn strong_xiii_mb() {
 
 #[test]
 fn strong_xiii_pl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((cumulate nil) (nil cumulate))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -255,7 +245,6 @@ fn strong_xiii_pl() {
 
 #[test]
 fn strong_xiii_bl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"emacs-lisp\" \"-n\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -274,7 +263,6 @@ fn strong_xiii_bl() {
 
 #[test]
 fn strong_xiii_ts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((active-range 2026 15) (active-range 2026 16))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -294,7 +282,6 @@ fn strong_xiii_ts() {
 
 #[test]
 fn strong_xiii_lnk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"https\" \"//x\") (\"file\" \"f\") (\"id\" \"i\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -314,7 +301,6 @@ fn strong_xiii_lnk() {
 
 #[test]
 fn strong_xiii_fn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"1\") (\"1\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -336,7 +322,6 @@ fn strong_xiii_fn() {
 
 #[test]
 fn strong_xiii_ol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"P\" \"T1\" \"S1\") 4 \"SS1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -357,7 +342,6 @@ fn strong_xiii_ol() {
 
 #[test]
 fn strong_xiii_vi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (0 . 0) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -382,7 +366,6 @@ fn strong_xiii_vi() {
 
 #[test]
 fn strong_xiii_sd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"T1\" \"T2\" \"T3\" \"T4\") (\"T1\" \"T2\" \"T3\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -410,7 +393,6 @@ fn strong_xiii_sd() {
 
 #[test]
 fn strong_xiii_mc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Undefined Org macro: g; aborting\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -429,7 +411,6 @@ fn strong_xiii_mc() {
 
 #[test]
 fn strong_xiii_db() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK #(\"#+BEGIN: clocktable :maxlevel 2\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00]\\n| Headline     | Time   |\\n|--------------+--------|\\n| *Total time* | *0:00* |\\n#+END:\" 83 84 (face org-table) 84 85 (face org-table rear-nonsticky t display (space :relative-width 1)) 85 93 (face org-table) 93 97 (face org-table) 97 98 (face org-table display (space :relative-width 1.001)) 98 99 (face org-table) 99 100 (face org-table rear-nonsticky t display (space :relative-width 1)) 100 104 (face org-table) 104 106 (face org-table) 106 107 (face org-table display (space :relative-width 1.001)) 107 108 (face org-table) 108 109 (face org-table-row) 109 110 (face org-table) 110 134 (face org-table) 134 135 (face org-table-row) 135 136 (face org-table) 136 137 (face org-table rear-nonsticky t display (space :relative-width 1)) 137 149 (org-emphasis t font-lock-multiline t face (bold org-table)) 149 150 (face org-table display (space :relative-width 1.001)) 150 151 (face org-table) 151 152 (face org-table rear-nonsticky t display (space :relative-width 1)) 152 158 (org-emphasis t font-lock-multiline t face (bold org-table)) 158 159 (face org-table display (space :relative-width 1.001)) 159 160 (face org-table) 160 161 (face org-table-row))""##
     ]];
@@ -450,7 +431,6 @@ fn strong_xiii_db() {
 
 #[test]
 fn strong_xiii_st() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-try-structure-completion)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -468,7 +448,6 @@ fn strong_xiii_st() {
 
 #[test]
 fn strong_xiii_cf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"C\") (\"F\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -490,7 +469,6 @@ fn strong_xiii_cf() {
 
 #[test]
 fn strong_xiii_pc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -507,7 +485,6 @@ fn strong_xiii_pc() {
 
 #[test]
 fn strong_xiii_cv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-columns-get-format)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -525,7 +502,6 @@ fn strong_xiii_cv() {
 
 #[test]
 fn strong_xiii_er() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\\alpha \\\\beta\\n<<<t>>>\\nSee t\" \"\\\\alpha \\\\beta\\n<<<t>>>\\nSee t\")""#
     ]];
@@ -546,7 +522,6 @@ fn strong_xiii_er() {
 
 #[test]
 fn strong_xiii_in() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -568,7 +543,6 @@ fn strong_xiii_in() {
 
 #[test]
 fn strong_xiii_kw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"TITLE\" \"T\") (\"AUTHOR\" \"A\") (\"OPTIONS\" \"toc:nil\"))""#
     ]];
@@ -589,7 +563,6 @@ fn strong_xiii_kw() {
 
 #[test]
 fn strong_xiii_ag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -610,7 +583,6 @@ fn strong_xiii_ag() {
 
 #[test]
 fn strong_xiii_rf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"P1\" \"P2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -627,7 +599,6 @@ fn strong_xiii_rf() {
 
 #[test]
 fn strong_xiii_sts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* T [66%]\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -646,7 +617,6 @@ fn strong_xiii_sts() {
 
 #[test]
 fn strong_xiii_pi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"2\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -666,7 +636,6 @@ fn strong_xiii_pi() {
 
 #[test]
 fn strong_xiii_hi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 \"L1\" 2) (2 \"L2a\" 2) (3 \"L3a\" 0) (3 \"L3b\" 0) (2 \"L2b\" 0) (1 \"L1b\" 0))""#
     ]];

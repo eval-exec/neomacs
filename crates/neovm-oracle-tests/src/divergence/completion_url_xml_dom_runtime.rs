@@ -2,12 +2,9 @@
 //! completion-all-completions), URL parse/encode, and XML/DOM parse parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn completing_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a\" (\"a\" \"ab\" \"abc\") (\"ab\" . 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((coll '(("a" . 1) ("ab" . 2) ("abc" . 3) ("z" . 4))))
@@ -19,8 +16,6 @@ fn completing_predicate() {
 
 #[test]
 fn completion_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ab\" (\"abc\" \"abd\" \"xyz\") (0 . 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((coll '("abc" "abd" "xyz")))
@@ -32,8 +27,6 @@ fn completion_boundaries() {
 
 #[test]
 fn completion_styles_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((completion-styles '(basic))
@@ -45,8 +38,6 @@ fn completion_styles_basic() {
 
 #[test]
 fn try_all_completions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"foo\" \"fooba\" (\"foobar\" \"foobaz\" \"fooqux\") t nil)""#
     ]];
@@ -61,8 +52,6 @@ fn try_all_completions() {
 
 #[test]
 fn dom_build_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (div \"x\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'dom)
@@ -74,8 +63,6 @@ fn dom_build_print() {
 
 #[test]
 fn url_encode_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"a%20b%26c%3Dd\" \"a b&c\" \"https://x.org/a%20b\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -88,8 +75,6 @@ fn url_encode_decode() {
 
 #[test]
 fn url_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"https\" \"example.com\" 8080 \"/path?q=1\" \"user\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -102,8 +87,6 @@ fn url_parse() {
 
 #[test]
 fn xml_parse_dom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function dom-children)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -118,8 +101,6 @@ fn xml_parse_dom() {
 
 #[test]
 fn xml_parse_native() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (a 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

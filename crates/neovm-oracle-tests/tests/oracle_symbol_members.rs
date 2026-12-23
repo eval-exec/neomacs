@@ -16,7 +16,6 @@ use crate::common;
 
 #[test]
 fn features_and_coding_systems_are_obarray_members_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   (length (delq t (mapcar (lambda (sym) (eq sym (intern-soft (symbol-name sym))))
                           features)))
@@ -36,7 +35,6 @@ fn features_and_coding_systems_are_obarray_members_oracle() {
 /// view counts non-subsidiary systems only; the variable holds every name.
 #[test]
 fn coding_system_alias_subsidiaries_match_gnu_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   (length (coding-system-list))
   (length coding-system-list)
@@ -57,7 +55,6 @@ fn coding_system_alias_subsidiaries_match_gnu_oracle() {
 /// member funnels (`intern`, `intern_member`) never produce this state.
 #[test]
 fn make_symbol_is_not_the_obarray_symbol_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s (make-symbol "peer-5786-uninterned")))
   (list (eq s (intern-soft "peer-5786-uninterned"))
         (intern-soft "peer-5786-uninterned")))"#;

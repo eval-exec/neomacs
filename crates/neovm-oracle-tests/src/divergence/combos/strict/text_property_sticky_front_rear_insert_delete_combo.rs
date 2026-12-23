@@ -3,11 +3,8 @@
 //! deletion merging, and set-text-properties bulk replacement.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_text_property_sticky_insert_between() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAABBBCCC")
@@ -30,7 +27,6 @@ fn div_v8_text_property_sticky_insert_between() {
 
 #[test]
 fn div_v8_set_text_properties_bulk_replace_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789")
@@ -50,7 +46,6 @@ fn div_v8_set_text_properties_bulk_replace_merge() {
 
 #[test]
 fn div_v8_text_property_delete_region_merge_adjacent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAABBBBCCCCDDDD")

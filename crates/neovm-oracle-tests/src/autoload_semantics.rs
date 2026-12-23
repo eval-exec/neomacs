@@ -7,7 +7,6 @@
 //! the startup F2 binding to the real `two-column` library's `2C-command`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use std::path::PathBuf;
 
 fn autoload_fixture_root() -> PathBuf {
@@ -16,8 +15,6 @@ fn autoload_fixture_root() -> PathBuf {
 
 #[test]
 fn oracle_autoloadp_uses_interned_autoload_car_safe_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((uninterned (make-symbol "autoload")))
   (list
@@ -36,8 +33,6 @@ fn oracle_autoloadp_uses_interned_autoload_car_safe_semantics() {
 
 #[test]
 fn oracle_autoload_preserves_existing_real_definition_and_replaces_autoloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -68,8 +63,6 @@ fn oracle_autoload_preserves_existing_real_definition_and_replaces_autoloads() {
 
 #[test]
 fn oracle_autoload_argument_errors_and_function_cell_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (list
@@ -103,8 +96,6 @@ fn oracle_autoload_argument_errors_and_function_cell_state() {
 
 #[test]
 fn oracle_autoload_do_load_macro_only_ordering_without_file_load() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((function-autoload '(autoload "missing-function-file" nil nil nil))
       (macro-autoload '(autoload "missing-macro-file" nil nil macro))
@@ -129,8 +120,6 @@ fn oracle_autoload_do_load_macro_only_ordering_without_file_load() {
 
 #[test]
 fn oracle_autoload_do_load_macro_only_requires_literal_macro_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((function-autoload '(autoload "missing-function-file" nil nil nil)))
   (list
@@ -152,8 +141,6 @@ fn oracle_autoload_do_load_macro_only_requires_literal_macro_symbol() {
 
 #[test]
 fn oracle_autoload_from_loaded_source_preserves_buffer_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (autoload 'neovm--autoload-match-data-probe "autoload-match-data-probe")
@@ -180,8 +167,6 @@ fn oracle_autoload_from_loaded_source_preserves_buffer_match_data() {
 
 #[test]
 fn oracle_autoload_load_error_restores_buffer_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (autoload 'neovm--autoload-match-data-error-probe
@@ -212,8 +197,6 @@ fn oracle_autoload_load_error_restores_buffer_match_data() {
 
 #[test]
 fn oracle_require_from_loaded_source_preserves_buffer_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:Frequire routes the load through load_with_autoload_queue,
     // whose save_match_data_load boundary restores the caller's registers
     // after arbitrary top-level forms in the required file.
@@ -242,8 +225,6 @@ fn oracle_require_from_loaded_source_preserves_buffer_match_data() {
 
 #[test]
 fn oracle_require_suppresses_implicit_load_progress_messages() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:Frequire calls load_with_autoload_queue with NOMESSAGE=t.
     // Capture `message' itself so this guards the public Lisp contract rather
     // than relying on batch-mode stderr or the current message-log backend.
@@ -273,8 +254,6 @@ fn oracle_require_suppresses_implicit_load_progress_messages() {
 
 #[test]
 fn oracle_require_load_error_restores_buffer_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The same GNU unwind boundary runs when a required file signals.  Match
     // data is caller state, so a failed dependency load must not leak the
     // fixture's string-match registers into the error handler.
@@ -306,7 +285,6 @@ fn oracle_require_load_error_restores_buffer_match_data() {
 /// The startup F2 prefix is an autoloaded keymap, not a non-prefix command.
 #[test]
 fn oracle_autoload_keymap_startup_f2_prefix_definition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let* ((map (current-global-map))
        (original (lookup-key map [f2]))
@@ -330,7 +308,6 @@ fn oracle_autoload_keymap_startup_f2_prefix_definition() {
 /// Defining and removing nested bindings must load an aliased prefix first.
 #[test]
 fn oracle_autoload_keymap_define_and_remove_through_alias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (setq neovm--autoload-keymap-load-count 0)
@@ -368,7 +345,6 @@ fn oracle_autoload_keymap_define_and_remove_through_alias() {
 /// Leaf lookup stays lazy; descending retries chained autoloads via aliases.
 #[test]
 fn oracle_autoload_keymap_lookup_descends_through_nested_aliases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (setq neovm--autoload-keymap-load-count 0)
@@ -402,7 +378,6 @@ fn oracle_autoload_keymap_lookup_descends_through_nested_aliases() {
 /// Keymap load failures propagate; ordinary command autoloads stay non-prefix.
 #[test]
 fn oracle_autoload_keymap_prefix_load_errors_and_non_keymap_commands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (autoload 'neovm--autoload-keymap-error-prefix
@@ -445,7 +420,6 @@ fn oracle_autoload_keymap_prefix_load_errors_and_non_keymap_commands() {
 /// Malformed prefix autoloads preserve their cells and ordered argument errors.
 #[test]
 fn oracle_autoload_keymap_malformed_file_and_funname_error_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((cell '(autoload 42 nil t keymap))
       (map (make-sparse-keymap)))
@@ -476,7 +450,6 @@ fn oracle_autoload_keymap_malformed_file_and_funname_error_order() {
 /// An unchanged aliased autoload errors after one load rather than retrying forever.
 #[test]
 fn oracle_autoload_keymap_alias_without_definition_makes_no_progress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (setq neovm--autoload-keymap-empty-count 0)
@@ -522,7 +495,6 @@ fn oracle_autoload_keymap_alias_without_definition_makes_no_progress() {
 /// A filter's positioned prefix symbol must survive GC in its autoload file.
 #[test]
 fn oracle_autoload_keymap_preserves_ephemeral_positioned_prefix_during_load() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (setq neovm--autoload-keymap-gc t)
@@ -557,7 +529,6 @@ fn oracle_autoload_keymap_preserves_ephemeral_positioned_prefix_during_load() {
 /// A filter-created intermediate prefix spans an autoload's explicit collection.
 #[test]
 fn oracle_autoload_keymap_filter_prefix_survives_load_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (setq neovm--autoload-keymap-gc t
@@ -585,7 +556,6 @@ fn oracle_autoload_keymap_filter_prefix_survives_load_collection() {
 /// Positioned aliases to the original autoload must fail after a single load.
 #[test]
 fn oracle_autoload_keymap_positioned_alias_without_progress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((symbols-with-pos-enabled t))
   (mapcar
@@ -629,7 +599,6 @@ fn oracle_autoload_keymap_positioned_alias_without_progress() {
 /// Prefix retries and post-load keymap checks observe a newly enabled symbol mode.
 #[test]
 fn oracle_autoload_keymap_load_changes_positioned_symbol_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (mapcar
  (lambda (operation)

@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo83_babel_noweb_prefix_suffix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (100)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -16,7 +15,6 @@ fn combo83_babel_noweb_prefix_suffix() {
 }
 #[test]
 fn combo83_export_inline_task() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -28,7 +26,6 @@ fn combo83_export_inline_task() {
 }
 #[test]
 fn combo83_org_babel_read_header_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:read-fbound t :combine-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core) (list
@@ -38,7 +35,6 @@ fn combo83_org_babel_read_header_args() {
 }
 #[test]
 fn combo83_agenda_sticky_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:sticky-fbound nil :bulk-fbound t :set-effort-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -50,7 +46,6 @@ fn combo83_agenda_sticky_mode() {
 }
 #[test]
 fn combo83_element_cache_before_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:heads1 3) (:heads2 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-element)
@@ -63,7 +58,6 @@ fn combo83_element_cache_before_parse() {
 }
 #[test]
 fn combo83_org_yank_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:after-yank (\"A\" \"B\" \"C** B\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -77,7 +71,6 @@ fn combo83_org_yank_subtree() {
 }
 #[test]
 fn combo83_org_table_formula_string_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -90,7 +83,6 @@ fn combo83_org_table_formula_string_ops() {
 }
 #[test]
 fn combo83_org_struct_template_try() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:err (:buffer \"<e\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -101,7 +93,6 @@ fn combo83_org_struct_template_try() {
 }
 #[test]
 fn combo83_org_export_block_fixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -114,7 +105,6 @@ fn combo83_org_export_block_fixed() {
 }
 #[test]
 fn combo83_agenda_date_prompt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:date-fbound t :get-date-fbound t :time-span-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(

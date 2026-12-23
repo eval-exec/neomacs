@@ -6,13 +6,10 @@
 //!
 //! GNU src/eval.c: error data is a cons `(ERROR-SYMBOL . DATA)`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_condition_case_error_symbol_is_car_of_err() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK error""#]];
     // GNU eval.c `signal_or_quit` binds VAR to `(ERROR-SYMBOL . SIGNAL-DATA)`.
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
@@ -26,7 +23,6 @@ fn oracle_condition_case_error_symbol_is_car_of_err() {
 
 #[test]
 fn oracle_condition_case_error_message_is_first_data_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"my message\"""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case err
@@ -39,7 +35,6 @@ fn oracle_condition_case_error_message_is_first_data_element() {
 
 #[test]
 fn oracle_condition_case_error_data_is_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(condition-case err

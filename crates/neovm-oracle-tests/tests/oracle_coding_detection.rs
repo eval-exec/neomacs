@@ -1,10 +1,8 @@
 //! Runtime charset-category detection agrees with GNU and preserves file bytes.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn chinese_gb_file_detection_and_save_preserve_extension_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((file (make-temp-file "gbk-detect-" nil ".txt"))
                   (make-backup-files nil)
@@ -31,7 +29,6 @@ fn chinese_gb_file_detection_and_save_preserve_extension_bytes() {
 
 #[test]
 fn preferred_charset_detection_covers_gbk_boundary_and_windows_1252() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
              (set-language-environment 'Chinese-GB)
@@ -55,7 +52,6 @@ fn preferred_charset_detection_covers_gbk_boundary_and_windows_1252() {
 
 #[test]
 fn multibyte_string_and_region_detection_preserve_raw_byte_interpretation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
              (set-language-environment 'Chinese-GB)

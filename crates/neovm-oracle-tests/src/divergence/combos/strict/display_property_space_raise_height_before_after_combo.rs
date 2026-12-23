@@ -3,11 +3,8 @@
 //! after-string via overlay.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_display_space_width_align_to_spec_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAAABBBBB")
@@ -23,7 +20,6 @@ fn div_v8_display_space_width_align_to_spec_property() {
 
 #[test]
 fn div_v8_display_raise_height_spec_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "superscript subscript")
@@ -39,7 +35,6 @@ fn div_v8_display_raise_height_spec_property() {
 
 #[test]
 fn div_v8_before_after_string_overlay_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAAABBBBB")

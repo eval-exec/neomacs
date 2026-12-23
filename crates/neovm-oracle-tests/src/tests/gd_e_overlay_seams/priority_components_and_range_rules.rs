@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_overlay_priority_components_and_range_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let (out)
   (dolist (spec '(((1 . 0) (0 . 99) (0 . 100))
                   ((0 . 8) (0 . 2) (0 . 4))

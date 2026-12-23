@@ -4,12 +4,9 @@
 //! other buffers, and buffer lifecycle interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_multi_buf_marker_overlay_shared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable my-val)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -84,8 +81,6 @@ fn combo_eieio_multi_buf_marker_overlay_shared() {
 
 #[test]
 fn combo_eieio_multi_buf_kill_overlay_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -153,8 +148,6 @@ fn combo_eieio_multi_buf_kill_overlay_marker() {
 
 #[test]
 fn combo_eieio_multi_buf_get_buffer_create_reuse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -222,8 +215,6 @@ fn combo_eieio_multi_buf_get_buffer_create_reuse() {
 
 #[test]
 fn combo_eieio_multi_buf_overlay_cross_buf_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable buf2-has-copy)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -307,8 +298,6 @@ fn combo_eieio_multi_buf_overlay_cross_buf_marker() {
 
 #[test]
 fn combo_eieio_multi_buf_buflocal_inherit_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

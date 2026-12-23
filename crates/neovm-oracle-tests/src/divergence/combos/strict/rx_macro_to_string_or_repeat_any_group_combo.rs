@@ -4,11 +4,8 @@
 //! insertion, and rx-equivalent of word-boundary + char alternation.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_rx_to_string_seq_repeat_any_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'rx)
 (list (rx-to-string '(seq "foo" (one-or-more digit) "bar"))
@@ -29,7 +26,6 @@ fn div_v8_rx_to_string_seq_repeat_any_group() {
 
 #[test]
 fn div_v8_rx_named_groups_interval_submatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'rx)
 (list (rx-to-string '(: "id=" (group-n id (1+ digit))))
@@ -50,7 +46,6 @@ fn div_v8_rx_named_groups_interval_submatch() {
 
 #[test]
 fn div_v8_rx_pcase_and_backreference_constructs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'rx)
 (list (rx-let ((field (seq (+ (any "a-z")) ":"))) (rx-to-string '(seq field (+ digit))))

@@ -1,12 +1,9 @@
 //! Divergence tests: error conditions, condition-case, signal deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_condition_case_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((caught (error . \"test\")) (caught (wrong-type-argument . \"test\")))""#
     ]];
@@ -25,8 +22,6 @@ fn divergence_condition_case_basic() {
 
 #[test]
 fn divergence_condition_case_hierarchy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (args-caught)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -41,8 +36,6 @@ fn divergence_condition_case_hierarchy() {
 
 #[test]
 fn divergence_error_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -58,8 +51,6 @@ fn divergence_error_symbols() {
 
 #[test]
 fn divergence_unwind_protect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error . \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((result nil))
@@ -74,8 +65,6 @@ fn divergence_unwind_protect() {
 
 #[test]
 fn divergence_with_condition_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (handler cleanup body)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((result nil))
@@ -93,8 +82,6 @@ fn divergence_with_condition_unwind() {
 
 #[test]
 fn divergence_error_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -107,8 +94,6 @@ fn divergence_error_message() {
 
 #[test]
 fn divergence_debug_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -122,8 +107,6 @@ fn divergence_debug_on_error() {
 
 #[test]
 fn divergence_signal_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t user-error-caught)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -140,8 +123,6 @@ fn divergence_signal_functions() {
 
 #[test]
 fn divergence_wrong_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (caught wrong-type-argument (listp \"not-a-list\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -155,8 +136,6 @@ fn divergence_wrong_type() {
 
 #[test]
 fn divergence_void_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (caught void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(condition-case err

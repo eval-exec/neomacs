@@ -6,12 +6,9 @@
 //! predicate from `nreverse`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_nreverse_mutates_list_spine_and_vector_storage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((list (list 'a 'b 'c))
        (first-cons list)
@@ -32,8 +29,6 @@ fn oracle_nreverse_mutates_list_spine_and_vector_storage() {
 
 #[test]
 fn oracle_nreverse_bool_vector_mutates_and_string_does_not() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((bv (make-bool-vector 6 nil))
        (_ (aset bv 0 t))
@@ -55,8 +50,6 @@ fn oracle_nreverse_bool_vector_mutates_and_string_does_not() {
 
 #[test]
 fn oracle_reverse_is_shallow_and_does_not_mutate_inputs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((shared (list 'cell))
        (list (list 'a shared 'c))
@@ -81,8 +74,6 @@ fn oracle_reverse_is_shallow_and_does_not_mutate_inputs() {
 
 #[test]
 fn oracle_reverse_string_properties_and_multibyte_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((s (copy-sequence (concat "a" (char-to-string #x4e2d) "b")))
        (_ (put-text-property 0 2 'face 'bold s))
@@ -104,8 +95,6 @@ fn oracle_reverse_string_properties_and_multibyte_order() {
 
 #[test]
 fn oracle_reverse_and_nreverse_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -130,8 +119,6 @@ fn oracle_reverse_and_nreverse_error_payloads() {
 
 #[test]
 fn oracle_reverse_and_nreverse_circular_list_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((r (list 'a 'b 'c))
        (_ (setcdr (last r) r))

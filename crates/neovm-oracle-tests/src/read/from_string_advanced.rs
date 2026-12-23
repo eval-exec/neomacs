@@ -3,8 +3,6 @@
 //! Tests reading various types, quoted forms, index tracking, sequential
 //! reads from one string, error handling, and parsing a mini-language.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_read_adv_basic_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Integers
   (car (read-from-string "0"))
@@ -51,8 +47,6 @@ fn oracle_prop_read_adv_basic_types() {
 
 #[test]
 fn oracle_prop_read_adv_compound_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Simple list
   (car (read-from-string "(1 2 3)"))
@@ -86,8 +80,6 @@ fn oracle_prop_read_adv_compound_types() {
 
 #[test]
 fn oracle_prop_read_adv_quoted_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; quote
   (car (read-from-string "'foo"))
@@ -117,8 +109,6 @@ fn oracle_prop_read_adv_quoted_forms() {
 
 #[test]
 fn oracle_prop_read_adv_index_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Simple values: index should be past the value
   (cdr (read-from-string "42"))
@@ -152,8 +142,6 @@ fn oracle_prop_read_adv_index_tracking() {
 
 #[test]
 fn oracle_prop_read_adv_sequential_reads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read all forms from a string one by one, using the index
     let form = r####"(progn
   (fset 'neovm--test-read-all
@@ -201,8 +189,6 @@ fn oracle_prop_read_adv_sequential_reads() {
 
 #[test]
 fn oracle_prop_read_adv_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Unclosed paren
   (condition-case err
@@ -243,8 +229,6 @@ fn oracle_prop_read_adv_error_handling() {
 
 #[test]
 fn oracle_prop_read_adv_mini_language_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A mini-language: (define var expr), (if cond then else), (+ a b), (- a b), (print val)
     // We parse a program string into forms, then interpret them
     let form = r####"(progn
@@ -331,8 +315,6 @@ fn oracle_prop_read_adv_mini_language_parser() {
 
 #[test]
 fn oracle_prop_read_adv_hash_table_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create hash table, serialize with prin1, read back, verify contents
     let form = r####"(let ((ht (make-hash-table :test 'equal)))
   (puthash "alpha" 1 ht)

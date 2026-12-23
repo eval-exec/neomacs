@@ -2,8 +2,6 @@
 //! `subrp`, `subr-arity`, `commandp`, `interactive-form`,
 //! `byte-code-function-p`, `autoloadp`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_subrp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (subrp (symbol-function '+))
                         (subrp (symbol-function 'car))
                         (subrp (symbol-function 'cons))
@@ -30,8 +26,6 @@ fn oracle_prop_subrp() {
 
 #[test]
 fn oracle_prop_subr_arity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (subr-arity (symbol-function 'car))
                         (subr-arity (symbol-function 'cons))
                         (subr-arity (symbol-function '+))
@@ -46,8 +40,6 @@ fn oracle_prop_subr_arity() {
 
 #[test]
 fn oracle_prop_commandp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
                     ;; Regular lambda is NOT a command
                     (commandp (lambda (x) x))
@@ -65,8 +57,6 @@ fn oracle_prop_commandp_basic() {
 
 #[test]
 fn oracle_prop_functionp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (functionp (lambda (x) x))
                         (functionp #'car)
                         (functionp '+)
@@ -86,8 +76,6 @@ fn oracle_prop_functionp_comprehensive() {
 
 #[test]
 fn oracle_prop_byte_code_function_p_and_make_byte_code() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU data.c:Fbyte_code_function_p is true only for byte-code function
     // objects. GNU alloc.c:Fmake_byte_code creates those objects after
     // validating the slot layout.
@@ -123,8 +111,6 @@ fn oracle_prop_byte_code_function_p_and_make_byte_code() {
 
 #[test]
 fn oracle_prop_subr_introspect_framework() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Introspect a set of functions and categorize them
     let form = r#"(let ((fns '(+ car cons list length append
                                mapcar format concat))
@@ -152,8 +138,6 @@ fn oracle_prop_subr_introspect_framework() {
 
 #[test]
 fn oracle_prop_subr_arity_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Choose how to call function based on its arity
     let form = r#"(let ((call-with-defaults
                          (lambda (fn args defaults)

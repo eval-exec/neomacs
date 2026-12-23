@@ -4,8 +4,6 @@
 //! Kleisli composition, applicative functors (pure/apply), Maybe/Either/List
 //! monad implementations, and monad transformer stacking.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cat_theory_adv_endofunctor_laws() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An endofunctor maps a category to itself. In Elisp, we model
     // endofunctors on the category of Elisp values with fmap.
     // Functor laws:
@@ -98,8 +94,6 @@ fn oracle_prop_cat_theory_adv_endofunctor_laws() {
 
 #[test]
 fn oracle_prop_cat_theory_adv_natural_transformations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Natural transformation eta: F -> G satisfies the naturality condition:
     //   G(f) . eta_A = eta_B . F(f)  for every morphism f: A -> B
     // We verify this for several transformations between List, Maybe, and Pair.
@@ -174,8 +168,6 @@ fn oracle_prop_cat_theory_adv_natural_transformations() {
 
 #[test]
 fn oracle_prop_cat_theory_adv_monad_bind_return_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Monad can be defined via (return, bind) or equivalently via (return, join, fmap).
     // join: M(M(a)) -> M(a) is the "flattening" operation.
     // bind(m, f) = join(fmap(f, m))
@@ -287,8 +279,6 @@ fn oracle_prop_cat_theory_adv_monad_bind_return_join() {
 
 #[test]
 fn oracle_prop_cat_theory_adv_kleisli_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In the Kleisli category for a monad M:
     //   Objects are types, morphisms a -> b are functions a -> M b
     //   Identity is return: a -> M a
@@ -373,8 +363,6 @@ fn oracle_prop_cat_theory_adv_kleisli_composition() {
 
 #[test]
 fn oracle_prop_cat_theory_adv_applicative_functor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An applicative functor has:
     //   pure: a -> F a
     //   <*> (ap): F (a -> b) -> F a -> F b
@@ -465,8 +453,6 @@ fn oracle_prop_cat_theory_adv_applicative_functor() {
 
 #[test]
 fn oracle_prop_cat_theory_adv_either_monad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Either monad: (right . val) for success, (left . err) for failure.
     // Like Maybe but carries error information.
     let form = r#"(let* (;; Either constructors
@@ -567,8 +553,6 @@ fn oracle_prop_cat_theory_adv_either_monad() {
 
 #[test]
 fn oracle_prop_cat_theory_adv_monad_transformers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // MaybeT m a = m (Maybe a)  -- wraps Maybe inside another monad
     // For MaybeT over List: a value is a List of Maybe values.
     // return(x) = [Just(x)]

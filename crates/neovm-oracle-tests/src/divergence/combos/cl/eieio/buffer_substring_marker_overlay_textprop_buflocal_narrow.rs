@@ -2,12 +2,9 @@
 //! Tests buffer content extraction/insertion with text property preservation and EIEIO objects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_buffer_substring_prop_transfer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +75,6 @@ fn combo_eieio_buffer_substring_prop_transfer() {
 
 #[test]
 fn combo_eieio_substring_narrow_propagate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -150,8 +145,6 @@ fn combo_eieio_substring_narrow_propagate() {
 
 #[test]
 fn combo_eieio_substring_object_as_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -216,8 +209,6 @@ fn combo_eieio_substring_object_as_property() {
 
 #[test]
 fn combo_eieio_substring_multibuf_transfer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -283,8 +274,6 @@ fn combo_eieio_substring_multibuf_transfer() {
 
 #[test]
 fn combo_eieio_substring_undo_prop_restoration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable m)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

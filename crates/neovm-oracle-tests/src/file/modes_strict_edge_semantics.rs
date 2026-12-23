@@ -6,12 +6,9 @@
 //! `nofollow`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_modes_non_nil_flag_means_nofollow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-file-modes-" t))
        (target (expand-file-name "target" dir))
@@ -51,8 +48,6 @@ fn oracle_file_modes_non_nil_flag_means_nofollow() {
 
 #[test]
 fn oracle_file_modes_handler_expansion_and_argument_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (setq neomacs--oracle-file-modes-calls nil)

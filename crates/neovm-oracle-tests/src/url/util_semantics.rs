@@ -6,12 +6,9 @@
 //! allowed character masks.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_url_unhex_string_newlines_plus_and_invalid_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'url-util)
@@ -32,8 +29,6 @@ fn oracle_prop_url_unhex_string_newlines_plus_and_invalid_escapes() {
 
 #[test]
 fn oracle_prop_url_hexify_string_default_utf8_and_allowed_masks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'url-util)
@@ -55,8 +50,6 @@ fn oracle_prop_url_hexify_string_default_utf8_and_allowed_masks() {
 
 #[test]
 fn oracle_prop_url_parse_query_string_grouping_and_downcase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'url-util)
@@ -77,8 +70,6 @@ fn oracle_prop_url_parse_query_string_grouping_and_downcase() {
 
 #[test]
 fn oracle_prop_url_build_query_string_empty_values_and_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'url-util)

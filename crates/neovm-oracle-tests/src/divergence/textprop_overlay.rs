@@ -4,12 +4,9 @@
 //! property boundary semantics, and char-property precedence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_text_prop_empty_range_noop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -24,8 +21,6 @@ fn divergence_text_prop_empty_range_noop() {
 
 #[test]
 fn divergence_text_prop_at_buffer_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -41,8 +36,6 @@ fn divergence_text_prop_at_buffer_boundaries() {
 
 #[test]
 fn divergence_next_property_change_at_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 4 7 nil nil 4 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -62,8 +55,6 @@ fn divergence_next_property_change_at_boundary() {
 
 #[test]
 fn divergence_next_single_property_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 5 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -79,8 +70,6 @@ fn divergence_next_single_property_change() {
 
 #[test]
 fn divergence_remove_text_properties_middle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold nil bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -96,8 +85,6 @@ fn divergence_remove_text_properties_middle() {
 
 #[test]
 fn divergence_set_text_properties_replace_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold italic italic nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -114,8 +101,6 @@ fn divergence_set_text_properties_replace_all() {
 
 #[test]
 fn divergence_overlay_evaporate_on_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -132,8 +117,6 @@ fn divergence_overlay_evaporate_on_delete() {
 
 #[test]
 fn divergence_overlay_evaporate_after_move() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -149,8 +132,6 @@ fn divergence_overlay_evaporate_after_move() {
 
 #[test]
 fn divergence_overlay_front_advance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -165,8 +146,6 @@ fn divergence_overlay_front_advance() {
 
 #[test]
 fn divergence_overlay_rear_advance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -181,8 +160,6 @@ fn divergence_overlay_rear_advance() {
 
 #[test]
 fn divergence_get_char_property_overlay_vs_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (text-face overlay-face text-face text-face)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -200,8 +177,6 @@ fn divergence_get_char_property_overlay_vs_textprop() {
 
 #[test]
 fn divergence_overlay_priority_with_same_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK italic""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(with-temp-buffer
@@ -219,8 +194,6 @@ fn divergence_overlay_priority_with_same_start() {
 
 #[test]
 fn divergence_overlay_cross_buffer_move() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 3 \" *test-ov-b*\" 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((buf-a (get-buffer-create " *test-ov-a*"))
@@ -244,8 +217,6 @@ fn divergence_overlay_cross_buffer_move() {
 
 #[test]
 fn divergence_object_intervals_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((0 3 (face bold)) (3 6 (face italic)) (6 8 nil))""#]];
     crate::common::assert_oracle_parity_expect(

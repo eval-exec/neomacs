@@ -3,11 +3,8 @@
 //! missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_font_lock_maximum_decoration_support_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'font-lock-maximum-size)
       (boundp 'font-lock-maximum-decoration)
@@ -31,7 +28,6 @@ fn div_v8_font_lock_maximum_decoration_support_var_sweep() {
 
 #[test]
 fn div_v8_jit_lock_context_stealth_defer_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'jit-lock-contextually)
       (boundp 'jit-lock-context-time)
@@ -51,7 +47,6 @@ fn div_v8_jit_lock_context_stealth_defer_var_sweep() {
 
 #[test]
 fn div_v8_syntax_comment_parse_sexp_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'parse-sexp-ignore-comments)
       (boundp 'parse-sexp-lookup-properties)

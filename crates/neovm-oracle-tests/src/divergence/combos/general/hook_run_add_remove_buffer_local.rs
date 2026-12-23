@@ -2,12 +2,9 @@
 //! Tests hook system with ordering, buffer-local, and depth semantics.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_add_hook_and_run_hooks_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (second first)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -24,8 +21,6 @@ fn deficiency_add_hook_and_run_hooks_ordering() {
 
 #[test]
 fn deficiency_add_hook_append_vs_prepend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (first second)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -42,8 +37,6 @@ fn deficiency_add_hook_append_vs_prepend() {
 
 #[test]
 fn deficiency_remove_hook_mid_execution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((fn2 fn1 fn1))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -64,8 +57,6 @@ fn deficiency_remove_hook_mid_execution() {
 
 #[test]
 fn deficiency_hook_with_args_via_run_hook_with_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 99)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -82,8 +73,6 @@ fn deficiency_hook_with_args_via_run_hook_with_args() {
 
 #[test]
 fn deficiency_buffer_local_hook_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (global local global)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -107,8 +96,6 @@ fn deficiency_buffer_local_hook_isolation() {
 
 #[test]
 fn deficiency_hook_depth_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (depth-10 depth-50 depth-90)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -126,8 +113,6 @@ fn deficiency_hook_depth_priority() {
 
 #[test]
 fn deficiency_hook_nil_does_nothing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -141,8 +126,6 @@ fn deficiency_hook_nil_does_nothing() {
 
 #[test]
 fn deficiency_run_hook_wrapped_catches_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (after error)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -162,8 +145,6 @@ fn deficiency_run_hook_wrapped_catches_errors() {
 
 #[test]
 fn deficiency_run_hook_until_failure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (third second)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -181,8 +162,6 @@ fn deficiency_run_hook_until_failure() {
 
 #[test]
 fn deficiency_hook_symbol_value_is_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 2 (sv-fn1) (sv-fn2 sv-fn1))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

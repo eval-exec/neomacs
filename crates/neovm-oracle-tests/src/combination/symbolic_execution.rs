@@ -5,8 +5,6 @@
 //! loop bound handling, symbolic array access, and feasibility checking via
 //! constraint solving.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_combination_symbolic_value_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Symbolic values: (sym NAME) for variables, (const VAL) for concrete,
   ;; (binop OP L R) for binary operations, (unop OP V) for unary.
@@ -100,8 +96,6 @@ fn oracle_prop_combination_symbolic_value_representation() {
 
 #[test]
 fn oracle_prop_combination_symbolic_path_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Path condition: list of constraints (assume clauses)
   ;; Constraint: (cmp OP EXPR1 EXPR2) e.g., (cmp > (sym x) (const 0))
@@ -168,8 +162,6 @@ fn oracle_prop_combination_symbolic_path_conditions() {
 
 #[test]
 fn oracle_prop_combination_symbolic_branch_exploration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Symbolic execution state: (env path-condition result-trace)
   ;; env: alist of (name . symbolic-value)
@@ -276,8 +268,6 @@ fn oracle_prop_combination_symbolic_branch_exploration() {
 
 #[test]
 fn oracle_prop_combination_symbolic_loop_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Bounded loop unrolling: symbolically execute a loop up to K iterations.
   ;; Loop: (loop-sym COND BODY MAX-UNROLL)
@@ -336,8 +326,6 @@ fn oracle_prop_combination_symbolic_loop_bounds() {
 
 #[test]
 fn oracle_prop_combination_symbolic_array_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Symbolic array: list of (write INDEX VALUE) entries (most recent first).
   ;; A read at a symbolic index generates conditional expressions.
@@ -410,8 +398,6 @@ fn oracle_prop_combination_symbolic_array_access() {
 
 #[test]
 fn oracle_prop_combination_symbolic_constraint_solver() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple interval-based constraint solver for integer variables.
   ;; State: alist of (var . (lo . hi)) representing var in [lo, hi].
@@ -516,8 +502,6 @@ fn oracle_prop_combination_symbolic_constraint_solver() {
 
 #[test]
 fn oracle_prop_combination_symbolic_full_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Combine branch exploration with constraint checking.
   ;; Given a program with symbolic inputs, enumerate paths and check

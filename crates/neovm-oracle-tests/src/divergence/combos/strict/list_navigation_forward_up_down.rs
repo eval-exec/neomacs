@@ -4,11 +4,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_r1_list_navigation_forward_backward_up_down() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (scan-error \"Containing expression ends prematurely\" 15 16)""#
     ]];
@@ -32,7 +30,6 @@ fn div_r1_list_navigation_forward_backward_up_down() {
 
 #[test]
 fn div_r1_backward_list_and_up_list_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (15 15 scan-error)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (15 15 scan-error)

@@ -4,8 +4,6 @@
 //! first call and their calls to each other take the JIT's speculated call
 //! path (GNU ignores the variable).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Every function compiled at its first call.
 const JIT_ENV: &[(&str, &str)] = &[("NEOVM_JIT_THRESHOLD", "1")];
 
@@ -16,7 +14,6 @@ const JIT_ENV: &[(&str, &str)] = &[("NEOVM_JIT_THRESHOLD", "1")];
 /// does not.
 #[test]
 fn oracle_jit_deep_recursion_signals_bytecode_stack_overflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--o6-deep
     (byte-compile (lambda (n) (if (= n 0) 0 (1+ (neovm--o6-deep (1- n)))))))
@@ -36,7 +33,6 @@ fn oracle_jit_deep_recursion_signals_bytecode_stack_overflow() {
 /// by its function's symbol.
 #[test]
 fn oracle_jit_speculated_call_frames_record_the_called_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--o1-seen nil)
   (defalias 'neovm--o1-show
@@ -69,7 +65,6 @@ fn oracle_jit_speculated_call_frames_record_the_called_symbol() {
 /// compiled wrappers, both of which walk frames by function symbol.
 #[test]
 fn oracle_jit_speculated_calls_keep_called_interactively_p_and_frame_bases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--o2-inner
     (byte-compile (lambda () (backtrace-frame 1 'neovm--o2-inner))))
@@ -89,7 +84,6 @@ fn oracle_jit_speculated_calls_keep_called_interactively_p_and_frame_bases() {
 /// is still in the table.
 #[test]
 fn oracle_jit_running_function_survives_its_redefinition_and_a_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--pin-tab (make-hash-table :test 'eq :weakness 'key))
   (defvar neovm--pin-armed nil)
@@ -121,7 +115,6 @@ fn oracle_jit_running_function_survives_its_redefinition_and_a_collection() {
 /// call before `setup_frame` conses the tail, src/bytecode.c:795, :546).
 #[test]
 fn oracle_jit_speculated_rest_calls_bind_and_frame_like_the_interpreter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--o7-seen nil)
   (defalias 'neovm--o7-f
@@ -156,7 +149,6 @@ fn oracle_jit_speculated_rest_calls_bind_and_frame_like_the_interpreter() {
 /// before `setup_frame` checks the arity (src/bytecode.c:795, :539).
 #[test]
 fn oracle_jit_speculated_call_with_a_rejected_arity_frames_the_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--o8-seen nil)
   (defalias 'neovm--o8-one (byte-compile (lambda (x) (if x x 0))))
@@ -288,7 +280,6 @@ fn assert_nmjit_parity_with_witness(
 /// straight-line leaf via `DirectCall`, the leaf MUST NOT run on that iteration.
 #[test]
 fn oracle_nmjit_direct_call_honors_quit_flag_before_callee() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let setup = r#"(defalias 'neovm--nmjit-b1-leaf
        (make-byte-code 257
          (apply #'unibyte-string
@@ -336,7 +327,6 @@ fn oracle_nmjit_direct_call_honors_quit_flag_before_callee() {
 /// back-edge quit window instead of running to `n`).
 #[test]
 fn oracle_nmjit_back_edge_honors_quit_flag_after_call_general() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let setup = r#"(defalias 'neovm--nmjit-b1p-arm
        (byte-compile (lambda () (setq quit-flag t) nil)))
      (defalias 'neovm--nmjit-b1p-loop
@@ -374,7 +364,6 @@ fn oracle_nmjit_back_edge_honors_quit_flag_after_call_general() {
 /// `(excessive-lisp-nesting N)`.
 #[test]
 fn oracle_nmjit_call_general_depth_overflow_matches_gnu_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let setup = r#"(defalias 'neovm--nmjit-s1-rec
        (byte-compile
         (lambda (n v)

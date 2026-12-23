@@ -3,12 +3,9 @@
 //! send, and :stop flag handling.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_proc_send_unibyte_highbyte_latin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Cannot convert character at index 1 to unibyte\")""#
     ]];
@@ -30,8 +27,6 @@ fn divergence_proc_send_unibyte_highbyte_latin1() {
 
 #[test]
 fn proc_exit_code_via_call() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 \"Terminated\" 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (call-process "sh" nil nil nil "-c" "exit 0")
@@ -43,8 +38,6 @@ fn proc_exit_code_via_call() {
 
 #[test]
 fn proc_filter_multibyte_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function set-process-filter-multibyte)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (make-process :name "neo-fmb-xxx" :command '("cat") :connection-type 'pipe :noquery t)))
@@ -59,8 +52,6 @@ fn proc_filter_multibyte_flag() {
 
 #[test]
 fn divergence_proc_make_process_stop_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument null t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (make-process :name "neo-stp-xxx" :command '("cat")
@@ -73,8 +64,6 @@ fn divergence_proc_make_process_stop_flag() {
 
 #[test]
 fn proc_send_then_close() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((acc ""))
@@ -94,8 +83,6 @@ fn proc_send_then_close() {
 
 #[test]
 fn proc_set_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (utf-8-unix latin-1-unix)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (make-process :name "neo-scs-xxx" :command '("cat") :connection-type 'pipe :noquery t)))
@@ -108,8 +95,6 @@ fn proc_set_coding_system() {
 
 #[test]
 fn proc_tty_name_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (make-process :name "neo-tty-xxx" :command '("cat") :connection-type 'pipe :noquery t)))
@@ -130,7 +115,6 @@ fn process_encoding_case_results(function: &str) -> String {
 
 #[test]
 fn process_send_string_and_region_encode_japanese_multibyte_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"a4aba4f3a4b80a\" t) (\"a4aba4f3a4b80a\" t) (\"82a982f182b60a\" t) (\"82a982f182b60a\" t) (\"a4aba4f3a4b80a\" t) (\"a4aba4f3a4b80a\" t) (\"e3818be38293e381980a\" t) (\"e3818be38293e381980a\" t))""#
     ]];
@@ -142,7 +126,6 @@ fn process_send_string_and_region_encode_japanese_multibyte_text() {
 
 #[test]
 fn process_send_unibyte_string_and_region_keep_bytes_and_eol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"a4ab0d0a410d0d0a\" t) (\"a4ab0a410d0a\" t) (\"a4ab0d0a410d0d0a\" t) (\"a4ab0a410d0a\" t))""#
     ]];
@@ -154,7 +137,6 @@ fn process_send_unibyte_string_and_region_keep_bytes_and_eol_policy() {
 
 #[test]
 fn process_send_iso2022_preserves_state_between_calls_and_eof() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"1b2442242b24732438\" t) (\"1b2442242b24732438\" t) (\"1b2442242b24732438\" t) (\"1b2442242b80a41b24422473\" t) (\"1b2442242b411b24422473\" t) (\"1b2442242b1b24422473\" t) (\"1b2442242b1b2842411b24422473\" t) (\"1b2442242b2473\" t))""#
     ]];
@@ -166,7 +148,6 @@ fn process_send_iso2022_preserves_state_between_calls_and_eof() {
 
 #[test]
 fn process_send_legacy_pre_write_hooks_transform_and_reenter_processes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"82a95a\" t) (\"82a95a\" t) (\"1b24422473242b24732438\" t))""#
     ]];
@@ -178,7 +159,6 @@ fn process_send_legacy_pre_write_hooks_transform_and_reenter_processes() {
 
 #[test]
 fn process_send_retains_live_nested_and_initial_raw_eol_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"58e3818b58e38293\" t) (\"410a\" t) (\"410a\" t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -189,7 +169,6 @@ fn process_send_retains_live_nested_and_initial_raw_eol_coding() {
 
 #[test]
 fn process_send_repeated_binary_sends_retain_last_coding_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (binary binary)""#]];
     crate::common::assert_oracle_parity_expect(
         &format!(
@@ -201,7 +180,6 @@ fn process_send_repeated_binary_sends_retain_last_coding_identity() {
 
 #[test]
 fn accepted_tcp_clients_isolate_plist_spines_but_share_nested_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let fixture = include_str!("../../../neomacs-gui-tests/fixtures/process-plist-isolation.el");
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t t 3)""#]];
     crate::common::assert_oracle_parity_expect(

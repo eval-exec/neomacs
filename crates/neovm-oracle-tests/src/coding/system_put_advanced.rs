@@ -4,8 +4,6 @@
 //! property deletion, type preservation, and a complex coding system
 //! property inspection report builder.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_coding_system_put_basic_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set a custom property on utf-8, read it back, then clean up
     let form = r#"(progn
   (coding-system-put 'utf-8 :neovm-cspa-test-key 'neovm-cspa-test-val)
@@ -42,8 +38,6 @@ fn oracle_prop_coding_system_put_basic_roundtrip() {
 
 #[test]
 fn oracle_prop_coding_system_put_value_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that coding-system-put preserves different value types
     let form = r#"(unwind-protect
     (progn
@@ -84,8 +78,6 @@ fn oracle_prop_coding_system_put_value_types() {
 
 #[test]
 fn oracle_prop_coding_system_put_various_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test multiple property keys on different coding systems
     let form = r#"(unwind-protect
     (progn
@@ -130,8 +122,6 @@ fn oracle_prop_coding_system_put_various_keys() {
 
 #[test]
 fn oracle_prop_coding_system_put_inspect_intrinsic_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read well-known intrinsic properties from various coding systems
     let form = r#"(let ((systems '(utf-8 latin-1 raw-text no-conversion)))
   (mapcar
@@ -165,8 +155,6 @@ fn oracle_prop_coding_system_put_inspect_intrinsic_props() {
 
 #[test]
 fn oracle_prop_coding_system_put_overwrite_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test overwrite-then-read and delete-then-read semantics
     let form = r#"(unwind-protect
     (let ((results nil))
@@ -209,8 +197,6 @@ fn oracle_prop_coding_system_put_overwrite_semantics() {
 
 #[test]
 fn oracle_prop_coding_system_put_inspection_report() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a comprehensive report of coding system properties, including
     // custom annotations, category verification, and cross-system comparison
     let form = r#"(progn
@@ -295,8 +281,6 @@ fn oracle_prop_coding_system_put_inspection_report() {
 
 #[test]
 fn oracle_prop_coding_system_put_hash_registry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a hash table registry of coding system properties,
     // then query it for cross-referencing
     let form = r#"(progn

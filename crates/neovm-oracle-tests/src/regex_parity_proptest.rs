@@ -34,7 +34,7 @@
 //! The two bugs this audit FIXED — non-greedy `??` behaving greedily, and
 //! `\\b`/`\\B` at string edges — are exercised in-subset and guarded here.
 
-use crate::common::{eval_oracle_and_neovm, oracle_prop_enabled};
+use crate::common::eval_oracle_and_neovm;
 
 /// Numerical-Recipes LCG — fully deterministic so any failure reproduces from
 /// its seed.
@@ -339,9 +339,6 @@ fn run_sweep(seed: u64, batches: u64, k: usize) -> usize {
 /// check); with `GNU_EMACS_ORACLE_BIN` set it is a real GNU differential.
 #[test]
 fn regex_parity_proptest_smoke() {
-    if !oracle_prop_enabled() {
-        return;
-    }
     let n = run_sweep(0xA11CE, 3, 60);
     assert!(n >= 150, "smoke sweep compared too few cases: {n}");
 }
@@ -352,9 +349,6 @@ fn regex_parity_proptest_smoke() {
 /// batch with the checked GNU Emacs oracle (`GNU_EMACS_ORACLE_BIN`, defaulting
 /// to `./tmp/gnu-emacs-oracle/bin/emacs`).
 fn regex_parity_full_seed(seed: u64) {
-    if !oracle_prop_enabled() {
-        return;
-    }
     // 45 batches × 300 cases per seed; 4 seeds ≈ 54k cases.
     let total = run_sweep(seed, 45, 300);
     assert!(

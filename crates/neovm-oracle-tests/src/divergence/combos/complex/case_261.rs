@@ -4,11 +4,9 @@
 //! `remove-hook` / `kill-all-local-variables`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx261_run_hooks_with_nil_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :ran-no-error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx261_run_hooks_with_nil_var() {
 
 #[test]
 fn div_cx261_add_hook_with_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:first :second :third)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_cx261_add_hook_with_depth() {
 
 #[test]
 fn div_cx261_run_hook_with_args_until_success() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:success ((:h3 :arg) (:h2 :arg)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -68,7 +64,6 @@ fn div_cx261_run_hook_with_args_until_success() {
 
 #[test]
 fn div_cx261_run_hook_with_args_until_failure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil ((:h3 :arg)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +86,6 @@ fn div_cx261_run_hook_with_args_until_failure() {
 
 #[test]
 fn div_cx261_run_hook_wrapped() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:wrap-enter :normal :wrap-exit)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -113,7 +107,6 @@ fn div_cx261_run_hook_wrapped() {
 
 #[test]
 fn div_cx261_hook_buffer_local_persistence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +130,6 @@ fn div_cx261_hook_buffer_local_persistence() {
 
 #[test]
 fn div_cx261_hook_permanent_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:perm)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -159,7 +151,6 @@ fn div_cx261_hook_permanent_local() {
 
 #[test]
 fn div_cx261_hook_with_symbol_and_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:via-lambda :via-symbol)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +168,6 @@ fn div_cx261_hook_with_symbol_and_function() {
 
 #[test]
 fn div_cx261_hook_nil_and_empty_hook_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -191,7 +181,6 @@ fn div_cx261_hook_nil_and_empty_hook_var() {
 
 #[test]
 fn div_cx261_hook_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

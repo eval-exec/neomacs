@@ -3,8 +3,6 @@
 //! format directives for number formatting, base converters,
 //! thousands separators, and floating-point precision analysis.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_nts_adv_integers_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (number-to-string 0)
   (number-to-string 1)
@@ -37,8 +33,6 @@ fn oracle_prop_nts_adv_integers_edge_cases() {
 
 #[test]
 fn oracle_prop_nts_adv_floats_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (number-to-string 3.14159265358979)
   (number-to-string 0.0)
@@ -66,8 +60,6 @@ fn oracle_prop_nts_adv_floats_edge_cases() {
 
 #[test]
 fn oracle_prop_nts_adv_string_to_number_bases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Base 10 (default)
   (string-to-number "42")
@@ -103,8 +95,6 @@ fn oracle_prop_nts_adv_string_to_number_bases() {
 
 #[test]
 fn oracle_prop_nts_adv_string_to_number_whitespace_invalid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Leading whitespace
   (string-to-number "  42")
@@ -139,8 +129,6 @@ fn oracle_prop_nts_adv_string_to_number_whitespace_invalid() {
 
 #[test]
 fn oracle_prop_nts_adv_format_integer_directives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; %d decimal
   (format "%d" 42)
@@ -180,8 +168,6 @@ fn oracle_prop_nts_adv_format_integer_directives() {
 
 #[test]
 fn oracle_prop_nts_adv_base_converter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a general base converter: convert integer to string in any base 2-36
     // and back, verifying roundtrip
     let form = r#"(let ((int-to-base
@@ -245,8 +231,6 @@ fn oracle_prop_nts_adv_base_converter() {
 
 #[test]
 fn oracle_prop_nts_adv_thousands_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement thousands separator formatting in pure Elisp
     let form = r#"(let ((format-thousands
          (lambda (n sep)
@@ -291,8 +275,6 @@ fn oracle_prop_nts_adv_thousands_separator() {
 
 #[test]
 fn oracle_prop_nts_adv_float_precision_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Analyze floating-point precision: compute relative errors,
     // test catastrophic cancellation, Kahan summation vs naive sum
     let form = r#"(let ((rel-error

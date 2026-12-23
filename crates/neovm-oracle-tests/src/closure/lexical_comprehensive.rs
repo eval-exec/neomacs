@@ -4,8 +4,6 @@
 //! let/let* interactions, serialization, identity/equality, and
 //! closure capture of loop variables.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_closure_lexical_creation_invocation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test closures with mandatory, optional, and rest parameters,
     // capturing multiple outer variables simultaneously.
     let form = r#"(let ((base 100)
@@ -57,8 +53,6 @@ fn oracle_prop_closure_lexical_creation_invocation() {
 
 #[test]
 fn oracle_prop_closure_lexical_captured_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two closures (writer and reader) sharing a mutable alist.
     // The writer inserts key-value pairs; the reader retrieves them.
     let form = r#"(let ((store nil))
@@ -93,8 +87,6 @@ fn oracle_prop_closure_lexical_captured_mutation() {
 
 #[test]
 fn oracle_prop_closure_lexical_shared_env_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A simple state machine: idle -> running -> paused -> running -> done.
     // Multiple closures share the state variable and transition history.
     let form = r#"(let ((state 'idle)
@@ -125,8 +117,6 @@ fn oracle_prop_closure_lexical_shared_env_state_machine() {
 
 #[test]
 fn oracle_prop_closure_lexical_higher_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Higher-order: compose, pipe, filter-map, and fold-right,
     // all accepting and returning closures.
     let form = r#"(let ((compose2
@@ -174,8 +164,6 @@ fn oracle_prop_closure_lexical_higher_order() {
 
 #[test]
 fn oracle_prop_closure_lexical_factory_currying() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-level factory: make-comparator returns a closure that itself
     // returns closures for various comparison operations.
     let form = r#"(let ((make-range-checker
@@ -212,8 +200,6 @@ fn oracle_prop_closure_lexical_factory_currying() {
 
 #[test]
 fn oracle_prop_closure_lexical_recursive_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a letrec-like pattern (set the variable after creating the closure)
     // to implement recursive closures for factorial and fibonacci.
     let form = r#"(let ((fact nil)
@@ -252,8 +238,6 @@ fn oracle_prop_closure_lexical_recursive_context() {
 
 #[test]
 fn oracle_prop_closure_lexical_let_letstar_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // let* allows sequential binding: each subsequent binding sees the prior ones.
     // Closures created at different points capture different states.
     let form = r#"(let* ((a 1)
@@ -297,8 +281,6 @@ fn oracle_prop_closure_lexical_let_letstar_interaction() {
 
 #[test]
 fn oracle_prop_closure_lexical_serialization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that prin1-to-string on closures produces the expected structure.
     // Closures print as (closure ENV ARGLIST BODY...).
     let form = r#"(let ((x 42))
@@ -328,8 +310,6 @@ fn oracle_prop_closure_lexical_serialization() {
 
 #[test]
 fn oracle_prop_closure_lexical_identity_equality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two closures with identical source but different environments are not eq.
     // The same closure reference is eq to itself.
     let form = r#"(let ((make-adder (lambda (n) (lambda (x) (+ n x)))))
@@ -366,8 +346,6 @@ fn oracle_prop_closure_lexical_identity_equality() {
 
 #[test]
 fn oracle_prop_closure_lexical_loop_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic closure-in-loop problem: capturing a loop variable.
     // Without inner let, all closures share the same binding.
     // With inner let, each closure captures its own copy.
@@ -398,8 +376,6 @@ fn oracle_prop_closure_lexical_loop_capture() {
 
 #[test]
 fn oracle_prop_closure_lexical_dolist_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use dolist with an inner let to capture each element.
     // Each closure formats the captured element in a unique way.
     let form = r#"(let ((formatters nil))
@@ -430,8 +406,6 @@ fn oracle_prop_closure_lexical_dolist_capture() {
 
 #[test]
 fn oracle_prop_closure_lexical_module_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a module with private state and exported methods via a dispatch
     // closure. The internal helpers are not accessible from outside.
     let form = r#"(let ((make-deque

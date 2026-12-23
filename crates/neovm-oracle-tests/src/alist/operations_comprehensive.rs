@@ -3,8 +3,6 @@
 //! `alist-get` with all parameters, `copy-alist` deep vs shallow semantics,
 //! nested alists, insertion order preservation, and merge/update patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_assoc_test_param_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // assoc with various TESTFN arguments including lambda predicates
     let form = r#"(let ((num-alist '((1.0 . "one") (2.0 . "two") (3.0 . "three") (2.5 . "two-half")))
                         (str-alist '(("HELLO" . 1) ("World" . 2) ("foo" . 3) ("BAR" . 4)))
@@ -56,8 +52,6 @@ fn oracle_prop_assoc_test_param_comprehensive() {
 
 #[test]
 fn oracle_prop_rassoc_rassq_various_value_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((alist-nums '((a . 1) (b . 2) (c . 1) (d . 3) (e . 2)))
                         (alist-lists '((x . (1 2 3)) (y . (4 5 6)) (z . (1 2 3))))
                         (alist-vecs '((p . [1 2]) (q . [3 4]) (r . [1 2])))
@@ -100,8 +94,6 @@ fn oracle_prop_rassoc_rassq_various_value_types() {
 
 #[test]
 fn oracle_prop_alist_get_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((al '((name . "Alice") (age . 30) (active . t)
                               (score . nil) (tags . (a b c)))))
                     (list
@@ -144,8 +136,6 @@ fn oracle_prop_alist_get_all_params() {
 
 #[test]
 fn oracle_prop_copy_alist_deep_shallow_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((inner-list (list 1 2 3))
                          (inner-vec (vector 10 20))
                          (orig (list (cons 'a inner-list)
@@ -195,8 +185,6 @@ fn oracle_prop_copy_alist_deep_shallow_semantics() {
 
 #[test]
 fn oracle_prop_nested_alist_construction_and_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((db (list
                              (list (cons 'id 1)
                                    (cons 'name "Alice")
@@ -264,8 +252,6 @@ fn oracle_prop_nested_alist_construction_and_queries() {
 
 #[test]
 fn oracle_prop_alist_ordered_map_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((al nil))
                     ;; Build alist by consing onto front (LIFO order for assq)
                     (setq al (cons (cons 'x 1) al))
@@ -315,8 +301,6 @@ fn oracle_prop_alist_ordered_map_semantics() {
 
 #[test]
 fn oracle_prop_alist_merge_update_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((defaults '((color . "blue") (size . 12) (bold . nil)
                                      (font . "mono") (indent . 4)))
                         (user '((color . "red") (size . 14) (newkey . "yes")))
@@ -372,8 +356,6 @@ fn oracle_prop_alist_merge_update_diff() {
 
 #[test]
 fn oracle_prop_alist_multimap_grouping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((events '((mon . "meeting") (tue . "code") (mon . "lunch")
                                    (wed . "deploy") (tue . "review") (mon . "standup")
                                    (wed . "test") (thu . "retro") (tue . "deploy"))))
@@ -421,8 +403,6 @@ fn oracle_prop_alist_multimap_grouping() {
 
 #[test]
 fn oracle_prop_alist_bidirectional_map_inversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((forward '((a . 1) (b . 2) (c . 3) (d . 1) (e . 4)))
                         ;; Invert: value -> list-of-keys
                         (invert-multi
@@ -476,8 +456,6 @@ fn oracle_prop_alist_bidirectional_map_inversion() {
 
 #[test]
 fn oracle_prop_alist_setf_surgery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setf on alist-get to modify alist in place
     let form = r#"(let ((al (list (cons 'a 1) (cons 'b 2) (cons 'c 3))))
                     (list
@@ -513,8 +491,6 @@ fn oracle_prop_alist_setf_surgery() {
 
 #[test]
 fn oracle_prop_assoc_string_case_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((headers '(("Content-Type" . "text/html")
                                     ("X-Custom" . "foo")
                                     ("content-length" . "1234")

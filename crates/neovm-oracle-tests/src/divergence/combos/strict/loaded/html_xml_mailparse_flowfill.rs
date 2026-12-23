@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_h5_html_escape_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function html-escape-string)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_h5_html_escape_string() {
 
 #[test]
 fn div_h5_xml_parse_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (root (a b))""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_h5_xml_parse_region() {
 
 #[test]
 fn div_h5_mail_header_parse_address_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function mail-header-parse-address-list)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -57,7 +53,6 @@ fn div_h5_mail_header_parse_address_list() {
 
 #[test]
 fn div_h5_fill_flowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"No buffer named line one\\nline two\\nline three\")""#
     ]];
@@ -73,7 +68,6 @@ fn div_h5_fill_flowed() {
 
 #[test]
 fn div_h5_xml_parse_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1\" \"two\" nil 1)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"

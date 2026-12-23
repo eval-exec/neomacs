@@ -40,7 +40,6 @@
 
 use proptest::prelude::*;
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{ORACLE_PROP_CASES, eval_oracle_and_neovm};
 
 /// How many random sequences to run.
@@ -393,8 +392,6 @@ proptest! {
     fn oracle_prop_window_tree_survives_random_operation_sequences(
         ops in prop::collection::vec(op_strategy(), 2..9),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = program(&ops);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
         prop_assert_eq!(

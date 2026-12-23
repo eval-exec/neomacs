@@ -4,8 +4,6 @@
 //! entries, `t` range (all characters), nil range handling, overlapping range
 //! semantics, and building a Unicode block classifier using char-table-range.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_table_range_adv_single_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set individual characters with distinct values, read them back,
     // verify unset characters return the default. Then overwrite a
     // previously set character and verify the update.
@@ -61,8 +57,6 @@ fn oracle_prop_char_table_range_adv_single_char() {
 
 #[test]
 fn oracle_prop_char_table_range_adv_cons_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set ranges using cons pairs, verify all characters in range get the value,
     // and characters just outside don't. Test multiple non-overlapping ranges,
     // then test a range that is a single-character range (start = end).
@@ -111,8 +105,6 @@ fn oracle_prop_char_table_range_adv_cons_range() {
 
 #[test]
 fn oracle_prop_char_table_range_adv_readback_overwrite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set a broad range, then override subsets and individual chars.
     // Verify the most recently set value wins at each position.
     let form = r#"(let ((ct (make-char-table 'generic 'base)))
@@ -165,8 +157,6 @@ fn oracle_prop_char_table_range_adv_readback_overwrite() {
 
 #[test]
 fn oracle_prop_char_table_range_adv_t_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Setting range `t` sets the default for all characters. Then specific
     // overrides still take precedence. Setting `t` again changes the default
     // for all non-overridden characters.
@@ -211,8 +201,6 @@ fn oracle_prop_char_table_range_adv_t_range() {
 
 #[test]
 fn oracle_prop_char_table_range_adv_nil_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // nil as range argument to set-char-table-range should set the default
     // value (same as t in Emacs). Test the behavior and compare with t.
     // Also test char-table-range with nil argument to read the default.
@@ -250,8 +238,6 @@ fn oracle_prop_char_table_range_adv_nil_range() {
 
 #[test]
 fn oracle_prop_char_table_range_adv_unicode_block_classifier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a char-table that classifies characters into Unicode blocks
     // with multiple levels of granularity: broad blocks, then sub-blocks,
     // then special individual characters. Use it as a classifier function
@@ -332,8 +318,6 @@ fn oracle_prop_char_table_range_adv_unicode_block_classifier() {
 
 #[test]
 fn oracle_prop_char_table_range_adv_parent_fallthrough() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build parent with broad ranges, child with specific overrides.
     // Verify char-table-range on child falls through to parent for
     // non-overridden positions. Then set-char-table-range on child
@@ -383,8 +367,6 @@ fn oracle_prop_char_table_range_adv_parent_fallthrough() {
 
 #[test]
 fn oracle_prop_char_table_range_adv_equal_not_eq_and_subtable_desync() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GH #914 RC3 review Finding #1: `set-char-table-range` must store
     // unconditionally (by identity / eq, never skipping on Lisp `equal`),
     // preserving distinct equal conses, propertized vs plain strings,

@@ -14,8 +14,6 @@
 //! (app fn arg), (ifte cond then else), (add e1 e2), (mul e1 e2),
 //! (sub e1 e2), (eq e1 e2), (lt e1 e2).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 /// Returns the Elisp source for the CEK machine runtime.
@@ -197,8 +195,6 @@ fn cek_machine_cleanup() -> &'static str {
 
 #[test]
 fn oracle_prop_cek_basic_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -236,8 +232,6 @@ fn oracle_prop_cek_basic_arithmetic() {
 
 #[test]
 fn oracle_prop_cek_closure_and_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -273,8 +267,6 @@ fn oracle_prop_cek_closure_and_application() {
 
 #[test]
 fn oracle_prop_cek_if_then_else() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -321,8 +313,6 @@ fn oracle_prop_cek_if_then_else() {
 
 #[test]
 fn oracle_prop_cek_recursive_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Since our CEK machine does not have built-in recursion (no letrec),
     // we simulate recursion by passing the function to itself.
     // fact-helper = (lambda (self) (lambda (n) (if n=0 1 (* n (self self (n-1))))))
@@ -405,8 +395,6 @@ fn oracle_prop_cek_recursive_functions() {
 
 #[test]
 fn oracle_prop_cek_church_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church numerals: n = (lam f (lam x (f (f ... (f x)...))))
     // church-to-int = apply n to (+1) and 0
     let form = format!(
@@ -459,8 +447,6 @@ fn oracle_prop_cek_church_encoding() {
 
 #[test]
 fn oracle_prop_cek_step_trace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that step counts are consistent and that intermediate
     // states behave correctly.
     let form = format!(
@@ -500,8 +486,6 @@ fn oracle_prop_cek_step_trace() {
 
 #[test]
 fn oracle_prop_cek_environment_scoping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}

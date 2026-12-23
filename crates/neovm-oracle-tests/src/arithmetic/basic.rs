@@ -1,7 +1,5 @@
 //! Oracle parity tests for arithmetic primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 
@@ -11,8 +9,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_plus_1_3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let mut runner = proptest::test_runner::TestRunner::new(proptest::test_runner::Config {
         cases: 1,
         ..proptest::test_runner::Config::default()
@@ -32,8 +28,6 @@ fn oracle_prop_plus_1_3() {
 
 #[test]
 fn oracle_prop_plus_error_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(+ 1 "x")"#;
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -42,8 +36,6 @@ fn oracle_prop_plus_error_message() {
 
 #[test]
 fn oracle_prop_divide_by_zero_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(/ 1 0)";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -52,8 +44,6 @@ fn oracle_prop_divide_by_zero_error() {
 
 #[test]
 fn oracle_prop_add1_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(1+ "x")"#;
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -62,8 +52,6 @@ fn oracle_prop_add1_wrong_type_error() {
 
 #[test]
 fn oracle_prop_percent_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(% 1.5 2)";
     let (oracle, neovm) = eval_oracle_and_neovm(form);
 
@@ -78,8 +66,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(+ {} {})", a, b);
         let expected = format!("OK {}", a + b);
 
@@ -96,8 +82,6 @@ proptest! {
         b in -100_000.0f64..100_000.0f64,
         int_first in any::<bool>(),
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = if int_first {
             format!("(+ {} {})", a, b)
         } else {
@@ -116,8 +100,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(* {} {})", a, b);
         let expected = format!("OK {}", a * b);
 
@@ -133,7 +115,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
         prop_assume!(b != 0);
 
         let form = format!("(/ {} {})", a, b);
@@ -149,8 +130,6 @@ proptest! {
     fn oracle_prop_add1_operator(
         a in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(1+ {})", a);
         let expected = format!("OK {}", a + 1);
 
@@ -165,8 +144,6 @@ proptest! {
     fn oracle_prop_sub1_operator(
         a in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(1- {})", a);
         let expected = format!("OK {}", a - 1);
 
@@ -182,7 +159,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
         prop_assume!(b != 0);
 
         let form = format!("(% {} {})", a, b);
@@ -199,7 +175,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
         prop_assume!(b != 0);
 
         let form = format!("(mod {} {})", a, b);
@@ -216,7 +191,6 @@ proptest! {
         a in -100_000.0f64..100_000.0f64,
         b in -100_000.0f64..100_000.0f64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
         prop_assume!(b.abs() > 1e-9);
 
         let form = format!("(mod {} {})", a, b);
@@ -233,8 +207,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(- {} {})", a, b);
         let expected = format!("OK {}", a - b);
 

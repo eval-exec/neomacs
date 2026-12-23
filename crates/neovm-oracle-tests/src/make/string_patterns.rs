@@ -2,8 +2,6 @@
 //! parameters (LENGTH, INIT, MULTIBYTE), edge cases, Unicode codepoints,
 //! interaction with string operations, and modification via `aset`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_make_string_zero_length_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Zero length with various init chars
   (make-string 0 ?a)
@@ -47,8 +43,6 @@ fn oracle_prop_make_string_zero_length_edge_cases() {
 
 #[test]
 fn oracle_prop_make_string_large_and_multibyte_sizes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Large ASCII string
   (let ((s (make-string 5000 ?x)))
@@ -86,8 +80,6 @@ fn oracle_prop_make_string_large_and_multibyte_sizes() {
 
 #[test]
 fn oracle_prop_make_string_multibyte_flag_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII char, no flag (default): multibyte
   (multibyte-string-p (make-string 3 ?a))
@@ -134,8 +126,6 @@ fn oracle_prop_make_string_multibyte_flag_comprehensive() {
 
 #[test]
 fn oracle_prop_make_string_unicode_codepoints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Latin-1 supplement: e-acute
   (let ((s (make-string 4 ?\u00e9)))
@@ -176,8 +166,6 @@ fn oracle_prop_make_string_unicode_codepoints() {
 
 #[test]
 fn oracle_prop_make_string_with_string_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; concat with make-string pieces
   (concat (make-string 3 ?<) "content" (make-string 3 ?>))
@@ -219,8 +207,6 @@ fn oracle_prop_make_string_with_string_operations() {
 
 #[test]
 fn oracle_prop_make_string_measurement_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; length vs string-bytes for various char sizes
   (let ((ascii (make-string 10 ?a))
@@ -259,8 +245,6 @@ fn oracle_prop_make_string_measurement_functions() {
 
 #[test]
 fn oracle_prop_make_string_aset_complex_mutations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Build a string then overwrite every other char
   (let ((s (make-string 8 ?-)))
@@ -311,8 +295,6 @@ fn oracle_prop_make_string_aset_complex_mutations() {
 
 #[test]
 fn oracle_prop_make_string_string_algorithm_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Repeat a multi-char pattern using make-string + aset
   (let ((pattern "abc")

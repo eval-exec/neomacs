@@ -1,7 +1,6 @@
 //! GNU Fassoc calls TESTFN afresh on every entry (fns.c), unlike sort's
 //! captured predicate. Refresh GNU expectations with
 //! NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 const BOTH: &[&[(&str, &str)]] = &[
     &[("NEOVM_ASSOC_RESOLVED", "off")],
@@ -10,7 +9,6 @@ const BOTH: &[&[(&str, &str)]] = &[
 
 #[test]
 fn oracle_assoc_callbacks_eq_and_eql_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((key (copy-sequence "s"))
                   (alist (list '(ignored . 0) 'atom (cons (copy-sequence "s") 1) (cons key 2)))
                   (big (+ (expt 2 80) 3)))
@@ -31,7 +29,6 @@ fn oracle_assoc_callbacks_eq_and_eql_match_gnu() {
 
 #[test]
 fn oracle_assoc_callbacks_equal_and_properties_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((key (propertize "s" 'face 'bold))
                   (wrong (propertize "s" 'face 'italic))
                   (right (propertize "s" 'face 'bold))
@@ -57,7 +54,6 @@ fn oracle_assoc_callbacks_equal_and_properties_match_gnu() {
 
 #[test]
 fn oracle_assoc_callbacks_string_equal_and_aliases_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
              (defalias 'assoc-callback-alias-1 'string=)
              (defalias 'assoc-callback-alias-2 'assoc-callback-alias-1)
@@ -83,7 +79,6 @@ fn oracle_assoc_callbacks_string_equal_and_aliases_match_gnu() {
 
 #[test]
 fn oracle_assoc_callbacks_redefinition_and_argument_order_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let (seen)
              (fset 'assoc-callback-changing
                    (lambda (entry key)
@@ -118,7 +113,6 @@ fn oracle_assoc_callbacks_redefinition_and_argument_order_match_gnu() {
 
 #[test]
 fn oracle_assoc_callbacks_errors_and_mutation_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
              (assoc 1 nil 'assoc-callback-undefined)
              (assoc 1 '(atom nil 42) 'assoc-callback-undefined)
@@ -153,7 +147,6 @@ fn oracle_assoc_callbacks_errors_and_mutation_match_gnu() {
 
 #[test]
 fn oracle_assoc_callbacks_deep_equal_errors_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((left 1) (right 1))
                   (dotimes (_ 300) (setq left (list left) right (list right)))
                   (list
@@ -171,7 +164,6 @@ fn oracle_assoc_callbacks_deep_equal_errors_match_gnu() {
 
 #[test]
 fn oracle_assoc_callbacks_debugger_redefinition_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(eval '(let ((log nil) (saved (symbol-function 'funcall)))
                          (unwind-protect
                              (let ((debugger
@@ -196,7 +188,6 @@ fn oracle_assoc_callbacks_debugger_redefinition_matches_gnu() {
 
 #[test]
 fn oracle_assoc_callbacks_position_symbols_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((key (position-symbol 'needle 7))
                          (other (position-symbol 'needle 9))
                          (alist (list (cons other 'other) (cons 'needle 'bare)))
@@ -221,7 +212,6 @@ fn oracle_assoc_callbacks_position_symbols_match_gnu() {
 
 #[test]
 fn oracle_assoc_callbacks_named_bytecode_and_closures_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
                    (require 'bytecomp)
                    (defalias 'assoc-callback-compiled
@@ -253,7 +243,6 @@ fn oracle_assoc_callbacks_named_bytecode_and_closures_match_gnu() {
 
 #[test]
 fn oracle_assoc_testfn_that_unlinks_the_entry_and_collects_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // The predicate unlinks the matching entry and collects before assoc
     // returns it; the entry must survive (GNU keeps it in a C local).
     let form = r#"(let* ((alist (list (cons 'k 'v) (cons 'other 'w)))

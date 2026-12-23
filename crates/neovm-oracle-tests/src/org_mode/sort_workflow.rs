@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_sort_list_checkbox_time_custom_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"- [ ] task beta <2026-05-29 Fri>\\n  - nested z\\n- [-] task gamma <2026-05-28 Thu>\\n- [X] task alpha <2026-05-27 Wed>\\n\" \"- [X] task alpha <2026-05-27 Wed>\\n- [-] task gamma <2026-05-28 Thu>\\n- [ ] task beta <2026-05-29 Fri>\\n  - nested z\\n\" \"- [ ] task beta <2026-05-29 Fri>\\n  - nested z\\n- [-] task gamma <2026-05-28 Thu>\\n- [X] task alpha <2026-05-27 Wed>\\n\" ((1 \"- [ ] task beta <2026-05-29 Fri>\\n\") (1 \"- [X] task alpha <2026-05-27 Wed>\\n\") (1 \"- [ ] task beta <2026-05-29 Fri>\\n\")) (unordered (\"[ ] task beta <2026-05-29 Fri>\" (unordered (\"nested z\"))) (\"[-] task gamma <2026-05-28 Thu>\") (\"[X] task alpha <2026-05-27 Wed>\")))""#
     ]];
@@ -51,8 +48,6 @@ fn org_sort_list_checkbox_time_custom_combo() {
 
 #[test]
 fn org_sort_entries_property_schedule_custom_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Parent\\n** DONE Middle [#B]\\nSCHEDULED: <2026-05-28 Thu>\\n:PROPERTIES:\\n:Rank: 11\\n:Owner: bob\\n:END:\\n** WAIT Zebra [#C]\\nSCHEDULED: <2026-05-29 Fri>\\n:PROPERTIES:\\n:Rank: 20\\n:Owner: zoe\\n:END:\\nSee [[https://example.org/z][Zed]].\\n** TODO alpha [#A]\\nSCHEDULED: <2026-05-27 Wed>\\n:PROPERTIES:\\n:Rank: 3\\n:Owner: ada\\n:END:\\n\" \"* Parent\\n** TODO alpha [#A]\\nSCHEDULED: <2026-05-27 Wed>\\n:PROPERTIES:\\n:Rank: 3\\n:Owner: ada\\n:END:\\n** DONE Middle [#B]\\nSCHEDULED: <2026-05-28 Thu>\\n:PROPERTIES:\\n:Rank: 11\\n:Owner: bob\\n:END:\\n** WAIT Zebra [#C]\\nSCHEDULED: <2026-05-29 Fri>\\n:PROPERTIES:\\n:Rank: 20\\n:Owner: zoe\\n:END:\\nSee [[https://example.org/z][Zed]].\\n\" \"* Parent\\n** WAIT Zebra [#C]\\nSCHEDULED: <2026-05-29 Fri>\\n:PROPERTIES:\\n:Rank: 20\\n:Owner: zoe\\n:END:\\nSee [[https://example.org/z][Zed]].\\n** DONE Middle [#B]\\nSCHEDULED: <2026-05-28 Thu>\\n:PROPERTIES:\\n:Rank: 11\\n:Owner: bob\\n:END:\\n** TODO alpha [#A]\\nSCHEDULED: <2026-05-27 Wed>\\n:PROPERTIES:\\n:Rank: 3\\n:Owner: ada\\n:END:\\n\" ((1 \"Parent\") (1 \"Parent\") (1 \"Parent\")) ((1 nil nil \"Parent\") (2 \"WAIT\" 67 \"\") (2 \"DONE\" 66 \"\") (2 \"TODO\" 65 \"\")))""#
     ]];
@@ -110,8 +105,6 @@ fn org_sort_entries_property_schedule_custom_combo() {
 
 #[test]
 fn org_table_sort_region_time_numeric_function_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-number-of-arguments (closure (t) nil (let ((fields (org-split-string (org-table-get-field) \"[ \t]*|[ \t]*\"))) (downcase (car fields)))) 1)""#
     ]];
@@ -154,8 +147,6 @@ fn org_table_sort_region_time_numeric_function_combo() {
 
 #[test]
 fn org_sort_dispatch_table_list_entries_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Data\\n| Name | Score |\\n|------+-------|\\n| beta | 3 |\\n| alpha | 10 |\\n\\n- zeta <2026-05-29 Fri>\\n- alpha <2026-05-27 Wed>\\n- beta <2026-05-28 Thu>\\n** WAIT Later\\nSCHEDULED: <2026-05-29 Fri>\\n:PROPERTIES:\\n:Rank: 20\\n:END:\\n** TODO First\\nSCHEDULED: <2026-05-27 Wed>\\n:PROPERTIES:\\n:Rank: 3\\n:END:\\n** DONE Middle\\nSCHEDULED: <2026-05-28 Thu>\\n:PROPERTIES:\\n:Rank: 11\\n:END:\\n\" \"* Data\\n| Name | Score |\\n|------+-------|\\n| beta | 3 |\\n| alpha | 10 |\\n\\n- alpha <2026-05-27 Wed>\\n- beta <2026-05-28 Thu>\\n- zeta <2026-05-29 Fri>\\n** WAIT Later\\nSCHEDULED: <2026-05-29 Fri>\\n:PROPERTIES:\\n:Rank: 20\\n:END:\\n** TODO First\\nSCHEDULED: <2026-05-27 Wed>\\n:PROPERTIES:\\n:Rank: 3\\n:END:\\n** DONE Middle\\nSCHEDULED: <2026-05-28 Thu>\\n:PROPERTIES:\\n:Rank: 11\\n:END:\\n\" \"* Data\\n| Name | Score |\\n|------+-------|\\n| beta | 3 |\\n| alpha | 10 |\\n\\n- alpha <2026-05-27 Wed>\\n- beta <2026-05-28 Thu>\\n- zeta <2026-05-29 Fri>\\n** DONE Middle\\nSCHEDULED: <2026-05-28 Thu>\\n:PROPERTIES:\\n:Rank: 11\\n:END:\\n** WAIT Later\\nSCHEDULED: <2026-05-29 Fri>\\n:PROPERTIES:\\n:Rank: 20\\n:END:\\n** TODO First\\nSCHEDULED: <2026-05-27 Wed>\\n:PROPERTIES:\\n:Rank: 3\\n:END:\\n\" ((1 \"- alpha <2026-05-27 Wed>\\n\" nil t nil) (1 \"* Data\\n\" nil nil t)) ((#(\"Name\" 0 4 (face org-table)) #(\"Score\" 0 5 (face org-table))) hline (#(\"beta\" 0 4 (face org-table)) #(\"3\" 0 1 (face org-table))) (#(\"alpha\" 0 5 (face org-table)) #(\"10\" 0 2 (face org-table)))) (unordered (\"alpha <2026-05-27 Wed>\") (\"beta <2026-05-28 Thu>\") (\"zeta <2026-05-29 Fri>\")) ((1 nil \"Data\" 1) (2 \"DONE\" \"Middle\" 144) (2 nil \"WAIT Later\" 216) (2 \"TODO\" \"First\" 287)))""#
     ]];
@@ -236,8 +227,6 @@ fn org_sort_dispatch_table_list_entries_combo() {
 
 #[test]
 fn org_sort_entries_priority_clock_region_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable events)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -344,8 +333,6 @@ fn org_sort_entries_priority_clock_region_combo() {
 
 #[test]
 fn org_sort_entries_time_tag_property_alpha_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -405,8 +392,6 @@ fn org_sort_entries_time_tag_property_alpha_combo() {
 
 #[test]
 fn org_sort_entries_edit_resort_by_alpha_time_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

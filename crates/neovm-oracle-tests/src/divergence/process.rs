@@ -6,11 +6,9 @@
 //! subprocesses (both engines run them under --batch).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_proc_call_process_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_proc_call_process_output() {
 
 #[test]
 fn div_proc_call_process_output_signals_one_buffer_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"abc\" ((:before 1 1) (:after 1 4 0)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_proc_call_process_output_signals_one_buffer_change() {
 
 #[test]
 fn div_proc_call_process_printf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_proc_call_process_printf() {
 
 #[test]
 fn div_proc_call_process_exit_codes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -73,7 +68,6 @@ fn div_proc_call_process_exit_codes() {
 
 #[test]
 fn div_proc_shell_command_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hi\\n\" \"world\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -86,7 +80,6 @@ fn div_proc_shell_command_to_string() {
 
 #[test]
 fn div_proc_make_process_accept_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"output-line\\n\\nProcess neo-test finished\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -104,7 +97,6 @@ fn div_proc_make_process_accept_output() {
 
 #[test]
 fn div_proc_process_predicates_and_status() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"neo-stat\" (exit signal) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -121,7 +113,6 @@ fn div_proc_process_predicates_and_status() {
 
 #[test]
 fn div_proc_process_buffer_and_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t \" *temp*\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +129,6 @@ fn div_proc_process_buffer_and_mark() {
 
 #[test]
 fn div_proc_process_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"echo\" \"a\" \"b\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -152,7 +142,6 @@ fn div_proc_process_command() {
 
 #[test]
 fn div_proc_process_list_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +156,6 @@ fn div_proc_process_list_membership() {
 
 #[test]
 fn div_proc_call_process_stderr_separate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument stringp #<buffer  *stderr*>)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -187,7 +175,6 @@ fn div_proc_call_process_stderr_separate() {
 
 #[test]
 fn div_proc_set_process_filter_captures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"captured\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -205,7 +192,6 @@ fn div_proc_set_process_filter_captures() {
 
 #[test]
 fn div_proc_process_mark_narrowed_and_guard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((4 t) (4 t) (2 t) (3 t) (3 t) (4 t) (5 t) (nil nil) (5 t) (4 t))""#
     ]];

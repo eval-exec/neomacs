@@ -4,8 +4,6 @@
 //! pre-release suffixes, leading zeros, edge cases (empty strings, identical strings,
 //! very long version numbers), and combined with sort for version list ordering.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_version_lessp_multi_dot_versions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Standard semver-style comparisons
       (push (string-version-lessp "1.0.0" "1.0.1") results)
@@ -51,8 +47,6 @@ fn oracle_prop_string_version_lessp_multi_dot_versions() {
 
 #[test]
 fn oracle_prop_string_version_lessp_alpha_numeric_mixing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Pure alphabetic comparison
       (push (string-version-lessp "abc" "abd") results)
@@ -94,8 +88,6 @@ fn oracle_prop_string_version_lessp_alpha_numeric_mixing() {
 
 #[test]
 fn oracle_prop_string_version_lessp_leading_zeros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Leading zeros: "007" vs "7"
       (push (string-version-lessp "007" "7") results)
@@ -139,8 +131,6 @@ fn oracle_prop_string_version_lessp_leading_zeros() {
 
 #[test]
 fn oracle_prop_string_version_lessp_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Empty strings
       (push (string-version-lessp "" "") results)
@@ -186,8 +176,6 @@ fn oracle_prop_string_version_lessp_edge_cases() {
 
 #[test]
 fn oracle_prop_string_version_lessp_sort_versions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((versions '("2.0.1" "1.10.0" "1.9.3" "1.2.0" "10.0.0"
                        "0.1.0" "1.0.0" "2.0.0" "1.10.1" "1.9.10")))
       ;; Sort using string-version-lessp
@@ -222,8 +210,6 @@ fn oracle_prop_string_version_lessp_sort_versions() {
 
 #[test]
 fn oracle_prop_string_version_lessp_transitivity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify transitivity: if a < b and b < c, then a < c
     let form = r#"(let ((versions '("0.1" "0.2" "0.10" "1.0" "1.1" "1.9" "1.10" "2.0"))
           (transitive-ok t))
@@ -269,8 +255,6 @@ fn oracle_prop_string_version_lessp_transitivity() {
 
 #[test]
 fn oracle_prop_string_version_lessp_symbols_and_suffixes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Symbols as arguments (Emacs auto-converts via symbol-name)
       (push (string-version-lessp 'v1 'v2) results)

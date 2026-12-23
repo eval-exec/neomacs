@@ -1,12 +1,9 @@
 //! Divergence tests: subrp, bytecode, compiled-function deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_subrp_builtin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -22,8 +19,6 @@ fn divergence_subrp_builtin() {
 
 #[test]
 fn divergence_compiled_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((fn (symbol-function 'car)))
@@ -36,8 +31,6 @@ fn divergence_compiled_function() {
 
 #[test]
 fn divergence_byte_code_function_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -50,8 +43,6 @@ fn divergence_byte_code_function_p() {
 
 #[test]
 fn divergence_function_type_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (subr interpreted-function subr)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -64,8 +55,6 @@ fn divergence_function_type_all() {
 
 #[test]
 fn divergence_interactive_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t (interactive \"nNum: \"))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((fn (lambda (x) (interactive "nNum: ") x)))
@@ -78,8 +67,6 @@ fn divergence_interactive_lambda() {
 
 #[test]
 fn divergence_closure_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (interpreted-function t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((x 42)
@@ -93,8 +80,6 @@ fn divergence_closure_type() {
 
 #[test]
 fn divergence_function_documentation_builtin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t \"Return a newly created list with specified arguments as elements.\\nAllows any number of arguments, including zero.\\n\\n(fn &rest OBJECTS)\")""#
     ]];
@@ -109,8 +94,6 @@ fn divergence_function_documentation_builtin() {
 
 #[test]
 fn divergence_advice_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -123,8 +106,6 @@ fn divergence_advice_info() {
 
 #[test]
 fn divergence_func_arity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 . 1) (0 . many) (0 . many) (1 . many))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -138,8 +119,6 @@ fn divergence_func_arity() {
 
 #[test]
 fn divergence_help_function_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

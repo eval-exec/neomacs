@@ -7,8 +7,6 @@
 //! GNU src/data.c:3709-4016, src/alloc.c:2126-2200, src/print.c:2144,
 //! src/fns.c (`internal_equal`, `Fcopy_sequence`, `concat_to_vector`).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// A Lisp helper defining `bvo-bits`: a bool-vector of N bits from a
 /// deterministic pattern seeded with SEED (no `random`, so both engines
 /// build the same vectors).
@@ -23,7 +21,6 @@ const BITS_HELPER: &str = r##"(fset 'bvo-bits
 
 #[test]
 fn oracle_bool_vector_type_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t bool-vector bool-vector nil t nil 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((b (make-bool-vector 5 t)))
@@ -36,7 +33,6 @@ fn oracle_bool_vector_type_predicates() {
 
 #[test]
 fn oracle_bool_vector_set_operations_across_word_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((0 0 0 0 0 0 0 t t t 0 0 0 0) (1 1 1 1 0 0 0 t t t 1 1 0 0) (63 37 54 22 32 15 26 t nil t 3 0 2 0) (64 37 55 22 33 15 27 t nil t 3 0 1 0) (65 37 55 22 33 15 28 t nil t 3 0 1 0) (1000 577 818 357 461 220 423 t nil t 3 4 0 0))""#
     ]];
@@ -68,7 +64,6 @@ fn oracle_bool_vector_set_operations_across_word_boundaries() {
 
 #[test]
 fn oracle_bool_vector_destination_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((0 nil t nil t t nil nil) (1 t nil nil t t nil nil) (64 t nil nil t t nil t) (65 t nil nil t t nil t) (1000 t nil nil t t nil t))""#
     ]];
@@ -94,7 +89,6 @@ fn oracle_bool_vector_destination_semantics() {
 
 #[test]
 fn oracle_bool_vector_wrong_length_argument_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((wrong-length-argument 3 4) (wrong-length-argument 3 4 5) (wrong-length-argument 3 3 5) (wrong-length-argument 3 4 4) (wrong-length-argument 3 4) (wrong-type-argument bool-vector-p [1 2 3]) (args-out-of-range #&3\"\u{7}\" 4) (wrong-type-argument wholenump -1) (wrong-type-argument wholenump -1) (args-out-of-range #&3\"\u{7}\" 3) (args-out-of-range #&3\"\u{7}\" -1))""#
     ]];
@@ -118,7 +112,6 @@ fn oracle_bool_vector_wrong_length_argument_data() {
 
 #[test]
 fn oracle_bool_vector_print_read_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (((0 \"#&0\\\"\\\"\" t t) (7 \"#&7\\\"x\\\"\" t t) (14 \"#&14\\\"\\\\346\u{3}\\\"\" t t) (21 \"#&21\\\"_\\\\333\u{1f}\\\"\" t t) (28 \"#&28\\\"\\\\343\\\\345\\\\262\u{4}\\\"\" t t) (35 \"#&35\\\"\\\\373?u\\\\375\u{2}\\\"\" t t) (42 \"#&42\\\"\u{e}{J\\\\341\u{b}\\0\\\"\" t t) (49 \"#&49\\\"4\\\\307\\\\307\\\\275\\\\237\\\\254\\0\\\"\" t t) (56 \"#&56\\\"\\\\251\\\\216\\\\210\\\\335\\\\326\\\\356\\\\263\\\"\" t t) (63 \"#&63\\\"\\\\231\\\\222\\\\315\\\\231\\\\340\\\\262\\\\\\\"k\\\"\" t t) (70 \"#&70\\\"\\\\365fr\\\\335-\\\\363\\\\233\\\\355\u{1f}\\\"\" t t)) #&3\"\u{7}\" (t t t t t t t t t t) \"#&40\\\"\\\\377\\\\377 ...\\\"\")""##
     ]];
@@ -142,7 +135,6 @@ fn oracle_bool_vector_print_read_round_trip() {
 
 #[test]
 fn oracle_bool_vector_sequence_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t nil [t nil nil t t] [x t nil nil t t nil] (t nil nil t t) (t nil nil t t z) (nil t t nil nil) 3 #&5\"\u{13}\" (#&5\"\u{13}\" #&5\"\u{13}\") (#&5\"\u{1f}\" #&5\"\u{1f}\") t t t nil (wrong-type-argument sequencep #&5\"\u{19}\") (wrong-type-argument list-or-vector-p #&5\"\u{19}\") t t nil t (big small nil) t)""#
     ]];
@@ -173,7 +165,6 @@ fn oracle_bool_vector_sequence_functions() {
 
 #[test]
 fn oracle_bool_vector_memory_use_counts_vector_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 2 3 17)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(mapcar (lambda (n)
@@ -189,7 +180,6 @@ fn oracle_bool_vector_memory_use_counts_vector_cells() {
 /// `--char-table--` is a plain vector, as in GNU (no in-band tags).
 #[test]
 fn oracle_tag_symbols_in_slot_zero_make_a_plain_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil t 5 --bool-vector-- 1 [--bool-vector-- 3 1 0 1] (--bool-vector-- 3 1 0 1) nil t 5 nil (args-out-of-range [x nil nil nil 0] 5) [x nil nil nil 0] \"[--bool-vector-- 3 1 0 1]\" t)""#
     ]];

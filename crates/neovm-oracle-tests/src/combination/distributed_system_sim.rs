@@ -3,8 +3,6 @@
 //! (bully algorithm), consistent hashing ring, gossip protocol, and
 //! split-brain detection.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_combination_dist_sys_vector_clocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-vc-new
     (lambda (nodes)
@@ -113,8 +109,6 @@ fn oracle_prop_combination_dist_sys_vector_clocks() {
 
 #[test]
 fn oracle_prop_combination_dist_sys_lamport_timestamps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-lt-events nil)
   (unwind-protect
@@ -200,8 +194,6 @@ fn oracle_prop_combination_dist_sys_lamport_timestamps() {
 
 #[test]
 fn oracle_prop_combination_dist_sys_two_phase_commit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-2pc-run
     (lambda (coordinator-id participants transaction)
@@ -289,8 +281,6 @@ fn oracle_prop_combination_dist_sys_two_phase_commit() {
 
 #[test]
 fn oracle_prop_combination_dist_sys_bully_election() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Bully algorithm: node with highest ID among alive nodes wins.
   ;; A node initiates election by sending ELECTION to all higher-ID nodes.
@@ -366,8 +356,6 @@ fn oracle_prop_combination_dist_sys_bully_election() {
 
 #[test]
 fn oracle_prop_combination_dist_sys_consistent_hashing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple hash function for strings: sum of char codes mod ring-size
   (fset 'neovm--test-ch-hash
@@ -461,8 +449,6 @@ fn oracle_prop_combination_dist_sys_consistent_hashing() {
 
 #[test]
 fn oracle_prop_combination_dist_sys_gossip_protocol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   ;; Gossip: each node periodically shares its knowledge with a random peer.
@@ -541,8 +527,6 @@ fn oracle_prop_combination_dist_sys_gossip_protocol() {
 
 #[test]
 fn oracle_prop_combination_dist_sys_split_brain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Detect split-brain: given a set of nodes and their connectivity,
   ;; determine if the cluster has partitioned into disconnected components.

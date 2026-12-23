@@ -13,8 +13,6 @@
 //! GNU 31. The mutated `eq` table therefore has more than five keys, and no
 //! case clears a table.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// A runner shared by the corpus cases: dispatch every input once, then 150
 /// more times, and report whether every round answered like the first.
 const RUNNER: &str = r#"(run (lambda (f inputs)
@@ -29,7 +27,6 @@ fn with_runner(bindings: &str, body: &str) -> String {
 
 #[test]
 fn oracle_prop_switch_eq_table_of_symbols_and_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = with_runner(
         "(f (byte-compile (lambda (x) (pcase x ('a 1) ('b 2) (:k 3) ('nil 4) ('t 5) ('c 6) (_ 0)))))",
         r#"(funcall run f (list 'a 'b :k nil t 'c 'd :other 0 "a" (list 'a) 1.0 (intern "a") (make-symbol "a")))"#,
@@ -40,7 +37,6 @@ fn oracle_prop_switch_eq_table_of_symbols_and_keywords() {
 
 #[test]
 fn oracle_prop_switch_fixnum_tables_dense_sparse_and_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = with_runner(
         "(dense (byte-compile (lambda (x) (pcase x (0 'a0) (1 'a1) (2 'a2) (3 'a3) (4 'a4) (5 'a5) (6 'a6) (7 'a7) (8 'a8) (9 'a9) (_ 'no)))))
        (sparse (byte-compile (lambda (x) (cond ((eql x -4) 'neg) ((eql x ?a) 'ch) ((eql x 1000) 'k) ((eql x 2305843009213693951) 'mpf) ((eql x -2305843009213693952) 'mnf) ((eql x 0) 'zero) (t 'no)))))
@@ -56,7 +52,6 @@ fn oracle_prop_switch_fixnum_tables_dense_sparse_and_mixed() {
 
 #[test]
 fn oracle_prop_switch_float_keys_compare_bits_under_eql_and_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = with_runner(
         "(by-eql (byte-compile (lambda (x) (cond ((eql x 0.0) 'pz) ((eql x -0.0) 'nz) ((eql x 1.0) 'one) ((eql x 1) 'int) ((eql x 0.0e+NaN) 'nan) (t 'no)))))
        (by-equal (byte-compile (lambda (x) (cond ((equal x 0.0) 'pz) ((equal x -0.0) 'nz) ((equal x 1.5) 'x15) ((equal x 1) 'int) (t 'no)))))
@@ -71,7 +66,6 @@ fn oracle_prop_switch_float_keys_compare_bits_under_eql_and_equal() {
 
 #[test]
 fn oracle_prop_switch_equal_table_of_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = with_runner(
         r#"(f (byte-compile (lambda (x) (pcase x ("alpha" 1) ("beta" 2) ("" 3) ("\377" 4) ("é" 5) ("abc" 6) (_ 0)))))"#,
         r#"(funcall run f (list "alpha" (copy-sequence "alpha") (propertize "beta" 'face 'bold) "" (make-string 0 ?x)
@@ -85,7 +79,6 @@ fn oracle_prop_switch_equal_table_of_strings() {
 
 #[test]
 fn oracle_prop_switch_equal_table_of_conses() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = with_runner(
         r#"(f (byte-compile (lambda (x) (pcase x (`(a b) 1) (`(a . b) 2) (`((a) b) 3) (`(a) 4) (`(1 "s" 2.5) 5) (_ 0)))))
        (circular (let ((c (list 'a 'b))) (setcdr (cdr c) c) c))
@@ -102,7 +95,6 @@ fn oracle_prop_switch_equal_table_of_conses() {
 
 #[test]
 fn oracle_prop_switch_bignum_and_vector_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = with_runner(
         "(f (byte-compile (lambda (x) (pcase x (18446744073709551616 'bn) ('[1 2] 'vec) ('(1 [2]) 'lv) ('a 'sym) (_ 'no)))))",
         "(funcall run f (list (expt 2 64) (1+ (expt 2 64)) (vector 1 2) (vector 1 3) [1 2] (list 1 (vector 2)) 'a 18446744073709551616.0 nil))",
@@ -113,7 +105,6 @@ fn oracle_prop_switch_bignum_and_vector_keys() {
 
 #[test]
 fn oracle_prop_switch_cond_over_member_and_memql_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = with_runner(
         r#"(by-member (byte-compile (lambda (x) (cond ((member x '("a" "b")) 1) ((member x '((1 2) (3))) 2) ((equal x 'c) 3) (t 0)))))
        (by-memql (byte-compile (lambda (x) (cond ((memql x '(1.5 2.5)) 1) ((eql x 3.5) 2) ((memq x '(q r s)) 3) ((eql x 7) 4) (t 0)))))
@@ -128,7 +119,6 @@ fn oracle_prop_switch_cond_over_member_and_memql_lists() {
 
 #[test]
 fn oracle_prop_switch_tables_larger_than_a_linear_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = with_runner(
         r#"(syms (byte-compile `(lambda (x) (pcase x ,@(mapcar (lambda (i) (list (list 'quote (intern (format "p05s%d" i))) i)) (number-sequence 0 39)) (_ -1)))))
        (fixes (byte-compile `(lambda (x) (pcase x ,@(mapcar (lambda (i) (list (* i 7) i)) (number-sequence 0 49)) (_ -1)))))
@@ -150,7 +140,6 @@ fn oracle_prop_switch_tables_larger_than_a_linear_scan() {
 /// `equal` ones. Without it, a positioned symbol matches no symbol key.
 #[test]
 fn oracle_prop_switch_under_symbols_with_pos_enabled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((f (byte-compile (lambda (x) (pcase x ('a 1) ('b 2) (_ 0)))))
        (g (byte-compile (lambda (x) (pcase x (`(a b) 1) (`(c . d) 2) (_ 0)))))
        (h (byte-compile (lambda (x) (cond ((eql x 'a) 1) ((eql x 'b) 2) ((eql x 5) 3) (t 0)))))
@@ -177,7 +166,6 @@ fn oracle_prop_switch_under_symbols_with_pos_enabled() {
 /// anything about its keys has done so.
 #[test]
 fn oracle_prop_switch_follows_a_mutated_jump_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((f (byte-compile (lambda (x) (pcase x ('a 1) ('b 2) ('c 3) ('d 4) ('e 5) ('f 6) ('g 7) (_ 0)))))
        (g (byte-compile (lambda (x) (pcase x (`(a b) 1) (`(c) 2) ("s" 3) (_ 0)))))
        (ftbl nil) (gtbl nil))
@@ -200,7 +188,6 @@ fn oracle_prop_switch_follows_a_mutated_jump_table() {
 /// The same after the function has run long enough to be compiled natively.
 #[test]
 fn oracle_prop_switch_follows_a_jump_table_mutated_after_warmup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((f (byte-compile (lambda (x) (pcase x (`(a b) 1) (`(c) 2) ('d 3) (_ 0)))))
        (tbl nil) (warm nil))
   (mapc (lambda (c) (when (hash-table-p c) (setq tbl c))) (aref f 2))

@@ -5,12 +5,9 @@
 //! lower-level movement primitives used to implement things.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_thing_at_point_word_symbol_and_line_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'thingatpt)
@@ -38,8 +35,6 @@ fn oracle_prop_thing_at_point_word_symbol_and_line_bounds() {
 
 #[test]
 fn oracle_prop_thing_at_point_sexp_list_and_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'thingatpt)
@@ -65,8 +60,6 @@ fn oracle_prop_thing_at_point_sexp_list_and_empty_buffer() {
 
 #[test]
 fn oracle_prop_thing_at_point_no_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'thingatpt)
@@ -90,8 +83,6 @@ fn oracle_prop_thing_at_point_no_properties() {
 
 #[test]
 fn oracle_prop_thing_at_point_provider_alists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'thingatpt)

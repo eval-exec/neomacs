@@ -4,11 +4,9 @@
 //! `make-variable-buffer-local` vs `make-local-variable`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx291_make_variable_buffer_local_permanent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:a :b :global t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -30,7 +28,6 @@ fn div_cx291_make_variable_buffer_local_permanent() {
 
 #[test]
 fn div_cx291_kill_local_variable_restores_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:local :global nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_cx291_kill_local_variable_restores_default() {
 
 #[test]
 fn div_cx291_kill_all_local_variables_except_permanent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable neo-cx291-normal)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -73,7 +69,6 @@ fn div_cx291_kill_all_local_variables_except_permanent() {
 
 #[test]
 fn div_cx291_default_toplevel_value_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:local :default :default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +91,6 @@ fn div_cx291_default_toplevel_value_query() {
 
 #[test]
 fn div_cx291_local_variable_if_set_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -113,7 +107,6 @@ fn div_cx291_local_variable_if_set_p() {
 
 #[test]
 fn div_cx291_setq_default_does_not_overwrite_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:a 99 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +128,6 @@ fn div_cx291_setq_default_does_not_overwrite_local() {
 
 #[test]
 fn div_cx291_buffer_local_let_shadowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :buffer-local""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +150,6 @@ fn div_cx291_buffer_local_let_shadowing() {
 
 #[test]
 fn div_cx291_indirect_buffer_inherits_locals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable neo-cx291-ind)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +173,6 @@ fn div_cx291_indirect_buffer_inherits_locals() {
 
 #[test]
 fn div_cx291_default_boundp_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil :val t :val)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -197,7 +187,6 @@ fn div_cx291_default_boundp_query() {
 
 #[test]
 fn div_cx291_buflocal_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

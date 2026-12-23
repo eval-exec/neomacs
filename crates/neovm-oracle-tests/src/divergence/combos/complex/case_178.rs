@@ -3,11 +3,9 @@
 //! priority list ordering.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx178_coding_system_p_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 t) (utf-8-unix t) (utf-8-with-signature t) (latin-1 t) (iso-8859-1 t) (iso-8859-9 t) (utf-16 t) (utf-16le t) (utf-16be t) (big5 t) (gb2312 t) (no-conversion t) (undecided t) (binary t) (invalid-cs nil))""#
     ]];
@@ -27,7 +25,6 @@ fn div_cx178_coding_system_p_matrix() {
 
 #[test]
 fn div_cx178_coding_system_type_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 utf-8) (latin-1 charset) (iso-8859-9 charset) (utf-16 utf-16) (big5 big5) (gb2312 iso-2022))""#
     ]];
@@ -43,7 +40,6 @@ fn div_cx178_coding_system_type_matrix() {
 
 #[test]
 fn div_cx178_coding_system_mnemonic_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 85) (utf-8-unix 85) (latin-1 49) (iso-8859-9 57) (utf-16 85) (big5 66))""#
     ]];
@@ -59,7 +55,6 @@ fn div_cx178_coding_system_mnemonic_matrix() {
 
 #[test]
 fn div_cx178_coding_system_category_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 coding-category-utf-8) (utf-8-with-signature coding-category-utf-8-sig) (latin-1 coding-category-charset) (iso-8859-7 coding-category-charset) (emacs-mule coding-category-emacs-mule) (utf-16 coding-category-utf-16-auto) (utf-16be coding-category-utf-16-be-nosig) (utf-16le coding-category-utf-16-le-nosig) (big5 coding-category-big5) (no-conversion coding-category-raw-text) (raw-text coding-category-raw-text) (undecided coding-category-undecided) (binary coding-category-raw-text))""#
     ]];
@@ -77,7 +72,6 @@ fn div_cx178_coding_system_category_matrix() {
 
 #[test]
 fn div_cx178_charset_plist_complete_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((ascii 1 ascii \"ASCII\" \"ASCII (ISO646 IRV)\" \"ASCII (ISO646 IRV)\" [0 127 0 0 0 0 0 0]) (unicode 3 unicode \"Unicode\" \"Unicode (ISO10646)\" \"Unicode (ISO10646)\" [0 255 0 255 0 16 0 0]) (eight-bit 1 eight-bit \"Raw bytes\" nil \"Raw bytes 128-255\" [128 255 0 0 0 0 0 0]) (iso-8859-1 1 iso-8859-1 \"Latin-1\" \"Latin-1\" \"Latin-1 (ISO/IEC 8859-1)\" [0 255 0 0 0 0 0 0]) (latin-iso8859-1 1 latin-iso8859-1 \"RHP of Latin-1\" \"RHP of ISO/IEC 8859/1 (Latin-1): ISO-IR-100\" \"Right-Hand Part of ISO/IEC 8859/1 (Latin-1): ISO-IR-100\" [32 127]) (mule-unicode-0100-24ff 2 mule-unicode-0100-24ff \"Unicode subset\" \"Unicode subset (U+0100..U+24FF)\" \"Unicode characters of the range U+0100..U+24FF.\" [32 127 32 127]))""#
     ]];
@@ -101,7 +95,6 @@ fn div_cx178_charset_plist_complete_keys() {
 
 #[test]
 fn div_cx178_charset_dimension_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((ascii 1) (unicode 3) (eight-bit 1) (iso-8859-1 1) (latin-iso8859-1 1))""#
     ]];
@@ -117,7 +110,6 @@ fn div_cx178_charset_dimension_query() {
 
 #[test]
 fn div_cx178_coding_system_priority_list_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -131,7 +123,6 @@ fn div_cx178_coding_system_priority_list_query() {
 
 #[test]
 fn div_cx178_charset_chars_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((ascii 128) (unicode 256) (iso-8859-1 256))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -147,7 +138,6 @@ fn div_cx178_charset_chars_query() {
 
 #[test]
 fn div_cx178_coding_system_aliases_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 (utf-8 mule-utf-8 cp65001)) (latin-1 (iso-latin-1 iso-8859-1 latin-1)) (iso-8859-9 (iso-latin-5 iso-8859-9 latin-5)))""#
     ]];
@@ -163,7 +153,6 @@ fn div_cx178_coding_system_aliases_query() {
 
 #[test]
 fn div_cx178_coding_system_put_get_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:ascii-compatible-p t :category coding-category-utf-8 :name utf-8 :docstring \"UTF-8 (no signature (BOM))\" :coding-type utf-8 :mnemonic 85 :charset-list (unicode) :mime-charset utf-8) utf-8 utf-8)""#
     ]];
@@ -181,7 +170,6 @@ fn div_cx178_coding_system_put_get_query() {
 
 #[test]
 fn div_cx178_charset_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

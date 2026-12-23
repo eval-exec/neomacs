@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` `lsh`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_lsh_negative_fixnum_and_bignum_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:lsh is not just a raw machine logical shift.  For negative
     // fixnums shifted right, it first maps the value through the fixnum-width
     // unsigned domain.  Negative bignums shifted right signal

@@ -7,11 +7,9 @@
 //! clamps to narrowed end; field scan ignores stickiness; save-mark-and-excursion.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_ae_format_spec_missing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"x\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (format-spec "%a" '((97 . "x"))) (error (car e)))"##,
@@ -21,7 +19,6 @@ fn div_ae_format_spec_missing() {
 
 #[test]
 fn div_ae_filter_buffer_substring_missing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hell\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -35,14 +32,12 @@ fn div_ae_filter_buffer_substring_missing() {
 
 #[test]
 fn div_ae_format_precision_width_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"   03\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(format "%05.2d" 3)"##, expect);
 }
 
 #[test]
 fn div_ae_format_d_on_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"    3\" \"00003\")""#]];
     // GNU rewrites %d on a float to %f semantics (3.9 -> 3 with width 5).
     crate::common::assert_oracle_parity_expect(
@@ -53,7 +48,6 @@ fn div_ae_format_d_on_float() {
 
 #[test]
 fn div_ae_format_c_multibyte_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"  ꀀ\" \"ꀀ\" t)""#]];
     // %c of a non-ASCII char + width/zero-flag interaction.
     crate::common::assert_oracle_parity_expect(
@@ -68,7 +62,6 @@ fn div_ae_format_c_multibyte_width() {
 
 #[test]
 fn div_ae_format_g_zero_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"0\" \"1.\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (format "%.0g" 0.0) (format "%#.0g" 1.0))"##,
@@ -78,7 +71,6 @@ fn div_ae_format_g_zero_precision() {
 
 #[test]
 fn div_ae_current_column_ignores_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     // GNU current-column honors the `display` text property (glyph width).
     crate::common::assert_oracle_parity_expect(
@@ -94,7 +86,6 @@ fn div_ae_current_column_ignores_display() {
 
 #[test]
 fn div_ae_count_lines_selective_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     // selective-display = t: \r[^\n] counts as a line boundary.
     crate::common::assert_oracle_parity_expect(
@@ -110,7 +101,6 @@ fn div_ae_count_lines_selective_display() {
 
 #[test]
 fn div_ae_position_bytes_under_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 5)""#]];
     // GNU position-bytes works on full-buffer positions even when narrowed.
     crate::common::assert_oracle_parity_expect(
@@ -126,7 +116,6 @@ fn div_ae_position_bytes_under_narrowing() {
 
 #[test]
 fn div_ae_field_bounds_rear_nonsticky() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5)""#]];
     // field scan should honor rear-nonsticky at the field boundary.
     crate::common::assert_oracle_parity_expect(
@@ -144,7 +133,6 @@ fn div_ae_field_bounds_rear_nonsticky() {
 
 #[test]
 fn div_ae_save_mark_and_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +150,6 @@ fn div_ae_save_mark_and_excursion() {
 
 #[test]
 fn div_ae_mark_marker_relocation_on_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     // The mark-marker should relocate on insert like a real marker.
     crate::common::assert_oracle_parity_expect(
@@ -180,7 +167,6 @@ fn div_ae_mark_marker_relocation_on_insert() {
 
 #[test]
 fn div_ae_move_to_column_with_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

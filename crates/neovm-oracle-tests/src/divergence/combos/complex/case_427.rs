@@ -6,12 +6,10 @@
 //! buffer-undo-list deep, with-undo-amalgamate, and window-prev-buffers.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// process-datagram-address / process-tty-name: process connection details.
 #[test]
 fn div_cx427_process_connection_details() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -30,7 +28,6 @@ fn div_cx427_process_connection_details() {
 /// process-mark / process-filter / process-sentinel query.
 #[test]
 fn div_cx427_process_mark_filter_sentinel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_cx427_process_mark_filter_sentinel() {
 /// set-process-plist / process-plist deep.
 #[test]
 fn div_cx427_set_process_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (key1 val1 key2 val2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +65,6 @@ fn div_cx427_set_process_plist() {
 /// make-pipe-process: creating a pipe (may be stubbed).
 #[test]
 fn div_cx427_make_pipe_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK #<process neo-cx427-pipe>""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -84,7 +79,6 @@ fn div_cx427_make_pipe_process() {
 /// process-list: enumerating all (non-deleted) processes.
 #[test]
 fn div_cx427_process_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_cx427_process_list() {
 /// process-live-p on dead process / after delete-process.
 #[test]
 fn div_cx427_process_live_dead() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +120,6 @@ fn div_cx427_process_live_dead() {
 /// signal-process: sending signals (may be stubbed).
 #[test]
 fn div_cx427_signal_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_cx427_signal_process() {
 /// get-internal-run-time: internal timing (basic availability check).
 #[test]
 fn div_cx427_get_internal_run_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -156,7 +147,6 @@ fn div_cx427_get_internal_run_time() {
 /// current-undo-list / buffer-undo-list deeper.
 #[test]
 fn div_cx427_current_undo_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -174,7 +164,6 @@ fn div_cx427_current_undo_list() {
 /// with-undo-amalgamate / undo-boundary amalgamation.
 #[test]
 fn div_cx427_with_undo_amalgamate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -195,7 +184,6 @@ fn div_cx427_with_undo_amalgamate() {
 /// window-prev-buffers / window-next-buffers.
 #[test]
 fn div_cx427_window_prev_next_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -213,7 +201,6 @@ fn div_cx427_window_prev_next_buffers() {
 /// buffer-match-p / match-buffer: buffer matching predicates.
 #[test]
 fn div_cx427_buffer_match_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -227,7 +214,6 @@ fn div_cx427_buffer_match_p() {
 /// unicode-canonicalize / unicode-decompose: Unicode normalization.
 #[test]
 fn div_cx427_unicode_normalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-NFD-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -242,7 +228,6 @@ fn div_cx427_unicode_normalize() {
 /// set-process-coding-system with nil parameters.
 #[test]
 fn div_cx427_set_process_coding_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil . raw-text-unix)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -261,7 +246,6 @@ fn div_cx427_set_process_coding_nil() {
 /// process-connection-type as pty vs pipe.
 #[test]
 fn div_cx427_process_connection_pty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK exit""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

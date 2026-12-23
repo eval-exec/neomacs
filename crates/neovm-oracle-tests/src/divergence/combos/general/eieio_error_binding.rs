@@ -1,12 +1,9 @@
 //! Divergence tests: EIEIO + error recovery + dynamic binding deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_eieio_method_error_after_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (6 ((before 3 4) completed (after 4) (before 4 5) completed (after 5) (before 5 6)))""#
     ]];
@@ -35,8 +32,6 @@ fn divergence_eieio_method_error_after_state() {
 
 #[test]
 fn divergence_eieio_initform_dynamic_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (15 test-eieio-dyn-xxx 105 test-eieio-dyn-xxx)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -55,8 +50,6 @@ fn divergence_eieio_initform_dynamic_binding() {
 
 #[test]
 fn divergence_cl_labels_recursive_with_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-labels)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((visited nil))
@@ -75,8 +68,6 @@ fn divergence_cl_labels_recursive_with_condition_case() {
 
 #[test]
 fn divergence_eieio_defclass_with_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (50 0 100 test-valid-xxx)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -99,8 +90,6 @@ fn divergence_eieio_defclass_with_validation() {
 
 #[test]
 fn divergence_eieio_clone_after_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (99 10 20 20 nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -121,8 +110,6 @@ fn divergence_eieio_clone_after_mutation() {
 
 #[test]
 fn divergence_advice_on_generic_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (150 50 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -146,8 +133,6 @@ fn divergence_advice_on_generic_method() {
 
 #[test]
 fn divergence_unwind_protect_in_constructor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"test error in ctor\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -168,8 +153,6 @@ fn divergence_unwind_protect_in_constructor() {
 
 #[test]
 fn divergence_dynamic_var_in_method_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((a default) (b default) ((a overridden) (b overridden)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -195,8 +178,6 @@ fn divergence_dynamic_var_in_method_dispatch() {
 
 #[test]
 fn divergence_cl_defmethod_eql_specializer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((the-answer 42) (special :special) (default 99) (default anything))""#
     ]];
@@ -219,8 +200,6 @@ fn divergence_cl_defmethod_eql_specializer() {
 
 #[test]
 fn divergence_eieio_object_with_overridden_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (1 2 nil t \"#s(test-eq-obj-xxx 1 (x y z))\" \"#s(test-eq-obj-xxx 2 (x y z))\")""##
     ]];

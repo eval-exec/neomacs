@@ -5,12 +5,10 @@
 //! validating every assignment to the variable: `set-default` updates the
 //! shared default without calling `store_symval_forwarding`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_forwarded_buffer_slots_enforce_typed_write_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defun neomacs-oracle--capture-slot-write (thunk)

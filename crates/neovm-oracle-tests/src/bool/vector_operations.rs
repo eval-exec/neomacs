@@ -2,8 +2,6 @@
 //! `bool-vector-p`, `aref`/`aset`, `length`, bitset patterns, sieve of
 //! Eratosthenes, and bit manipulation algorithms.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bool_vector_make_and_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((bv-true  (make-bool-vector 10 t))
        (bv-false (make-bool-vector 10 nil))
        (bv-empty (make-bool-vector 0 t)))
@@ -39,8 +35,6 @@ fn oracle_prop_bool_vector_make_and_predicate() {
 
 #[test]
 fn oracle_prop_bool_vector_aref_aset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((bv (make-bool-vector 16 nil)))
   ;; Set specific bits
   (aset bv 0 t)
@@ -69,8 +63,6 @@ fn oracle_prop_bool_vector_aref_aset() {
 
 #[test]
 fn oracle_prop_bool_vector_bitset_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-bv-set-bit
     (lambda (bv idx) (aset bv idx t)))
@@ -122,8 +114,6 @@ fn oracle_prop_bool_vector_bitset_operations() {
 
 #[test]
 fn oracle_prop_bool_vector_length_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (length (make-bool-vector 0 nil))
   (length (make-bool-vector 1 t))
@@ -146,8 +136,6 @@ fn oracle_prop_bool_vector_length_various() {
 
 #[test]
 fn oracle_prop_bool_vector_init_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((bv-t (make-bool-vector 20 t))
        (bv-nil (make-bool-vector 20 nil)))
   (let ((all-t t) (all-nil t) (i 0))
@@ -181,8 +169,6 @@ fn oracle_prop_bool_vector_init_values() {
 
 #[test]
 fn oracle_prop_bool_vector_sieve_of_eratosthenes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-bv-sieve
     (lambda (limit)
@@ -236,8 +222,6 @@ fn oracle_prop_bool_vector_sieve_of_eratosthenes() {
 
 #[test]
 fn oracle_prop_bool_vector_bit_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Convert integer to bool-vector of given width (LSB first)
   (fset 'neovm--test-bv-from-int

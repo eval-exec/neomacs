@@ -2,12 +2,9 @@
 //! Tests interaction between inhibit-modification-hooks and EIEIO change tracking.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_inhibit_modification_hooks_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +75,6 @@ fn combo_eieio_inhibit_modification_hooks_basic() {
 
 #[test]
 fn combo_eieio_inhibit_with_overlay_modification_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -164,8 +159,6 @@ fn combo_eieio_inhibit_with_overlay_modification_hooks() {
 
 #[test]
 fn combo_eieio_inhibit_narrow_overlay_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -249,8 +242,6 @@ fn combo_eieio_inhibit_narrow_overlay_interaction() {
 
 #[test]
 fn combo_eieio_inhibit_insert_before_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -328,8 +319,6 @@ fn combo_eieio_inhibit_insert_before_markers() {
 
 #[test]
 fn combo_eieio_inhibit_overlay_insert_in_behind_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

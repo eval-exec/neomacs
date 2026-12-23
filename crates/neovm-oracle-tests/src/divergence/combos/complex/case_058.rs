@@ -1,11 +1,9 @@
 //! Complex combo batch 58 — continued fresh edges + MEGA combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx58_org_babel_confirm_execute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx58_org_babel_confirm_execute() {
 
 #[test]
 fn div_cx58_org_clock_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp (:errored))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx58_org_clock_table() {
 
 #[test]
 fn div_cx58_org_property_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"2:00\" nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -63,7 +59,6 @@ fn div_cx58_org_property_search() {
 
 #[test]
 fn div_cx58_org_todo_state_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp (:errored))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -84,7 +79,6 @@ fn div_cx58_org_todo_state_changes() {
 
 #[test]
 fn div_cx58_imenu_custom_expression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -104,7 +98,6 @@ fn div_cx58_imenu_custom_expression() {
 
 #[test]
 fn div_cx58_add_log_current_defun_with_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"my-test-fn\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +116,6 @@ fn div_cx58_add_log_current_defun_with_class() {
 
 #[test]
 fn div_cx58_cl_defmethod_combination_max_with_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Unsupported qualifiers in function neo-cx58-fn: (max)\")""#
     ]];
@@ -143,7 +135,6 @@ fn div_cx58_cl_defmethod_combination_max_with_comparison() {
 
 #[test]
 fn div_cx58_char_fold_search_mode_toggle_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument sequencep 101)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -160,7 +151,6 @@ fn div_cx58_char_fold_search_mode_toggle_effect() {
 
 #[test]
 fn div_cx58_process_kill_query_exit_flag_with_buffer_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +171,6 @@ fn div_cx58_process_kill_query_exit_flag_with_buffer_narrowed() {
 #[test]
 fn div_cx58_overlay_evaporate_undo_display_marker_narrow_textprop_evaporate_env_exitcode_weak_hash_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -220,7 +209,6 @@ fn div_cx58_overlay_evaporate_undo_display_marker_narrow_textprop_evaporate_env_
 
 #[test]
 fn div_cx58_json_xml_dom_struct_backquote_cl_loop_hash_secure_print_circle_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -249,7 +237,6 @@ fn div_cx58_json_xml_dom_struct_backquote_cl_loop_hash_secure_print_circle_mega(
 #[test]
 fn div_cx58_window_split_merge_marker_overlay_textprop_display_evaporate_undo_narrow_widen_env_exitcode_timer_weak_hash_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];
@@ -303,7 +290,6 @@ fn div_cx58_window_split_merge_marker_overlay_textprop_display_evaporate_undo_na
 #[test]
 fn div_cx58_regex_casefold_replace_undo_superword_subword_kill_marker_overlay_narrow_display_textprop_env_exitcode_weak_hash_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];
@@ -349,7 +335,6 @@ fn div_cx58_regex_casefold_replace_undo_superword_subword_kill_marker_overlay_na
 #[test]
 fn div_cx58_read_eval_backquote_destructuring_lexical_cl_loop_hash_secure_print_circle_env_exitcode_weak_hash_mega()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"v\" 2 (\"café\" \"世界\" \"😀\") 6 3 \"bc3814236eebfb0ba535b75190716d1bc03ad7991455d86036204601e296f9a7\" 1)""#
     ]];

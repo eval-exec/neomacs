@@ -3,11 +3,8 @@
 //! combo, and string-bytes vs length on unusual codings.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v1_window_pixel_to_text_and_text_to_pixel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-p2t*")))
   (unwind-protect
@@ -32,7 +29,6 @@ fn div_v1_window_pixel_to_text_and_text_to_pixel() {
 
 #[test]
 fn div_v1_indent_tabs_mode_tab_to_tab_stop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-temp-buffer
         (setq-local indent-tabs-mode t)
@@ -63,7 +59,6 @@ fn div_v1_indent_tabs_mode_tab_to_tab_stop() {
 
 #[test]
 fn div_v1_cl_loop_while_for_collect_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((lst '(a b c d e))
       (idx 0))
@@ -92,7 +87,6 @@ fn div_v1_cl_loop_while_for_collect_combo() {
 
 #[test]
 fn div_v1_string_bytes_vs_length_unusual() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (length "abc")
       (string-bytes "abc")
@@ -113,7 +107,6 @@ fn div_v1_string_bytes_vs_length_unusual() {
 
 #[test]
 fn div_v1_compare_strings_case_fold_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (compare-strings "abc" nil nil "ABC" nil nil t)
       (compare-strings "abc" nil nil "ABC" nil nil nil)

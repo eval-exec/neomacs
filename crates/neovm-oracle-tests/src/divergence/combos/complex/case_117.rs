@@ -3,11 +3,9 @@
 //! stdin/stdout round-trips.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx117_process_filter_chunked_data_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 18 \"line1\\nline2\\nline3\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -37,7 +35,6 @@ fn div_cx117_process_filter_chunked_data_capture() {
 
 #[test]
 fn div_cx117_process_filter_with_coding_chunk_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\nProcess neo-cx117-cs finished\\n\" 31)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +57,6 @@ fn div_cx117_process_filter_with_coding_chunk_split() {
 
 #[test]
 fn div_cx117_process_sentinel_runs_on_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"exited abnormally with code 7\\n\") 7 exit)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +76,6 @@ fn div_cx117_process_sentinel_runs_on_exit() {
 
 #[test]
 fn div_cx117_process_send_string_to_stdin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"alpha beta gamma\\n\\nProcess neo-cx117-stdin finished\\n\"""#
     ]];
@@ -105,7 +100,6 @@ fn div_cx117_process_send_string_to_stdin() {
 
 #[test]
 fn div_cx117_process_connection_type_pipe_vs_pty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"via-pipe\\n\\nProcess neo-cx117-pipe finished\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -129,7 +123,6 @@ fn div_cx117_process_connection_type_pipe_vs_pty() {
 
 #[test]
 fn div_cx117_make_process_with_environment_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Process neo-cx117-env finished\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -152,7 +145,6 @@ fn div_cx117_make_process_with_environment_override() {
 
 #[test]
 fn div_cx117_process_filter_no_buffer_no_filter_appends_nowhere() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"no buffer here\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -171,7 +163,6 @@ fn div_cx117_process_filter_no_buffer_no_filter_appends_nowhere() {
 
 #[test]
 fn div_cx117_process_stderr_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"to stderr\\n\\nProcess neo-cx117-err stderr finished\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -194,7 +185,6 @@ fn div_cx117_process_stderr_capture() {
 
 #[test]
 fn div_cx117_process_query_before_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((run open listen connect stop) (#<process neo-cx117-q>) (#<process neo-cx117-q>) \"neo-cx117-q\" (\"sh\" \"-c\" \"echo start; sleep 0.1; echo end\") t 0)""#
     ]];
@@ -218,7 +208,6 @@ fn div_cx117_process_query_before_exit() {
 
 #[test]
 fn div_cx117_make_process_file_name_temp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -244,7 +233,6 @@ fn div_cx117_make_process_file_name_temp() {
 
 #[test]
 fn div_cx117_process_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

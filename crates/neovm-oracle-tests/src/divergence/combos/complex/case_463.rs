@@ -1,10 +1,8 @@
 /// Batch 463: more thread/concurrency, mutex/condvar, atomic stress.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx463_mutex_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"named-mutex\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -16,7 +14,6 @@ fn div_cx463_mutex_name() {
 
 #[test]
 fn div_cx463_condition_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -28,7 +25,6 @@ fn div_cx463_condition_name() {
 
 #[test]
 fn div_cx463_thread_name_non_main() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -41,7 +37,6 @@ fn div_cx463_thread_name_non_main() {
 
 #[test]
 fn div_cx463_mutex_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ok""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -58,7 +53,6 @@ fn div_cx463_mutex_recursive() {
 
 #[test]
 fn div_cx463_condition_wait_timeout() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -75,7 +69,6 @@ fn div_cx463_condition_wait_timeout() {
 
 #[test]
 fn div_cx463_thread_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK wrong-number-of-arguments""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -88,7 +81,6 @@ fn div_cx463_thread_arguments() {
 
 #[test]
 fn div_cx463_all_threads_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -100,7 +92,6 @@ fn div_cx463_all_threads_count() {
 
 #[test]
 fn div_cx463_mutexp_condvarp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t void-function nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (mutexp (make-mutex "test"))
@@ -113,7 +104,6 @@ fn div_cx463_mutexp_condvarp() {
 
 #[test]
 fn div_cx463_atomic_add_multiply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function atomic-inc)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((x 10))
@@ -125,7 +115,6 @@ fn div_cx463_atomic_add_multiply() {
 
 #[test]
 fn div_cx463_with_mutex_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 45""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -140,7 +129,6 @@ fn div_cx463_with_mutex_return() {
 
 #[test]
 fn div_cx463_threadp_on_thread_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((t1 (condition-case e (make-thread (lambda () 1) "test-thread") (error nil))))
@@ -151,7 +139,6 @@ fn div_cx463_threadp_on_thread_object() {
 
 #[test]
 fn div_cx463_mutex_name_different() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello-world\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -163,7 +150,6 @@ fn div_cx463_mutex_name_different() {
 
 #[test]
 fn div_cx463_thread_join_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"result\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -176,7 +162,6 @@ fn div_cx463_thread_join_result() {
 
 #[test]
 fn div_cx463_mutex_unlock_not_owned() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -190,7 +175,6 @@ fn div_cx463_mutex_unlock_not_owned() {
 
 #[test]
 fn div_cx463_thread_exit_status() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 99""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e

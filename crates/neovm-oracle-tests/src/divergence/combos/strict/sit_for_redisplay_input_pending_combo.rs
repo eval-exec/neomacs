@@ -6,11 +6,8 @@
 //! batch (no input). We use sit-for 0 (returns t immediately) and redisplay
 //! (returns t) which are deterministic.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_sit_for_redisplay_input_pending_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (sit-for 0)
       (redisplay t)
@@ -24,7 +21,6 @@ fn div_v8_sit_for_redisplay_input_pending_batch() {
 
 #[test]
 fn div_v8_redisplay_force_mode_line_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-redraw*")
   (insert "content")
@@ -39,7 +35,6 @@ fn div_v8_redisplay_force_mode_line_update() {
 
 #[test]
 fn div_v8_sleep_for_minimal_no_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (sleep-for 0.001)
       (sit-for 0)

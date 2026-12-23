@@ -3,13 +3,11 @@
 //! Covers remaining tests: lineage-map, property-inherited, cache tests.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ── org-element-lineage-map ──────────────────────────────────────────
 
 #[test]
 fn upstream_org_element_lineage_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((paragraph center-block section headline headline org-data) (bold paragraph center-block section headline headline org-data) (\"H2\" \"H1\") bold)""#
     ]];
@@ -43,7 +41,6 @@ fn upstream_org_element_lineage_map() {
 
 #[test]
 fn upstream_org_element_property_inherited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bar baz (bar baz) nil \"nil\" (bar value))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -98,7 +95,6 @@ fn upstream_org_element_property_inherited() {
 
 #[test]
 fn upstream_org_element_cache_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((org-data headline section drawer paragraph headline) (org-data headline section drawer paragraph))""#
     ]];
@@ -129,7 +125,6 @@ fn upstream_org_element_cache_map() {
 
 #[test]
 fn upstream_org_element_cache_shift_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (18 . 23)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -154,7 +149,6 @@ fn upstream_org_element_cache_shift_positions() {
 
 #[test]
 fn upstream_org_element_cache_reparent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK item""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -181,7 +175,6 @@ fn upstream_org_element_cache_reparent() {
 
 #[test]
 fn upstream_org_element_cache_sensitive_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"Para2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -214,7 +207,6 @@ fn upstream_org_element_cache_sensitive_change() {
 
 #[test]
 fn upstream_org_element_cache_intersecting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -237,7 +229,6 @@ fn upstream_org_element_cache_intersecting() {
 
 #[test]
 fn upstream_org_element_cache_merge_paragraphs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 . 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -262,7 +253,6 @@ fn upstream_org_element_cache_merge_paragraphs() {
 
 #[test]
 fn upstream_org_element_cache_fixed_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 . 32)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -290,7 +280,6 @@ fn upstream_org_element_cache_fixed_width() {
 
 #[test]
 fn upstream_org_element_cache_post_blank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (drawer 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -314,7 +303,6 @@ fn upstream_org_element_cache_post_blank() {
 
 #[test]
 fn upstream_org_element_cache_edit_near_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -340,7 +328,6 @@ fn upstream_org_element_cache_edit_near_end() {
 
 #[test]
 fn upstream_org_element_cache_partial_shift() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -368,7 +355,6 @@ fn upstream_org_element_cache_partial_shift() {
 
 #[test]
 fn upstream_org_element_cache_preserve_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK table""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -395,7 +381,6 @@ fn upstream_org_element_cache_preserve_structures() {
 
 #[test]
 fn upstream_org_element_cache_list_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -422,7 +407,6 @@ fn upstream_org_element_cache_list_structures() {
 
 #[test]
 fn upstream_org_element_cache_remove_sensitive_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK example-block""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -448,7 +432,6 @@ fn upstream_org_element_cache_remove_sensitive_line() {
 
 #[test]
 fn upstream_org_element_cache_slurp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -476,7 +459,6 @@ fn upstream_org_element_cache_slurp() {
 
 #[test]
 fn upstream_org_element_cache_empty_line_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (headline (:standard-properties [1 1 nil nil 5 0 (:title) first-section element t nil nil nil 1 #<killed buffer> [org-element-deferred org-element--headline-deferred nil t] nil (org-data (:standard-properties [1 1 1 5 5 0 nil org-data nil t nil 3 5 nil #<killed buffer> [org-element-deferred org-element--get-global-node-properties nil t] nil nil] :pre-blank 0 :path nil))] :pre-blank 0 :raw-value [org-element-deferred org-element--headline-parse-title (t) t] :title [org-element-deferred org-element--headline-parse-title (t) t] :level [org-element-deferred org-element--headline-parse-title (t) t] :priority [org-element-deferred org-element--headline-parse-title (t) t] :tags [org-element-deferred org-element--headline-parse-title (t) t] :todo-keyword [org-element-deferred org-element--headline-parse-title (t) t] :todo-type [org-element-deferred org-element--headline-parse-title (t) t] :footnote-section-p [org-element-deferred org-element--headline-parse-title (t) t] :archivedp [org-element-deferred org-element--headline-parse-title (t) t] :commentedp [org-element-deferred org-element--headline-parse-title (t) t]))""#
     ]];
@@ -501,7 +483,6 @@ fn upstream_org_element_cache_empty_line_end() {
 
 #[test]
 fn upstream_org_element_cache_drawer_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (drawer drawer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -529,8 +510,6 @@ fn upstream_org_element_cache_drawer_end() {
 
 #[test]
 fn org_element_parse_cache_edit_reparse_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"Alpha\" 1 (\"work\")) (\"Beta\" 2 nil) (\"Gamma\" 3 nil)) ((\"Alpha\" 1 (\"work\")) (\"Beta\" 2 nil) (\"Gamma\" 3 nil) (\"Delta\" 2 nil)) ((\"Alpha\" (\"work\" \"urgent\")) (\"Beta\" nil) (\"Gamma\" nil) (\"Delta\" nil)) \"* Alpha                                                         :work:urgent:\\nAlpha body.\\n** Beta\\nBeta body.\\n*** Gamma\\nGamma body.\\n\\n** Delta\\nDelta body.\\n\")""#
     ]];

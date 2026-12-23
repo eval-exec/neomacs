@@ -6,12 +6,9 @@
 //! volatile inode/time/device values while preserving the semantic shape.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_directory_files_and_attributes_shape_id_format_count_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((dir (make-temp-file "neomacs-oracle-dirattrs-" t)))
   (unwind-protect
@@ -83,8 +80,6 @@ fn oracle_directory_files_and_attributes_shape_id_format_count_and_errors() {
 
 #[test]
 fn oracle_file_attribute_timestamps_respect_current_time_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-file-attrs-time-" t))
        (file (expand-file-name "sample" dir)))

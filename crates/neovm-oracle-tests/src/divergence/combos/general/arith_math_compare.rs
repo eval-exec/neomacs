@@ -1,12 +1,9 @@
 //! Divergence tests: arithmetic + number + math + comparison combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_bignum_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (18446744073709551616 t t 18446744073709551617 t 36893488147419103232 t 9223372036854775808 t 1 t)""#
     ]];
@@ -30,8 +27,6 @@ fn divergence_bignum_operations() {
 
 #[test]
 fn divergence_float_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil t nil t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -55,8 +50,6 @@ fn divergence_float_edge_cases() {
 
 #[test]
 fn divergence_trig_log_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t nil t nil t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -77,8 +70,6 @@ fn divergence_trig_log_functions() {
 
 #[test]
 fn divergence_bitwise_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 t 15 t 9 t -1 t 16 t 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -100,8 +91,6 @@ fn divergence_bitwise_operations() {
 
 #[test]
 fn divergence_number_predicate_combos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil t t t t t t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -128,8 +117,6 @@ fn divergence_number_predicate_combos() {
 
 #[test]
 fn divergence_max_min_clamp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -149,8 +136,6 @@ fn divergence_max_min_clamp() {
 
 #[test]
 fn division_modulo_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 t 1 t 1 t 2 t -1 t -3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -172,8 +157,6 @@ fn division_modulo_edge_cases() {
 
 #[test]
 fn divergence_random_abs_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 t 3.14 t 3.14 t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -195,8 +178,6 @@ fn divergence_random_abs_comparison() {
 
 #[test]
 fn divergence_type_conversion_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 t 3.14 t 255 t 5 t \"42\" t \"3.14\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -218,8 +199,6 @@ fn divergence_type_conversion_numbers() {
 
 #[test]
 fn divergence_cl_loop_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

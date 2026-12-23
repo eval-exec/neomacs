@@ -5,8 +5,6 @@
 //! tests &rest (many) and &optional arity bounds, and builds
 //! a function introspection system using subr-arity for dispatch.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_subr_arity_core_builtins() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test subr-arity on a wide range of built-in functions.
     // Each returns a (MIN . MAX) cons cell where MAX may be 'many.
     let form = r#"(list
@@ -55,8 +51,6 @@ fn oracle_prop_subr_arity_core_builtins() {
 
 #[test]
 fn oracle_prop_subr_arity_cons_cell_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify the returned value is always a cons cell, that car is an
     // integer >= 0, and that cdr is either an integer >= car or 'many.
     let form = r#"(progn
@@ -100,8 +94,6 @@ fn oracle_prop_subr_arity_cons_cell_structure() {
 
 #[test]
 fn oracle_prop_subrp_on_various_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // subrp should return t only for built-in subr objects, not
     // lambdas, closures, macros, symbols, strings, or numbers.
     let form = r#"(progn
@@ -142,8 +134,6 @@ fn oracle_prop_subrp_on_various_types() {
 
 #[test]
 fn oracle_prop_subr_arity_rest_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Functions with &rest parameters have 'many as their MAX.
     // Verify that calling them with variable arg counts works as
     // expected and that arity reflects the &rest nature.
@@ -189,8 +179,6 @@ fn oracle_prop_subr_arity_rest_many() {
 
 #[test]
 fn oracle_prop_subr_arity_optional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Functions with &optional have MIN < MAX (both integers).
     // Verify the difference between MIN and MAX reflects the number
     // of optional parameters.
@@ -236,8 +224,6 @@ fn oracle_prop_subr_arity_optional() {
 
 #[test]
 fn oracle_prop_subr_arity_introspection_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a function introspection framework that categorizes functions
     // by their arity patterns and uses that information for safe calling.
     let form = r#"(progn
@@ -348,8 +334,6 @@ fn oracle_prop_subr_arity_introspection_system() {
 
 #[test]
 fn oracle_prop_subr_arity_comparison_arithmetic_logic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare arity across families of related functions.
     // Arithmetic: all variadic. Comparison: all variadic.
     // Logic: some are 1-arg, some variadic.

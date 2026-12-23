@@ -4,8 +4,6 @@
 //! smallest topological order, and package dependency resolution with version
 //! constraints.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_toposort_adv_kahn_with_steps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Kahn's algorithm that records each step (which node was dequeued and
     // the state of the queue at that point) for debugging/verification.
     let form = r#"(progn
@@ -91,8 +87,6 @@ fn oracle_prop_toposort_adv_kahn_with_steps() {
 
 #[test]
 fn oracle_prop_toposort_adv_dfs_based() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DFS-based topological sort: visit nodes using depth-first search,
     // push to result in reverse finish order.  Detect cycles via gray/black
     // coloring (white=unvisited, gray=in-progress, black=done).
@@ -185,8 +179,6 @@ fn oracle_prop_toposort_adv_dfs_based() {
 
 #[test]
 fn oracle_prop_toposort_adv_all_orderings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Enumerate all valid topological orderings using backtracking.
     // For small graphs this is tractable.
     let form = r#"(progn
@@ -266,8 +258,6 @@ fn oracle_prop_toposort_adv_all_orderings() {
 
 #[test]
 fn oracle_prop_toposort_adv_cycle_report() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Detect cycles and report the exact cycle path, not just the
     // participating nodes.
     let form = r#"(progn
@@ -356,8 +346,6 @@ fn oracle_prop_toposort_adv_cycle_report() {
 
 #[test]
 fn oracle_prop_toposort_adv_lexicographic_smallest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Always pick the lexicographically smallest available node.
     // This produces a unique, deterministic ordering.
     // Uses a sorted priority queue (simulate with sorted list).
@@ -434,8 +422,6 @@ fn oracle_prop_toposort_adv_lexicographic_smallest() {
 
 #[test]
 fn oracle_prop_toposort_adv_package_dependency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full package dependency resolver: given package specs with dependencies,
     // compute install order, detect circular dependencies, and identify
     // missing dependencies.
@@ -540,8 +526,6 @@ fn oracle_prop_toposort_adv_package_dependency() {
 
 #[test]
 fn oracle_prop_toposort_adv_critical_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute the critical path (longest path) through a weighted DAG
     // using topological order.
     let form = r#"(progn

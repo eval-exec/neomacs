@@ -4,8 +4,6 @@
 //! empty lines, multi-line text, combined with `count-lines` and `line-number-at-pos`,
 //! edge cases at point-min and point-max, and interaction with save-excursion.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_line_position_n_argument_forward_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test line-beginning-position and line-end-position with various N values
     // including negative (backward), zero, positive, and large N.
     let form = r#"(with-temp-buffer
@@ -64,8 +60,6 @@ fn oracle_prop_line_position_n_argument_forward_backward() {
 
 #[test]
 fn oracle_prop_line_position_accepts_bignum_n_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU editfns.c accepts any integer for line-beginning-position and
     // line-end-position, clipping bignums to the accessible buffer bounds.
     // This differs from beginning-of-line/end-of-line commands in cmds.c,
@@ -90,8 +84,6 @@ fn oracle_prop_line_position_accepts_bignum_n_like_gnu() {
 
 #[test]
 fn oracle_prop_line_position_at_buffer_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test at point-min, point-max, on trailing newline, and in single-line buffer.
     let form = r#"(let ((results nil))
   ;; Multi-line buffer, at very start
@@ -153,8 +145,6 @@ fn oracle_prop_line_position_at_buffer_boundaries() {
 
 #[test]
 fn oracle_prop_line_position_empty_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Empty lines: consecutive newlines. Verify positions at, before, and after
     // empty lines, and that forward/backward N skips them correctly.
     let form = r#"(with-temp-buffer
@@ -215,8 +205,6 @@ fn oracle_prop_line_position_empty_lines() {
 
 #[test]
 fn oracle_prop_line_position_narrowed_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Narrow to a sub-region and verify that line-beginning-position and
     // line-end-position respect the narrowing boundaries.
     let form = r#"(with-temp-buffer
@@ -269,8 +257,6 @@ fn oracle_prop_line_position_narrowed_buffer() {
 
 #[test]
 fn oracle_prop_line_position_count_lines_and_line_number() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test count-lines between various positions and line-number-at-pos
     // at every line of a multi-line buffer.
     let form = r#"(with-temp-buffer
@@ -324,8 +310,6 @@ fn oracle_prop_line_position_count_lines_and_line_number() {
 
 #[test]
 fn oracle_prop_line_position_with_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use line-beginning-position and line-end-position inside save-excursion
     // to extract line content at various positions without moving point.
     let form = r#"(with-temp-buffer
@@ -385,8 +369,6 @@ fn oracle_prop_line_position_with_save_excursion() {
 
 #[test]
 fn oracle_prop_line_position_long_lines_and_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test with very long lines, lines of different lengths, and lines
     // containing tabs and special characters.
     let form = r#"(with-temp-buffer
@@ -449,8 +431,6 @@ fn oracle_prop_line_position_long_lines_and_mixed() {
 
 #[test]
 fn oracle_prop_line_position_extract_line_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a function that extracts lines N through M (1-indexed) from
     // a buffer using line-beginning-position and line-end-position.
     let form = r#"(progn

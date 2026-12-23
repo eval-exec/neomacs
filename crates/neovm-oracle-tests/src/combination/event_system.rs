@@ -5,8 +5,6 @@
 //! listeners, event history/replay, and asynchronous-like event queue
 //! processing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_event_system_on_off_emit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a full event emitter supporting on/off/emit with named handlers.
     // Verify that off removes the correct handler, and emit dispatches to
     // all registered handlers for the event type.
@@ -110,8 +106,6 @@ fn oracle_prop_event_system_on_off_emit() {
 
 #[test]
 fn oracle_prop_event_system_priority_listeners() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each listener has a numeric priority. Lower number = higher priority.
     // When an event is emitted, handlers execute in priority order.
     let form = r#"(progn
@@ -205,8 +199,6 @@ fn oracle_prop_event_system_priority_listeners() {
 
 #[test]
 fn oracle_prop_event_system_once_listeners() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Listeners registered with `once` flag are automatically removed
     // after their first invocation. Mix once and persistent listeners.
     let form = r#"(progn
@@ -285,8 +277,6 @@ fn oracle_prop_event_system_once_listeners() {
 
 #[test]
 fn oracle_prop_event_system_bubbling_stop_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Events bubble from child to parent through a node hierarchy.
     // Any handler can return 'stop to prevent further propagation.
     let form = r#"(progn
@@ -362,8 +352,6 @@ fn oracle_prop_event_system_bubbling_stop_propagation() {
 
 #[test]
 fn oracle_prop_event_system_wildcard_listeners() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Wildcard listeners (registered for event type '*') receive all events.
     // They run after type-specific listeners.
     let form = r#"(progn
@@ -440,8 +428,6 @@ fn oracle_prop_event_system_wildcard_listeners() {
 
 #[test]
 fn oracle_prop_event_system_history_replay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Record all emitted events into a history log. Support replaying
     // the history through a new set of handlers. Verify that replay
     // produces consistent results.
@@ -543,8 +529,6 @@ fn oracle_prop_event_system_history_replay() {
 
 #[test]
 fn oracle_prop_event_system_async_queue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulated async event processing: events go into a queue and are
     // processed in batches. Handlers can enqueue new events (cascading).
     // A tick limit prevents infinite loops.

@@ -3,11 +3,8 @@
 //! cl-source-context.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_prettyprint_to_buffer_pp_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 ;; Pin the interpreted flavor: cl-prettyprint's closure leaks into the
 ;; error data below, and its printed form flips between (closure ...) and
@@ -32,7 +29,6 @@ fn div_v8_cl_prettyprint_to_buffer_pp_to_string() {
 
 #[test]
 fn div_v8_macroexpand_all_source_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-extra)
 (require 'macroexp)
@@ -49,7 +45,6 @@ fn div_v8_macroexpand_all_source_context() {
 
 #[test]
 fn div_v8_cl_setf_get_macroexpand_setf_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-extra)
 ;; Pin the interpreted flavor: gv-get's setter closures appear verbatim in

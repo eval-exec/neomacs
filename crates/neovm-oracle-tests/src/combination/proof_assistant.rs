@@ -4,8 +4,6 @@
 //! proof by contradiction, De Morgan transformations, sequent calculus,
 //! and proof validation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,7 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_proof_formula_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Evaluate propositional formulas under a variable assignment (alist)
   ;; Formulas: t | nil | symbol | (not F) | (and F1 F2) | (or F1 F2) | (implies F1 F2)
@@ -95,7 +92,6 @@ fn oracle_prop_proof_formula_evaluation() {
 
 #[test]
 fn oracle_prop_proof_modus_ponens_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Knowledge base: list of (implies P Q) and atomic facts
   ;; Forward-chain modus ponens until fixpoint
@@ -163,7 +159,6 @@ fn oracle_prop_proof_modus_ponens_chain() {
 
 #[test]
 fn oracle_prop_proof_demorgan_transformations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Push negation inward using De Morgan's laws:
   ;; not(and A B) => or(not A, not B)
@@ -243,7 +238,6 @@ fn oracle_prop_proof_demorgan_transformations() {
 
 #[test]
 fn oracle_prop_proof_tree_natural_deduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; A proof tree node: (rule conclusion . premises)
   ;; Rules: assumption, and-intro, and-elim-l, and-elim-r, or-intro-l, or-intro-r, mp
@@ -332,7 +326,6 @@ fn oracle_prop_proof_tree_natural_deduction() {
 
 #[test]
 fn oracle_prop_proof_sequent_calculus() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Sequent: (gamma . delta) where gamma is list of antecedents, delta is list of succedents
   ;; A sequent gamma |- delta holds iff: conjunction of gamma implies disjunction of delta
@@ -432,7 +425,6 @@ fn oracle_prop_proof_sequent_calculus() {
 
 #[test]
 fn oracle_prop_proof_by_contradiction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Prove a formula by adding its negation and checking for contradiction
   ;; using unit propagation on CNF clauses
@@ -499,7 +491,6 @@ fn oracle_prop_proof_by_contradiction() {
 
 #[test]
 fn oracle_prop_proof_hypothetical_reasoning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   ;; Build conditional proofs:
   ;; To prove (implies A B), assume A and derive B

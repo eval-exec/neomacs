@@ -8,11 +8,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_j0_process_output_via_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello world\\n\" run 0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +34,6 @@ fn div_j0_process_output_via_filter() {
 
 #[test]
 fn div_j0_process_plist_get_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (42 nil 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +51,6 @@ fn div_j0_process_plist_get_put() {
 
 #[test]
 fn div_j0_process_buffer_and_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 4 \" *probe-proc-buf*\" \"hi\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -79,7 +75,6 @@ fn div_j0_process_buffer_and_mark() {
 
 #[test]
 fn div_j0_process_connection_type_and_contact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +97,6 @@ fn div_j0_process_connection_type_and_contact() {
 
 #[test]
 fn div_j0_process_stderr_separate_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"out\\n\" \"err\\n\")""#]];
     // stdout and stderr are separate process objects. Wait for both and ignore
     // their sentinels so buffer contents do not depend on pipe scheduling.
@@ -142,7 +136,6 @@ fn div_j0_process_stderr_separate_buffer() {
 
 #[test]
 fn div_j0_process_name_pid_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"probe-proc-np\" t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

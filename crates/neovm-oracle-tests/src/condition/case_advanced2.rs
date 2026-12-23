@@ -3,8 +3,6 @@
 //! nested condition-case, error data extraction, user-defined error symbols
 //! with `put`, `error-message-string`, and `condition-case-unless-debug`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cc_adv2_handler_specificity_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When multiple handlers exist, the first matching one wins.
     // Specific error types should be listed before generic `error`.
     let form = r#"(list
@@ -61,8 +57,6 @@ fn oracle_prop_cc_adv2_handler_specificity_ordering() {
 
 #[test]
 fn oracle_prop_cc_adv2_resignal_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of condition-case, each catching and re-signaling
     // with additional context data
     let form = r#"(let ((trace nil))
@@ -96,8 +90,6 @@ fn oracle_prop_cc_adv2_resignal_chain() {
 
 #[test]
 fn oracle_prop_cc_adv2_nested_selective_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inner condition-case only handles arith-error; other errors escape to outer
     let form = r#"(let ((run-with-handlers
          (lambda (body-fn)
@@ -135,8 +127,6 @@ fn oracle_prop_cc_adv2_nested_selective_handling() {
 
 #[test]
 fn oracle_prop_cc_adv2_error_data_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract and inspect all parts of error data from various error types
     let form = r#"(list
   ;; arith-error data: (arith-error)
@@ -184,8 +174,6 @@ fn oracle_prop_cc_adv2_error_data_extraction() {
 
 #[test]
 fn oracle_prop_cc_adv2_user_defined_error_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define custom error hierarchy using `put` and `error-conditions`
     // my-error -> error
     // my-network-error -> my-error -> error
@@ -246,8 +234,6 @@ fn oracle_prop_cc_adv2_user_defined_error_symbols() {
 
 #[test]
 fn oracle_prop_cc_adv2_handler_body_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Handler bodies can contain multiple forms with side effects,
     // loops, and nested condition-case
     let form = r#"(let ((log nil)
@@ -289,8 +275,6 @@ fn oracle_prop_cc_adv2_handler_body_side_effects() {
 
 #[test]
 fn oracle_prop_cc_adv2_three_way_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test the interaction between condition-case, catch/throw, and unwind-protect
     // all nested together in complex ways
     let form = r#"(let ((log nil))
@@ -354,8 +338,6 @@ fn oracle_prop_cc_adv2_three_way_interaction() {
 
 #[test]
 fn oracle_prop_cc_adv2_dispatch_table_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a dispatch table that maps operation names to functions,
     // with comprehensive error handling for each operation
     let form = r#"(let ((results nil)

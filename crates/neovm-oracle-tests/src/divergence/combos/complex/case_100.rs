@@ -3,11 +3,9 @@
 //! markers / processes / timers / hooks. Maximum integration stress.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx100_mega_textprop_overlay_buflocal_marker_undo_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +58,6 @@ fn div_cx100_mega_textprop_overlay_buflocal_marker_undo_narrow() {
 
 #[test]
 fn div_cx100_mega_process_timer_hook_buffer_undo_env_exitcode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +99,6 @@ fn div_cx100_mega_process_timer_hook_buffer_undo_env_exitcode() {
 
 #[test]
 fn div_cx100_mega_eieio_clloop_textprop_marker_overlay_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -147,7 +143,6 @@ fn div_cx100_mega_eieio_clloop_textprop_marker_overlay_narrow() {
 
 #[test]
 fn div_cx100_mega_coding_regex_format_print_circle_secure_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"[Hello café 世界 😀] bytes=23 hash=e674b2aed8aed39df9e72cbea5d02dd760618a8220e24dc3b008826ee97b24d2\" \"(\\\"Hello café 世界 😀\\\" \\\"Hello caf\\\\303\\\\251 \\\\344\\\\270\\\\226\\\\347\\\\225\\\\214 \\\\360\\\\237\\\\230\\\\200\\\" \\\"Hello café 世界 😀\\\")\" t t 23 23)""#
     ]];
@@ -171,7 +166,6 @@ fn div_cx100_mega_coding_regex_format_print_circle_secure_hash() {
 
 #[test]
 fn div_cx100_mega_window_config_marker_overlay_register_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -209,7 +203,6 @@ fn div_cx100_mega_window_config_marker_overlay_register_undo() {
 
 #[test]
 fn div_cx100_mega_advice_clloop_closure_marker_overlay_undo_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defmacro)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -257,7 +250,6 @@ fn div_cx100_mega_advice_clloop_closure_marker_overlay_undo_narrow() {
 
 #[test]
 fn div_cx100_mega_pcase_rx_syntax_table_textprop_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -295,7 +287,6 @@ fn div_cx100_mega_pcase_rx_syntax_table_textprop_marker_overlay() {
 
 #[test]
 fn div_cx100_mega_time_process_env_exitcode_buflocal_undo_invis_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -334,7 +325,6 @@ fn div_cx100_mega_time_process_env_exitcode_buflocal_undo_invis_textprop() {
 
 #[test]
 fn div_cx100_mega_file_io_coding_charset_marker_overlay_undo_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -373,7 +363,6 @@ fn div_cx100_mega_file_io_coding_charset_marker_overlay_undo_narrow() {
 
 #[test]
 fn div_cx100_mega_hash_table_obarray_symbol_plist_marker_overlay_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -413,7 +402,6 @@ fn div_cx100_mega_hash_table_obarray_symbol_plist_marker_overlay_narrow() {
 
 #[test]
 fn div_cx100_mega_kbd_macro_register_rectangle_window_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"AAA111\\nBBB222\\nCCC333\\n\" 5 2 10 #<marker in no buffer>) \"AAA111\\nBBB222\\nCCC333\\n\" 5 2 10)""#
     ]];
@@ -443,7 +431,6 @@ fn div_cx100_mega_kbd_macro_register_rectangle_window_config() {
 
 #[test]
 fn div_cx100_mega_combination_eleven_subsystems_full_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

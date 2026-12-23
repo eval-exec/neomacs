@@ -25,11 +25,8 @@
 
 use crate::common;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn face_sentinel_unintern_keeps_the_static_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"(progn
   (defun neo-call (label thunk)
     (condition-case err
@@ -130,7 +127,6 @@ fn face_sentinel_unintern_keeps_the_static_object() {
 /// the saved object inserted the re-interned symbol into the frame hash.
 #[test]
 fn facep_and_internal_lisp_face_p_are_eq_on_the_symbol_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"(let* ((name "neo-lface-eq-3616")
        (canon (intern name))
        (fresh (make-symbol name))

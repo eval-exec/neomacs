@@ -2,12 +2,9 @@
 //! Tests advice system combinations with function call chains.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_advice_before_modifies_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (invalid-function (closure (t) (lambda (args) (list (1+ (car args)))) my-fn-fa))""#
     ]];
@@ -25,8 +22,6 @@ fn deficiency_advice_before_modifies_args() {
 
 #[test]
 fn deficiency_advice_after_accesses_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Unrecognized name spec ‘(push (list x (my-square--my-square x)) after-log)’\")""#
     ]];
@@ -46,8 +41,6 @@ fn deficiency_advice_after_accesses_return() {
 
 #[test]
 fn deficiency_advice_around_wraps_original() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Unrecognized name spec ‘(* 2 (funcall fn a b))’\")""#
     ]];
@@ -65,8 +58,6 @@ fn deficiency_advice_around_wraps_original() {
 
 #[test]
 fn deficiency_advice_remove_restores_original() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Unrecognized name spec ‘(* 10 (funcall fn x))’\")""#
     ]];
@@ -85,8 +76,6 @@ fn deficiency_advice_remove_restores_original() {
 
 #[test]
 fn deficiency_advice_override_replaces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Unrecognized name spec ‘(- x 50)’\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -101,8 +90,6 @@ fn deficiency_advice_override_replaces() {
 
 #[test]
 fn deficiency_multiple_advice_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Unrecognized name spec ‘(push 'before advice-log)’\")""#
     ]];
@@ -124,8 +111,6 @@ fn deficiency_multiple_advice_ordering() {
 
 #[test]
 fn deficiency_advice_on_builtin_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 0)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -139,8 +124,6 @@ fn deficiency_advice_on_builtin_function() {
 
 #[test]
 fn deficiency_malformed_builtin_advice_signals_invalid_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK invalid-function""#]];
     crate::common::assert_oracle_parity_expect(
         "(condition-case nil\n\
@@ -156,8 +139,6 @@ fn deficiency_malformed_builtin_advice_signals_invalid_function() {
 
 #[test]
 fn deficiency_advice_with_closure_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Unrecognized name spec ‘(setq call-count (1+ call-count))’\")""#
     ]];
@@ -179,8 +160,6 @@ fn deficiency_advice_with_closure_capture() {
 
 #[test]
 fn deficiency_advice_named_vs_anonymous() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -194,8 +173,6 @@ fn deficiency_advice_named_vs_anonymous() {
 
 #[test]
 fn deficiency_nested_advice_around_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Unrecognized name spec ‘(push 'outer nested-log)’\")""#
     ]];

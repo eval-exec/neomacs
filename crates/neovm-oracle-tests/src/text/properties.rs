@@ -1,13 +1,9 @@
 //! Oracle parity tests for text properties.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_propertize_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK bold""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(get-text-property 0 'face (propertize "hello" 'face 'bold))"#,
@@ -17,8 +13,6 @@ fn oracle_prop_propertize_basic() {
 
 #[test]
 fn oracle_prop_put_text_property_and_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(let ((s (copy-sequence "hello")))
                     (put-text-property 0 3 'face 'italic s)
                     (list (get-text-property 0 'face s)
@@ -29,8 +23,6 @@ fn oracle_prop_put_text_property_and_get() {
 
 #[test]
 fn oracle_prop_text_properties_at() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(text-properties-at 0 (propertize "hi" 'a 1 'b 2))"####;
     let expect = expect_test::expect![[r#""OK (a 1 b 2)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
@@ -38,8 +30,6 @@ fn oracle_prop_text_properties_at() {
 
 #[test]
 fn oracle_prop_text_properties_at_bignum_position_saturates_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs textprop.c:validate_interval_range uses
     // CHECK_FIXNUM_COERCE_MARKER, whose buffer.c:fix_position accepts bignums
     // and saturates them before the range check.
@@ -53,8 +43,6 @@ fn oracle_prop_text_properties_at_bignum_position_saturates_like_gnu() {
 
 #[test]
 fn oracle_prop_next_property_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(let ((s (concat (propertize "abc" 'face 'bold) "def")))
                     (next-property-change 0 s))"####;
     let expect = expect_test::expect![[r#""OK 3""#]];
@@ -63,8 +51,6 @@ fn oracle_prop_next_property_change() {
 
 #[test]
 fn oracle_prop_next_property_change_bignum_position_saturates_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs textprop.c:Fnext_property_change also validates POSITION via
     // validate_interval_range, so bignums are saturated by buffer.c:fix_position
     // before the object range check.
@@ -78,8 +64,6 @@ fn oracle_prop_next_property_change_bignum_position_saturates_like_gnu() {
 
 #[test]
 fn oracle_prop_previous_property_change_bignum_position_saturates_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs textprop.c:Fprevious_property_change shares the same
     // validate_interval_range path for POSITION.
     let form = r####"(previous-property-change 1000000000000000000000000000000 (propertize "hi" 'a 1))"####;
@@ -91,8 +75,6 @@ fn oracle_prop_previous_property_change_bignum_position_saturates_like_gnu() {
 
 #[test]
 fn oracle_prop_propertize_multiple_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(let ((s (propertize "test" 'face 'bold 'help-echo "tip")))
                     (list (get-text-property 0 'face s)
                           (get-text-property 0 'help-echo s)))"####;
@@ -102,8 +84,6 @@ fn oracle_prop_propertize_multiple_props() {
 
 #[test]
 fn oracle_prop_remove_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(let ((s (propertize "hello" 'face 'bold)))
                     (remove-text-properties 0 5 '(face nil) s)
                     (get-text-property 0 'face s))"####;
@@ -113,8 +93,6 @@ fn oracle_prop_remove_text_properties() {
 
 #[test]
 fn oracle_prop_buffer_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert (propertize "hello" 'face 'bold))
                     (get-text-property 1 'face))"####;
@@ -124,8 +102,6 @@ fn oracle_prop_buffer_text_properties() {
 
 #[test]
 fn oracle_prop_erase_and_insert_reclaims_dead_intervals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((before (nth 2 (assq 'intervals (garbage-collect))))
        (buffer (generate-new-buffer " *interval-reclamation-oracle*")))
@@ -146,8 +122,6 @@ fn oracle_prop_erase_and_insert_reclaims_dead_intervals() {
 
 #[test]
 fn oracle_prop_sparse_interval_delete_preserves_queries_and_anchors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The 512 alternating runs and deletion down to two survivors match
     // sparse_interval_arena_compacts_after_partial_delete.
     let form = r#"
@@ -220,8 +194,6 @@ fn oracle_prop_sparse_interval_delete_preserves_queries_and_anchors() {
 
 #[test]
 fn oracle_prop_buffer_object_intervals_shares_live_plists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (let ((first-value (vector 'first))
@@ -257,8 +229,6 @@ fn oracle_prop_buffer_object_intervals_shares_live_plists() {
 
 #[test]
 fn oracle_prop_previous_property_change_compares_eq_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((left (list 'same))
        (right (list 'same))
@@ -301,8 +271,6 @@ fn oracle_prop_previous_property_change_compares_eq_values() {
 
 #[test]
 fn oracle_prop_live_plist_renames_and_splices_are_visible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((exercise
        (lambda (object start end)
@@ -329,7 +297,6 @@ fn oracle_prop_live_plist_renames_and_splices_are_visible() {
 
 #[test]
 fn oracle_prop_live_renamed_front_sticky_changes_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "ab")
@@ -343,7 +310,6 @@ fn oracle_prop_live_renamed_front_sticky_changes_inheritance() {
 
 #[test]
 fn oracle_prop_live_renamed_rear_nonsticky_changes_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "ab")
@@ -357,7 +323,6 @@ fn oracle_prop_live_renamed_rear_nonsticky_changes_inheritance() {
 
 #[test]
 fn oracle_prop_live_renamed_read_only_blocks_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((exercise
        (lambda (operation)
@@ -382,7 +347,6 @@ fn oracle_prop_live_renamed_read_only_blocks_edits() {
 
 #[test]
 fn oracle_prop_live_renamed_invisibility_is_observed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (setq buffer-invisibility-spec t)
@@ -398,7 +362,6 @@ fn oracle_prop_live_renamed_invisibility_is_observed() {
 
 #[test]
 fn oracle_prop_live_syntax_table_plist_edits_change_scans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list
  (with-temp-buffer
@@ -440,7 +403,6 @@ fn oracle_prop_live_syntax_table_plist_edits_change_scans() {
 
 #[test]
 fn oracle_prop_live_renamed_category_after_cached_prefix_is_rechecked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "header\n")
@@ -469,8 +431,6 @@ fn oracle_prop_live_renamed_category_after_cached_prefix_is_rechecked() {
 
 #[test]
 fn oracle_prop_propertize_preserves_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(string-equal "hello" (propertize "hello" 'face 'bold))"####;
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -479,7 +439,6 @@ fn oracle_prop_propertize_preserves_string() {
 
 #[test]
 fn oracle_prop_live_object_intervals_buffer_publishes_the_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (insert "abc")
@@ -495,7 +454,6 @@ fn oracle_prop_live_object_intervals_buffer_publishes_the_plist() {
 
 #[test]
 fn oracle_prop_live_object_intervals_string_publishes_the_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((string (copy-sequence "abc")))
   (put-text-property 1 2 'old 'string-value string)
@@ -510,7 +468,6 @@ fn oracle_prop_live_object_intervals_string_publishes_the_plist() {
 
 #[test]
 fn oracle_prop_live_renamed_category_changes_inherited_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (insert "abc")

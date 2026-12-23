@@ -7,12 +7,10 @@
 //! edge cases, char-to-string edge, and seq-to-string.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// make-byte-code: constructing byte-code function objects.
 #[test]
 fn div_cx420_make_byte_code() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -26,7 +24,6 @@ fn div_cx420_make_byte_code() {
 /// copy-tree with circular list / alist structures.
 #[test]
 fn div_cx420_copy_tree_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t a b)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx420_copy_tree_circular() {
 /// define-hash-table-test: custom hash function.
 #[test]
 fn div_cx420_define_hash_table_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-cx420-test 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx420_define_hash_table_test() {
 /// cl-destructuring-bind with nested patterns.
 #[test]
 fn div_cx420_cl_destructuring_bind_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-destructuring-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +71,6 @@ fn div_cx420_cl_destructuring_bind_nested() {
 /// cl-loop with for ... across and for ... in-ref.
 #[test]
 fn div_cx420_cl_loop_across_in_ref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +86,6 @@ fn div_cx420_cl_loop_across_in_ref() {
 /// rx with minimal-match / maximal-match.
 #[test]
 fn div_cx420_rx_minimal_maximal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"aab\" 0 \"aabb\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +101,6 @@ fn div_cx420_rx_minimal_maximal() {
 /// pcase with cl-struct pattern.
 #[test]
 fn div_cx420_pcase_cl_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +118,6 @@ fn div_cx420_pcase_cl_struct() {
 /// cl-subst / cl-sublis: tree substitution.
 #[test]
 fn div_cx420_cl_subst_sublis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-subst)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -140,7 +131,6 @@ fn div_cx420_cl_subst_sublis() {
 /// key-description / single-key-description.
 #[test]
 fn div_cx420_key_description_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"C-c C-f\" \"a\" \"C-a\" \"^A\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -156,7 +146,6 @@ fn div_cx420_key_description_variants() {
 /// string-to-sequence / seq-to-string.
 #[test]
 fn div_cx420_string_to_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function string-to-sequence)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +161,6 @@ fn div_cx420_string_to_sequence() {
 /// make-record / record extended features.
 #[test]
 fn div_cx420_make_record_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t neo-cx420-type 4 neo-cx420-type a c)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -191,7 +179,6 @@ fn div_cx420_make_record_deep() {
 /// merge / merge-vector: merging sorted sequences.
 #[test]
 fn div_cx420_merge_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function merge)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -206,7 +193,6 @@ fn div_cx420_merge_sequences() {
 /// cl-position / cl-find / cl-count with keyword args.
 #[test]
 fn div_cx420_cl_position_find_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-position)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -223,7 +209,6 @@ fn div_cx420_cl_position_find_count() {
 /// cl-sort / cl-stable-sort with different preds.
 #[test]
 fn div_cx420_cl_sort_stable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-sort)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -238,7 +223,6 @@ fn div_cx420_cl_sort_stable() {
 /// concat / vconcat with mixed argument types.
 #[test]
 fn div_cx420_concat_vconcat_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp a)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -252,7 +236,6 @@ fn div_cx420_concat_vconcat_edge() {
 /// char-to-string with multibyte and char-byte values.
 #[test]
 fn div_cx420_char_to_string_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a\" \"é\" \"世\" \"😀\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -268,7 +251,6 @@ fn div_cx420_char_to_string_edge() {
 /// append / nconc with varying list lengths.
 #[test]
 fn div_cx420_append_nconc_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 2 3 4 5 6) (a b c) (1 2 3 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -283,7 +265,6 @@ fn div_cx420_append_nconc_edge() {
 /// number-to-string with various numeric types.
 #[test]
 fn div_cx420_number_to_string_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"0\" \"-42\" \"3.14159\" \"2305843009213693951\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -300,7 +281,6 @@ fn div_cx420_number_to_string_all() {
 /// string-to-number with edge inputs.
 #[test]
 fn div_cx420_string_to_number_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 42 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

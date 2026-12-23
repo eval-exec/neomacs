@@ -4,12 +4,10 @@
 //! public contract: it receives the unresolved tail, must return the head of
 //! one remaining list, and its returned candidate is used to break cycles.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_merge_ordered_lists_gnu_subr_examples() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (merge-ordered-lists
@@ -31,8 +29,6 @@ fn oracle_prop_merge_ordered_lists_gnu_subr_examples() {
 
 #[test]
 fn oracle_prop_merge_ordered_lists_error_function_observes_unresolved_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (seen)
   (list
@@ -50,8 +46,6 @@ fn oracle_prop_merge_ordered_lists_error_function_observes_unresolved_tail() {
 
 #[test]
 fn oracle_prop_merge_ordered_lists_rejects_invalid_error_candidate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (condition-case err
     (merge-ordered-lists
@@ -68,8 +62,6 @@ fn oracle_prop_merge_ordered_lists_rejects_invalid_error_candidate() {
 
 #[test]
 fn oracle_prop_merge_ordered_lists_uses_eql_and_avoids_mutating_outer_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((one-a (string-to-number "1"))
        (one-b (string-to-number "1"))

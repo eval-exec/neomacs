@@ -5,12 +5,9 @@
 //! float syntax) parity, plus the trailing-dot integer divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn float_print_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"0.3\" \"0.30000000000000004\" \"1e-300\" \"1e+300\" \"123456789.12345679\" \"2.220446049250313e-16\")""#
     ]];
@@ -24,8 +21,6 @@ fn float_print_precision() {
 
 #[test]
 fn float_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-every)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((vals '(0.1 0.2 0.3 3.141592653589793 2.718281828459045 1.7976931348623157e308)))
@@ -36,8 +31,6 @@ fn float_round_trip() {
 
 #[test]
 fn float_special_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (12.0 (0.75 . 4) -3.0 3 1.4142135623730951 1 -5.0)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -49,8 +42,6 @@ fn float_special_ops() {
 
 #[test]
 fn int_bignum_arith() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (10000000000000000000000000000000000000000 1267650600228229401496703205375 142857142857142857142857142857 1 1606938044258990275541962092341162602522202993782792835301376)""#
     ]];
@@ -63,8 +54,6 @@ fn int_bignum_arith() {
 
 #[test]
 fn number_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-plusp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (natnump 5) (natnump -1) (zerop 0.0) (cl-plusp 3) (cl-minusp -2)
@@ -75,8 +64,6 @@ fn number_predicates() {
 
 #[test]
 fn round_truncate_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 4 -2 2 -3 3 4 3 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (round 2.5) (round 3.5) (round -2.5) (truncate 2.9)
@@ -87,8 +74,6 @@ fn round_truncate_modes() {
 
 #[test]
 fn format_edge_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"65\" \"ff\" \"100\" \"0.000000e+00\" \"100000\" \"1e+06\" \"nil\")""#
     ]];
@@ -101,8 +86,6 @@ fn format_edge_types() {
 
 #[test]
 fn format_message_pct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"50%\" \"A\" \"HI\" \"  5|5  |\" \"03.10\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (format "%d%%" 50) (format "%c" ?A) (format "%c%c" 72 73)
@@ -113,8 +96,6 @@ fn format_message_pct() {
 
 #[test]
 fn format_s_S() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"(1 2 3)\" \"(1 2 3)\" \"str\" \"\\\"str\\\"\" \"65\" \"65\")""#
     ]];
@@ -127,8 +108,6 @@ fn format_s_S() {
 
 #[test]
 fn format_star_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Invalid format operation %*\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (format "%*d" 5 42) (format "%-*d|" 5 42) (format "%.*f" 2 3.14159))"##,
@@ -138,8 +117,6 @@ fn format_star_args() {
 
 #[test]
 fn format_width_prec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"        hi|\" \"hi        |\" \"hel\" \"   3.142\" \"+5\" \" 5\" \"0xff\" \"010\")""#
     ]];
@@ -152,8 +129,6 @@ fn format_width_prec() {
 
 #[test]
 fn read_float_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1.5 0.5 10000000000.0 -0.0015 1.0e+INF 2.5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "1.5") (read ".5") (read "1e10") (read "-1.5e-3") (read "1.0e+INF") (read "2.5e0"))"##,
@@ -163,8 +138,6 @@ fn read_float_syntax() {
 
 #[test]
 fn read_radix_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (31 15 10 35 65 65 233)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "#x1F") (read "#o17") (read "#b1010") (read "#36rZ")
@@ -175,8 +148,6 @@ fn read_radix_escapes() {
 
 #[test]
 fn read_special_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ('(1 . 2) `(a ,b) [1 2 3] #'car (1 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "'(1 . 2)") (read "`(a ,b)") (read "[1 2 3]")
@@ -187,8 +158,6 @@ fn read_special_forms() {
 
 #[test]
 fn read_string_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a\tb\\nc\" 1 \"AB\" \"linecont\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "\"a\\tb\\nc\"") (length (read "\"\\u00e9\""))
@@ -199,8 +168,6 @@ fn read_string_escapes() {
 
 #[test]
 fn read_symbols_odd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"foo bar\" \\+1 t 1500.0 -0.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (symbol-name (read "foo\\ bar")) (read "\\+1")
@@ -211,8 +178,6 @@ fn read_symbols_odd() {
 
 #[test]
 fn divergence_read_trailing_dot_integer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 42 -7 t integer t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "1.") (read "42.") (read "-7.")

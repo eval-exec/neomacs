@@ -4,11 +4,9 @@
 //! word-search, keymap menu-item, current-indentation, read #@N.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx22_terminal_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function terminalp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx22_terminal_parameter() {
 
 #[test]
 fn div_cx22_thingatpt_sentence_paragraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"First sentence.\" 30 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -41,7 +38,6 @@ fn div_cx22_thingatpt_sentence_paragraph() {
 
 #[test]
 fn div_cx22_thingatpt_sexp_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"(x)\" 1 36)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_cx22_thingatpt_sexp_defun() {
 
 #[test]
 fn div_cx22_outline_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx22_outline_navigation() {
 
 #[test]
 fn div_cx22_comment_region_uncomment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\";; line one\\n;; line two\\n;; line t\\nhree\\n\" \"line one\\nline two\\nline t\\nhree\\n\")""#
     ]];
@@ -100,7 +94,6 @@ fn div_cx22_comment_region_uncomment() {
 
 #[test]
 fn div_cx22_align_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"a\t\t= 1\\nfoo\t\t= 2\\nlongname\t= 3\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +110,6 @@ fn div_cx22_align_regexp() {
 
 #[test]
 fn div_cx22_syntax_pp_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 1 34)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +129,6 @@ fn div_cx22_syntax_pp_cache() {
 
 #[test]
 fn div_cx22_word_search_forward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (17 12 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -154,7 +145,6 @@ fn div_cx22_word_search_forward() {
 
 #[test]
 fn div_cx22_keymap_menu_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-action nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -171,7 +161,6 @@ fn div_cx22_keymap_menu_item() {
 
 #[test]
 fn div_cx22_current_indentation_indent_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +176,6 @@ fn div_cx22_current_indentation_indent_line() {
 
 #[test]
 fn div_cx22_print_vector_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"[nil nil nil nil nil]\" 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +189,6 @@ fn div_cx22_print_vector_length() {
 
 #[test]
 fn div_cx22_search_whitespace_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 14 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -219,7 +206,6 @@ fn div_cx22_search_whitespace_regexp() {
 
 #[test]
 fn div_cx22_char_table_range_vector_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([:foo :bar] :foo t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -235,7 +221,6 @@ fn div_cx22_char_table_range_vector_value() {
 
 #[test]
 fn div_cx22_frame_parameter_modification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"neo-cx22-test\" \"F1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -251,7 +236,6 @@ fn div_cx22_frame_parameter_modification() {
 
 #[test]
 fn div_cx22_read_skip_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK actual-symbol""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -265,7 +249,6 @@ fn div_cx22_read_skip_syntax() {
 
 #[test]
 fn div_cx22_format_escape_multibyte_in_prin1_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (11 12 11 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -283,7 +266,6 @@ fn div_cx22_format_escape_multibyte_in_prin1_combined() {
 
 #[test]
 fn div_cx22_buffer_narrow_marker_undo_overlays_textprops_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -321,7 +303,6 @@ fn div_cx22_buffer_narrow_marker_undo_overlays_textprops_mega() {
 
 #[test]
 fn div_cx22_coding_system_for_write_file_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-number-of-arguments insert-file-contents 6)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -344,7 +325,6 @@ fn div_cx22_coding_system_for_write_file_roundtrip() {
 
 #[test]
 fn div_cx22_cl_defstruct_print_object_inherited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -364,7 +344,6 @@ fn div_cx22_cl_defstruct_print_object_inherited() {
 
 #[test]
 fn div_cx22_process_list_filter_dead() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

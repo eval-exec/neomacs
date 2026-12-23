@@ -5,11 +5,10 @@
 //! transcoders for all element types, org-agenda with org-agenda-
 //! column-view, and org-capture with template annotation expansion.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo69_babel_results_code_org() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"42\\n\" (:buffer-after \"#+begin_src emacs-lisp :results code\\n(setq x 42)\\n#+end_src\\n\\n#+RESULTS:\\n#+begin_src emacs-lisp\\n42\\n#+end_src\\n\"))""##
     ]];
@@ -30,7 +29,6 @@ fn combo69_babel_results_code_org() {
 
 #[test]
 fn combo69_element_set_element_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable tree)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -57,7 +55,6 @@ fn combo69_element_set_element_deep() {
 
 #[test]
 fn combo69_export_custom_backend_all_transcoders() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Unknown \\\"nil\\\" backend: Aborting export\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -84,7 +81,6 @@ fn combo69_export_custom_backend_all_transcoders() {
 
 #[test]
 fn combo69_agenda_column_view() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:column-view-fbound t :colview-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -99,7 +95,6 @@ fn combo69_agenda_column_view() {
 
 #[test]
 fn combo69_capture_annotation_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:annotation-fbound t :store-fbound t :template-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -116,7 +111,6 @@ fn combo69_capture_annotation_expansion() {
 
 #[test]
 fn combo69_babel_prologue_epilogue_lisp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable test69-var)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -136,7 +130,6 @@ fn combo69_babel_prologue_epilogue_lisp() {
 
 #[test]
 fn combo69_org_timestamp_up_down() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:up-fbound t) (:down-fbound t) (:after-up \"[2024-06-15 Sat]\\n\"))""#
     ]];
@@ -162,7 +155,6 @@ fn combo69_org_timestamp_up_down() {
 
 #[test]
 fn combo69_org_agenda_bulk_action() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:bulk-mark-fbound t :bulk-unmark-fbound t :bulk-action-fbound t)""#
     ]];
@@ -180,7 +172,6 @@ fn combo69_org_agenda_bulk_action() {
 
 #[test]
 fn combo69_babel_with_results_verbatim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"\\\"literal output\\\"\" (:buffer \"#+begin_src emacs-lisp :results verbatim\\n\\\"literal output\\\"\\n#+end_src\\n\\n#+RESULTS:\\n: \\\"literal output\\\"\\n\"))""##
     ]];
@@ -201,7 +192,6 @@ fn combo69_babel_with_results_verbatim() {
 
 #[test]
 fn combo69_element_with_empty_post_blank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:post-blanks (0 0 0)) (:count 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

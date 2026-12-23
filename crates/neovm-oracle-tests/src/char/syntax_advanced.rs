@@ -5,8 +5,6 @@
 //! syntax-class-to-char mapping, matching-paren for delimiters, string-to-syntax
 //! descriptor creation, and a syntax-aware tokenizer built on char-syntax.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_syntax_adv_basic_categories() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Query char-syntax for representative characters in the standard syntax table
     // and verify their syntax class characters
     let form = r#"(with-temp-buffer
@@ -53,8 +49,6 @@ fn oracle_prop_char_syntax_adv_basic_categories() {
 
 #[test]
 fn oracle_prop_char_syntax_adv_after_modification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Modify syntax entries and verify char-syntax reflects the changes,
     // then undo by setting back and verify restoration
     let form = r#"(with-temp-buffer
@@ -94,8 +88,6 @@ fn oracle_prop_char_syntax_adv_after_modification() {
 
 #[test]
 fn oracle_prop_char_syntax_adv_class_to_char_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Map all 16 syntax class codes to their character representations
     // and verify they form the expected set
     let form = r#"(let ((results nil))
@@ -131,8 +123,6 @@ fn oracle_prop_char_syntax_adv_class_to_char_all() {
 
 #[test]
 fn oracle_prop_char_syntax_adv_matching_paren_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test matching-paren for standard parens, brackets, braces,
     // custom angle brackets, and non-bracket characters
     let form = r#"(with-temp-buffer
@@ -173,8 +163,6 @@ fn oracle_prop_char_syntax_adv_matching_paren_extended() {
 
 #[test]
 fn oracle_prop_char_syntax_adv_string_to_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-to-syntax parses a syntax descriptor string into a cons (code . match-char)
     // Test various descriptor formats
     let form = r#"(list
@@ -211,8 +199,6 @@ fn oracle_prop_char_syntax_adv_string_to_syntax() {
 
 #[test]
 fn oracle_string_to_syntax_invalid_descriptor_errors_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/syntax.c:Fstring_to_syntax reads the first descriptor
     // byte and formats invalid class errors as
     // "Invalid syntax description letter: %c", including the NUL byte for an
@@ -238,8 +224,6 @@ fn oracle_string_to_syntax_invalid_descriptor_errors_like_gnu() {
 
 #[test]
 fn oracle_prop_char_syntax_adv_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a tokenizer that classifies each character by its syntax class
     // using char-syntax, then groups consecutive same-class chars into tokens
     let form = r#"(progn
@@ -304,8 +288,6 @@ fn oracle_prop_char_syntax_adv_tokenizer() {
 
 #[test]
 fn oracle_prop_char_syntax_adv_buffer_local_switching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create two buffers with different syntax tables, switch between them,
     // and verify char-syntax respects the current buffer's table
     let form = r#"(let ((st-lisp (make-syntax-table))

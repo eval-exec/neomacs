@@ -37,8 +37,6 @@
 //!
 //! The two pins below are the clause from its two sides.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// A name this build does not bind has no documentation.
 ///
 /// The sample is chosen to cover every *reason* GNU leaves a `DEFVAR` name
@@ -71,8 +69,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 ///   only boundness can.
 #[test]
 fn oracle_a_variable_this_build_does_not_bind_has_no_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (list s (boundp s)
@@ -100,8 +96,6 @@ fn oracle_a_variable_this_build_does_not_bind_has_no_documentation() {
 /// turned a passing doc assertion into a failing one.
 #[test]
 fn oracle_the_c_variables_gnu_declares_here_are_declared_here_too() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (list s (boundp s)
@@ -147,8 +141,6 @@ fn oracle_the_c_variables_gnu_declares_here_are_declared_here_too() {
 /// the doc's shape: there is no GNU text for it to be a copy of.
 #[test]
 fn oracle_a_variable_gnu_emacs_no_longer_has_is_not_documented_here() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (list s (boundp s)
@@ -177,8 +169,6 @@ fn oracle_a_variable_gnu_emacs_no_longer_has_is_not_documented_here() {
 /// the seed table, so it is bound here and unbound there.
 #[test]
 fn oracle_a_lisp_defvar_without_a_docstring_has_no_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (list s (boundp s)
@@ -209,8 +199,6 @@ fn oracle_a_lisp_defvar_without_a_docstring_has_no_documentation() {
 /// with no gate would have answered its text.
 #[test]
 fn oracle_defvars_whose_doc_keyword_is_not_followed_by_exactly_one_space() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (list s (boundp s)

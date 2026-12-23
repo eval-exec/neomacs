@@ -6,8 +6,6 @@
 //! reification (constraint as boolean), and optimization with constraints
 //! (branch and bound).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_constraint_logic_adv_domain_store() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a constraint store that tracks domain variables,
     // supports domain reduction, and detects inconsistency (empty domain).
     let form = r#"
@@ -116,8 +112,6 @@ fn oracle_prop_constraint_logic_adv_domain_store() {
 
 #[test]
 fn oracle_prop_constraint_logic_adv_arc_consistency_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // AC-3-style propagation: given binary constraints, iteratively
     // reduce domains until stable or inconsistent.
     let form = r#"
@@ -190,8 +184,6 @@ fn oracle_prop_constraint_logic_adv_arc_consistency_propagation() {
 
 #[test]
 fn oracle_prop_constraint_logic_adv_backtrack_with_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Combine backtracking with forward checking: after each assignment,
     // propagate constraints to prune future domains.
     let form = r#"
@@ -299,8 +291,6 @@ fn oracle_prop_constraint_logic_adv_backtrack_with_propagation() {
 
 #[test]
 fn oracle_prop_constraint_logic_adv_all_different_global() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement all-different as a global constraint that prunes domains
     // when a variable is assigned, and use it to solve Latin squares.
     let form = r#"
@@ -400,8 +390,6 @@ fn oracle_prop_constraint_logic_adv_all_different_global() {
 
 #[test]
 fn oracle_prop_constraint_logic_adv_linear_inequalities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve a system of linear inequalities over small integer domains
     // using generate-and-test with pruning.
     // a + b <= 5, 2*a - c >= 1, b + c = 4, a,b,c in {0..5}
@@ -493,8 +481,6 @@ fn oracle_prop_constraint_logic_adv_linear_inequalities() {
 
 #[test]
 fn oracle_prop_constraint_logic_adv_reification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reify constraints: represent a constraint's truth value as a
     // boolean variable, enabling meta-constraints like
     // "at least 2 of these 3 constraints must hold".
@@ -586,8 +572,6 @@ fn oracle_prop_constraint_logic_adv_reification() {
 
 #[test]
 fn oracle_prop_constraint_logic_adv_branch_and_bound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Branch and bound: find the assignment maximizing an objective
     // function subject to constraints. Prune branches where upper
     // bound cannot exceed current best.

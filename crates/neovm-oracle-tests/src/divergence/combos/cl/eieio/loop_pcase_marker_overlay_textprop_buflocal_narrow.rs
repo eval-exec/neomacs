@@ -2,12 +2,9 @@
 //! Tests complex cl-loop and pcase patterns destructuring EIEIO objects with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_cl_loop_collect_nunion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 25 29)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -75,8 +72,6 @@ fn combo_eieio_cl_loop_collect_nunion() {
 
 #[test]
 fn combo_eieio_pcase_destructure_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -145,8 +140,6 @@ fn combo_eieio_pcase_destructure_objects() {
 
 #[test]
 fn combo_eieio_cl_loop_for_object_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 20 26)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -217,8 +210,6 @@ fn combo_eieio_cl_loop_for_object_bindings() {
 
 #[test]
 fn combo_eieio_pcase_guard_with_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -290,8 +281,6 @@ fn combo_eieio_pcase_guard_with_loop() {
 
 #[test]
 fn combo_eieio_cl_loop_hash_objects_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

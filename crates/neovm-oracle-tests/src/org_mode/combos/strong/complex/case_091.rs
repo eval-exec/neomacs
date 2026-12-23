@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo91_config_org_startup_folded() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:A-invis nil) (:B-invis org-fold-outline))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -15,7 +14,6 @@ fn combo91_config_org_startup_folded() {
 }
 #[test]
 fn combo91_config_org_todo_keywords_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -28,7 +26,6 @@ fn combo91_config_org_todo_keywords_custom() {
 }
 #[test]
 fn combo91_config_org_export_exclude_select_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -42,7 +39,6 @@ fn combo91_config_org_export_exclude_select_combined() {
 }
 #[test]
 fn combo91_config_org_highest_lowest_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:highest 65 :lowest 67 :default 66)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -54,7 +50,6 @@ fn combo91_config_org_highest_lowest_priority() {
 }
 #[test]
 fn combo91_config_org_cycle_max_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:C-invis org-fold-outline))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -68,7 +63,6 @@ fn combo91_config_org_cycle_max_level() {
 }
 #[test]
 fn combo91_config_org_clock_into_drawer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:drawers (\"CLOCKLOGBOOK\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-clock)
@@ -81,7 +75,6 @@ fn combo91_config_org_clock_into_drawer() {
 }
 #[test]
 fn combo91_config_org_pretty_entities_include_sub() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:pretty-fbound t :include-sub-fbound t :use-sub-fbound t)""#
     ]];
@@ -95,7 +88,6 @@ fn combo91_config_org_pretty_entities_include_sub() {
 }
 #[test]
 fn combo91_config_org_image_actual_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:image-fbound t :image-default t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -106,7 +98,6 @@ fn combo91_config_org_image_actual_width() {
 }
 #[test]
 fn combo91_config_org_babel_default_inline_header() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:inline-fbound t :header-fbound t :results-fbound (:results . \"replace\"))""#
     ]];
@@ -121,7 +112,6 @@ fn combo91_config_org_babel_default_inline_header() {
 }
 #[test]
 fn combo91_config_org_refile_allow_creating_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:allow-fbound t :use-outline-fbound t :use-cache-fbound t)""#
     ]];

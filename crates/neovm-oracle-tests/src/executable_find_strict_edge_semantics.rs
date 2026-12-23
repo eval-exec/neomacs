@@ -6,12 +6,9 @@
 //! result does not depend on host-installed programs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_executable_find_exec_path_modes_and_error_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (let* ((root (make-temp-file "neomacs-oracle-executable-find-" t))
        (d1 (expand-file-name "d1" root))

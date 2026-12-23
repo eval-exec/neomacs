@@ -4,8 +4,6 @@
 //! chain, mixins/multiple inheritance, encapsulation (private state),
 //! polymorphism (virtual method dispatch), introspection, and factory pattern.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_obj_sys_closure_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Objects are closures that accept a message symbol as first arg.
     // Internal state is truly private (lexical scope).
     let form = r#"(progn
@@ -98,8 +94,6 @@ fn oracle_prop_obj_sys_closure_dispatch() {
 
 #[test]
 fn oracle_prop_obj_sys_prototype_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Objects are hash-tables with a __proto__ key for parent lookup.
     // Method resolution walks the prototype chain.
     let form = r#"(progn
@@ -209,8 +203,6 @@ fn oracle_prop_obj_sys_prototype_inheritance() {
 
 #[test]
 fn oracle_prop_obj_sys_mixins_multiple_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mixins are alists of (method-name . function).
     // Composing mixins: last-one-wins for conflicts.
     // super-call by explicitly referencing parent mixin.
@@ -316,8 +308,6 @@ fn oracle_prop_obj_sys_mixins_multiple_inheritance() {
 
 #[test]
 fn oracle_prop_obj_sys_encapsulation_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate getter/setter closures for named fields.
     // Private fields have no public setter. Validation on set.
     let form = r#"(progn
@@ -413,8 +403,6 @@ fn oracle_prop_obj_sys_encapsulation_accessors() {
 
 #[test]
 fn oracle_prop_obj_sys_polymorphism_virtual_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Class registry with virtual method tables. Subclass methods override
     // parent methods. Dispatch looks up vtable for instance's class.
     let form = r#"(progn
@@ -514,8 +502,6 @@ fn oracle_prop_obj_sys_polymorphism_virtual_dispatch() {
 
 #[test]
 fn oracle_prop_obj_sys_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an introspectable class system: each class knows its parent,
     // can list its own and inherited methods, and test responds-to.
     let form = r#"(progn
@@ -614,8 +600,6 @@ fn oracle_prop_obj_sys_introspection() {
 
 #[test]
 fn oracle_prop_obj_sys_factory_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Factory registry maps type names to constructor functions.
     // Supports default configs, config merging, and singleton caching.
     let form = r#"(progn

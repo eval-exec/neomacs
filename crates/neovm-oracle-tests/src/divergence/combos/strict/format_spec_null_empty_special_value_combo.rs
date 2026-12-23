@@ -2,11 +2,8 @@
 //! values. Spec entries with nil, empty-string, number, list, and symbol values.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_format_spec_null_empty_number_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((spec '((?n . nil) (?e . "") (?d . 42) (?s . 'symbol) (?l . (a b c)))))
   (list (format-spec "n=%n e=%e d=%d" spec)
@@ -21,7 +18,6 @@ fn div_v8_format_spec_null_empty_number_values() {
 
 #[test]
 fn div_v8_format_spec_make_with_equals_and_spaces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (format-spec-make "key=value")
       (format-spec-make "key1=v1 key2=v2")
@@ -34,7 +30,6 @@ fn div_v8_format_spec_make_with_equals_and_spaces() {
 
 #[test]
 fn div_v8_format_spec_unknown_spec_preservation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((spec '((?a . "val"))))
   (list (format-spec "known %a unknown %z" spec)

@@ -3,11 +3,9 @@
 //! with full/left/right/center, fill-individual-paragraphs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx364_fill_region_with_fill_column_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"This is a long line of text\\nthat should be wrapped at the\\nfill column boundary for\\ntesting purposes.\"""#
     ]];
@@ -25,7 +23,6 @@ fn div_cx364_fill_region_with_fill_column_variants() {
 
 #[test]
 fn div_cx364_fill_region_with_fill_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"    This is a paragraph with a fill\\n    prefix that should be wrapped\\n    at the column boundary.  Second\\n    line of the same paragraph\\n    continues here.\"""#
     ]];
@@ -45,7 +42,6 @@ fn div_cx364_fill_region_with_fill_prefix() {
 
 #[test]
 fn div_cx364_auto_fill_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_cx364_auto_fill_mode_availability() {
 
 #[test]
 fn div_cx364_fill_paragraph_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"This is a paragraph that is\\nlong enough to require\\nwrapping at a reasonable fill\\ncolumn setting like 30\\ncharacters or so.\"""#
     ]];
@@ -78,7 +73,6 @@ fn div_cx364_fill_paragraph_basic() {
 
 #[test]
 fn div_cx364_justify_current_line_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"This is a paragraph of text.\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +91,6 @@ fn div_cx364_justify_current_line_variants() {
 
 #[test]
 fn div_cx364_center_line_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\t       short line\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +109,6 @@ fn div_cx364_center_line_basic() {
 
 #[test]
 fn div_cx364_center_region_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"\t\tline one\\n\t\tline two\\n\t       line three\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -135,7 +127,6 @@ fn div_cx364_center_region_basic() {
 
 #[test]
 fn div_cx364_fill_individual_paragraphs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"First paragraph here\\nthat is long enough\\nto wrap at 20.\\n\\nSecond paragraph\\nalso long enough to\\nwrap at 20 chars.\\n\"""#
     ]];
@@ -155,7 +146,6 @@ fn div_cx364_fill_individual_paragraphs() {
 
 #[test]
 fn div_cx364_fill_column_indicator_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -171,7 +161,6 @@ fn div_cx364_fill_column_indicator_query() {
 
 #[test]
 fn div_cx364_fill_justify_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -2,9 +2,7 @@
 //!
 //! Expected results follow the cited GNU C contracts; the coordinating lane
 //! validates these generated forms through sandbox-run before gating them.
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 fn check(form: &str, expected: &str) {
     let (oracle, neomacs) = eval_oracle_and_neovm(form);
@@ -13,7 +11,6 @@ fn check(form: &str, expected: &str) {
 
 #[test]
 fn issue554_runtime_gnutls_error_and_warning_symbols_follow_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // gnutls.c:1008-1009 EQ,1023-1025 EQ/SYMBOLP,1329 CHECK_SYMBOL.
     check(
         r#"(let ((again (position-symbol 'gnutls-e-again 4))
@@ -36,7 +33,6 @@ fn issue554_runtime_gnutls_error_and_warning_symbols_follow_mode() {
 
 #[test]
 fn issue554_runtime_gnutls_algorithm_and_descriptor_keys_follow_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // gnutls.c:2521,2800,2890 SYMBOLP and2539,2816,2906 plist_get/EQ.
     // Each runtime supplies its own algorithm ID from its public inventory.
     check(
@@ -69,7 +65,6 @@ fn issue554_runtime_gnutls_algorithm_and_descriptor_keys_follow_mode() {
 
 #[test]
 fn issue554_runtime_autoload_head_and_macro_type_use_eq_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // eval.c:2502 EQ(head,autoload),2506-2507 EQ(macro_only/type,macro).
     // Delete the freshly reserved path so attempting the implicit load always
     // reports file-missing; neither runtime can pick up a package accidentally.
@@ -96,7 +91,6 @@ fn issue554_runtime_autoload_head_and_macro_type_use_eq_policy() {
 
 #[test]
 fn issue554_runtime_autoload_function_argument_and_type_storage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // eval.c:Fautoload CHECK_SYMBOL(function);FUNCTIONP3109-3116 tests raw
     // NILP on the stored autoload TYPE, rather than SYMBOLP or EQ on its name.
     check(
@@ -122,7 +116,6 @@ fn issue554_runtime_autoload_function_argument_and_type_storage() {
 
 #[test]
 fn issue554_runtime_keyboard_descriptions_and_nested_lucid_events() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // keymap.c:2341 SYMBOLP;keyboard.c:7850,7862,7882 SYMBOLP.
     check(
         r#"(let ((left (position-symbol 'left 4))
@@ -147,7 +140,6 @@ fn issue554_runtime_keyboard_descriptions_and_nested_lucid_events() {
 fn issue554_positioned_bindings_check_policy_after_rhs() {
     // GNU eval.c:491-502 (setq),1104-1108 (let*),1154-1180 (let),
     // and1477 (throw EQ before unwinding),lisp.h:1316-1323 (EQ policy).
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(mapcar
   (lambda (kind)
@@ -186,7 +178,6 @@ fn issue554_positioned_bindings_check_policy_after_rhs() {
 fn issue554_positioned_setq_rhs_runs_before_symbol_error() {
     // GNU eval.c:491-502 (setq),1104-1108 (let*),1154-1180 (let),
     // and1477 (throw EQ before unwinding),lisp.h:1316-1323 (EQ policy).
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Exercise dynamic binding explicitly inside the lexical oracle wrapper.
     check(
         r#"(eval '(let ((symbols-with-pos-enabled nil)
@@ -204,7 +195,6 @@ fn issue554_positioned_setq_rhs_runs_before_symbol_error() {
 fn issue554_positioned_let_initializers_run_before_symbol_error() {
     // GNU eval.c:491-502 (setq),1104-1108 (let*),1154-1180 (let),
     // and1477 (throw EQ before unwinding),lisp.h:1316-1323 (EQ policy).
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Exercise dynamic binding explicitly inside the lexical oracle wrapper.
     check(
         r#"(eval '(let ((symbols-with-pos-enabled nil)
@@ -224,7 +214,6 @@ fn issue554_positioned_let_initializers_run_before_symbol_error() {
 fn issue554_positioned_catch_matches_throw_policy_before_unwind() {
     // GNU eval.c:491-502 (setq),1104-1108 (let*),1154-1180 (let),
     // and1477 (throw EQ before unwinding),lisp.h:1316-1323 (EQ policy).
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(let ((symbols-with-pos-enabled nil)
       (swp (position-symbol 'issue554-binding-catch 8)))
@@ -239,7 +228,6 @@ fn issue554_positioned_catch_matches_throw_policy_before_unwind() {
 
 #[test]
 fn issue554_runtime_coding_conversion_and_destination_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU coding.c:9601–9605 CHECK_CODING_SYSTEM/EQ/setup;9621 original argument.
     check(
         r#"(let ((coding (position-symbol 'utf-8-unix 4))
@@ -265,7 +253,6 @@ fn issue554_runtime_coding_conversion_and_destination_policy() {
 
 #[test]
 fn issue554_runtime_coding_identity_records_original_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU coding.c:9601–9605 CHECK_CODING_SYSTEM/EQ/setup;9621 original argument.
     check(
         r#"(let ((coding (position-symbol 'utf-8-unix 4))

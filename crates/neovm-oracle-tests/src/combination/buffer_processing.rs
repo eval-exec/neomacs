@@ -3,8 +3,6 @@
 //! Tests patterns found in real Emacs packages: buffer parsers,
 //! font-lock simulators, region processors, multi-buffer operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bp_ini_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "[general]\nname=test\nverbose=true\n")
                     (insert "[database]\nhost=localhost\nport=5432\n")
@@ -66,8 +62,6 @@ fn oracle_prop_bp_ini_parser() {
 
 #[test]
 fn oracle_prop_bp_log_analyzer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "INFO: Server started\n")
                     (insert "WARN: Low memory\n")
@@ -102,8 +96,6 @@ fn oracle_prop_bp_log_analyzer() {
 
 #[test]
 fn oracle_prop_bp_org_heading_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract headings with levels and build flat structure
     let form = r#"(with-temp-buffer
                     (insert "* Top Level\n")
@@ -133,8 +125,6 @@ fn oracle_prop_bp_org_heading_tree() {
 
 #[test]
 fn oracle_prop_bp_multi_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "abc 123 def 456 ghi 789")
                     ;; Collect all number regions with their positions
@@ -165,8 +155,6 @@ fn oracle_prop_bp_multi_region() {
 
 #[test]
 fn oracle_prop_bp_buffer_line_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare two "buffers" line by line, report differences
     let form = r#"(let ((text-a "line1\nline2\nline3\nline4")
                         (text-b "line1\nLINE2\nline3\nline5"))
@@ -203,8 +191,6 @@ fn oracle_prop_bp_buffer_line_diff() {
 
 #[test]
 fn oracle_prop_bp_indentation_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "def foo():\n")
                     (insert "    if True:\n")
@@ -244,8 +230,6 @@ fn oracle_prop_bp_indentation_analysis() {
 
 #[test]
 fn oracle_prop_bp_narrow_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process sections independently using narrowing
     let form = r#"(with-temp-buffer
                     (insert "---\nsection A content\n")

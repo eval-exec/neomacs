@@ -3,11 +3,9 @@
 //! `read-from-minibuffer` / `read-string` / `completing-read` availability.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx242_minibuffer_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx242_minibuffer_availability() {
 
 #[test]
 fn div_cx242_minibuffer_depth_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -41,7 +38,6 @@ fn div_cx242_minibuffer_depth_query() {
 
 #[test]
 fn div_cx242_enable_recursive_minibuffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +50,6 @@ fn div_cx242_enable_recursive_minibuffers() {
 
 #[test]
 fn div_cx242_minibuffer_window_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument bufferp #<window 2 on  *Minibuf-0*>)""#
     ]];
@@ -71,7 +66,6 @@ fn div_cx242_minibuffer_window_query() {
 
 #[test]
 fn div_cx242_active_minibuffer_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -84,7 +78,6 @@ fn div_cx242_active_minibuffer_window() {
 
 #[test]
 fn div_cx242_minibuffer_history_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +96,6 @@ fn div_cx242_minibuffer_history_variables() {
 
 #[test]
 fn div_cx242_minibuffer_prompt_setup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +114,6 @@ fn div_cx242_minibuffer_prompt_setup() {
 
 #[test]
 fn div_cx242_minibuffer_completion_helpers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +129,6 @@ fn div_cx242_minibuffer_completion_helpers() {
 
 #[test]
 fn div_cx242_minibuffer_keymap_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +145,6 @@ fn div_cx242_minibuffer_keymap_query() {
 
 #[test]
 fn div_cx242_minibuffer_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument bufferp #<window 2 on  *Minibuf-0*>)""#
     ]];

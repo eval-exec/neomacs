@@ -3,11 +3,8 @@
 //! defcustoms. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_minibuffer_completion_styles_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'minibuffer-follows-selected-frame)
       (boundp 'read-buffer-function)
@@ -30,7 +27,6 @@ fn div_v8_minibuffer_completion_styles_var_sweep() {
 
 #[test]
 fn div_v8_history_case_ignore_read_vars_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'history-length)
       (boundp 'history-delete-duplicates)
@@ -50,7 +46,6 @@ fn div_v8_history_case_ignore_read_vars_sweep() {
 
 #[test]
 fn div_v8_completion_style_table_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'completion--styles)
       (boundp 'completion-category-defaults)

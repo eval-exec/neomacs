@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_j1_process_filter_set_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable f)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_j1_process_filter_set_get() {
 
 #[test]
 fn div_j1_process_sentinel_set_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     // process-sentinel accessor only (set-process-sentinel + process-sentinel
     // eq/functionp); the async sentinel FIRING timing is not asserted here to
@@ -53,7 +50,6 @@ fn div_j1_process_sentinel_set_get() {
 
 #[test]
 fn div_j1_process_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((utf-8-unix . utf-8-unix))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -68,7 +64,6 @@ fn div_j1_process_coding_system() {
 
 #[test]
 fn div_j1_make_pipe_process_send() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (open (open listen connect stop) \"\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -86,7 +81,6 @@ fn div_j1_make_pipe_process_send() {
 
 #[test]
 fn div_j1_process_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function process-multibyte-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -101,7 +95,6 @@ fn div_j1_process_multibyte() {
 
 #[test]
 fn div_j1_process_status_and_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Process probe-prc is not active\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +112,6 @@ fn div_j1_process_status_and_type() {
 
 #[test]
 fn div_j1_accept_process_output_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil exit)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (nil exit)

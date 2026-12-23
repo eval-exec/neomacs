@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` `shell-quote-argument`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_subr_shell_quote_argument_posix_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:shell-quote-argument POSIX quoting leaves only POSIX
     // filename characters unescaped, maps empty string to "''", and replaces
     // embedded newlines with the shell-safe quoted newline sequence.

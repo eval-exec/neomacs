@@ -7,12 +7,10 @@
 //! string-as-unibyte/multibyte, and prefer-coding-system.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// define-symbol-macro: symbol macro expansion and use.
 #[test]
 fn div_cx414_define_symbol_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function define-symbol-macro)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx414_define_symbol_macro() {
 /// cl-flet / cl-labels with recursive mutual recursion.
 #[test]
 fn div_cx414_cl_flet_labels_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-flet)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_cx414_cl_flet_labels_recursion() {
 /// setf advanced forms: aref, gethash, plist-get, car, cdr.
 #[test]
 fn div_cx414_setf_advanced_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([1 99 3] value (:a 100 :b 2) (42 20 30))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -67,7 +63,6 @@ fn div_cx414_setf_advanced_forms() {
 /// gv-define-setter: defining custom generalized variable setters.
 #[test]
 fn div_cx414_gv_define_setter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (99 not-found)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -84,7 +79,6 @@ fn div_cx414_gv_define_setter() {
 /// byte-compile: compiling a function and checking it.
 #[test]
 fn div_cx414_byte_compile_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +93,6 @@ fn div_cx414_byte_compile_function() {
 /// disassemble: disassembly output for byte-compiled code.
 #[test]
 fn div_cx414_disassemble_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +109,6 @@ fn div_cx414_disassemble_output() {
 /// native-comp-available-p / subr-native-elisp-p.
 #[test]
 fn div_cx414_native_comp_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function native-comp-unit-file)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +122,6 @@ fn div_cx414_native_comp_availability() {
 /// documentation deep: function docstring snippets.
 #[test]
 fn div_cx414_documentation_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Return the car of LIST.  If LIST is nil, return nil.\\nError if LIST is not nil and not a cons cell.  See also `car-safe'.\\n\\nSee Info node `(elisp)Cons Cells' for a discussion of related basic\\nLisp concepts such as car, cdr, cons cell and list.\\n\\n(fn LIST)\" nil)""#
     ]];
@@ -146,7 +137,6 @@ fn div_cx414_documentation_deep() {
 /// subr-arity / subr-type deep for various builtins.
 #[test]
 fn div_cx414_subr_arity_type_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument subrp car)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -163,7 +153,6 @@ fn div_cx414_subr_arity_type_deep() {
 /// interactive-form with explicit and implicit specs.
 #[test]
 fn div_cx414_interactive_form_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((interactive \"p\") (interactive nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -179,7 +168,6 @@ fn div_cx414_interactive_form_specs() {
 /// command-modes: modes that a command belongs to.
 #[test]
 fn div_cx414_command_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (text-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -195,7 +183,6 @@ fn div_cx414_command_modes() {
 /// purecopy: copying objects into pure space.
 #[test]
 fn div_cx414_purecopy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" (a b c) 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -210,7 +197,6 @@ fn div_cx414_purecopy() {
 /// read-char / read-event in batch mode (should signal error).
 #[test]
 fn div_cx414_read_char_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -224,7 +210,6 @@ fn div_cx414_read_char_batch() {
 /// charset-after / charset-in-region: charset detection.
 #[test]
 fn div_cx414_charset_after_in_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function charset-in-region)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -241,7 +226,6 @@ fn div_cx414_charset_after_in_region() {
 /// char-charset for various Unicode characters.
 #[test]
 fn div_cx414_char_charset_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (ascii unicode-bmp unicode-bmp unicode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -257,7 +241,6 @@ fn div_cx414_char_charset_various() {
 /// split-char / make-char: character decomposition.
 #[test]
 fn div_cx414_split_char_make_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((ascii 65) (unicode-bmp 78 22) 65 233)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -273,7 +256,6 @@ fn div_cx414_split_char_make_char() {
 /// string-as-unibyte / string-as-multibyte: string conversion.
 #[test]
 fn div_cx414_string_as_unibyte_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café\" \"café\" 5 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -290,7 +272,6 @@ fn div_cx414_string_as_unibyte_multibyte() {
 /// prefer-coding-system / find-coding-system.
 #[test]
 fn div_cx414_prefer_find_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function find-coding-system)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -307,7 +288,6 @@ fn div_cx414_prefer_find_coding_system() {
 /// gensym / gensym-counter: unique symbol generation.
 #[test]
 fn div_cx414_gensym_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (g0 PREFIX-1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -323,7 +303,6 @@ fn div_cx414_gensym_counter() {
 /// fboundp / symbol-function / indirect-function deeper.
 #[test]
 fn div_cx414_fboundp_symbol_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t forward-char #<subr forward-char> t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -2,8 +2,6 @@
 //! boundary stepping, LIMIT parameter, nil-at-end, face property changes,
 //! collecting all property runs, and merging adjacent runs with same properties.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_npc_step_through_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a string with 5 distinct property regions and walk every boundary
     let form = r#"(let ((s (concat (propertize "AA" 'face 'bold)
                                    (propertize "BB" 'face 'italic)
@@ -44,8 +40,6 @@ fn oracle_prop_npc_step_through_boundaries() {
 
 #[test]
 fn oracle_prop_npc_limit_before_at_and_after_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // String: "AAABBB" where AAA has face=bold, BBB has no properties
     // Boundary is at position 3
     let form = r#"(let ((s (concat (propertize "AAA" 'face 'bold) "BBB")))
@@ -76,8 +70,6 @@ fn oracle_prop_npc_limit_before_at_and_after_boundary() {
 
 #[test]
 fn oracle_prop_npc_nil_at_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When starting at last position or past all boundaries, should return nil
     let form = r#"(let ((s1 (propertize "hello" 'face 'bold))
                         (s2 (concat (propertize "ab" 'face 'bold) "cd"))
@@ -105,8 +97,6 @@ fn oracle_prop_npc_nil_at_end() {
 
 #[test]
 fn oracle_prop_npc_face_property_walk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple face changes plus non-face properties interleaved
     let form = r#"(let ((s (copy-sequence "abcdefghijklmnop")))
                    ;; Layer faces on different ranges
@@ -144,8 +134,6 @@ fn oracle_prop_npc_face_property_walk() {
 
 #[test]
 fn oracle_prop_npc_collect_all_property_runs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a multi-property string, then collect (start end plist) for every run
     let form = r#"(progn
   (fset 'neovm--test-collect-runs
@@ -185,8 +173,6 @@ fn oracle_prop_npc_collect_all_property_runs() {
 
 #[test]
 fn oracle_prop_npc_merge_adjacent_same_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After building runs, merge consecutive ones with equal property plists
     let form = r#"(progn
   (fset 'neovm--test-plist-equal
@@ -265,8 +251,6 @@ fn oracle_prop_npc_merge_adjacent_same_props() {
 
 #[test]
 fn oracle_prop_npc_buffer_text_property_walk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk property boundaries in buffer text (1-indexed positions)
     let form = r#"(with-temp-buffer
   (insert (propertize "hello" 'face 'bold))
@@ -300,8 +284,6 @@ fn oracle_prop_npc_buffer_text_property_walk() {
 
 #[test]
 fn oracle_prop_npc_forward_backward_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk forward collecting boundaries, then backward, verify they match
     let form = r#"(let ((s (concat (propertize "AA" 'x 1)
                                    (propertize "BB" 'x 2)

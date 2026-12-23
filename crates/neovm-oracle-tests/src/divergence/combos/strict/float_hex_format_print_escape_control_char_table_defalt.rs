@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_s9_hex_float_format_a_A() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (condition-case err (format "%a" 1.5) (error (car err)))
@@ -24,7 +22,6 @@ fn div_s9_hex_float_format_a_A() {
 
 #[test]
 fn div_s9_print_escape_control_characters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let ((s (string 7 8 9 10 13 27 65)))
@@ -40,7 +37,6 @@ fn div_s9_print_escape_control_characters() {
 
 #[test]
 fn div_s9_char_table_defalt_and_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let* ((parent (make-char-table 'syntax-table 'parent-default))
@@ -62,7 +58,6 @@ fn div_s9_char_table_defalt_and_parent() {
 
 #[test]
 fn div_s9_decode_encode_time_list_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (decode-time '(0 0 0 1 1 2000))
@@ -76,7 +71,6 @@ fn div_s9_decode_encode_time_list_form() {
 
 #[test]
 fn div_s9_subr_and_compiled_print_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (subrp (symbol-function 'car))

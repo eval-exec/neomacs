@@ -5,8 +5,6 @@
 //! `condition-case-unless-debug`, error propagation through call chains,
 //! `ignore-errors`, and `with-demoted-errors`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_error_comprehensive_condition_case_multi_handler_no_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test :no-error clause: runs when body succeeds, receives body value
     // Also test multiple handlers with different error types
     let form = r#"(list
@@ -66,8 +62,6 @@ fn oracle_prop_error_comprehensive_condition_case_multi_handler_no_error() {
 
 #[test]
 fn oracle_prop_error_comprehensive_signal_custom_symbols_and_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define multi-level error hierarchy, signal with rich data, verify extraction
     let form = r#"(progn
   ;; Define error hierarchy: app-error -> error
@@ -133,8 +127,6 @@ fn oracle_prop_error_comprehensive_signal_custom_symbols_and_data() {
 
 #[test]
 fn oracle_prop_error_comprehensive_error_vs_user_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `error` signals generic error condition
     // `user-error` signals user-error which is a child of error
     let form = r#"(list
@@ -181,8 +173,6 @@ fn oracle_prop_error_comprehensive_error_vs_user_error() {
 
 #[test]
 fn oracle_prop_error_comprehensive_nested_condition_case_selective() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inner condition-case handles some errors, lets others propagate to outer
     let form = r#"(let ((trace nil))
   (list
@@ -241,8 +231,6 @@ fn oracle_prop_error_comprehensive_nested_condition_case_selective() {
 
 #[test]
 fn oracle_prop_error_comprehensive_unwind_protect_all_exit_paths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify cleanup runs in ALL cases: normal, error, throw
     let form = r#"(let ((log nil))
   (list
@@ -311,8 +299,6 @@ fn oracle_prop_error_comprehensive_unwind_protect_all_exit_paths() {
 
 #[test]
 fn oracle_prop_error_comprehensive_propagation_through_call_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Errors propagate up through multiple function calls until caught
     let form = r#"(progn
   (fset 'neovm--ehc-level3
@@ -377,8 +363,6 @@ fn oracle_prop_error_comprehensive_propagation_through_call_chain() {
 
 #[test]
 fn oracle_prop_error_comprehensive_ignore_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ignore-errors returns nil on error, body value on success
     let form = r#"(list
   ;; Success: returns body value
@@ -429,8 +413,6 @@ fn oracle_prop_error_comprehensive_ignore_errors() {
 
 #[test]
 fn oracle_prop_error_comprehensive_with_demoted_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // with-demoted-errors: on success returns body value,
     // on error logs a message and returns nil
     let form = r#"(list
@@ -466,8 +448,6 @@ fn oracle_prop_error_comprehensive_with_demoted_errors() {
 
 #[test]
 fn oracle_prop_error_comprehensive_recovery_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a multi-strategy error recovery system: try primary, fallback, default
     let form = r#"(progn
   (fset 'neovm--ehc-safe-divide
@@ -547,8 +527,6 @@ fn oracle_prop_error_comprehensive_recovery_state_machine() {
 
 #[test]
 fn oracle_prop_error_comprehensive_condition_case_t_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `t` as error condition catches everything including non-error signals
     let form = r#"(list
   ;; t handler catches any error

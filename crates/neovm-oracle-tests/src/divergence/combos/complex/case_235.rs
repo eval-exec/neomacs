@@ -2,11 +2,9 @@
 //! and `url-retrieve` stubs availability.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx235_shr_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx235_shr_availability() {
 
 #[test]
 fn div_cx235_shr_render_simple_html() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t t #(\"Hello\\nWorld\\n\" 0 1 (face shr-text shr-indentation nil) 1 5 (face shr-text) 5 6 (face nil) 6 11 (face (shr-text bold))))""#
     ]];
@@ -52,7 +49,6 @@ fn div_cx235_shr_render_simple_html() {
 
 #[test]
 fn div_cx235_eww_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -73,7 +69,6 @@ fn div_cx235_eww_availability() {
 
 #[test]
 fn div_cx235_dom_query_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +93,6 @@ fn div_cx235_dom_query_functions() {
 
 #[test]
 fn div_cx235_url_retrieve_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +111,6 @@ fn div_cx235_url_retrieve_availability() {
 
 #[test]
 fn div_cx235_svg_create_basic_shapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t image svg)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +134,6 @@ fn div_cx235_svg_create_basic_shapes() {
 
 #[test]
 fn div_cx235_svg_path_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +156,6 @@ fn div_cx235_svg_path_creation() {
 
 #[test]
 fn div_cx235_libxml_parse_html_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -180,7 +171,6 @@ fn div_cx235_libxml_parse_html_availability() {
 
 #[test]
 fn div_cx235_dom_child_text_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Hello World !\" (\"Hello\" \"World\") 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -203,7 +193,6 @@ fn div_cx235_dom_child_text_extraction() {
 
 #[test]
 fn div_cx235_shr_eww_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

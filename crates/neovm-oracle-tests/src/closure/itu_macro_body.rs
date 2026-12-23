@@ -1,11 +1,8 @@
 //! The expander receives raw arguments and runs on each call, per GNU
 //! byte-run.el's `defmacro` and the Qmacro branch in eval.c's `eval_sub`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn interpreted_macro_body_keeps_raw_arguments_and_observes_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_under_envs_expect(
         r#"
 (progn

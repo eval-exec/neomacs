@@ -6,8 +6,6 @@
 //! strings, non-ASCII characters, title case implementation, and
 //! camelCase/snake_case conversion utilities.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_upcase_initials_patterns_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test upcase-initials on a wide variety of string patterns:
     // word separators, consecutive separators, leading/trailing
     // whitespace, digits, mixed case, empty, and single char.
@@ -79,8 +75,6 @@ fn oracle_prop_upcase_initials_patterns_comprehensive() {
 
 #[test]
 fn oracle_prop_upcase_initials_patterns_vs_capitalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The key difference: capitalize lowercases the rest of each word,
     // while upcase-initials leaves the rest unchanged. Test this
     // systematically with various inputs.
@@ -133,8 +127,6 @@ fn oracle_prop_upcase_initials_patterns_vs_capitalize() {
 
 #[test]
 fn oracle_prop_upcase_initials_patterns_char_vs_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // upcase, downcase, and capitalize work on both characters (integers)
     // and strings. Verify consistent behavior and that upcase-initials
     // only works on strings.
@@ -194,8 +186,6 @@ fn oracle_prop_upcase_initials_patterns_char_vs_string() {
 
 #[test]
 fn oracle_prop_upcase_initials_patterns_non_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test case conversion functions with various non-ASCII characters,
     // including Latin extended, and mixed ASCII/non-ASCII strings.
     let form = r#"(list
@@ -244,8 +234,6 @@ fn oracle_prop_upcase_initials_patterns_non_ascii() {
 
 #[test]
 fn oracle_prop_upcase_initials_patterns_title_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement proper title case: capitalize each word but keep certain
     // small words (a, an, the, of, in, on, at, to, for, and, but, or)
     // lowercase unless they are the first or last word.
@@ -319,8 +307,6 @@ fn oracle_prop_upcase_initials_patterns_title_case() {
 
 #[test]
 fn oracle_prop_upcase_initials_patterns_case_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement conversions between camelCase, PascalCase, snake_case,
     // SCREAMING_SNAKE_CASE, and kebab-case using case functions.
     let form = r#"(progn
@@ -427,8 +413,6 @@ fn oracle_prop_upcase_initials_patterns_case_conversion() {
 
 #[test]
 fn oracle_prop_upcase_initials_patterns_cross_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Apply all four case conversion functions (upcase, downcase,
     // capitalize, upcase-initials) to the same set of inputs and
     // compare results systematically.

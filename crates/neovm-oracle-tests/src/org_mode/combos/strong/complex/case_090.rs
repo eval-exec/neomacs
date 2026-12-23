@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo90_combined_agenda_map_babel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -14,7 +13,6 @@ fn combo90_combined_agenda_map_babel() {
 }
 #[test]
 fn combo90_combined_tag_inline_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -29,7 +27,6 @@ fn combo90_combined_tag_inline_multi() {
 }
 #[test]
 fn combo90_combined_fixwidth_verse_comment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -43,7 +40,6 @@ fn combo90_combined_fixwidth_verse_comment() {
 }
 #[test]
 fn combo90_combined_hlist_plain_child() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:buffer \"* Parent\\n- [X] task1\\n- [ ] task2\\n  - [X] sub a\\n  - [ ] sub b\\n\") (:items 4))""#
     ]];
@@ -58,7 +54,6 @@ fn combo90_combined_hlist_plain_child() {
 }
 #[test]
 fn combo90_combined_clock_effort_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:a-effort 90.0) (:b-effort 45.0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-clock) (require 'org-duration)
@@ -75,7 +70,6 @@ fn combo90_combined_clock_effort_match() {
 }
 #[test]
 fn combo90_combined_adopt_interpret_parse_verify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-element)
@@ -93,7 +87,6 @@ fn combo90_combined_adopt_interpret_parse_verify() {
 }
 #[test]
 fn combo90_combined_prop_drawer_override_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:l2-X \"100\") (:l2-Y \"20\") (:l3-X-inherit \"10 100\") (:l3-Y-inherit \"20\"))""#
     ]];
@@ -111,7 +104,6 @@ fn combo90_combined_prop_drawer_override_chain() {
 }
 #[test]
 fn combo90_combined_sparse_export_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -124,7 +116,6 @@ fn combo90_combined_sparse_export_sort() {
 }
 #[test]
 fn combo90_combined_babel_session_3block_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"ob-emacs-lisp backend does not support sessions\")""#
     ]];
@@ -142,7 +133,6 @@ fn combo90_combined_babel_session_3block_chain() {
 }
 #[test]
 fn combo90_combined_todo_depend_checkbox_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:child-todo #(\"DONE\" 0 4 (org-todo-head \"TODO\"))) (:parent-todo #(\"DONE\" 0 4 (org-todo-head \"TODO\"))))""#
     ]];

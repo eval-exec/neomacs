@@ -6,12 +6,9 @@
 //! variables, and treats `t` in a local hook as a splice of the global hook.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_run_hook_wrapped_function_value_and_stop_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil)
       (hook (lambda (x y)
@@ -47,8 +44,6 @@ fn oracle_run_hook_wrapped_function_value_and_stop_result() {
 
 #[test]
 fn oracle_run_hook_wrapped_local_t_splices_global_and_ignores_global_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--rhw-hook nil)

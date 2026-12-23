@@ -4,8 +4,6 @@
 //! `compare-strings` with all 6+ parameters, IGNORE-CASE,
 //! custom deep-equal implementation, and sort stability via equal.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_eq_eql_equal_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Systematic comparison of eq/eql/equal across integers, floats,
     // strings, symbols, cons cells, vectors
     let form = r#"(let ((sym 'foo)
@@ -59,8 +55,6 @@ fn oracle_prop_eq_eql_equal_all_types() {
 
 #[test]
 fn oracle_prop_equal_deeply_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build deeply nested structures and compare them with equal
     let form = r#"(let* ((deep1 '(a (b (c (d (e (f (g))))))))
                          (deep2 '(a (b (c (d (e (f (g))))))))
@@ -98,8 +92,6 @@ fn oracle_prop_equal_deeply_nested() {
 
 #[test]
 fn oracle_prop_string_equal_vs_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-equal compares only the text, ignoring text properties.
     // equal on unpropertized strings behaves same as string-equal.
     // Also test string-equal with symbols (symbol-name is used).
@@ -134,8 +126,6 @@ fn oracle_prop_string_equal_vs_equal() {
 
 #[test]
 fn oracle_prop_numeric_eq_vs_equal_sign() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // = compares numeric value (works across int/float).
     // eq compares identity (works for fixnums, not for floats).
     // eql compares type+value (int != float even if same numeric value).
@@ -166,8 +156,6 @@ fn oracle_prop_numeric_eq_vs_equal_sign() {
 
 #[test]
 fn oracle_prop_compare_strings_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exercise all 6 positional params: STR1 START1 END1 STR2 START2 END2
     let form = r#"(list
   ;; Full range comparison
@@ -201,8 +189,6 @@ fn oracle_prop_compare_strings_all_params() {
 
 #[test]
 fn oracle_prop_compare_strings_ignore_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // 7th parameter controls case sensitivity
     let form = r#"(list
   ;; Case-sensitive: differ
@@ -229,8 +215,6 @@ fn oracle_prop_compare_strings_ignore_case() {
 
 #[test]
 fn oracle_prop_custom_deep_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a custom deep-equal that handles lists, vectors, and atoms,
     // then verify it agrees with built-in equal on various inputs
     let form = r#"(progn
@@ -295,8 +279,6 @@ fn oracle_prop_custom_deep_equal() {
 
 #[test]
 fn oracle_prop_sort_stability_via_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort a list of pairs by first element; pairs with equal first elements
     // should preserve relative order (stability test). Emacs sort is stable.
     // Verify by comparing sorted result with manually expected output.

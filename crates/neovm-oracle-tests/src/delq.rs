@@ -1,7 +1,5 @@
 //! Oracle parity tests for `delq`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{
@@ -10,8 +8,6 @@ use crate::common::{
 
 #[test]
 fn oracle_prop_delq_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 5 7)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(delq 3 '(1 3 5 3 7))", expect);
     assert_ok_eq("(1 5 7)", &o, &n);
@@ -35,8 +31,6 @@ fn oracle_prop_delq_basics() {
 
 #[test]
 fn oracle_prop_delq_wrong_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp 42)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(delq 1 42)", expect);
     assert_err_kind(&oracle, &neovm, "wrong-type-argument");
@@ -44,8 +38,6 @@ fn oracle_prop_delq_wrong_type() {
 
 #[test]
 fn oracle_delq_mutates_before_improper_tail_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fdelq walks with FOR_EACH_TAIL, destructively splices
     // matching cons cells during the walk, and only then runs CHECK_LIST_END.
     // Therefore a later improper tail still leaves earlier removals visible.
@@ -63,8 +55,6 @@ fn oracle_delq_mutates_before_improper_tail_error() {
 
 #[test]
 fn oracle_delq_reports_current_improper_tail_after_leading_matches_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fdelq updates LIST as leading matches are skipped, then
     // CHECK_LIST_END reports the final improper tail object rather than the
     // original dotted cons.
@@ -94,8 +84,6 @@ proptest! {
         b in -200i64..200i64,
         c in -200i64..200i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(delq {} (list {} {} {}))", target, a, b, c);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
         assert_eq!(neovm, oracle, "delq parity failed for: {form}");

@@ -1,12 +1,9 @@
 //! Divergence tests: encoding + coding-system + multibyte + char combo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_coding_system_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t utf-8 t utf-8 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -27,8 +24,6 @@ fn divergence_coding_system_operations() {
 
 #[test]
 fn divergence_multibyte_char_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function char-lowercase-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -60,8 +55,6 @@ fn divergence_multibyte_char_operations() {
 
 #[test]
 fn divergence_string_multibyte_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (nil t 5 t 5 t \"hello\" t \"hello\" t \"hello\" t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -85,8 +78,6 @@ fn divergence_string_multibyte_operations() {
 
 #[test]
 fn divergence_string_with_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 t t 945 t 946 t 947 t \"αβ\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -109,8 +100,6 @@ fn divergence_string_with_unicode() {
 
 #[test]
 fn divergence_coding_system_alias_and_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t utf-8 t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -130,8 +119,6 @@ fn divergence_coding_system_alias_and_priority() {
 
 #[test]
 fn divergence_char_tables_and_categories() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function char-table-type)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -157,8 +144,6 @@ fn divergence_char_tables_and_categories() {
 
 #[test]
 fn divergence_string_bytes_vs_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -183,8 +168,6 @@ fn divergence_string_bytes_vs_length() {
 
 #[test]
 fn divergence_unicode_property_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function char-script-table)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -205,8 +188,6 @@ fn divergence_unicode_property_lookup() {
 
 #[test]
 fn divergence_case_conversion_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"HELLO WORLD 123\" t \"hello world 123\" t \"Hello World 123\" t \"Hello World 123\" t \"ABCΑΒ\" t \"abcαβ\" t)""#
     ]];
@@ -231,8 +212,6 @@ fn divergence_case_conversion_functions() {
 
 #[test]
 fn divergence_string_conversion_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"42\" t \"3.14\" t 42 t 3.14 t 255 t 10 t 63 t \"ff\" t \"10\" t \"1010\" t)""#
     ]];

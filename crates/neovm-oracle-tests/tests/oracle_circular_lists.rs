@@ -5,7 +5,6 @@ use crate::common;
 
 #[test]
 fn circular_lists_rassoc_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = include_str!(
         "../../neovm-core/src/emacs_core/tests/moved_eval/emacs_core/runtime/eval/tests/circular_lists_cases/rassoc.el"
     );
@@ -17,7 +16,6 @@ fn circular_lists_rassoc_oracle() {
 
 #[test]
 fn circular_lists_concat_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = include_str!(
         "../../neovm-core/src/emacs_core/tests/moved_eval/emacs_core/runtime/eval/tests/circular_lists_cases/concat.el"
     );
@@ -29,7 +27,6 @@ fn circular_lists_concat_oracle() {
 
 #[test]
 fn circular_lists_apply_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = include_str!(
         "../../neovm-core/src/emacs_core/tests/moved_eval/emacs_core/runtime/eval/tests/circular_lists_cases/apply.el"
     );
@@ -41,7 +38,6 @@ fn circular_lists_apply_oracle() {
 
 #[test]
 fn circular_lists_eval_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = include_str!(
         "../../neovm-core/src/emacs_core/tests/moved_eval/emacs_core/runtime/eval/tests/circular_lists_cases/eval.el"
     );
@@ -53,7 +49,6 @@ fn circular_lists_eval_oracle() {
 
 #[test]
 fn circular_lists_cycle_tails_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = include_str!(
         "../../neovm-core/src/emacs_core/tests/moved_eval/emacs_core/runtime/eval/tests/circular_lists_cases/cycle_tails.el"
     );
@@ -65,7 +60,6 @@ fn circular_lists_cycle_tails_oracle() {
 
 #[test]
 fn circular_lists_compiled_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = include_str!(
         "../../neovm-core/src/emacs_core/tests/moved_eval/emacs_core/runtime/eval/tests/circular_lists_cases/compiled.el"
     );
@@ -76,7 +70,6 @@ fn circular_lists_compiled_oracle() {
 
 #[test]
 fn circular_lists_initializer_callbacks_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = include_str!(
         "../../neovm-core/src/emacs_core/tests/moved_eval/emacs_core/runtime/eval/tests/circular_lists_cases/init_callbacks.el"
     );

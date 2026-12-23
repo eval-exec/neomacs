@@ -4,12 +4,9 @@
 //! obarray operations, and mapatoms with editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_obarray_intern_with_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -76,8 +73,6 @@ fn combo_eieio_obarray_intern_with_edit() {
 
 #[test]
 fn combo_eieio_obarray_unintern_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -149,8 +144,6 @@ fn combo_eieio_obarray_unintern_with_objects() {
 
 #[test]
 fn combo_eieio_obarray_mapatoms_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -217,8 +210,6 @@ fn combo_eieio_obarray_mapatoms_collect() {
 
 #[test]
 fn combo_eieio_obarray_narrow_edit_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -290,8 +281,6 @@ fn combo_eieio_obarray_narrow_edit_symbols() {
 
 #[test]
 fn combo_eieio_obarray_symbol_function_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

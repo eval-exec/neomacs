@@ -8,7 +8,7 @@
 //! `re_match_2_internal` pushes two failure points per iteration of the loop,
 //! so a long enough string literal overflows the failure stack.
 
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 const TEXT: &str = r#"
     (insert "\n(defun f (x) \"doc \\\"q\\\" é\" 1.5)\n\t\n  ;; ñandú 31.1 \"open\n"
@@ -16,7 +16,6 @@ const TEXT: &str = r#"
 
 #[test]
 fn oracle_scan_fast_paths_find_every_match_in_both_directions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GAP is where an edit leaves the buffer gap before each walk.
     let form = format!(
         r#"(with-temp-buffer
@@ -49,7 +48,6 @@ fn oracle_scan_fast_paths_find_every_match_in_both_directions() {
 
 #[test]
 fn oracle_string_literal_loop_overflows_the_fail_stack_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(mapcar
   (lambda (length)
     (with-temp-buffer
@@ -68,7 +66,6 @@ fn oracle_string_literal_loop_overflows_the_fail_stack_like_gnu() {
 /// which happens after 64 KiB, in both case modes and across the gap.
 #[test]
 fn oracle_number_search_over_a_large_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (dotimes (i 400)
     (insert (make-string (+ 200 (% (* i 37) 301)) ?x) (format " é%d v%d.%dé 7. .8\n" i i (% i 7))))
@@ -97,7 +94,6 @@ fn oracle_number_search_over_a_large_buffer() {
 /// buffer gap placement.
 #[test]
 fn oracle_bol_anchored_multibyte_custom_case_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (let ((ct (copy-case-table (standard-case-table))))
     (set-case-syntax-pair ?\u212A ?k ct)
@@ -130,7 +126,6 @@ fn oracle_bol_anchored_multibyte_custom_case_table() {
 /// `point-min` as a line start even when it falls mid-line in the full buffer.
 #[test]
 fn oracle_backward_bol_anchored_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "alpha\n  beta\ngamma\n\t\ndelta")
   (save-restriction
@@ -161,7 +156,6 @@ fn oracle_backward_bol_anchored_with_narrowing() {
 /// `TRANSLATE` read directly from the live char-table without freezing 0..255.
 #[test]
 fn oracle_inplace_case_table_edit_invalidates_byte_memo_and_accelerators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   ;; 1. literal search-forward and search-backward (LITERAL_TRT_CACHE)
   (with-temp-buffer

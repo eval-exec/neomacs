@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_review_multibyte_extended_and_raw_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((run (lambda (input)
   (with-temp-buffer
     (set-buffer-multibyte nil)

@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_f0_print_quoted_and_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r##""OK (\"'x\" \"#'foo\" \"'(a b c)\" \"(quote x)\" 'x #'foo)""##]];
     crate::common::assert_oracle_parity_expect(
@@ -28,7 +26,6 @@ fn div_f0_print_quoted_and_macros() {
 
 #[test]
 fn div_f0_void_and_bound_checks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t nil t 1 void-variable void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_f0_void_and_bound_checks() {
 
 #[test]
 fn div_f0_make_symbol_vs_intern_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t \"probe\" t car t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +65,6 @@ fn div_f0_make_symbol_vs_intern_identity() {
 
 #[test]
 fn div_f0_let_lexical_shadowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function lexical-let)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -86,7 +81,6 @@ fn div_f0_let_lexical_shadowing() {
 
 #[test]
 fn div_f0_format_error_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error error \"1\" error \"1\" \"1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_f0_format_error_cases() {
 
 #[test]
 fn div_f0_string_invalid_codepoints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"������������\" \"����\" \"����\" \"AAA\" \"ABC\" 3)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -121,7 +114,6 @@ fn div_f0_string_invalid_codepoints() {
 
 #[test]
 fn div_f0_with_output_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello world\" \"\\na\\nb\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

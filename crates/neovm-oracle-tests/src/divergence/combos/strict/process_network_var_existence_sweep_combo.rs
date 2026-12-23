@@ -3,11 +3,8 @@
 //! Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_process_shell_exec_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'read-process-output-max)
       (boundp 'process-adaptive-read-buffering)
@@ -31,7 +28,6 @@ fn div_v8_process_shell_exec_var_sweep() {
 
 #[test]
 fn div_v8_network_socket_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'network-security-level)
       (boundp 'network-security-protocol-checks)
@@ -50,7 +46,6 @@ fn div_v8_network_socket_var_sweep() {
 
 #[test]
 fn div_v8_signal_alarm_async_event_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'timer-list)
       (boundp 'timer-idle-list)

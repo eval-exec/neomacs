@@ -3,8 +3,6 @@
 //! optional POS argument, comparison with `char-after`, and
 //! backward scanning patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_before_various_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "abcdefg")
   (list
@@ -38,8 +34,6 @@ fn oracle_prop_char_before_various_positions() {
 
 #[test]
 fn oracle_prop_char_before_optional_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "XYZW")
   (goto-char 3)
@@ -56,8 +50,6 @@ fn oracle_prop_char_before_optional_pos() {
 
 #[test]
 fn oracle_prop_char_before_bignum_position_saturates_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs editfns.c:Fchar_before uses buffer.c:fix_position for
     // explicit integer POS, so huge bignums saturate before the range check.
     let form = r#"(with-temp-buffer
@@ -73,8 +65,6 @@ fn oracle_prop_char_before_bignum_position_saturates_like_gnu() {
 
 #[test]
 fn oracle_prop_char_before_at_beginning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "hello")
   (goto-char (point-min))
@@ -93,8 +83,6 @@ fn oracle_prop_char_before_at_beginning() {
 
 #[test]
 fn oracle_prop_preceding_char_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "ABCDE")
   (let ((results nil))
@@ -120,8 +108,6 @@ fn oracle_prop_preceding_char_behavior() {
 
 #[test]
 fn oracle_prop_char_before_vs_char_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // char-before at position N looks at char at N-1
     // char-after at position N looks at char at N
     // So char-before(N) == char-after(N-1) for valid positions
@@ -149,8 +135,6 @@ fn oracle_prop_char_before_vs_char_after() {
 
 #[test]
 fn oracle_prop_char_before_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "0123456789")
   (let ((results nil))
@@ -183,8 +167,6 @@ fn oracle_prop_char_before_narrowed() {
 
 #[test]
 fn oracle_prop_char_before_backward_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Scan backward from point collecting characters until we hit a space
     // or beginning of buffer, building a "word" in reverse
     let form = r#"(with-temp-buffer
@@ -232,8 +214,6 @@ fn oracle_prop_char_before_backward_scan() {
 
 #[test]
 fn oracle_prop_char_before_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "A\u00e9B\u00fcC")
   ;; Buffer contains: A e-acute B u-umlaut C
@@ -259,8 +239,6 @@ fn oracle_prop_char_before_multibyte() {
 
 #[test]
 fn oracle_prop_char_before_frequency_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "abracadabra")
   ;; Scan entire buffer backward using char-before, build frequency alist

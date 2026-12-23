@@ -2,12 +2,9 @@
 //! Tests category properties with EIEIO objects, syntax lookup via categories.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_category_syntax_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -65,8 +62,6 @@ fn combo_eieio_category_syntax_override() {
 
 #[test]
 fn combo_eieio_category_multi_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -133,8 +128,6 @@ fn combo_eieio_category_multi_property() {
 
 #[test]
 fn combo_eieio_category_narrow_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -192,8 +185,6 @@ fn combo_eieio_category_narrow_scan() {
 
 #[test]
 fn combo_eieio_category_overlay_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -253,8 +244,6 @@ fn combo_eieio_category_overlay_evaporate() {
 
 #[test]
 fn combo_eieio_category_undo_restore_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

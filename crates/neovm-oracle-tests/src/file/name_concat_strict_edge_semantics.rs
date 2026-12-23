@@ -6,12 +6,9 @@
 //! than normalized.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_name_concat_filters_and_separator_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (file-name-concat "")
@@ -44,8 +41,6 @@ fn oracle_file_name_concat_filters_and_separator_edges() {
 
 #[test]
 fn oracle_file_name_concat_unibyte_multibyte_conversion_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((raw (unibyte-string #xe9))
        (wide "\u00e9")

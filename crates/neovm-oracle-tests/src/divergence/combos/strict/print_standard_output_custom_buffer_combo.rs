@@ -3,11 +3,8 @@
 //! to it, and with-output-to-string with nested output.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_print_prin1_to_custom_standard_output_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-stdout*")
   (erase-buffer)
@@ -25,7 +22,6 @@ fn div_v8_print_prin1_to_custom_standard_output_buffer() {
 
 #[test]
 fn div_v8_with_output_to_string_nested_terpri() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-output-to-string
         (princ "outer ")
@@ -48,7 +44,6 @@ fn div_v8_with_output_to_string_nested_terpri() {
 
 #[test]
 fn div_v8_prin1_to_string_vs_princ_to_string_face_escape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((s (propertize "styled" 'face 'bold 'font-lock-face 'italic)))
   (list (prin1-to-string s)

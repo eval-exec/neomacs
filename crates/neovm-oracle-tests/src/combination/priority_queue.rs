@@ -3,8 +3,6 @@
 //! extract-min/max with sift-down, heapify, heap sort, and priority queue
 //! with key-value pairs.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_priority_queue_min_heap_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Min-heap: (vector . size) pair
   (fset 'neovm--pq-new (lambda (cap) (cons (make-vector cap nil) 0)))
@@ -97,8 +93,6 @@ fn oracle_prop_priority_queue_min_heap_basic() {
 
 #[test]
 fn oracle_prop_priority_queue_max_heap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--mxh-new (lambda (cap) (cons (make-vector cap nil) 0)))
   (fset 'neovm--mxh-swap
@@ -172,8 +166,6 @@ fn oracle_prop_priority_queue_max_heap() {
 
 #[test]
 fn oracle_prop_priority_queue_heapify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--hfy-swap
     (lambda (v i j)
@@ -258,8 +250,6 @@ fn oracle_prop_priority_queue_heapify() {
 
 #[test]
 fn oracle_prop_priority_queue_heap_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--hst-swap
     (lambda (v i j)
@@ -327,8 +317,6 @@ fn oracle_prop_priority_queue_heap_sort() {
 
 #[test]
 fn oracle_prop_priority_queue_key_value_pairs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--kvpq-new (lambda (cap) (cons (make-vector cap nil) 0)))
 
@@ -417,8 +405,6 @@ fn oracle_prop_priority_queue_key_value_pairs() {
 
 #[test]
 fn oracle_prop_priority_queue_k_way_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Heap entries: (value . remaining-list)
   (fset 'neovm--kwm-new (lambda (cap) (cons (make-vector cap nil) 0)))
@@ -515,8 +501,6 @@ fn oracle_prop_priority_queue_k_way_merge() {
 
 #[test]
 fn oracle_prop_priority_queue_kth_smallest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--kth-new (lambda (cap) (cons (make-vector cap nil) 0)))
 
@@ -596,8 +580,6 @@ fn oracle_prop_priority_queue_kth_smallest() {
 
 #[test]
 fn oracle_prop_priority_queue_running_median() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Generic heap with comparator stored in the heap structure
   ;; (vector . size) -- we use separate up/down functions for min/max

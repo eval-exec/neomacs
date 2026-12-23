@@ -3,11 +3,9 @@
 //! `condition-case` error-data propagation, and `ignore-errors`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx66_error_data_propagation_car_of_condition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((wrong-type-argument listp 10) (wrong-type-argument \"extra\" detail) (args-out-of-range 5 0 3) (error \"formatted: msg\") (file-missing \"/no/such/path\") (file-missing \"/no/such/path\"))""#
     ]];
@@ -27,7 +25,6 @@ fn div_cx66_error_data_propagation_car_of_condition() {
 
 #[test]
 fn div_cx66_catch_throw_through_unwind_protect_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:end :unwind-inner :before-inner)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +48,6 @@ fn div_cx66_catch_throw_through_unwind_protect_ordering() {
 
 #[test]
 fn div_cx66_nested_unwind_protect_with_error_in_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:outer-caught error \"secondary error during cleanup\") :enter-cleanup)""#
     ]];
@@ -74,7 +70,6 @@ fn div_cx66_nested_unwind_protect_with_error_in_cleanup() {
 
 #[test]
 fn div_cx66_error_with_backtrace_in_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:caught wrong-type-argument (number-or-marker-p \"not a number\"))""#
     ]];
@@ -94,7 +89,6 @@ fn div_cx66_error_with_backtrace_in_condition_case() {
 
 #[test]
 fn div_cx66_user_defined_error_symbols_with_define_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:other-error error \"Unknown signal ‘my-errors’\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -113,7 +107,6 @@ fn div_cx66_user_defined_error_symbols_with_define_error() {
 
 #[test]
 fn div_cx66_signal_with_nil_data_and_empty_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((error \"Invalid error symbol\" neo-cx66-err) (error \"Invalid error symbol\" neo-cx66-err) (error \"Invalid error symbol\" neo-cx66-err) (error \"Invalid error symbol\" neo-cx66-err))""#
     ]];
@@ -131,7 +124,6 @@ fn div_cx66_signal_with_nil_data_and_empty_data() {
 
 #[test]
 fn div_cx66_condition_case_no_handler_match_propagates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:caught-outer (wrong-type-argument integerp \"x\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -151,7 +143,6 @@ fn div_cx66_condition_case_no_handler_match_propagates() {
 
 #[test]
 fn div_cx66_throw_with_marker_overlay_textprop_narrow_unwind_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];
@@ -193,7 +184,6 @@ fn div_cx66_throw_with_marker_overlay_textprop_narrow_unwind_mega() {
 
 #[test]
 fn div_cx66_ignore_errors_returns_nil_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -211,7 +201,6 @@ fn div_cx66_ignore_errors_returns_nil_on_error() {
 
 #[test]
 fn div_cx66_handler_only_condition_case_with_no_body_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +218,6 @@ fn div_cx66_handler_only_condition_case_with_no_body_returns_nil() {
 
 #[test]
 fn div_cx66_deferred_errors_via_condition_case_after_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((+ 1 \"two\") (wrong-type-argument . number-or-marker-p) (wrong-type-argument . number-or-marker-p))""#
     ]];
@@ -247,7 +235,6 @@ fn div_cx66_deferred_errors_via_condition_case_after_eval() {
 
 #[test]
 fn div_cx66_quit_signal_handling_with_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:caught-quit (quit))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -264,7 +251,6 @@ fn div_cx66_quit_signal_handling_with_catch() {
 
 #[test]
 fn div_cx66_error_in_unwind_protect_body_after_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:cleanup error \"during cleanup\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -283,7 +269,6 @@ fn div_cx66_error_in_unwind_protect_body_after_throw() {
 
 #[test]
 fn div_cx66_error_during_printing_with_circular_ref_print_circle_off() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"#1=(1 2 3 . #1#)\" \"(1 2 3 1 2 . #2)\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -5,12 +5,9 @@
 //! skip non-cons elements, and differ by equality predicate.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_assoc_delete_all_removes_equal_keys_destructively() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((second (cons "keep" 2))
        (tail (list (cons "drop" 3) 'loose second (cons "drop" 4)))
@@ -31,8 +28,6 @@ fn oracle_prop_assoc_delete_all_removes_equal_keys_destructively() {
 
 #[test]
 fn oracle_prop_assoc_delete_all_custom_test_and_non_cons_elements() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((alist (list 'loose
                     (cons "alpha" 1)
@@ -53,8 +48,6 @@ fn oracle_prop_assoc_delete_all_custom_test_and_non_cons_elements() {
 
 #[test]
 fn oracle_assoc_delete_all_improper_alist_mutates_before_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((alist (cons (cons 'keep 1)
                    (cons (cons 'drop 2) 'tail))))
@@ -72,8 +65,6 @@ fn oracle_assoc_delete_all_improper_alist_mutates_before_error() {
 
 #[test]
 fn oracle_prop_assq_delete_all_uses_eq_not_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((key (list 'k))
        (equal-key (list 'k))
@@ -97,8 +88,6 @@ fn oracle_prop_assq_delete_all_uses_eq_not_equal() {
 
 #[test]
 fn oracle_prop_rassq_delete_all_removes_eq_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((value (list 'v))
        (equal-value (list 'v))
@@ -122,8 +111,6 @@ fn oracle_prop_rassq_delete_all_removes_eq_values() {
 
 #[test]
 fn oracle_rassq_delete_all_improper_alist_mutates_before_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((value (list 'v))
        (alist (cons (cons 'keep 'other)

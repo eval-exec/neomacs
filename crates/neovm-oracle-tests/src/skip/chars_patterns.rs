@@ -4,8 +4,6 @@
 //! characters skipped), skipping at buffer boundaries, and complex patterns
 //! like tokenizers and whitespace normalization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_skip_chars_patterns_charset_varieties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "aAbBcC123!@#xXyYzZ")
   (let ((results nil))
@@ -59,8 +55,6 @@ fn oracle_prop_skip_chars_patterns_charset_varieties() {
 
 #[test]
 fn oracle_prop_skip_chars_patterns_iso_character_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU syntax.c parses ISO C character classes in skip_chars via
     // re_wctype_parse, e.g. [:alpha:] and [:digit:], using the same syntax as
     // regexp bracket contents.
@@ -94,8 +88,6 @@ fn oracle_prop_skip_chars_patterns_iso_character_classes() {
 
 #[test]
 fn oracle_prop_skip_chars_patterns_lim_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "aaabbbcccdddeee")
   (let ((results nil))
@@ -139,8 +131,6 @@ fn oracle_prop_skip_chars_patterns_lim_parameter() {
 
 #[test]
 fn oracle_prop_skip_chars_patterns_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "   \t\t  hello world  \t\n")
   (let ((results nil))
@@ -183,8 +173,6 @@ fn oracle_prop_skip_chars_patterns_return_values() {
 
 #[test]
 fn oracle_prop_skip_chars_patterns_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; Forward at point-max
   (with-temp-buffer
@@ -232,8 +220,6 @@ fn oracle_prop_skip_chars_patterns_boundaries() {
 
 #[test]
 fn oracle_prop_skip_chars_patterns_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A complete expression tokenizer that handles identifiers, numbers,
     // string literals, operators, and whitespace
     let form = r#"(with-temp-buffer
@@ -288,8 +274,6 @@ fn oracle_prop_skip_chars_patterns_tokenizer() {
 
 #[test]
 fn oracle_prop_skip_chars_patterns_whitespace_normalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Normalize whitespace: collapse multiple spaces/tabs to single space,
     // trim leading/trailing whitespace from each line
     let form = r#"(with-temp-buffer
@@ -327,8 +311,6 @@ fn oracle_prop_skip_chars_patterns_whitespace_normalize() {
 
 #[test]
 fn oracle_prop_skip_chars_patterns_sexp_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find atom boundaries in a Lisp-like expression using skip-chars
     let form = r#"(with-temp-buffer
   (insert "(defun add (x y) (+ x y))")

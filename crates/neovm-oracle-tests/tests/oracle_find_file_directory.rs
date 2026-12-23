@@ -6,11 +6,9 @@
 //! #666; current main matches GNU, so this pins the contract.
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn find_file_noselect_on_a_directory_opens_dired_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let* ((dir (make-temp-file "neomacs-ff-dir-" t))
                   (link (concat dir "-link"))
@@ -57,7 +55,6 @@ fn find_file_noselect_on_a_directory_opens_dired_like_gnu() {
 #[cfg(unix)]
 #[test]
 fn insert_file_contents_directory_read_errors_do_not_complete_a_visit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(mapcar
  (lambda (operation)
@@ -101,7 +98,6 @@ fn insert_file_contents_directory_read_errors_do_not_complete_a_visit() {
 #[cfg(unix)]
 #[test]
 fn find_file_noselect_on_unreadable_directory_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(if (= (user-uid) 0)
     'root-skipped

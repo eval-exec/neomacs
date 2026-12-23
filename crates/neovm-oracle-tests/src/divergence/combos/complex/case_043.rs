@@ -2,11 +2,9 @@
 //! new interaction patterns + fresh subsystem edges.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx43_process_env_propagate_call_vs_make() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx43_process_env_propagate_call_vs_make() {
 
 #[test]
 fn div_cx43_set_buffer_multibyte_narrow_then_char_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Changing multibyteness in a narrowed buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -42,7 +39,6 @@ fn div_cx43_set_buffer_multibyte_narrow_then_char_after() {
 
 #[test]
 fn div_cx43_encode_region_vs_string_latin1_world() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((99 97 102 233 32 32) (99 97 102 4194281 32 32))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -59,7 +55,6 @@ fn div_cx43_encode_region_vs_string_latin1_world() {
 
 #[test]
 fn div_cx43_subword_kill_word_then_undo_then_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . user-error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +77,6 @@ fn div_cx43_subword_kill_word_then_undo_then_marker() {
 
 #[test]
 fn div_cx43_weak_hash_key_eviction_after_multiple_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +92,6 @@ fn div_cx43_weak_hash_key_eviction_after_multiple_gc() {
 
 #[test]
 fn div_cx43_timer_run_zero_delay_fires_immediately() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :immediate""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -113,7 +106,6 @@ fn div_cx43_timer_run_zero_delay_fires_immediately() {
 
 #[test]
 fn div_cx43_overlay_stack_priority_get_char_property_5_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK bold""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +129,6 @@ fn div_cx43_overlay_stack_priority_get_char_property_5_deep() {
 
 #[test]
 fn div_cx43_window_start_end_hscroll_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 1 61 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +149,6 @@ fn div_cx43_window_start_end_hscroll_combined() {
 
 #[test]
 fn div_cx43_json_read_complex_nested_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((users . [((name . \"café\") (tags . [\"a\" \"b\"])) ((name . \"世界\") (active . t))]) (count . 2))""#
     ]];
@@ -176,7 +166,6 @@ fn div_cx43_json_read_complex_nested_multibyte() {
 
 #[test]
 fn div_cx43_coding_system_get_decode_translate_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -191,7 +180,6 @@ fn div_cx43_coding_system_get_decode_translate_table() {
 
 #[test]
 fn div_cx43_cl_defmethod_static_instance_advice_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (cl-no-applicable-method neo-cx43-fn neo-cx43-cls)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -217,7 +205,6 @@ fn div_cx43_cl_defmethod_static_instance_advice_mega() {
 
 #[test]
 fn div_cx43_print_circle_shared_propertized_string_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -233,7 +220,6 @@ fn div_cx43_print_circle_shared_propertized_string_mega() {
 
 #[test]
 fn div_cx43_process_output_multibyte_narrowed_buffer_coding_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"HEAcafé世界DER\\n\" 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -266,7 +252,6 @@ fn div_cx43_process_output_multibyte_narrowed_buffer_coding_mega() {
 
 #[test]
 fn div_cx43_undo_marker_overlay_textprop_display_evaporate_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((t 4 6 (face bold)) t nil nil 1 nil 0 \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -293,7 +278,6 @@ fn div_cx43_undo_marker_overlay_textprop_display_evaporate_mega() {
 
 #[test]
 fn div_cx43_fill_paragraph_narrow_overlay_textprop_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"AAAABBBBCCCC\\nlong word h\" 0 3 (face bold)) (face bold) nil 11)""#
     ]];
@@ -315,7 +299,6 @@ fn div_cx43_fill_paragraph_narrow_overlay_textprop_mega() {
 
 #[test]
 fn div_cx43_read_from_string_error_recovery_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 (end))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -336,7 +319,6 @@ fn div_cx43_read_from_string_error_recovery_mega() {
 
 #[test]
 fn div_cx43_superword_backward_kill_word() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"rest \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -355,7 +337,6 @@ fn div_cx43_superword_backward_kill_word() {
 
 #[test]
 fn div_cx43_subword_mark_word_forward_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -374,7 +355,6 @@ fn div_cx43_subword_mark_word_forward_multiple() {
 
 #[test]
 fn div_cx43_hash_table_rehash_stress_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (50 625 2401 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

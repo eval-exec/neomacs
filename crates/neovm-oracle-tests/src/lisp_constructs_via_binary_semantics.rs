@@ -2,14 +2,12 @@
 //! Uses eval_oracle_and_neovm to test defun, push/pop,
 //! dotimes/dolist, with-temp-buffer, setq-default, add-hook/run-hooks.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 // --- defun ---
 
 #[test]
 fn oracle_defun_and_funcall_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -24,7 +22,6 @@ fn oracle_defun_and_funcall_via_binary() {
 
 #[test]
 fn oracle_push_pop_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (b (a))""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -42,7 +39,6 @@ fn oracle_push_pop_via_binary() {
 
 #[test]
 fn oracle_dotimes_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 10""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -58,7 +54,6 @@ fn oracle_dotimes_via_binary() {
 
 #[test]
 fn oracle_dolist_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (a b c)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -74,7 +69,6 @@ fn oracle_dolist_via_binary() {
 
 #[test]
 fn oracle_with_temp_buffer_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -90,7 +84,6 @@ fn oracle_with_temp_buffer_via_binary() {
 
 #[test]
 fn oracle_setq_default_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 999""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -105,7 +98,6 @@ fn oracle_setq_default_via_binary() {
 
 #[test]
 fn oracle_add_hook_and_run_hooks_via_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (ran)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn

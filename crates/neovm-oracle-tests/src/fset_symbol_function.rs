@@ -1,13 +1,9 @@
 //! Oracle parity tests for `fset`, `symbol-function`, `fboundp`, `fmakunbound`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_fset_and_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--test-fset-fn (lambda (x) (+ x 1)))
                   (unwind-protect
@@ -20,8 +16,6 @@ fn oracle_prop_fset_and_funcall() {
 
 #[test]
 fn oracle_prop_symbol_function_retrieves_definition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--test-sf-fn (lambda (x) (* x 2)))
                   (unwind-protect
@@ -34,8 +28,6 @@ fn oracle_prop_symbol_function_retrieves_definition() {
 
 #[test]
 fn oracle_prop_fboundp_true() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--test-fbp-fn (lambda () 'hi))
                   (unwind-protect
@@ -48,8 +40,6 @@ fn oracle_prop_fboundp_true() {
 
 #[test]
 fn oracle_prop_fboundp_false() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(fboundp 'neovm--surely-unbound-symbol-xyz)",
@@ -60,8 +50,6 @@ fn oracle_prop_fboundp_false() {
 
 #[test]
 fn oracle_prop_fmakunbound_makes_unbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--test-fmub-fn (lambda () 42))
                   (fmakunbound 'neovm--test-fmub-fn)
@@ -73,8 +61,6 @@ fn oracle_prop_fmakunbound_makes_unbound() {
 
 #[test]
 fn oracle_prop_fset_overwrite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (fset 'neovm--test-fow-fn (lambda (x) (+ x 1)))
                   (unwind-protect
@@ -90,8 +76,6 @@ fn oracle_prop_fset_overwrite() {
 
 #[test]
 fn oracle_prop_symbol_function_on_unbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(condition-case err
                   (symbol-function 'neovm--definitely-unbound-xyz)
                   (void-function (car err)))";
@@ -107,8 +91,6 @@ fn oracle_prop_symbol_function_on_unbound() {
 
 #[test]
 fn oracle_prop_fset_with_builtin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Assign a built-in function to a new symbol
     let form = "(progn
                   (fset 'neovm--test-alias (symbol-function '+))
@@ -122,8 +104,6 @@ fn oracle_prop_fset_with_builtin() {
 
 #[test]
 fn oracle_prop_indirect_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Function aliasing via fset to a symbol
     let form = "(progn
                   (fset 'neovm--test-orig (lambda (x) (+ x 100)))
@@ -138,8 +118,6 @@ fn oracle_prop_indirect_function() {
 
 #[test]
 fn oracle_indirect_function_follows_long_function_alias_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/data.c:indirect_function follows SYMBOLP function-cell
     // indirections until a non-symbol or nil is reached; it has no 128-hop
     // semantic cutoff.

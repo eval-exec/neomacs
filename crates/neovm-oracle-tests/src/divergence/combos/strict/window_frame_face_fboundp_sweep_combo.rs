@@ -2,11 +2,8 @@
 //! Any nil-in-Neomacs/t-in-GNU is a missing-function bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_config_state_fboundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (fboundp 'current-window-configuration)
       (fboundp 'set-window-configuration)
@@ -37,7 +34,6 @@ fn div_v8_window_config_state_fboundp_sweep() {
 
 #[test]
 fn div_v8_frame_terminal_fboundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (fboundp 'make-frame)
       (fboundp 'select-frame)
@@ -66,7 +62,6 @@ fn div_v8_frame_terminal_fboundp_sweep() {
 
 #[test]
 fn div_v8_face_color_fboundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (fboundp 'make-face)
       (fboundp 'facep)

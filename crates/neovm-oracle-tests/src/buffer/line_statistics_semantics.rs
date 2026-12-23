@@ -5,12 +5,9 @@
 //! in CRLF text is counted as part of the line.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_buffer_line_statistics_counts_raw_crlf_bytes_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((b (get-buffer-create " *bls-oracle*")))
   (with-current-buffer b

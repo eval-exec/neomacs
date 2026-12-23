@@ -2,8 +2,6 @@
 //! mixed numeric specs, width/padding, precision, %c with Unicode,
 //! %S vs %s on structures, multi-line output, pretty printers, log builders.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_format_all_numeric_specs_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Combine every numeric format spec in a single format call
     let form = r####"(format "dec:%d oct:%o hex:%x HEX:%X float:%f sci:%e gen:%g"
                           255 255 255 255 3.14159 12345.6789 0.00042)"####;
@@ -48,8 +44,6 @@ fn oracle_prop_format_all_numeric_specs_mixed() {
 
 #[test]
 fn oracle_prop_format_width_and_padding_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"[        42]\"""#]];
     // Right-aligned integer with width
     crate::common::assert_oracle_parity_expect(r#"(format "[%10d]" 42)"#, expect);
@@ -95,8 +89,6 @@ fn oracle_prop_format_width_and_padding_combinations() {
 
 #[test]
 fn oracle_prop_format_float_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"3.14\"""#]];
     // Basic precision
     crate::common::assert_oracle_parity_expect(r#"(format "%.2f" 3.14159265)"#, expect);
@@ -142,8 +134,6 @@ fn oracle_prop_format_float_precision() {
 
 #[test]
 fn oracle_prop_format_char_codes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \" \"""#]];
     // ASCII printable range
     crate::common::assert_oracle_parity_expect(r#"(format "%c" 32)"#, expect);
@@ -183,8 +173,6 @@ fn oracle_prop_format_char_codes() {
 
 #[test]
 fn oracle_prop_format_S_vs_s_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"s=[hello] S=[\\\"hello\\\"]\"""#]];
     // String quoting difference
     crate::common::assert_oracle_parity_expect(
@@ -237,8 +225,6 @@ fn oracle_prop_format_S_vs_s_complex() {
 
 #[test]
 fn oracle_prop_format_multiline_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a table row by row
     let form = r####"(let ((rows '(("Alice" 30 95.5)
                                  ("Bob" 25 87.3)
@@ -280,8 +266,6 @@ fn oracle_prop_format_multiline_table() {
 
 #[test]
 fn oracle_prop_format_pretty_printer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive pretty-printer that uses format to produce indented output
     let form = r####"(progn
   (fset 'neovm--test-pp
@@ -338,8 +322,6 @@ fn oracle_prop_format_pretty_printer() {
 
 #[test]
 fn oracle_prop_format_log_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Log system that formats messages with level, timestamp-like counter, context
     let form = r####"(let ((log-entries nil)
                         (log-counter 0)

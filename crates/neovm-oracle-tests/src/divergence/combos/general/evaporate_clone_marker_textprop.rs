@@ -2,12 +2,9 @@
 //! Tests complex evaporate+clone interactions with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_evaporate_clone_marker_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -48,8 +45,6 @@ fn combo_evaporate_clone_marker_textprop_undo() {
 
 #[test]
 fn combo_evaporate_clone_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -90,8 +85,6 @@ fn combo_evaporate_clone_narrow_undo() {
 
 #[test]
 fn combo_evaporate_clone_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -131,8 +124,6 @@ fn combo_evaporate_clone_multi_overlay_undo() {
 
 #[test]
 fn combo_evaporate_clone_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -174,8 +165,6 @@ fn combo_evaporate_clone_replace_undo() {
 
 #[test]
 fn combo_evaporate_clone_buflocal_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

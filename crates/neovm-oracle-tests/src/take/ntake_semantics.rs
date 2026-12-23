@@ -5,12 +5,9 @@
 //! the original list for positive N, or nil for N <= 0.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_take_fresh_prefix_and_large_n_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((lst (list 'a 'b 'c))
        (small (take 2 lst))
@@ -33,8 +30,6 @@ fn oracle_take_fresh_prefix_and_large_n_copy() {
 
 #[test]
 fn oracle_take_negative_zero_type_and_improper_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (take -1 '(a b c))
@@ -61,8 +56,6 @@ fn oracle_take_negative_zero_type_and_improper_errors() {
 
 #[test]
 fn oracle_ntake_destructive_identity_and_large_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((lst (list 1 2 3 4))
        (first lst)
@@ -83,8 +76,6 @@ fn oracle_ntake_destructive_identity_and_large_n() {
 
 #[test]
 fn oracle_ntake_negative_zero_and_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((lst (list 'a 'b 'c)))
   (list

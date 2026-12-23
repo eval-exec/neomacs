@@ -1,10 +1,8 @@
 /// Batch 456: signal/error/warning/debug deep probes.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx456_signal_complex_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error (\"complex\" data (1 2 3) . \"tail\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -16,7 +14,6 @@ fn div_cx456_signal_complex_data() {
 
 #[test]
 fn div_cx456_error_message_string_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Wrong number of arguments: car, 2\" \"Wrong type argument: number-or-marker-p, \\\"a\\\"\" \"Symbol’s value as variable is void: x\" \"Args out of range: [1], 5\")""#
     ]];
@@ -31,7 +28,6 @@ fn div_cx456_error_message_string_various() {
 
 #[test]
 fn div_cx456_define_error_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((neo-cx456-p error) (neo-cx456-c neo-cx456-p error) (error . test))""#
     ]];
@@ -51,7 +47,6 @@ fn div_cx456_define_error_chain() {
 
 #[test]
 fn div_cx456_warning_suppress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'warnings)
@@ -65,7 +60,6 @@ fn div_cx456_warning_suppress() {
 
 #[test]
 fn div_cx456_condition_case_success_failure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable val)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case :success val (progn (+ 1 2) "ok") (:success val))
@@ -78,7 +72,6 @@ fn div_cx456_condition_case_success_failure() {
 
 #[test]
 fn div_cx456_backtrace_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((bt (condition-case e (let ((f (lambda () (error "test")))) (funcall f)) (error (backtrace-frames)))))
@@ -89,7 +82,6 @@ fn div_cx456_backtrace_full() {
 
 #[test]
 fn div_cx456_debug_on_signal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (void-function void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case e (debug-on-signal 'error) (error (car e)))
@@ -100,7 +92,6 @@ fn div_cx456_debug_on_signal() {
 
 #[test]
 fn div_cx456_with_temp_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-message "temp msg"
@@ -111,7 +102,6 @@ fn div_cx456_with_temp_message() {
 
 #[test]
 fn div_cx456_inhibit_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((inhibit-message t))
@@ -123,7 +113,6 @@ fn div_cx456_inhibit_message() {
 
 #[test]
 fn div_cx456_define_widget_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK neo-cx456-widget""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'wid-edit)
@@ -135,7 +124,6 @@ fn div_cx456_define_widget_basic() {
 
 #[test]
 fn div_cx456_custom_type_validate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((funcall #'(closure (t) nil \"default\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -147,7 +135,6 @@ fn div_cx456_custom_type_validate() {
 
 #[test]
 fn div_cx456_error_conditions_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((wrong-number-of-arguments error) (wrong-type-argument error) (args-out-of-range error))""#
     ]];
@@ -161,7 +148,6 @@ fn div_cx456_error_conditions_deep() {
 
 #[test]
 fn div_cx456_debugger_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (fboundp 'debug)
@@ -173,7 +159,6 @@ fn div_cx456_debugger_basic() {
 
 #[test]
 fn div_cx456_top_level_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (fboundp 'top-level)
@@ -185,7 +170,6 @@ fn div_cx456_top_level_exit() {
 
 #[test]
 fn div_cx456_condition_case_unless_debug() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK wrong-type-argument""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case-unless-debug e

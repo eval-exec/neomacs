@@ -3,11 +3,10 @@
 //! debug-on-signal deliberately remains observable. These expected values
 //! were printed by the attested pinned GNU oracle (safe-hook-barrier/probes.log).
 
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn safe_hook_barrier_blocks_outer_handler_bind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity_expect(
         r#"(progn
 (setq probe-events nil)
@@ -24,7 +23,6 @@ fn safe_hook_barrier_blocks_outer_handler_bind() {
 
 #[test]
 fn safe_hook_removal_watcher_error_escapes_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity_expect(
         r#"(progn
 (setq probe-events nil)

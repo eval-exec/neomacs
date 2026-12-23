@@ -2,8 +2,6 @@
 //! longest increasing subsequence, balanced parentheses, Huffman encoding,
 //! and shortest path.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_algo_challenge_nqueens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count the number of solutions to the N-Queens problem for N=4 and N=5.
     // Uses a vector to represent queen placement (queens[row] = col).
     let form = r#"(progn
@@ -55,8 +51,6 @@ fn oracle_prop_algo_challenge_nqueens() {
 
 #[test]
 fn oracle_prop_algo_challenge_knapsack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((weights [2 3 4 5])
                         (values  [3 4 5 6])
                         (capacity 8))
@@ -98,8 +92,6 @@ fn oracle_prop_algo_challenge_knapsack() {
 
 #[test]
 fn oracle_prop_algo_challenge_lis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((arr [10 9 2 5 3 7 101 18 4 6 8]))
                    (let* ((n (length arr))
                           (dp (make-vector n 1))
@@ -138,8 +130,6 @@ fn oracle_prop_algo_challenge_lis() {
 
 #[test]
 fn oracle_prop_algo_challenge_balanced_parens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate all balanced parentheses strings for n pairs,
     // verify count matches the Catalan number.
     let form = r#"(progn
@@ -203,8 +193,6 @@ fn oracle_prop_algo_challenge_balanced_parens() {
 
 #[test]
 fn oracle_prop_algo_challenge_huffman() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a Huffman tree from character frequencies and extract codes.
     // Priority queue via sorted insertion into a list.
     let form = r#"(progn
@@ -268,8 +256,6 @@ fn oracle_prop_algo_challenge_huffman() {
 
 #[test]
 fn oracle_prop_algo_challenge_shortest_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dijkstra's algorithm using alists for adjacency and a sorted
     // priority queue.
     let form = r#"(progn
@@ -330,8 +316,6 @@ fn oracle_prop_algo_challenge_shortest_path() {
 
 #[test]
 fn oracle_prop_algo_challenge_topological_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((edges '((A . B) (A . C) (B . D) (C . D) (D . E) (B . E))))
       ;; Build adjacency list and in-degree count
       (let ((adj nil) (in-deg nil) (nodes nil))

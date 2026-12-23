@@ -3,11 +3,9 @@
 //! nested quotes, comment styles, and per-mode syntax tables.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx77_syntax_class_of_chars_in_default_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((97 119) (65 119) (48 119) (95 95) (45 95) (32 32) (9 32) (40 40) (41 41) (34 34) (59 60) (46 95) (44 39) (39 39) (92 92) (35 39) (36 95) (37 95) (38 95) (42 95) (43 95) (60 95) (62 95) (64 95) (47 95) (124 95) (126 95))""#
     ]];
@@ -22,7 +20,6 @@ fn div_cx77_syntax_class_of_chars_in_default_table() {
 
 #[test]
 fn div_cx77_modify_syntax_entry_locally_in_temp_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 95 46 119)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx77_modify_syntax_entry_locally_in_temp_buffer() {
 
 #[test]
 fn div_cx77_scan_sexps_paren_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (27 35 27 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx77_scan_sexps_paren_matching() {
 
 #[test]
 fn div_cx77_forward_comment_across_line_and_block_comments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 8 8 59)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +77,6 @@ fn div_cx77_forward_comment_across_line_and_block_comments() {
 
 #[test]
 fn div_cx77_parse_partial_sexp_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 1 8 nil nil nil 0 nil nil (1) nil) (1 1 17 nil nil nil 0 nil nil (1) nil) (4 37 38 nil nil nil 0 nil nil (1 31 36 37) nil) (3 58 59 nil nil nil 0 nil nil (1 31 58) nil) (1 1 8 nil nil nil 0 nil nil (1) nil) (1 1 17 nil nil nil 1 nil nil (1) nil))""#
     ]];
@@ -103,7 +97,6 @@ fn div_cx77_parse_partial_sexp_state_machine() {
 
 #[test]
 fn div_cx77_comment_styles_default_semicolon_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 31 105)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +113,6 @@ fn div_cx77_comment_styles_default_semicolon_block() {
 
 #[test]
 fn div_cx77_syntax_of_quote_and_string_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 34 34 34 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_cx77_syntax_of_quote_and_string_chars() {
 
 #[test]
 fn div_cx77_syntax_table_make_and_modify_per_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 95)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -166,7 +157,6 @@ fn div_cx77_syntax_table_make_and_modify_per_buffer() {
 
 #[test]
 fn div_cx77_matching_paren_jump() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (36 14 36)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -186,7 +176,6 @@ fn div_cx77_matching_paren_jump() {
 
 #[test]
 fn div_cx77_word_motion_under_custom_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (15 31 16 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -209,7 +198,6 @@ fn div_cx77_word_motion_under_custom_syntax() {
 
 #[test]
 fn div_cx77_syntax_describe_and_class_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -230,7 +218,6 @@ fn div_cx77_syntax_describe_and_class_table() {
 
 #[test]
 fn div_cx77_syntax_table_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];

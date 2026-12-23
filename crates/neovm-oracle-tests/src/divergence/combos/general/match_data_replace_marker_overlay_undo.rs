@@ -8,12 +8,9 @@
 //! data is global state that must be preserved across callbacks.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_match_data_preserved_across_let_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (search-failed \"\\\\([a-z]+\\\\):\\\\([0-9]+\\\\)\")""#]];
     // match-data must survive let-binding of dynamic variables.
@@ -38,8 +35,6 @@ fn combo_match_data_preserved_across_let_binding() {
 
 #[test]
 fn combo_match_data_preserved_across_re_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (search-failed \"\\\\([a-z]+\\\\):\\\\([0-9]+\\\\)\")""#]];
     // Outer match data preserved when inner re-search fails.
@@ -60,8 +55,6 @@ fn combo_match_data_preserved_across_re_search() {
 
 #[test]
 fn combo_replace_match_marker_overlay_undo_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((#(\"hello UNIVERSE hello UNIVERSE hello\" 0 5 (word hello1) 15 20 (word hello2)) 7 22 1 15 16 31 nil hello2) (#(\"hello WORLD hello WORLD hello\" 0 5 (word hello1) 6 11 (word world1) 12 17 (word hello2) 18 23 (word world2)) 7 24 1 12 13 25 world1 world2))""#
     ]];
@@ -105,8 +98,6 @@ fn combo_replace_match_marker_overlay_undo_chain() {
 
 #[test]
 fn combo_replace_match_shorter_markers_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((#(\"AAA-X-BBB-X-CCC\" 0 3 (sect a) 6 9 (sect b) 12 15 (sect c)) 4 10 12 5 11 nil nil) (#(\"AAA-XXXXXXX-BBB-XXXXXXX-CCC\" 0 3 (sect a) 4 11 (sect x1) 12 15 (sect b) 16 23 (sect x2) 24 27 (sect c)) 4 16 17 5 17 nil x1))""#
     ]];
@@ -150,8 +141,6 @@ fn combo_replace_match_shorter_markers_textprop_undo() {
 
 #[test]
 fn combo_match_data_with_group_replacement_and_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 31 40)""#]];
     // Group capture + backreference replacement in narrowed buffer.
     crate::common::assert_oracle_parity_expect(
@@ -189,8 +178,6 @@ fn combo_match_data_with_group_replacement_and_narrow() {
 
 #[test]
 fn combo_match_data_replace_loop_with_overlay_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"XX XX XX XX XX XX\" ((1 3 \"AA\") (4 7 \"CC\") (9 10 \"EE\"))) (\"AA BB CC DD EE FF\" ((7 10 \"EE\"))))""#
     ]];

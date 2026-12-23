@@ -7,11 +7,10 @@
 //! org-timer-set-timer, org-cycle with org-cycle-level,
 //! and org-macro with org-macro-replace-all on region.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo70_publish_multi_project() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:project-keys (\"web\" \"pdf\" \"all\") :has-components nil)""#
     ]];
@@ -34,7 +33,6 @@ fn combo70_publish_multi_project() {
 
 #[test]
 fn combo70_babel_var_multi_named_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((10 30))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -56,7 +54,6 @@ fn combo70_babel_var_multi_named_tables() {
 
 #[test]
 fn combo70_agenda_get_progress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:get-progress-fbound t) (:after-stats \"* TODO Task [66%]\\n- [X] a\\n- [ ] b\\n- [X] c\\n\") (:checked 0))""#
     ]];
@@ -81,7 +78,6 @@ fn combo70_agenda_get_progress() {
 
 #[test]
 fn combo70_babel_session_sh() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"ob-sh\")""#
     ]];
@@ -109,7 +105,6 @@ fn combo70_babel_session_sh() {
 
 #[test]
 fn combo70_element_interpret_individual_links() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"[[https:example.com]]\" \"[[notes.org]]\" \"[[#target]]\")""#
     ]];
@@ -139,7 +134,6 @@ fn combo70_element_interpret_individual_links() {
 
 #[test]
 fn combo70_timer_set_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:set-timer-fbound t :timer-start-fbound t :timer-stop-fbound t :timer-countdown-fbound t)""#
     ]];
@@ -158,7 +152,6 @@ fn combo70_timer_set_timer() {
 
 #[test]
 fn combo70_org_cycle_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:cycle-level-fbound t) (:after-shifttab nil) (:after-show 4))""#
     ]];
@@ -185,7 +178,6 @@ fn combo70_org_cycle_level() {
 
 #[test]
 fn combo70_macro_replace_all_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:replace-error t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -206,7 +198,6 @@ fn combo70_macro_replace_all_region() {
 
 #[test]
 fn combo70_org_export_info_for_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:backend nil :translate-alist-bound nil :export-options nil)""#
     ]];
@@ -228,7 +219,6 @@ fn combo70_org_export_info_for_data() {
 
 #[test]
 fn combo70_org_element_at_point_no_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:h1-at headline) (:sub-at headline) (:no-ctx-fbound t) (:eob-narrow-at headline) (:eob-at headline))""#
     ]];

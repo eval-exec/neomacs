@@ -8,11 +8,9 @@
 //! completion face default attributes, and minibuffer-message.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_mfp_all_completions_string_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((face completions-common-part) (face completions-first-difference) nil)""#
     ]];
@@ -31,7 +29,6 @@ fn div_mfp_all_completions_string_properties() {
 
 #[test]
 fn div_mfp_all_completions_base_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"apple\" 0 1 (face (completions-common-part completions-first-difference))) #(\"apricot\" 0 1 (face (completions-common-part completions-first-difference))) . 0)""#
     ]];
@@ -46,7 +43,6 @@ fn div_mfp_all_completions_base_size() {
 
 #[test]
 fn div_mfp_insert_strings_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"apple\\napricot\" (completion--string \"apple\" cursor-face completions-highlight mouse-face highlight))""#
     ]];
@@ -65,7 +61,6 @@ fn div_mfp_insert_strings_properties() {
 
 #[test]
 fn div_mfp_completion_face_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] unspecified unspecified)""#
     ]];
@@ -84,7 +79,6 @@ fn div_mfp_completion_face_attributes() {
 
 #[test]
 fn div_mfp_format_prompt_no_inline_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil \"Prompt (default d): \")""#]];
     // The prompt face is applied at display time via minibuffer-prompt-properties,
     // not stored on the format-prompt string itself.
@@ -102,7 +96,6 @@ fn div_mfp_format_prompt_no_inline_face() {
 
 #[test]
 fn div_mfp_minibuffer_message_no_active() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"msg x\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +107,6 @@ fn div_mfp_minibuffer_message_no_active() {
 
 #[test]
 fn div_mfp_display_completion_list_error_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""3 possible completions:\napple\napricot\nbananaOK (errored . wrong-type-argument)""#
     ]];

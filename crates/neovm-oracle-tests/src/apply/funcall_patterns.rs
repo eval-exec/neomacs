@@ -3,8 +3,6 @@
 //! variable-length arg lists, funcall in loops, apply with lambda,
 //! partial application, compose functions, memoize pattern.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_apply_funcall_spread_and_varargs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-spread-apply
     (lambda (f fixed-args var-args)
@@ -63,8 +59,6 @@ fn oracle_prop_apply_funcall_spread_and_varargs() {
 
 #[test]
 fn oracle_prop_apply_funcall_computed_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-dispatch
     (lambda (op-name)
@@ -139,8 +133,6 @@ fn oracle_prop_apply_funcall_computed_function() {
 
 #[test]
 fn oracle_prop_apply_funcall_in_loops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-fold-left
     (lambda (fn init lst)
@@ -224,8 +216,6 @@ fn oracle_prop_apply_funcall_in_loops() {
 
 #[test]
 fn oracle_prop_apply_funcall_lambda_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-make-adder
     (lambda (n)
@@ -301,8 +291,6 @@ fn oracle_prop_apply_funcall_lambda_closures() {
 
 #[test]
 fn oracle_prop_apply_funcall_partial_curry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-partial
     (lambda (f &rest bound-args)
@@ -386,8 +374,6 @@ fn oracle_prop_apply_funcall_partial_curry() {
 
 #[test]
 fn oracle_prop_apply_funcall_compose_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-compose
     (lambda (&rest fns)
@@ -470,8 +456,6 @@ fn oracle_prop_apply_funcall_compose_patterns() {
 
 #[test]
 fn oracle_prop_apply_funcall_memoize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-memoize
     (lambda (f)
@@ -557,8 +541,6 @@ fn oracle_prop_apply_funcall_memoize() {
 
 #[test]
 fn oracle_prop_apply_funcall_trampoline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-trampoline
     (lambda (thunk)

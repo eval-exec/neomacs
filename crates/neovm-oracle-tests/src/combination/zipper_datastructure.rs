@@ -5,8 +5,6 @@
 //! movement, insertion, deletion, modification, tree zipper navigation,
 //! and buffer-like editing simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_zipper_list_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; List zipper: (left-reversed focus right)
   ;; left-reversed is the elements to the left, in reverse order
@@ -122,8 +118,6 @@ fn oracle_prop_zipper_list_navigation() {
 
 #[test]
 fn oracle_prop_zipper_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--zid-from-list
     (lambda (lst)
@@ -229,8 +223,6 @@ fn oracle_prop_zipper_insert_delete() {
 
 #[test]
 fn oracle_prop_zipper_modify_focus() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--zmf-from-list
     (lambda (lst)
@@ -320,8 +312,6 @@ fn oracle_prop_zipper_modify_focus() {
 
 #[test]
 fn oracle_prop_zipper_tree_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tree zipper for trees of form (value children...)
     // Context is a list of (parent-value left-siblings right-siblings parent-context)
     let form = r#"(progn
@@ -469,8 +459,6 @@ fn oracle_prop_zipper_tree_navigation() {
 
 #[test]
 fn oracle_prop_zipper_buffer_editing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a text buffer as a zipper of characters.
     // Left is reversed chars before cursor, right is chars after cursor.
     let form = r#"(progn
@@ -598,8 +586,6 @@ fn oracle_prop_zipper_buffer_editing() {
 
 #[test]
 fn oracle_prop_zipper_undo_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Combine zipper with an undo stack: each operation pushes old state
     let form = r#"(progn
   ;; Undo-capable list zipper: (zipper-state . undo-stack)

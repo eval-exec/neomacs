@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` yank text-property helpers.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_remove_yank_excluded_properties_runs_handlers_then_removes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:remove-yank-excluded-properties runs every configured
     // handler over each run of its property before it removes excluded
     // properties.  A `t' exclusion clears all text properties in the region.
@@ -53,8 +51,6 @@ fn oracle_prop_gnu_remove_yank_excluded_properties_runs_handlers_then_removes() 
 
 #[test]
 fn oracle_insert_buffer_substring_as_yank_processes_inserted_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((src (generate-new-buffer " *neomacs-oracle-yank-src*")))
   (unwind-protect
@@ -91,8 +87,6 @@ fn oracle_insert_buffer_substring_as_yank_processes_inserted_properties() {
 
 #[test]
 fn oracle_yank_property_handlers_match_gnu_merge_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((font-lock-case
        (with-temp-buffer

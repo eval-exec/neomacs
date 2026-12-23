@@ -13,7 +13,6 @@ use crate::common;
 #[path = "../src/tty_test_terminal.rs"]
 mod tty_test_terminal;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 use tty_test_terminal::TestTerminal;
 
 const TRACE_SUPPORT: &str = r##"
@@ -61,7 +60,6 @@ const EXACT_TTY_BUFFER_SETUP: &str = r##"
 /// redisplay is explicitly enabled and a non-basic face reaches a glyph.
 #[test]
 fn tty_face_lifecycle_initial_batch_frame_uses_dummy_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = format!(
         r##"(progn {TRACE_SUPPORT}
   (advice-add 'tty-color-desc :around #'fc-desc)
@@ -99,7 +97,6 @@ fn tty_face_lifecycle_initial_batch_frame_uses_dummy_faces() {
 /// clear-face-cache does (xfaces.c:794-802; tty-colors.el:789-819).
 #[test]
 fn tty_face_lifecycle_creation_redisplay_demand_and_invalidation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT}
@@ -181,7 +178,6 @@ fn tty_face_lifecycle_creation_redisplay_demand_and_invalidation() {
 /// basic face.  GNU does not memoize tty-color-desc once per distinct string.
 #[test]
 fn tty_face_lifecycle_repeated_colors_preserve_callback_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT}
@@ -220,7 +216,6 @@ fn tty_face_lifecycle_repeated_colors_preserve_callback_order() {
 /// changed weight realizes the same foreground string again (xfaces.c:5084-5091).
 #[test]
 fn tty_face_lifecycle_failed_color_retry_and_complete_anonymous_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT}
@@ -295,7 +290,6 @@ fn tty_face_lifecycle_failed_color_retry_and_complete_anonymous_attributes() {
 /// color callbacks can themselves redisplay (xfaces.c:6104-6112).
 #[test]
 fn tty_face_lifecycle_default_color_callback_inhibits_recursive_redisplay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT} {EXACT_BASIC_FACE_SETUP} {EXACT_TTY_BUFFER_SETUP}
@@ -336,7 +330,6 @@ fn tty_face_lifecycle_default_color_callback_inhibits_recursive_redisplay() {
 /// (xfaces.c:3098-3105, xdisp.c:3265-3280).
 #[test]
 fn tty_face_lifecycle_callback_mutation_refreshes_displayed_face_source() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT} {EXACT_BASIC_FACE_SETUP} {EXACT_TTY_BUFFER_SETUP}
@@ -378,7 +371,6 @@ fn tty_face_lifecycle_callback_mutation_refreshes_displayed_face_source() {
 /// requires color lookup (xfaces.c:6770-6778).
 #[test]
 fn tty_face_lifecycle_status_line_faces_and_underline_foreground_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT} {EXACT_BASIC_FACE_SETUP} {EXACT_TTY_BUFFER_SETUP}
@@ -430,7 +422,6 @@ fn tty_face_lifecycle_status_line_faces_and_underline_foreground_symbol() {
 /// foreground/background parameter changes (xfaces.c:1093,3888-3910).
 #[test]
 fn tty_face_lifecycle_frame_parameter_color_callback_errors_propagate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT} {EXACT_BASIC_FACE_SETUP} {EXACT_TTY_BUFFER_SETUP}
@@ -478,7 +469,6 @@ fn tty_face_lifecycle_frame_parameter_color_callback_errors_propagate() {
 /// ordered plist remains part of the realized-face cache key.
 #[test]
 fn tty_face_lifecycle_ordered_underline_operations_precede_foreground_background() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT} {EXACT_BASIC_FACE_SETUP} {EXACT_TTY_BUFFER_SETUP}
@@ -528,7 +518,6 @@ fn tty_face_lifecycle_ordered_underline_operations_precede_foreground_background
 /// base attributes underneath a non-basic string face property.
 #[test]
 fn tty_face_lifecycle_tab_line_basic_roles_and_nonbasic_format_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT} {EXACT_BASIC_FACE_SETUP} {EXACT_TTY_BUFFER_SETUP}
@@ -585,7 +574,6 @@ fn tty_face_lifecycle_tab_line_basic_roles_and_nonbasic_format_face() {
 /// selecting B hides A and isolates which frame redisplay can realize.
 #[test]
 fn tty_face_lifecycle_frame_local_changes_preserve_other_frame_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT} {EXACT_BASIC_FACE_SETUP}
@@ -703,7 +691,6 @@ fn tty_face_lifecycle_frame_local_changes_preserve_other_frame_cache() {
 /// (4396-4410), and their frame-local invalidation reaches the next redisplay.
 #[test]
 fn tty_face_lifecycle_global_default_merge_forces_cached_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r##"(progn {TRACE_SUPPORT} {EXACT_BASIC_FACE_SETUP}
@@ -779,7 +766,6 @@ fn tty_face_lifecycle_global_default_merge_forces_cached_default() {
 /// Reset sentinels still reach the separate ASET arm.
 #[test]
 fn tty_new_frame_font_defaults_validate_without_storing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = r##"(progn
   (select-frame (make-terminal-frame

@@ -7,7 +7,6 @@
 //! normalize with gaps, and macro expansion in deep nesting.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Property inheritance: #+PROPERTY: keyword → drawer → inherited chain
@@ -15,7 +14,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_property_keyword_drawer_inherit_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:leaf-inherit \"from-root\") (:leaf-inherit-select nil) (:leaf-root-local \"root-local-value\") (:middle-shared \"overridden-shared\") (:middle-inherit \"from-root\") (:leaf-global nil) (:leaf-standard-props 1) (:leaf-prop-keys (\"CATEGORY\")))""#
     ]];
@@ -63,7 +61,6 @@ fn strict_property_keyword_drawer_inherit_chain() {
 
 #[test]
 fn strict_export_env_mutate_reread() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:title1 (#(\"Initial Title\" 0 13 (:parent (#(\"Initial Title\" 0 13 (:parent #5))))))) (:author1 (#(\"Alice\" 0 5 (:parent (#(\"Alice\" 0 5 (:parent #5))))))) (:title2 (#(\"Changed Title\" 0 13 (:parent (#(\"Changed Title\" 0 13 (:parent #5))))))) (:author2 (#(\"Alice\" 0 5 (:parent (#(\"Alice\" 0 5 (:parent #5))))))) (:subtitle3 nil) (:title3 (#(\"Changed Title\" 0 13 (:parent (#(\"Changed Title\" 0 13 (:parent #5))))))) (:author4 nil) (:title4 (#(\"Changed Title\" 0 13 (:parent (#(\"Changed Title\" 0 13 (:parent #5))))))))""#
     ]];
@@ -115,7 +112,6 @@ fn strict_export_env_mutate_reread() {
 
 #[test]
 fn strict_element_cache_coherence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:parse1-type org-data) (:parse1-headlines 3) (:parse2-headlines 3) (:parse2-raw (\"A\" \"B\" \"C\")) (:parse1-still-has-3 5) (:parse3-headlines 3) (:parse3-raw (\"A\" \"B\" \"C\")) (:at-point-type headline) (:at-x-type headline))""#
     ]];
@@ -173,7 +169,6 @@ fn strict_element_cache_coherence() {
 
 #[test]
 fn strict_table_formula_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:before \"| Item | Qty | Price | Total |\\n|-------+-----+-------+-------|\\n| A     |   2 |    10 |       |\\n| B     |   1 |    25 |       |\\n| C     |   4 |     8 |       |\\n#+TBLFM: @>$2=vsum(@2$2..@-1$2)::$4=$2*$3\\n\") (:after-recalc \"| Item | Qty | Price | Total |\\n|------+-----+-------+-------|\\n| A    |   2 |    10 |    20 |\\n| B    |   1 |    25 |    25 |\\n| C    |   3 |     8 |    32 |\\n#+TBLFM: @>$2=vsum(@2$2..@-1$2)::$4=$2*$3\\n\") (:cell-A-total #(\"20\" 0 2 (face org-table))) (:after-add-row \"| Item | Qty | Price | Total |   |   |   |\\n|------+-----+-------+-------+---+---+---|\\n| A    |   2 |    10 |    20 |   |   |   |\\n| B    |   1 |    25 |    25 |   |   |   |\\n| D    |   3 |    15 |    45 |   |   |   |\\n| C    |   6 |     8 |    24 |   |   |   |\\n#+TBLFM: @>$2=vsum(@2$2..@-1$2)::$4=$2*$3\\n\") (:cell-qty-sum #(\"6\" 0 1 (face org-table))) (:to-lisp ((#(\"Item\" 0 4 (face org-table)) #(\"Qty\" 0 3 (face org-table)) #(\"Price\" 0 5 (face org-table)) #(\"Total\" 0 5 (face org-table)) \"\" \"\" \"\") hline (#(\"A\" 0 1 (face org-table)) #(\"2\" 0 1 (face org-table)) #(\"10\" 0 2 (face org-table)) #(\"20\" 0 2 (face org-table)) \"\" \"\" \"\") (#(\"B\" 0 1 (face org-table)) #(\"1\" 0 1 (face org-table)) #(\"25\" 0 2 (face org-table)) #(\"25\" 0 2 (face org-table)) \"\" \"\" \"\") (#(\"D\" 0 1 (face org-table)) #(\"3\" 0 1 (face org-table)) #(\"15\" 0 2 (face org-table)) #(\"45\" 0 2 (face org-table)) \"\" \"\" \"\") (#(\"C\" 0 1 (face org-table)) #(\"6\" 0 1 (face org-table)) #(\"8\" 0 1 (face org-table)) #(\"24\" 0 2 (face org-table)) \"\" \"\" \"\"))))""#
     ]];
@@ -220,7 +215,6 @@ fn strict_table_formula_edge_cases() {
 
 #[test]
 fn strict_mixed_list_deep_integrity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:plain-lists (unordered ordered unordered ordered)) (:items ((nil nil \"\" off) (nil nil \"\" on) (nil nil \"\" off) (nil nil \"\" nil) (nil nil \"\" nil) (nil nil \"\" off) (nil nil \"\" on) (nil nil \"\" on) (nil nil \"\" off))) (:tag-count 0) (:after-cherry-toggle (trans on off nil nil on trans on off)) (:interpreted-length t))""#
     ]];
@@ -277,7 +271,6 @@ fn strict_mixed_list_deep_integrity() {
 
 #[test]
 fn strict_footnote_normalize_gaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (0 . 0) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -325,7 +318,6 @@ fn strict_footnote_normalize_gaps() {
 
 #[test]
 fn strict_tag_match_boolean_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:match-work (\"A\" \"A1\" \"C\")) (:match-work+urgent (\"A\")) (:match-work-or-home (\"A\" \"A1\" \"B\" \"B1\" \"C\")) (:match-work-minus-urgent (\"A1\" \"C\")) (:match-grouped nil) (:count-admin 3) (:match-not-work (\"A\" \"A1\" \"A2\" \"B\" \"B1\" \"B2\" \"C\" \"C1\" \"C2\")))""#
     ]];
@@ -377,7 +369,6 @@ fn strict_tag_match_boolean_expressions() {
 
 #[test]
 fn strict_link_abbreviation_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:links ((\"https\" \"//github.com/eval-exec/neomacs\" \"https://github.com/eval-exec/neomacs\" \"https://github.com/eval-exec/neomacs\") (\"https\" \"//en.wikipedia.org/wiki/Emacs\" \"https://en.wikipedia.org/wiki/Emacs\" \"https://en.wikipedia.org/wiki/Emacs\") (\"https\" \"//bugs.example.com/12345\" \"https://bugs.example.com/12345\" \"https://bugs.example.com/12345\") (\"https\" \"//example.com/page\" \"https://example.com/page\" \"https://example.com/page\"))) (:escape-roundtrip (t t t t)) (:count 4))""#
     ]];
@@ -429,7 +420,6 @@ fn strict_link_abbreviation_format() {
 
 #[test]
 fn strict_element_interpret_roundtrip_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:orig-headlines 2) (:orig-paras 2) (:orig-bolds 1) (:orig-italics 2) (:orig-tables 1) (:orig-lists 1) (:reparse-headlines 2) (:reparse-paras 2) (:reparse-bolds 1) (:reparse-italics 2) (:reparse-tables 1) (:reparse-lists 1) (:headlines-match t) (:bolds-match t))""#
     ]];
@@ -481,7 +471,6 @@ fn strict_element_interpret_roundtrip_deep() {
 
 #[test]
 fn strict_export_multi_backend_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(progn
   (require 'org)
@@ -521,7 +510,6 @@ fn strict_export_multi_backend_edge() {
 
 #[test]
 fn strict_macro_expansion_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:macro-keywords 4) (:headline-raw-before \"Report by {{{join}}}\") (:interpreted-contains-alice 11) (:interpreted-contains-bob 28) (:interpreted-has-year nil) (:interpreted-no-braces nil))""#
     ]];
@@ -566,7 +554,6 @@ fn strict_macro_expansion_nested() {
 
 #[test]
 fn strict_dynamic_block_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-stats \"* Tasks [50%]\\n- [X] A\\n- [ ] B\\n- [X] C\\n- [ ] D\\n\") (:item-count 4) (:checked-count 0) (:after-toggle \"* Tasks [75%]\\n- [X] A\\n- [X] B\\n- [X] C\\n- [ ] D\\n\") (:after-all-done \"* Tasks [100%]\\n- [X] A\\n- [X] B\\n- [X] C\\n- [X] D\\n\"))""#
     ]];
@@ -607,7 +594,6 @@ fn strict_dynamic_block_update() {
 
 #[test]
 fn strict_table_to_lisp_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:basic ((\"a\" \"b\") hline (\"1\" \"2\") (\"3\" \"4\"))) (:with-mid-hline ((#(\"a\" 0 1 (face org-table)) #(\"b\" 0 1 (face org-table))) hline (#(\"1\" 0 1 (face org-table)) #(\"2\" 0 1 (face org-table))) hline (#(\"3\" 0 1 (face org-table)) #(\"4\" 0 1 (face org-table))))) (:single-col ((#(\"a\" 0 1 (face org-table)) #(\"b\" 0 1 (face org-table))) hline (#(\"1\" 0 1 (face org-table)) #(\"2\" 0 1 (face org-table))) hline (#(\"3\" 0 1 (face org-table)) #(\"4\" 0 1 (face org-table))))) (:empty ((\"\") (\"\"))))""#
     ]];
@@ -649,7 +635,6 @@ fn strict_table_to_lisp_variants() {
 
 #[test]
 fn strict_element_context_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:bob-at-point headline) (:bob-context headline) (:start-bold-context bold) (:end-bold-context bold) (:sep-context table-row) (:cell-context table-cell) (:empty-line-at-point paragraph) (:eob-at-point table-row) (:eob-context table-row))""#
     ]];
@@ -702,7 +687,6 @@ fn strict_element_context_boundaries() {
 
 #[test]
 fn strict_entry_properties_flag_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:nil-count 10) (:nil-keys (\"ALLTAGS\" \"BLOCKED\" \"CATEGORY\" \"FILE\" \"ITEM\" \"PRIORITY\" \"SCHEDULED\" \"TAGS\" \"TIMESTAMP\" \"TODO\")) (:standard-count 1) (:standard-has-item nil) (:t-count 1) (:t-has-effort nil) (:t-has-owner nil) (:specific-count 1) (:specific-has-todo (\"TODO\")) (:effort-specific nil))""#
     ]];
@@ -748,7 +732,6 @@ fn strict_entry_properties_flag_variants() {
 
 #[test]
 fn strict_element_create_interpret_parse_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:orig-level 1) (:orig-priority 66) (:orig-todo \"TODO\") (:orig-tags (\"test\" \"manual\")) (:re-level 1) (:re-priority 66) (:re-todo \"TODO\") (:re-tags (\"test\" \"manual\")) (:re-raw \"\") (:bold-count 1) (:para-text \"Manually built *bold* text.\\n\") (:str-length t))""#
     ]];

@@ -4,7 +4,6 @@
 use crate::common;
 
 use common::oracle_sandbox::{OracleSandbox, project_root};
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn run_active_gnu(form: &str) -> String {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
@@ -89,7 +88,6 @@ fn assert_active_mode_line_parity(form: &str, expected: expect_test::Expect) {
 
 #[test]
 fn format_mode_line_eval_throw_reaches_outer_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (catch 'fx2-mode-line
@@ -107,7 +105,6 @@ fn format_mode_line_multibyte_identity_follows_inputs() {
     // `concat' rule), not the content.  Deriving the flag from the codes
     // re-encodes the dot as a unibyte raw byte, which GNU's redisplay then
     // shows as the octal escape `\267` (src/xdisp.c:8649-8662).
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (let ((result (format-mode-line '("A" "·" "B") 0)))
@@ -121,7 +118,6 @@ fn format_mode_line_multibyte_identity_survives_re_derivation() {
     // The issue's observed transition: a LATER mode-line evaluation must not
     // change the identity the first one produced.  Feed the rendered string
     // back in as a mode-line element and require multibyte identity again.
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (let* ((first (format-mode-line '("A" "·" "B") 0))
@@ -133,7 +129,6 @@ fn format_mode_line_multibyte_identity_survives_re_derivation() {
 
 #[test]
 fn format_mode_line_eval_signal_is_logged_inside_outer_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (condition-case err
@@ -145,7 +140,6 @@ fn format_mode_line_eval_signal_is_logged_inside_outer_condition_case() {
 
 #[test]
 fn format_mode_line_eval_inner_condition_case_handles_signal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (format-mode-line
@@ -158,7 +152,6 @@ fn format_mode_line_eval_inner_condition_case_handles_signal() {
 
 #[test]
 fn format_mode_line_eval_explicit_quit_signal_is_logged() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (condition-case err
@@ -170,7 +163,6 @@ fn format_mode_line_eval_explicit_quit_signal_is_logged() {
 
 #[test]
 fn format_mode_line_eval_nested_propertize_throw_with_percent_constructs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (catch 'fx2-mode-line
@@ -185,7 +177,6 @@ fn format_mode_line_eval_nested_propertize_throw_with_percent_constructs() {
 
 #[test]
 fn format_mode_line_eval_signal_preserves_percent_construct_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil)
                  (buffer (get-buffer-create "fx2-percent")))
@@ -204,7 +195,6 @@ fn format_mode_line_eval_signal_preserves_percent_construct_output() {
 
 #[test]
 fn format_mode_line_eval_pending_quit_is_deferred_until_after_formatting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil) (inhibit-quit nil) (result nil))
              (condition-case err
@@ -271,7 +261,6 @@ fn format_state_fixture(exit: &str) -> String {
 
 #[test]
 fn format_mode_line_eval_throw_restores_buffer_point_and_window_with_changed_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         &format_state_fixture("'(throw 'fx2-mode-line '(escaped state))"),
         expect_test::expect![[r#""OK ((escaped state) \"fx2-a\" 3 t (1 3) 3 7 9)""#]],
@@ -280,7 +269,6 @@ fn format_mode_line_eval_throw_restores_buffer_point_and_window_with_changed_mat
 
 #[test]
 fn format_mode_line_eval_signal_restores_buffer_point_and_window_with_changed_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         &format_state_fixture("'(signal 'error '(\"mode-line signal\"))"),
         expect_test::expect![[r#""OK (\"%:fx2-b::fx2-c:%\" \"fx2-a\" 3 t (1 3) 3 7 9)""#]],
@@ -328,7 +316,6 @@ fn format_point_anchor_fixture(edit: &str) -> String {
 
 #[test]
 fn format_mode_line_eval_throw_restores_point_shifted_by_preceding_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         &format_point_anchor_fixture("'(insert \"XY\")"),
         expect_test::expect![[r#""OK (escaped \"fx2-anchor-a\" 5 t \"XYabcdefghij\")""#]],
@@ -337,7 +324,6 @@ fn format_mode_line_eval_throw_restores_point_shifted_by_preceding_insertion() {
 
 #[test]
 fn format_mode_line_eval_throw_restores_point_shifted_by_preceding_deletion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         &format_point_anchor_fixture("'(delete-region 1 3)"),
         expect_test::expect![[r#""OK (escaped \"fx2-anchor-a\" 1 t \"cdefghij\")""#]],
@@ -346,7 +332,6 @@ fn format_mode_line_eval_throw_restores_point_shifted_by_preceding_deletion() {
 
 #[test]
 fn format_mode_line_eval_signal_does_not_reach_outer_handler_bind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (setq fx2-mode-line-handlers nil)
@@ -365,7 +350,6 @@ fn format_mode_line_eval_signal_does_not_reach_outer_handler_bind() {
 
 #[test]
 fn format_mode_line_eval_inner_handler_bind_precedes_safe_signal_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (setq fx2-mode-line-handlers nil)
@@ -392,7 +376,6 @@ fn format_mode_line_eval_inner_handler_bind_precedes_safe_signal_handler() {
 
 #[test]
 fn format_mode_line_eval_safe_handler_suppresses_debug_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let* ((noninteractive nil)
                   (debug-on-error t)
@@ -413,7 +396,6 @@ fn format_mode_line_eval_safe_handler_suppresses_debug_on_error() {
 
 #[test]
 fn format_mode_line_binding_watchers_signal_outside_safe_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (put 'fx2-derived-quit 'error-conditions '(fx2-derived-quit quit))
@@ -437,7 +419,6 @@ fn format_mode_line_binding_watchers_signal_outside_safe_handler() {
 
 #[test]
 fn format_mode_line_unbinding_watchers_signal_outside_safe_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_active_mode_line_parity(
         r#"(let ((noninteractive nil))
              (put 'fx2-derived-quit 'error-conditions '(fx2-derived-quit quit))

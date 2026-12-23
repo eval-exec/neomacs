@@ -6,11 +6,8 @@
 //! but not pinned (container bridge interfaces, malformed-call error messages).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_network_process_server_local_socket_outcome() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let* ((default-directory temporary-file-directory)
@@ -33,7 +30,6 @@ fn div_v8_network_process_server_local_socket_outcome() {
 
 #[test]
 fn div_v8_format_network_address_proper_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (format-network-address "127.0.0.1")
       (format-network-address '(127 0 0 1))
@@ -50,7 +46,6 @@ fn div_v8_format_network_address_proper_forms() {
 
 #[test]
 fn div_v8_network_stream_connect_refused_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let ((proc (make-network-process :name "probe-stream"

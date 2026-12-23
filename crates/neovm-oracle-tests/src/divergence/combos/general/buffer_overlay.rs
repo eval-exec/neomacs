@@ -1,12 +1,9 @@
 //! Divergence tests: complex buffer + overlay + textprop combinations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_overlay_textprop_priority_conflict() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (default default bold bold bold bold bold default default default)""#
     ]];
@@ -31,8 +28,6 @@ fn divergence_overlay_textprop_priority_conflict() {
 
 #[test]
 fn divergence_overlay_props_after_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((3 10 original) 3 7 original \"AB12EFGHIJ\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -54,8 +49,6 @@ fn divergence_overlay_props_after_insert_delete() {
 
 #[test]
 fn divergence_textprop_survive_replace_in_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 23 23)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -81,8 +74,6 @@ fn divergence_textprop_survive_replace_in_overlay() {
 
 #[test]
 fn divergence_narrow_overlay_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -105,8 +96,6 @@ fn divergence_narrow_overlay_interaction() {
 
 #[test]
 fn divergence_invisible_overlay_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (19 8 19 19 \"before HIDDEN-TEXT after\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -126,8 +115,6 @@ fn divergence_invisible_overlay_search() {
 
 #[test]
 fn divergence_copy_region_with_props_to_new_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 5 12)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -151,8 +138,6 @@ fn divergence_copy_region_with_props_to_new_buffer() {
 
 #[test]
 fn divergence_overlay_evaporation_on_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"AACCDD\" nil nil evap 0)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -172,8 +157,6 @@ fn divergence_overlay_evaporation_on_empty() {
 
 #[test]
 fn divergence_overlay_chain_insert_behind_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"FRONT-XXMIDDLEYY-BACK\" 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -199,8 +182,6 @@ fn divergence_overlay_chain_insert_behind_hooks() {
 
 #[test]
 fn divergence_multiple_overlays_face_merging() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 t 1 10 5)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -227,8 +208,6 @@ fn divergence_multiple_overlays_face_merging() {
 
 #[test]
 fn divergence_textprop_field_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (col1 col2 nil nil 8 7)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn

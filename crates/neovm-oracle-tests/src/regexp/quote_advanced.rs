@@ -4,8 +4,6 @@
 //! pattern construction, looking-at vs looking-at-p differences,
 //! re-search-backward, and complex regex-based extractors.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_regexp_quote_metacharacters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // regexp-quote must escape every special regex character so that
     // the resulting pattern matches the literal string.
     let form = r####"
@@ -41,8 +37,6 @@ fn oracle_prop_regexp_quote_metacharacters() {
 
 #[test]
 fn oracle_prop_regexp_quote_dynamic_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build search patterns dynamically by quoting user input, ensuring
     // special characters in the search term don't break the regex.
     let form = r####"
@@ -68,8 +62,6 @@ fn oracle_prop_regexp_quote_dynamic_patterns() {
 
 #[test]
 fn oracle_prop_manual_regexp_opt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Manually build an optimized alternation pattern from a list of
     // literal strings, quoting each one, and test matching.
     let form = r####"
@@ -108,8 +100,6 @@ fn oracle_prop_manual_regexp_opt() {
 
 #[test]
 fn oracle_prop_looking_at_vs_looking_at_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // looking-at sets match-data, looking-at-p does NOT.
     // Verify this difference explicitly.
     let form = r####"
@@ -147,8 +137,6 @@ fn oracle_prop_looking_at_vs_looking_at_p() {
 
 #[test]
 fn oracle_prop_re_search_backward_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test re-search-backward with BOUND, NOERROR, and COUNT parameters.
     let form = r####"
 (with-temp-buffer
@@ -191,8 +179,6 @@ fn oracle_prop_re_search_backward_comprehensive() {
 
 #[test]
 fn oracle_prop_regex_syntax_highlighter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tokenize a simple expression language using regex patterns.
     // Classify each token as keyword, number, string, operator, or identifier.
     let form = r####"
@@ -246,8 +232,6 @@ fn oracle_prop_regex_syntax_highlighter() {
 
 #[test]
 fn oracle_prop_regex_structured_data_extractor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a multi-line "config file" format using regex patterns.
     // Format: "key = value" with [section] headers and # comments.
     let form = r####"

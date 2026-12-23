@@ -2,12 +2,9 @@
 //! Tests text-property-any, text-property-not-all, next-property-change scanning with EIEIO.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_text_property_any_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -65,8 +62,6 @@ fn combo_eieio_text_property_any_scan() {
 
 #[test]
 fn combo_eieio_text_property_not_all_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -122,8 +117,6 @@ fn combo_eieio_text_property_not_all_scan() {
 
 #[test]
 fn combo_eieio_next_property_change_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -180,8 +173,6 @@ fn combo_eieio_next_property_change_scan() {
 
 #[test]
 fn combo_eieio_property_scan_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -243,8 +234,6 @@ fn combo_eieio_property_scan_narrow() {
 
 #[test]
 fn combo_eieio_property_scan_undo_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

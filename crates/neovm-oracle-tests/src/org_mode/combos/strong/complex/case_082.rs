@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo82_babel_lob_ingest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:ingest-fbound t :lob-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-lob) (list
@@ -11,7 +10,6 @@ fn combo82_babel_lob_ingest() {
 }
 #[test]
 fn combo82_agenda_set_restriction_lock() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:restrict-fbound t :remove-restrict-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-agenda) (list
@@ -22,7 +20,6 @@ fn combo82_agenda_set_restriction_lock() {
 }
 #[test]
 fn combo82_org_back_to_heading_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:heading \"B\") (:back-to-B \"B\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -36,7 +33,6 @@ fn combo82_org_back_to_heading_level() {
 }
 #[test]
 fn combo82_org_crypt_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:crypt-key-fbound t :crypt-disable-fbound t :encrypt-fbound t)""#
     ]];
@@ -49,7 +45,6 @@ fn combo82_org_crypt_key() {
 }
 #[test]
 fn combo82_babel_expand_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:expand-fbound t :expand-body-fbound nil :noweb-expand-fbound t)""#
     ]];
@@ -63,7 +58,6 @@ fn combo82_babel_expand_params() {
 }
 #[test]
 fn combo82_org_down_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:down-fbound t) (:up-fbound t) (:backward-fbound t) (:forward-fbound t) (:after-forward headline))""#
     ]];
@@ -84,7 +78,6 @@ fn combo82_org_down_element() {
 }
 #[test]
 fn combo82_org_element_interpret_data_table_cell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:cell-type table-cell :row-type table-row :table-type table)""#
     ]];
@@ -99,7 +92,6 @@ fn combo82_org_element_interpret_data_table_cell() {
 }
 #[test]
 fn combo82_org_export_ignore_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:has-A 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -112,7 +104,6 @@ fn combo82_org_export_ignore_heading() {
 }
 #[test]
 fn combo82_property_inheritance_across_org_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:H-var \"y=2\") (:SH-var \"y=2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -126,7 +117,6 @@ fn combo82_property_inheritance_across_org_data() {
 }
 #[test]
 fn combo82_org_table_sum_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p \"c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)

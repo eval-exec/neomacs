@@ -2,7 +2,6 @@
 //! BOUND, NOERROR, COUNT parameters, literal vs regex comparison,
 //! multiple consecutive backward searches, and reverse key=value parsing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,7 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_search_backward_basic_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "the quick brown fox jumps over the lazy dog")
   (goto-char (point-max))
@@ -32,7 +30,6 @@ fn oracle_prop_search_backward_basic_literal() {
 
 #[test]
 fn oracle_prop_search_backward_with_bound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "AAA marker BBB marker CCC marker DDD")
   (goto-char (point-max))
@@ -60,7 +57,6 @@ fn oracle_prop_search_backward_with_bound() {
 
 #[test]
 fn oracle_prop_search_backward_noerror_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "some text without the target pattern")
   (goto-char (point-max))
@@ -91,7 +87,6 @@ fn oracle_prop_search_backward_noerror_variants() {
 
 #[test]
 fn oracle_prop_search_backward_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "xa xb xc xd xe xf xg xh")
   (goto-char (point-max))
@@ -117,7 +112,6 @@ fn oracle_prop_search_backward_count() {
 
 #[test]
 fn oracle_prop_search_backward_vs_re_search_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   ;; Insert text with regex-special characters
   (insert "price is $5.00 or $10.00 (see note [1])")
@@ -154,7 +148,6 @@ fn oracle_prop_search_backward_vs_re_search_backward() {
 
 #[test]
 fn oracle_prop_search_backward_multiple_consecutive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "Section: INTRO\nLine: first paragraph\nLine: second paragraph\n")
   (insert "Section: BODY\nLine: main content\nLine: more content\nLine: conclusion\n")
@@ -193,7 +186,6 @@ fn oracle_prop_search_backward_multiple_consecutive() {
 
 #[test]
 fn oracle_prop_search_backward_reverse_parse_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-parse-config-backward
     (lambda (text)

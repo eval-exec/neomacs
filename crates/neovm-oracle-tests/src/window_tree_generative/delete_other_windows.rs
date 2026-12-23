@@ -11,7 +11,7 @@
 //! Expectations are populated from GNU Emacs 31.1 only.
 
 use super::{Resize, Side, WindowOp, program};
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 /// window-oracle-nightly 4-op divergence (`47474992492`):
 /// `Split(Left, Nil)` -> `DeleteOtherWindows(1)` -> `Split(Left, Side)` ->
@@ -27,7 +27,6 @@ use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_p
 /// rather than the selected right window (`use-time = 2`).
 #[test]
 fn oracle_delete_other_windows_updates_use_time_for_side_window_fallback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = program(&[
         WindowOp::Split {
             window: 0,
@@ -68,7 +67,6 @@ fn oracle_delete_other_windows_updates_use_time_for_side_window_fallback() {
 ///   minibuffer window errors.
 #[test]
 fn oracle_delete_other_windows_internal_selection_and_use_time_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((hook-count 0)
       (text-quoting-style 'grave)
@@ -170,7 +168,6 @@ fn oracle_delete_other_windows_internal_selection_and_use_time_semantics() {
 /// `current-buffer` without recording (`window-use-time` stays unchanged).
 #[test]
 fn oracle_delete_window_internal_selected_switches_buffer_without_recording() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let* ((b1 (get-buffer-create "*dwi-b1*"))
        (b2 (get-buffer-create "*dwi-b2*"))

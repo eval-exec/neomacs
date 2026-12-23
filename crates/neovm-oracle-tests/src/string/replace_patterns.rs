@@ -3,8 +3,6 @@
 //! deletion via empty TOSTRING, special regex chars as literals,
 //! cascaded replacements, and comparison with replace-regexp-in-string.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_replace_patterns_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Simple single-occurrence replacement
   (string-replace "cat" "dog" "I have a cat")
@@ -44,8 +40,6 @@ fn oracle_prop_string_replace_patterns_basic() {
 
 #[test]
 fn oracle_prop_string_replace_patterns_multiple_occurrences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; All occurrences replaced (not just first)
   (string-replace "o" "0" "foo boo moo zoo")
@@ -73,8 +67,6 @@ fn oracle_prop_string_replace_patterns_multiple_occurrences() {
 
 #[test]
 fn oracle_prop_string_replace_patterns_no_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; FROMSTRING not found
   (string-replace "xyz" "abc" "hello world")
@@ -101,8 +93,6 @@ fn oracle_prop_string_replace_patterns_no_match() {
 
 #[test]
 fn oracle_prop_string_replace_patterns_empty_fromstring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When FROMSTRING is "", inserts TOSTRING between every character and at boundaries
     let form = r#"(list
   ;; Empty FROM on "abc" -> inserts between every char
@@ -129,8 +119,6 @@ fn oracle_prop_string_replace_patterns_empty_fromstring() {
 
 #[test]
 fn oracle_prop_string_replace_patterns_deletion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Delete all occurrences of a character
   (string-replace "l" "" "hello world")
@@ -161,8 +149,6 @@ fn oracle_prop_string_replace_patterns_deletion() {
 
 #[test]
 fn oracle_prop_string_replace_patterns_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-replace does literal matching, NOT regex. So regex-special chars
     // are treated as plain characters.
     let form = r#"(list
@@ -201,8 +187,6 @@ fn oracle_prop_string_replace_patterns_special_chars() {
 
 #[test]
 fn oracle_prop_string_replace_patterns_cascaded() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Chain of replacements
   (let ((s "Hello, World!"))
@@ -250,8 +234,6 @@ fn oracle_prop_string_replace_patterns_cascaded() {
 
 #[test]
 fn oracle_prop_string_replace_patterns_vs_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare string-replace (literal) with replace-regexp-in-string (regex)
     // to demonstrate the difference in behavior.
     let form = r#"(list
@@ -312,8 +294,6 @@ fn oracle_prop_string_replace_patterns_vs_regexp() {
 
 #[test]
 fn oracle_prop_string_replace_patterns_unicode_and_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Unicode replacement
   (string-replace "world" "mundo" "hello world")

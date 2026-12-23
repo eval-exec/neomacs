@@ -7,11 +7,9 @@
 //! org-table with formula referencing non-existent columns.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_wrong_arg_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:entry-get-bad-key-type wrong-type-argument) nil nil nil)""#
     ]];
@@ -51,7 +49,6 @@ fn strict_wrong_arg_types() {
 
 #[test]
 fn strict_timestamp_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil nil (:bad-string-error void-function) (:missing-bracket-error void-function) (:empty-brackets-error void-function) :ok-error)""#
     ]];
@@ -86,7 +83,6 @@ fn strict_timestamp_edge_cases() {
 
 #[test]
 fn strict_link_escape_null_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:escape-nil wrong-type-argument) \"\" t \"αβγ 日本語\" \"%20%20\")""#
     ]];
@@ -116,7 +112,6 @@ fn strict_link_escape_null_edge() {
 
 #[test]
 fn strict_malformed_table_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :no-error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -137,7 +132,6 @@ fn strict_malformed_table_formula() {
 
 #[test]
 fn strict_malformed_footnote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ref-count 0) (:ref-labels nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -158,7 +152,6 @@ fn strict_malformed_footnote() {
 
 #[test]
 fn strict_export_nonexistent_backend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:error-type error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -176,7 +169,6 @@ fn strict_export_nonexistent_backend() {
 
 #[test]
 fn strict_babel_unsupported_language() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:error-type error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -196,7 +188,6 @@ fn strict_babel_unsupported_language() {
 
 #[test]
 fn strict_element_degenerate_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:count 0) (:levels nil) (:values nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -220,7 +211,6 @@ fn strict_element_degenerate_input() {
 
 #[test]
 fn strict_table_formula_nonexistent_col_ref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :no-error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -239,7 +229,6 @@ fn strict_table_formula_nonexistent_col_ref() {
 
 #[test]
 fn strict_org_store_link_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -264,7 +253,6 @@ fn strict_org_store_link_edge_cases() {
 
 #[test]
 fn strict_org_babel_var_reference_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:error-type error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -285,7 +273,6 @@ fn strict_org_babel_var_reference_errors() {
 
 #[test]
 fn strict_org_export_include_nonexistent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:include-error error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

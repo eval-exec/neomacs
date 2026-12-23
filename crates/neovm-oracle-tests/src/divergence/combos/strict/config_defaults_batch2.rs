@@ -7,11 +7,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_f6_coding_charset_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (utf-8-unix t (utf-8-unix . utf-8-unix) utf-8 utf-8 179)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -29,7 +27,6 @@ fn div_f6_coding_charset_defaults() {
 
 #[test]
 fn div_f6_search_replace_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (void-variable search-nonincremental-instead-forward)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -47,7 +44,6 @@ fn div_f6_search_replace_defaults() {
 
 #[test]
 fn div_f6_kill_ring_undo_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (120 0 gui-select-text gui-selection-value 160000 240000 nil)""#
     ]];
@@ -67,7 +63,6 @@ fn div_f6_kill_ring_undo_defaults() {
 
 #[test]
 fn div_f6_cursor_display_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t 0.5 nil t arrow)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -84,7 +79,6 @@ fn div_f6_cursor_display_defaults() {
 
 #[test]
 fn div_f6_comment_syntax_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\";\" \"\" 40 nil lisp-comment-indent nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -101,7 +95,6 @@ fn div_f6_comment_syntax_defaults() {
 
 #[test]
 fn div_f6_fill_indent_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 8 70 nil t \"[-–!|#%;>*·•‣⁃◦ \t]*\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +112,6 @@ fn div_f6_fill_indent_defaults() {
 
 #[test]
 fn div_f6_gc_read_eval_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (800000 1.0 t 4 12 read 1600)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

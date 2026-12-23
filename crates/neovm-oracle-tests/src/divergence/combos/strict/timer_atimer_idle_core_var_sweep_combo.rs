@@ -2,11 +2,8 @@
 //! sweep. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_timer_list_idle_list_max_repeats_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'timer-list)
       (boundp 'timer-idle-list)
@@ -27,7 +24,6 @@ fn div_v8_timer_list_idle_list_max_repeats_var_sweep() {
 
 #[test]
 fn div_v8_idle_delay_repeat_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'idle-update-delay)
       (boundp 'idle-delay)
@@ -48,7 +44,6 @@ fn div_v8_idle_delay_repeat_var_sweep() {
 
 #[test]
 fn div_v8_revert_autorevert_tail_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'auto-revert-interval)
       (boundp 'auto-revert-stop-on-polling-error)

@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_overlay_cycle_and_property_filtering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "abcdefghijkl")
   (let ((a (make-overlay 1 10)) (b (make-overlay 2 8)) (c (make-overlay 3 11)) out)

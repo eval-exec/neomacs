@@ -3,8 +3,6 @@
 //! key-description roundtrip, event-convert-list, single-key-description,
 //! function keys, mouse events, complex key sequences.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_kbd_event_all_modifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test kbd with every modifier prefix: C- (control), M- (meta),
     // S- (shift), s- (super), H- (hyper), and combinations thereof
     let form = r#"(list
@@ -50,8 +46,6 @@ fn oracle_prop_kbd_event_all_modifiers() {
 
 #[test]
 fn oracle_prop_kbd_event_multi_key_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test multi-key sequences that are common in Emacs
     let form = r#"(list
   ;; Classic two-key sequences
@@ -86,8 +80,6 @@ fn oracle_prop_kbd_event_multi_key_sequences() {
 
 #[test]
 fn oracle_prop_kbd_event_function_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test function keys, special keys, and modified function keys
     let form = r#"(list
   ;; Named function keys
@@ -135,8 +127,6 @@ fn oracle_prop_kbd_event_function_keys() {
 
 #[test]
 fn oracle_prop_kbd_event_key_description_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // kbd produces a key sequence; key-description converts it back to
     // a human-readable string. Verify the roundtrip is consistent.
     let form = r#"(list
@@ -180,8 +170,6 @@ fn oracle_prop_kbd_event_key_description_roundtrip() {
 
 #[test]
 fn oracle_prop_kbd_event_convert_list_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // event-convert-list handles function key symbols, mouse events,
     // and character events with modifiers
     let form = r#"(list
@@ -227,8 +215,6 @@ fn oracle_prop_kbd_event_convert_list_extended() {
 
 #[test]
 fn oracle_prop_kbd_event_single_key_description_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // single-key-description converts a single event to its string description
     let form = r#"(list
   ;; Plain characters
@@ -274,8 +260,6 @@ fn oracle_prop_kbd_event_single_key_description_comprehensive() {
 
 #[test]
 fn oracle_prop_kbd_event_keymap_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a real keymap using kbd for key definitions, then look up
     // bindings and describe the keys
     let form = r#"(let ((m (make-sparse-keymap)))
@@ -320,8 +304,6 @@ fn oracle_prop_kbd_event_keymap_integration() {
 
 #[test]
 fn oracle_prop_kbd_event_modifiers_and_basic_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test event-modifiers and event-basic-type to decompose events
     let form = r#"(let ((events (list
                    (cons "C-a" (event-convert-list '(control ?a)))
@@ -351,7 +333,6 @@ fn oracle_prop_kbd_event_modifiers_and_basic_type() {
 /// character events, distinct from the function keys with the same number.
 #[test]
 fn oracle_prop_kbd_event_fullwidth_punctuation_character_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r#"(let ((text "，（）；－ｦￊ中あ한"))
       (list (string-to-list (kbd text))

@@ -6,7 +6,6 @@
 //! Church numerals, and factorial computation via true SECD recursion.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// Returns the Elisp code for a complete SECD machine runtime with
 /// all instructions: LDC, LD, ADD, SUB, MUL, DIV, MOD, EQ, GT, LT, GTE, LTE,
@@ -173,8 +172,6 @@ fn secd_full_cleanup() -> &'static str {
 
 #[test]
 fn oracle_prop_secd3_all_arithmetic_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -219,8 +216,6 @@ fn oracle_prop_secd3_all_arithmetic_ops() {
 
 #[test]
 fn oracle_prop_secd3_comparisons_and_list_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -265,8 +260,6 @@ fn oracle_prop_secd3_comparisons_and_list_ops() {
 
 #[test]
 fn oracle_prop_secd3_multi_frame_environments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -305,8 +298,6 @@ fn oracle_prop_secd3_multi_frame_environments() {
 
 #[test]
 fn oracle_prop_secd3_nested_conditionals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -364,8 +355,6 @@ fn oracle_prop_secd3_nested_conditionals() {
 
 #[test]
 fn oracle_prop_secd3_closures_and_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -425,8 +414,6 @@ fn oracle_prop_secd3_closures_and_application() {
 
 #[test]
 fn oracle_prop_secd3_recursive_factorial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Factorial via DUM/RAP:
     // DUM creates a dummy env frame, LDF creates closure in that env,
     // RAP patches the dummy and applies — enabling self-reference.
@@ -527,8 +514,6 @@ fn oracle_prop_secd3_recursive_factorial() {
 
 #[test]
 fn oracle_prop_secd3_church_numerals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode Church numerals in Elisp using the SECD machine's closure support.
     // Church numeral n = (lambda (f) (lambda (x) (f (f ... (f x)...))))
     // We convert Church numeral to integer by applying (lambda (n) (+ n 1)) and 0.
@@ -608,8 +593,6 @@ fn oracle_prop_secd3_church_numerals() {
 
 #[test]
 fn oracle_prop_secd3_list_building_and_traversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}
@@ -651,8 +634,6 @@ fn oracle_prop_secd3_list_building_and_traversal() {
 
 #[test]
 fn oracle_prop_secd3_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {preamble}

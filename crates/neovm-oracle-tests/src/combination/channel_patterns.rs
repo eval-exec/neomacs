@@ -4,8 +4,6 @@
 //! pattern, pub/sub with topic filtering, channel pipeline (compose
 //! channels).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_channel_bounded_send_receive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-channel
            (lambda (capacity)
              "Create a bounded channel with CAPACITY.
@@ -98,8 +94,6 @@ fn oracle_prop_channel_bounded_send_receive() {
 
 #[test]
 fn oracle_prop_channel_fan_out() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-channel
            (lambda (cap)
              (let ((buf nil) (cnt 0))
@@ -159,8 +153,6 @@ fn oracle_prop_channel_fan_out() {
 
 #[test]
 fn oracle_prop_channel_fan_in() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-channel
            (lambda (cap)
              (let ((buf nil) (cnt 0))
@@ -237,8 +229,6 @@ fn oracle_prop_channel_fan_in() {
 
 #[test]
 fn oracle_prop_channel_request_reply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-channel
            (lambda (cap)
              (let ((buf nil) (cnt 0))
@@ -320,8 +310,6 @@ fn oracle_prop_channel_request_reply() {
 
 #[test]
 fn oracle_prop_channel_pub_sub() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--ps-subscriptions nil)
   (defvar neovm--ps-mailboxes nil)
@@ -427,8 +415,6 @@ fn oracle_prop_channel_pub_sub() {
 
 #[test]
 fn oracle_prop_channel_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-channel
            (lambda (cap)
              (let ((buf nil) (cnt 0))
@@ -540,8 +526,6 @@ fn oracle_prop_channel_pipeline() {
 
 #[test]
 fn oracle_prop_channel_multiplexer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-channel
            (lambda (cap)
              (let ((buf nil) (cnt 0))

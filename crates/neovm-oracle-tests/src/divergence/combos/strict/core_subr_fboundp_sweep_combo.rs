@@ -3,11 +3,8 @@
 //! function bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_list_sequence_subr_fboundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (fboundp 'mapc)
       (fboundp 'mapcan)
@@ -39,7 +36,6 @@ fn div_v8_list_sequence_subr_fboundp_sweep() {
 
 #[test]
 fn div_v8_buffer_position_subr_fboundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (fboundp 'buffer-match-p)
       (fboundp 'match-buffers-p)
@@ -69,7 +65,6 @@ fn div_v8_buffer_position_subr_fboundp_sweep() {
 
 #[test]
 fn div_v8_io_process_subr_fboundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (fboundp 'call-process)
       (fboundp 'call-process-region)

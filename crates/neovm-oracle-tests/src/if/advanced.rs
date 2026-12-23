@@ -3,8 +3,6 @@
 //! nested decision trees, cond fallthrough, side effects in branches,
 //! and pattern-matching simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_if_complex_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested and/or/not combinations as if test
     let form = r#"(let ((results nil))
       (dolist (triple '((1 2 3) (0 2 3) (1 0 3) (1 2 0)
@@ -51,8 +47,6 @@ fn oracle_prop_if_complex_predicates() {
 
 #[test]
 fn oracle_prop_if_progn_bodies_and_returns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // progn in then and else branches; verify return value is last form
     let form = r#"(let ((log nil))
       (let ((r1 (if t
@@ -89,8 +83,6 @@ fn oracle_prop_if_progn_bodies_and_returns() {
 
 #[test]
 fn oracle_prop_when_unless_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // when returns nil when condition is false, last body form when true
     // unless returns nil when condition is true, last body form when false
     let form = r#"(let ((side nil))
@@ -130,8 +122,6 @@ fn oracle_prop_when_unless_return_values() {
 
 #[test]
 fn oracle_prop_if_cond_nested_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-level dispatch: classify geometric shapes by type and size
     let form = r#"(let ((classify
                    (lambda (shape width height)
@@ -181,8 +171,6 @@ fn oracle_prop_if_cond_nested_dispatch() {
 
 #[test]
 fn oracle_prop_cond_fallthrough_and_catchall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Body-less cond clauses return the test value itself
     // Multiple fallthrough cases testing various truthy values
     let form = r#"(list
@@ -225,8 +213,6 @@ fn oracle_prop_cond_fallthrough_and_catchall() {
 
 #[test]
 fn oracle_prop_if_side_effects_both_branches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Side effects must only execute in the taken branch
     let form = r#"(let ((trace nil))
       ;; Run a series of ifs, accumulating which branches executed
@@ -271,8 +257,6 @@ fn oracle_prop_if_side_effects_both_branches() {
 
 #[test]
 fn oracle_prop_if_decision_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build and traverse a decision tree represented as nested lists
     // Tree node: (feature threshold left-child right-child)
     // Leaf node: (leaf label)
@@ -344,8 +328,6 @@ fn oracle_prop_if_decision_tree() {
 
 #[test]
 fn oracle_prop_cond_pattern_matching_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate algebraic data type matching using cond:
     // Expressions: (num N), (var X), (add E1 E2), (mul E1 E2), (neg E)
     // Operations: simplify, evaluate, pretty-print

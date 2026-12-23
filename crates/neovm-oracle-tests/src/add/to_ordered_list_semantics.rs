@@ -6,12 +6,9 @@
 //! ORDER removes an element's numeric priority.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_add_to_ordered_list_orders_by_symbol_property_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs nil))
   (unwind-protect
@@ -35,8 +32,6 @@ fn oracle_add_to_ordered_list_orders_by_symbol_property_table() {
 
 #[test]
 fn oracle_add_to_ordered_list_nil_and_nonnumeric_order_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs nil))
   (unwind-protect
@@ -62,8 +57,6 @@ fn oracle_add_to_ordered_list_nil_and_nonnumeric_order_rules() {
 
 #[test]
 fn oracle_add_to_ordered_list_membership_is_eq_not_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs nil)
       (a (copy-sequence "same"))
@@ -89,8 +82,6 @@ fn oracle_add_to_ordered_list_membership_is_eq_not_equal() {
 
 #[test]
 fn oracle_add_to_ordered_list_requires_symbol_value_and_not_lexical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((xs nil))
   (list

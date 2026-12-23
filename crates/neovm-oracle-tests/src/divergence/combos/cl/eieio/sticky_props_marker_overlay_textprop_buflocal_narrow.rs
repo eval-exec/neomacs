@@ -4,12 +4,9 @@
 //!   behavior with complex editing operations and EIEIO objects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_sticky_prop_insert_at_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -84,8 +81,6 @@ fn combo_eieio_sticky_prop_insert_at_boundary() {
 
 #[test]
 fn combo_eieio_sticky_front_sticky_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -158,8 +153,6 @@ fn combo_eieio_sticky_front_sticky_prop() {
 
 #[test]
 fn combo_eieio_sticky_multiple_boundaries_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 29 29)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -235,8 +228,6 @@ fn combo_eieio_sticky_multiple_boundaries_edit() {
 
 #[test]
 fn combo_eieio_sticky_undo_restore_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -311,8 +302,6 @@ fn combo_eieio_sticky_undo_restore_props() {
 
 #[test]
 fn combo_eieio_sticky_overlay_insert_in_front_behind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

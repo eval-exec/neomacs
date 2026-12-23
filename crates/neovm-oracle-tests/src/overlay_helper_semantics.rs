@@ -4,12 +4,10 @@
 //! The exact behavior matters because `remove-overlays` can delete, move, or
 //! split matching overlays while preserving non-targeted properties.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_copy_overlay_preserves_properties_and_deleted_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdefghij")
@@ -41,8 +39,6 @@ fn oracle_prop_gnu_copy_overlay_preserves_properties_and_deleted_state() {
 
 #[test]
 fn oracle_prop_gnu_remove_overlays_deletes_moves_and_splits_matching_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "abcdefghijklmnopqrstuvwxyz")
@@ -80,8 +76,6 @@ fn oracle_prop_gnu_remove_overlays_deletes_moves_and_splits_matching_overlays() 
 
 #[test]
 fn oracle_prop_gnu_equal_before_string_overlays_both_count_in_window_text_pixel_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two distinct overlays at the same endpoints with equal-text before-strings
     // compare `equal` (Lisp `equal` ignores string text properties) while being
     // distinct objects (`eq` is nil). Both before-strings must contribute to

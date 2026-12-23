@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-indent-mode
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf36_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -34,7 +33,6 @@ fn uf36_indent() {
 
 #[test]
 fn uf36_indent_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-indent-indent-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -58,7 +56,6 @@ fn uf36_indent_buffer() {
 
 #[test]
 fn uf36_indent_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-indent-indent-region)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -82,7 +79,6 @@ fn uf36_indent_region() {
 
 #[test]
 fn uf36_indent_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-indent-add-properties)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -106,7 +102,6 @@ fn uf36_indent_props() {
 
 #[test]
 fn uf36_indent_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-indent-add-properties)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -131,7 +126,6 @@ fn uf36_indent_remove() {
 
 #[test]
 fn uf36_indent_refresh() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-indent-refresh-maybe)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -155,7 +149,6 @@ fn uf36_indent_refresh() {
 
 #[test]
 fn uf36_lint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -172,7 +165,6 @@ fn uf36_lint() {
 
 #[test]
 fn uf36_lint_report() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -191,7 +183,6 @@ fn uf36_lint_report() {
 
 #[test]
 fn uf36_lint_add() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -209,7 +200,6 @@ fn uf36_lint_add() {
 
 #[test]
 fn uf36_ctags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -225,7 +215,6 @@ fn uf36_ctags() {
 
 #[test]
 fn uf36_ctags_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -241,7 +230,6 @@ fn uf36_ctags_create() {
 
 #[test]
 fn uf36_ctags_find() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -257,7 +245,6 @@ fn uf36_ctags_find() {
 
 #[test]
 fn uf36_ctags_gen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -273,7 +260,6 @@ fn uf36_ctags_gen() {
 
 #[test]
 fn uf36_ctags_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -289,7 +275,6 @@ fn uf36_ctags_update() {
 
 #[test]
 fn uf36_ctags_visit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case nil
@@ -305,7 +290,6 @@ fn uf36_ctags_visit() {
 
 #[test]
 fn uf36_checklist_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -325,7 +309,6 @@ fn uf36_checklist_create() {
 
 #[test]
 fn uf36_cache_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-cache-status)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -345,7 +328,6 @@ fn uf36_cache_modify() {
 
 #[test]
 fn uf36_cache_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:after (2 2)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -367,7 +349,6 @@ fn uf36_cache_level() {
 
 #[test]
 fn uf36_cache_todo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:after \"TODO\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -388,7 +369,6 @@ fn uf36_cache_todo() {
 
 #[test]
 fn uf36_cache_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:after (\"tag1\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -409,7 +389,6 @@ fn uf36_cache_tag() {
 
 #[test]
 fn uf36_cache_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:after \"1\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -430,7 +409,6 @@ fn uf36_cache_prop() {
 
 #[test]
 fn uf36_cache_plan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after ((timestamp (:standard-properties [16 nil nil nil 32 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2026-01-15 Thu>\" :year-start 2026 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2026 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)))))""#
     ]];

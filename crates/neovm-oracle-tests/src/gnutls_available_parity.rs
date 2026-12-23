@@ -6,12 +6,9 @@
 //! `gnutls3`, `ciphers`, `AEAD-ciphers`, `macs`, and `digests`.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_gnutls_available_p_includes_aead_ciphers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((caps (gnutls-available-p)))
   (mapcar (lambda (cap) (and (memq cap caps) t))
           '(gnutls gnutls3 ciphers AEAD-ciphers macs digests)))"#;

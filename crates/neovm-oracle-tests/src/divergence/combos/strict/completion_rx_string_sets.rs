@@ -5,13 +5,11 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- completion (try-completion / all-completions / test-completion) -------
 
 #[test]
 fn div_crs_completion_plain_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"f\" (\"foo\" \"fort\" \"farm\") \"foo\" nil (\"b\" \"a\" \"c\") t)""#
     ]];
@@ -30,7 +28,6 @@ fn div_crs_completion_plain_list() {
 
 #[test]
 fn div_crs_completion_alist_and_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_crs_completion_alist_and_obarray() {
 
 #[test]
 fn div_crs_rx_to_string_and_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\\(?:a[[:digit:]]+\\\\)\" \"\\\\(?:bar\\\\|foo\\\\)\" \"[0-9]\\\\{3\\\\}\" \"\\\\(?:ab?c\\\\)\" \"^[A-Z]+$\" \"\\\\([[:digit:]]+\\\\)-\\\\([[:digit:]]+\\\\)\")""#
     ]];
@@ -71,7 +67,6 @@ fn div_crs_rx_to_string_and_macro() {
 
 #[test]
 fn div_crs_truncate_string_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"abcd\" \"abc…\" \"abcdefg\" \"日\" \"日本\" \"abc\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -91,7 +86,6 @@ fn div_crs_truncate_string_width() {
 
 #[test]
 fn div_crs_format_width_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"   ab|\" \"ab   |\" \" 日本|\" \"日本 |\" \"abcde|\" \"   abc|\")""#
     ]];
@@ -112,7 +106,6 @@ fn div_crs_format_width_multibyte() {
 
 #[test]
 fn div_crs_cl_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-intersection)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +125,6 @@ fn div_crs_cl_set_operations() {
 
 #[test]
 fn div_crs_sort_stability_and_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-sort)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -151,7 +143,6 @@ fn div_crs_sort_stability_and_predicate() {
 
 #[test]
 fn div_crs_pcase_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable it)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -170,7 +161,6 @@ fn div_crs_pcase_complex() {
 
 #[test]
 fn div_crs_hash_table_keys_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function hash-table-keys)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -192,7 +182,6 @@ fn div_crs_hash_table_keys_sorted() {
 
 #[test]
 fn div_crs_string_unibyte_multibyte_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t 3 6 2 6 2 \"é\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -213,7 +202,6 @@ fn div_crs_string_unibyte_multibyte_bytes() {
 
 #[test]
 fn div_crs_char_fold_to_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\\(?:a[\u{300}-\u{304}\u{306}-\u{30a}\u{30c}\u{30f}\u{311}\u{323}\u{325}\u{328}]\\\\|[aªà-åāăąǎǟǡǻȁȃȧᵃḁạảấầẩẫậắằẳẵặₐⓐａ𝐚𝑎𝒂𝒶𝓪𝔞𝕒𝖆𝖺𝗮𝘢𝙖𝚊]\\\\)\" \"\\\\(?:e\u{301}\\\\|é\\\\)\" \"[1¹₁①１𜳱𝟏𝟙𝟣𝟭𝟷🯱]\" 140)""#
     ]];
@@ -232,7 +220,6 @@ fn div_crs_char_fold_to_regexp() {
 
 #[test]
 fn div_crs_text_property_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5 5 9 5 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

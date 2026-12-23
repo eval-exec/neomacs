@@ -3,7 +3,6 @@
 //! floats, strings, cons cells, vectors, symbols, keywords, hash-tables,
 //! char-tables, bool-vectors, functions (lambdas, subrs), buffers, markers.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,7 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_predicate_null_atom_listp_consp_nlistp_cross_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((values (list nil t 0 1 -1 42 3.14 -2.7 0.0
                              "" "hello" 'foo :bar
                              '(1 2 3) '(a . b) (cons nil nil)
@@ -43,7 +41,6 @@ fn oracle_prop_predicate_null_atom_listp_consp_nlistp_cross_type() {
 
 #[test]
 fn oracle_prop_predicate_numeric_predicates_cross_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((values (list nil t 0 1 -1 42 -100 most-positive-fixnum
                              most-negative-fixnum
                              0.0 1.0 -1.0 3.14 1e10 1e-10 -0.0
@@ -67,7 +64,6 @@ fn oracle_prop_predicate_numeric_predicates_cross_type() {
 
 #[test]
 fn oracle_prop_predicate_stringp_vectorp_symbolp_keywordp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((values (list nil t 0 1.0 "" "abc" "nil" "t"
                              'nil 't 'foo 'bar
                              :foo :bar :nil
@@ -90,7 +86,6 @@ fn oracle_prop_predicate_stringp_vectorp_symbolp_keywordp() {
 
 #[test]
 fn oracle_prop_predicate_functionp_subrp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   ;; functionp tests
   (functionp nil)
@@ -123,7 +118,6 @@ fn oracle_prop_predicate_functionp_subrp_comprehensive() {
 
 #[test]
 fn oracle_prop_predicate_hashtable_chartable_boolvector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((ht (make-hash-table :test 'equal))
               (ct (make-char-table 'syntax-table))
               (bv (make-bool-vector 16 t))
@@ -161,7 +155,6 @@ fn oracle_prop_predicate_hashtable_chartable_boolvector() {
 
 #[test]
 fn oracle_prop_predicate_sequencep_arrayp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((values (list nil t 0 1 -1 3.14
                              "" "hello"
                              '() '(1 2 3) '(a . b)
@@ -196,7 +189,6 @@ fn oracle_prop_predicate_sequencep_arrayp_comprehensive() {
 
 #[test]
 fn oracle_prop_predicate_characterp_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   ;; Characters are just integers in valid range
   (characterp ?a)
@@ -230,7 +222,6 @@ fn oracle_prop_predicate_characterp_comprehensive() {
 
 #[test]
 fn oracle_prop_predicate_booleanp_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   (booleanp nil)
   (booleanp t)
@@ -261,7 +252,6 @@ fn oracle_prop_predicate_booleanp_exhaustive() {
 
 #[test]
 fn oracle_prop_predicate_composition_logic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((check-type
          (lambda (val)
            "Return a list of all matching type predicates for VAL."
@@ -308,7 +298,6 @@ fn oracle_prop_predicate_composition_logic() {
 
 #[test]
 fn oracle_prop_predicate_invariants_mutual_exclusivity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((values (list nil t 0 -1 42 0.0 3.14 -1.5
                              "" "abc"
                              '(1 2) '(a . b)
@@ -358,7 +347,6 @@ fn oracle_prop_predicate_invariants_mutual_exclusivity() {
 
 #[test]
 fn oracle_prop_predicate_edge_cases_special_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   ;; most-positive-fixnum / most-negative-fixnum
   (integerp most-positive-fixnum)
@@ -402,7 +390,6 @@ fn oracle_prop_predicate_edge_cases_special_values() {
 
 #[test]
 fn oracle_prop_predicate_nested_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   ;; Predicates return t or nil, which are both booleans and symbols
   (booleanp (integerp 42))

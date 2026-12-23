@@ -3,11 +3,8 @@
 //! unwind cleanup after non-local exit, and catch/throw across condition-case.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_nested_condition_case_handler_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (condition-case outer
@@ -23,7 +20,6 @@ fn div_v8_nested_condition_case_handler_chain() {
 
 #[test]
 fn div_v8_unwind_cleanup_after_throw_across_condition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (catch 'escape

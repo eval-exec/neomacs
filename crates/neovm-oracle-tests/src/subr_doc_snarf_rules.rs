@@ -20,8 +20,6 @@
 //! verified byte-identical against GNU's compiled binary; these pins are the
 //! runtime half, one per mechanism, so a regression names its own cause.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// No built-in function's documentation is GNU's `SKIP` placeholder.
 ///
 /// A function several window systems define carries the real text in exactly
@@ -37,8 +35,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 /// `strncmp (end, "\nSKIP", 5)`, a prefix test, for the same reason.
 #[test]
 fn oracle_no_builtin_function_documentation_is_gnus_skip_placeholder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (bad)
   (dolist (s '(file-system-info font-get-system-font font-get-system-normal-font
@@ -67,8 +63,6 @@ fn oracle_no_builtin_function_documentation_is_gnus_skip_placeholder() {
 /// shape ledger 173 warned about.  This asks for the text.
 #[test]
 fn oracle_platform_duplicated_functions_carry_the_canonical_doc_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (let ((doc (and (fboundp s) (ignore-errors (documentation s t)))))
@@ -98,8 +92,6 @@ fn oracle_platform_duplicated_functions_carry_the_canonical_doc_text() {
 /// at all and `(documentation 'funcall-interactively)` answered nil.
 #[test]
 fn oracle_defun_heads_a_regex_cannot_parse_still_have_gnus_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (let ((doc (and (fboundp s) (ignore-errors (documentation s t)))))
@@ -131,8 +123,6 @@ fn oracle_defun_heads_a_regex_cannot_parse_still_have_gnus_documentation() {
 /// on the mechanism rather than on twelve strings.
 #[test]
 fn oracle_odd_spaced_doc_markers_do_not_take_the_next_functions_docstring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (let ((doc (and (fboundp s) (ignore-errors (documentation s t)))))
@@ -167,8 +157,6 @@ fn oracle_odd_spaced_doc_markers_do_not_take_the_next_functions_docstring() {
 ///   a GNU typo the port reproduces rather than a divergence to fix.
 #[test]
 fn oracle_function_docs_never_open_with_whitespace_and_gnus_two_typos_answer_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; No leading whitespace on any of the ten rows that had it.

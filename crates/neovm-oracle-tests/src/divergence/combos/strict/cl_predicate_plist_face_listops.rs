@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_g1_cl_every_some_reduce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-every)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_g1_cl_every_some_reduce() {
 
 #[test]
 fn div_g1_plist_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:b 2) (a 1 b 2 c 3) (:a 1 :b 2) (:a 99 :b 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_g1_plist_advanced() {
 
 #[test]
 fn div_g1_add_face_text_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold bold italic (face bold))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_g1_add_face_text_property() {
 
 #[test]
 fn div_g1_list_tail_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 2 3) (3 4) (2 3) (1 2 3) 1000)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_g1_list_tail_ops() {
 
 #[test]
 fn div_g1_cl_find_count_mismatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-find)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +89,6 @@ fn div_g1_cl_find_count_mismatch() {
 
 #[test]
 fn div_g1_assq_delq_member_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (((a . 1) (c . 3)) (a c a) (a c a) (b c) (b c) (2 3))""#]];
     crate::common::assert_oracle_parity_expect(

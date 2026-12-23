@@ -5,8 +5,6 @@
 //! state effects (get/put), exception effects with resume, and logging effects
 //! that accumulate messages.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_effect_system_declare_and_perform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Declare effects as a list of effect names. Handlers are alists
     // mapping effect names to handler functions. Perform looks up and invokes.
     let form = r#"(progn
@@ -96,8 +92,6 @@ fn oracle_prop_effect_system_declare_and_perform() {
 
 #[test]
 fn oracle_prop_effect_system_handler_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple handler sets can be composed. A composed handler checks
     // each set in order, using the first match found.
     let form = r#"(progn
@@ -180,8 +174,6 @@ fn oracle_prop_effect_system_handler_composition() {
 
 #[test]
 fn oracle_prop_effect_system_state_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a stateful effect handler that maintains a mutable state
     // (implemented as an alist). Programs can get and put state values.
     let form = r#"(progn
@@ -272,8 +264,6 @@ fn oracle_prop_effect_system_state_effect() {
 
 #[test]
 fn oracle_prop_effect_system_exception_with_resume() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement an exception effect where handlers can choose to
     // resume with a replacement value or propagate the exception.
     let form = r#"(progn
@@ -386,8 +376,6 @@ fn oracle_prop_effect_system_exception_with_resume() {
 
 #[test]
 fn oracle_prop_effect_system_logging_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a logging effect with multiple log levels (debug, info, warn, error),
     // filtering by minimum level, and structured log accumulation.
     let form = r#"(progn
@@ -500,8 +488,6 @@ fn oracle_prop_effect_system_logging_effect() {
 
 #[test]
 fn oracle_prop_effect_system_composed_program() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compose state, logging, and exception effects to run a program
     // that simulates a simple bank account transaction system.
     let form = r#"(progn

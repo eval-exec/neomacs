@@ -1,13 +1,9 @@
 //! Oracle parity tests for charset primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_charset_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(list (char-charset ?A) (charsetp (char-charset ?A)) (encode-char ?A 'ucs) (decode-char 'ucs #x41) (encode-char ?😀 'ucs) (decode-char 'ucs #x1F600))";
     let expect = expect_test::expect![[r#""OK (ascii t 65 65 128512 128512)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -16,8 +12,6 @@ fn oracle_prop_charset_basics() {
 
 #[test]
 fn oracle_prop_char_charset_classification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form =
         "(list (char-charset ?A) (char-charset ?é) (char-charset ?😀) (char-charset ?\\x80))";
     let expect = expect_test::expect![[r#""OK (ascii unicode-bmp unicode unicode-bmp)""#]];
@@ -27,8 +21,6 @@ fn oracle_prop_char_charset_classification() {
 
 #[test]
 fn oracle_prop_encode_char_unknown_charset_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument charsetp neovm-no-such-charset)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
@@ -40,8 +32,6 @@ fn oracle_prop_encode_char_unknown_charset_error() {
 
 #[test]
 fn oracle_prop_decode_char_out_of_range_error_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Not an in-range integer, integral float, or cons of integers\")""#
     ]];
@@ -50,8 +40,6 @@ fn oracle_prop_decode_char_out_of_range_error_shape() {
 
 #[test]
 fn oracle_prop_iso_charset_designations_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `Fiso_charset` (charset.c:2089): lookup in `iso_charset_table`,
     // where a later definition wins (`thai-tis620` over `thai-iso8859-11`),
     // plus the `check_iso_charset_parameter` errors.
@@ -70,8 +58,6 @@ fn oracle_prop_iso_charset_designations_and_errors() {
 
 #[test]
 fn oracle_prop_declare_equiv_charset_and_alias_designations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `Fdeclare_equiv_charset` (charset.c:1428) stores CHARSET's id in
     // `iso_charset_table`, so an alias stands for its target. GNU
     // `Fdefine_charset_alias` (charset.c:1289) only rebinds a name, so a
@@ -91,8 +77,6 @@ fn oracle_prop_declare_equiv_charset_and_alias_designations() {
 
 #[test]
 fn oracle_prop_iso_charset_full_designation_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Every designation of the dumped `iso_charset_table` (charset.c:103,
     // dumped by `PDUMPER_REMEMBER_SCALAR` at charset.c:2340), walked through
     // `iso-charset` over every valid (DIMENSION, CHARS, FINAL-CHAR).
@@ -107,8 +91,6 @@ fn oracle_prop_iso_charset_full_designation_table() {
 
 #[test]
 fn oracle_prop_iso_charset_final_char_boundaries_and_type_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `check_iso_charset_parameter` (charset.c:1385-1404): CHECK_FIXNUM on
     // DIMENSION and CHARS, CHECK_CHARACTER on FINAL-CHAR, then the DIMENSION,
     // CHARS and FINAL-CHAR ('0'..'~') range errors in that order.
@@ -123,8 +105,6 @@ fn oracle_prop_iso_charset_final_char_boundaries_and_type_errors() {
 
 #[test]
 fn oracle_prop_get_unused_iso_final_char_scans_the_designation_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `Fget_unused_iso_final_char` (charset.c:1407-1425) returns the first
     // private final '0'..'?' whose `iso_charset_table` slot is empty, and nil
     // once all sixteen are taken; `declare-equiv-charset` fills slots.
@@ -144,8 +124,6 @@ fn oracle_prop_get_unused_iso_final_char_scans_the_designation_table() {
 
 #[test]
 fn oracle_prop_iso_2022_designation_follows_declare_equiv_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU's ISO-2022 decoder resolves `ESC ( F` through `iso_charset_table`
     // (coding.c:3193 `DECODE_DESIGNATION`), the table `declare-equiv-charset`
     // writes (charset.c:1441), so a declared equivalent takes over the
@@ -157,8 +135,6 @@ fn oracle_prop_iso_2022_designation_follows_declare_equiv_charset() {
 
 #[test]
 fn oracle_prop_charset_alias_keeps_captured_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `Fdefine_charset_alias` (charset.c:1289-1300) stores the target's
     // current attribute vector. Rebinding that name replaces only its slot.
     let form = "(progn (define-charset-alias 'probe 'latin-iso8859-1) \
@@ -171,8 +147,6 @@ fn oracle_prop_charset_alias_keeps_captured_identity() {
 
 #[test]
 fn oracle_prop_iso_2022_alias_keeps_designated_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Declare, then alias. The table holds the id captured at declare time
     // (charset.c:1441), so the data byte still decodes through latin-iso8859-1.
     let form = "(progn (declare-equiv-charset 1 94 ?Z 'latin-iso8859-1) \
@@ -185,8 +159,6 @@ fn oracle_prop_iso_2022_alias_keeps_designated_charset() {
 
 #[test]
 fn oracle_prop_iso_2022_unknown_designation_replays_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `DECODE_DESIGNATION` failure takes `invalid_code` (coding.c:3946):
     // one source byte per output character, not a consumed escape.
     let form = "(string-to-list (decode-coding-string \"\\e(Z\\\\\" 'iso-2022-7bit))";
@@ -196,8 +168,6 @@ fn oracle_prop_iso_2022_unknown_designation_replays_bytes() {
 
 #[test]
 fn oracle_prop_iso_2022_equiv_without_final_replays_designation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `declare-equiv-charset` always writes the table (charset.c:1428-1442).
     // A charset with no ISO final is not in `Viso_2022_charset_list`
     // (charset.c:1163-1168), so iso-2022-7bit replays the escape.
@@ -210,8 +180,6 @@ fn oracle_prop_iso_2022_equiv_without_final_replays_designation() {
 
 #[test]
 fn oracle_prop_iso_2022_encode_ignores_public_alias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ISO encode selects from `Viso_2022_charset_list` by id. Aliasing
     // latin-iso8859-1 does not change the bytes for U+00C1.
     let form = "(let ((before (string-to-list (encode-coding-string (string #xC1) 'iso-2022-7bit)))) \
@@ -223,8 +191,6 @@ fn oracle_prop_iso_2022_encode_ignores_public_alias() {
 
 #[test]
 fn oracle_prop_redefine_splits_alias_plist_from_table_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // charset.c:1114-1154: redefining a name keeps the id, overwrites
     // `charset_table[id]`, and replaces only that name's attribute vector.
     // decode-char / encode-char use the id. charset-plist uses the vector.
@@ -273,8 +239,6 @@ fn oracle_prop_redefine_splits_alias_plist_from_table_method() {
 
 #[test]
 fn oracle_prop_redefine_through_alias_publishes_the_defining_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Fdefine_charset_internal keeps the id and replaces the hash slot
     // (charset.c:1114-1154). Fiso_charset returns CHARSET_NAME of that id
     // (charset.c:2089-2103). Ids differ between the two engines, so the form
@@ -296,8 +260,6 @@ fn oracle_prop_redefine_through_alias_publishes_the_defining_name() {
 
 #[test]
 fn oracle_prop_iso_2022_emits_96_set_from_code_space_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // charset.c:912: iso_chars_96 is the first code-space width. [33 128]
     // is a 96-set, so the designation is ESC , rather than ESC (.
     let form = r#"(progn
@@ -319,8 +281,6 @@ fn oracle_prop_iso_2022_emits_96_set_from_code_space_width() {
 
 #[test]
 fn oracle_prop_iso_2022_rejects_charset_absent_from_the_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setup_iso_safe_charsets (coding.c:2856-2917). iso-2022-jp does not list
     // latin-iso8859-1, so ESC ( Z is replayed. iso-2022-7bit is full support
     // and decodes the byte.
@@ -334,8 +294,6 @@ fn oracle_prop_iso_2022_rejects_charset_absent_from_the_list() {
 
 #[test]
 fn oracle_prop_iso_2022_dimension_three_uses_c2_twice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:3911 validates the third byte and assembles c2 twice.
     // ESC ( Y ! ! ! and ESC ( Y ! ! A are the same character.
     let form = r#"(progn
@@ -356,8 +314,6 @@ fn oracle_prop_iso_2022_dimension_three_uses_c2_twice() {
 
 #[test]
 fn oracle_prop_iso_2022_rejects_control_continuation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:3898-3910 rejects a continuation below 0x20 before the
     // position code is assembled. The first graphic byte is replayed and
     // ESC ( B is decoded on its own.
@@ -378,8 +334,6 @@ fn oracle_prop_iso_2022_rejects_control_continuation() {
 
 #[test]
 fn oracle_prop_iso_2022_define_keeps_alias_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:11048-11057 copies the charset id at define time. Rebinding
     // the alias does not change a later decode of that coding system.
     let form = r#"(progn
@@ -401,8 +355,6 @@ fn oracle_prop_iso_2022_define_keeps_alias_identity() {
 
 #[test]
 fn oracle_prop_iso_2022_keeps_membership_after_final_is_cleared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // charset.c:1163-1168 appends to Viso_2022_charset_list only for a new
     // definition that already has a final. Clearing the final leaves the
     // old table slot and the list membership.
@@ -425,8 +377,6 @@ fn oracle_prop_iso_2022_keeps_membership_after_final_is_cleared() {
 
 #[test]
 fn oracle_prop_iso_2022_rejects_a_charset_that_never_had_a_final() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // declare-equiv-charset writes the table (charset.c:1428-1442) without
     // appending to Viso_2022_charset_list. Full support still replays.
     let form = r#"(progn
@@ -445,8 +395,6 @@ fn oracle_prop_iso_2022_rejects_a_charset_that_never_had_a_final() {
 
 #[test]
 fn oracle_prop_iso_2022_rejects_a_final_added_by_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A later definition that adds a final does not join
     // Viso_2022_charset_list (charset.c:1167-1168).
     let form = r#"(progn
@@ -466,8 +414,6 @@ fn oracle_prop_iso_2022_rejects_a_final_added_by_redefinition() {
 
 #[test]
 fn oracle_prop_iso_2022_resets_g0_after_a_rejected_continuation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // invalid_code (coding.c:3946-3961) emits one byte and puts ASCII back
     // in G0. The two bangs are not a character of the rejected charset.
     let form = r#"(progn
@@ -488,8 +434,6 @@ fn oracle_prop_iso_2022_resets_g0_after_a_rejected_continuation() {
 
 #[test]
 fn oracle_prop_iso_2022_single_shift_is_one_character() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:3711-3726 reads the SS2 graphic bytes in the same character
     // as the escape. A finished string that ends inside that character emits
     // the unconsumed bytes.
@@ -509,8 +453,6 @@ fn oracle_prop_iso_2022_single_shift_is_one_character() {
 
 #[test]
 fn oracle_prop_iso_2022_full_support_freezes_at_define_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:11020-11068 copies Viso_2022_charset_list when the system is
     // defined. A later final is not safe. A member captured then stays
     // decodable after its final is cleared (charset.c:1163-1168).
@@ -536,8 +478,6 @@ fn oracle_prop_iso_2022_full_support_freezes_at_define_time() {
 
 #[test]
 fn oracle_prop_iso_2022_restricted_list_keeps_define_time_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:11064-11068 marks every listed id safe. Redefining the charset
     // as a 96-set with no final does not revoke that, and decode uses the
     // new mapping.
@@ -561,8 +501,6 @@ fn oracle_prop_iso_2022_restricted_list_keeps_define_time_width() {
 
 #[test]
 fn oracle_prop_iso_2022_listed_96_set_is_safe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The reg-usage filter in setup_iso_safe_charsets does not run when the
     // safe string was filled at define time (coding.c:2876-2877). Encode of
     // the 96-set still uses the 96-form on G0.
@@ -583,8 +521,6 @@ fn oracle_prop_iso_2022_listed_96_set_is_safe() {
 
 #[test]
 fn oracle_prop_iso_2022_marker_ignores_a_charset_alias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:11020 checks EQ against the symbol `iso-2022` before charset
     // lookup, so an alias of that name does not replace the marker.
     let form = r#"(progn
@@ -603,8 +539,6 @@ fn oracle_prop_iso_2022_marker_ignores_a_charset_alias() {
 
 #[test]
 fn oracle_prop_iso_2022_shared_mule_id_keeps_each_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CHECK_CHARSET_GET_CHARSET (coding.c:11048) reads the name's own
     // attribute vector. A shared :emacs-mule-id does not merge the two.
     let form = r#"(progn
@@ -633,8 +567,6 @@ fn oracle_prop_iso_2022_shared_mule_id_keeps_each_name() {
 
 #[test]
 fn oracle_prop_iso_2022_single_shift_rejects_a_control_lead() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:3721-3725 rejects a C0 lead before the rest of the character
     // is read. The escape is emitted and G0 returns to ASCII.
     let form = r#"(progn
@@ -653,8 +585,6 @@ fn oracle_prop_iso_2022_single_shift_rejects_a_control_lead() {
 
 #[test]
 fn oracle_prop_iso_2022_unmapped_graphic_keeps_g0() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:3916-3926 emits every byte of an unmapped unit and does not
     // reset G0, so the next byte stays on the same charset.
     let form = r#"(progn
@@ -672,8 +602,6 @@ fn oracle_prop_iso_2022_unmapped_graphic_keeps_g0() {
 
 #[test]
 fn oracle_prop_iso_final_char_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // charset.c:967-975. nil is stored as "no final". A fixnum must be in
     // '0'..127. Anything else is signalled before the charset is created.
     let form = r#"(mapcar
@@ -696,8 +624,6 @@ fn oracle_prop_iso_final_char_range() {
 
 #[test]
 fn oracle_prop_iso_2022_list_is_not_the_bare_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:11017-11024 matches the symbol `iso-2022` before charset
     // lookup. A one-element list is a charset, even when that charset is
     // named `iso-2022`.
@@ -726,8 +652,6 @@ fn oracle_prop_iso_2022_list_is_not_the_bare_marker() {
 
 #[test]
 fn oracle_prop_iso_2022_explicit_entry_must_be_a_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // CHECK_CHARSET_GET_CHARSET (charset.h:365-399) signals charsetp for an
     // undefined symbol and for a non-symbol. The signal is raised before the
     // coding system is registered.
@@ -758,8 +682,6 @@ fn oracle_prop_iso_2022_explicit_entry_must_be_a_charset() {
 
 #[test]
 fn oracle_prop_charset_type_list_entry_must_be_a_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:11044-11049 rejects an undefined explicit list entry before
     // registration for every coding type, not only iso-2022. A `charset`-type
     // system then derives :ascii-compatible-p from the listed charsets
@@ -785,8 +707,6 @@ fn oracle_prop_charset_type_list_entry_must_be_a_charset() {
 
 #[test]
 fn oracle_prop_iso_2022_cant_handle_charset_without_a_final() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:11049-11055. An iso-2022 list rejects a charset with no final.
     // An emacs-mule list rejects a charset with no mule id. The bare
     // `emacs-mule` symbol does not take that check. The message is
@@ -847,8 +767,6 @@ fn oracle_prop_iso_2022_cant_handle_charset_without_a_final() {
 
 #[test]
 fn oracle_prop_iso_2022_priority_refreshes_full_support() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Fset_charset_priority (charset.c:2173-2223) replaces
     // Viso_2022_charset_list. The next full-support setup copies that object
     // (coding.c:2868-2874). A later append keeps the new head, so it stays
@@ -885,8 +803,6 @@ fn oracle_prop_iso_2022_priority_refreshes_full_support() {
 
 #[test]
 fn oracle_prop_iso_2022_level4_accepts_a_gl_single_shift() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:3721-3725. 8-bit level 4 accepts a GL single-shift lead.
     // Level 4A accepts a GR lead. A control lead is rejected in both, and
     // level 4 rejects a GR lead.
@@ -918,8 +834,6 @@ fn oracle_prop_iso_2022_level4_accepts_a_gl_single_shift() {
 
 #[test]
 fn oracle_prop_iso_2022_c1_resets_g0_before_the_graphic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // coding.c:3601-3602. A C1 byte other than SS2/SS3 is invalid_code
     // before graphic lookup, so G0 returns to ASCII. An unmapped GL graphic
     // still keeps G0 (coding.c:3916-3926).
@@ -941,8 +855,6 @@ fn oracle_prop_iso_2022_c1_resets_g0_before_the_graphic() {
 
 #[test]
 fn oracle_prop_sort_charsets_orders_by_priority_in_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `Fsort_charsets` (charset.c:2254): each charset ranks by where its
     // id stands in `Vcharset_ordered_list`, so an alias ties with its target
     // and keeps its input order. The sorted names go back into the same
@@ -970,8 +882,6 @@ fn oracle_prop_sort_charsets_orders_by_priority_in_place() {
 
 #[test]
 fn oracle_prop_sort_charsets_checks_the_list_before_its_charsets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `list_length` rejects an improper or circular list before any element
     // meets `CHECK_CHARSET_GET_ATTR`, and a failed call leaves the list as it
     // was.
@@ -995,8 +905,6 @@ fn oracle_prop_sort_charsets_checks_the_list_before_its_charsets() {
 
 #[test]
 fn oracle_prop_sort_charsets_follows_set_charset_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `set-charset-priority` reorders `Vcharset_ordered_list`, and an alias
     // defined afterwards ranks with the charset it names.
     let form = r#"(progn

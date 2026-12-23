@@ -4,7 +4,6 @@
 //! interval analysis, forward and backward analysis directions,
 //! chaotic iteration, and very busy expressions analysis.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dataflow_flat_lattice_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Flat lattice for constants: bottom < any-constant < top
     // join(bottom, x) = x, join(x, bottom) = x, join(x, x) = x,
     // join(x, y) = top when x != y
@@ -117,8 +114,6 @@ fn oracle_prop_dataflow_flat_lattice_operations() {
 
 #[test]
 fn oracle_prop_dataflow_transfer_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A transfer function maps an input environment to an output environment.
     // For constant propagation:
     // - (assign x c) sets x to constant c
@@ -211,8 +206,6 @@ fn oracle_prop_dataflow_transfer_functions() {
 
 #[test]
 fn oracle_prop_dataflow_worklist_algorithm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Worklist-based fixpoint: instead of iterating over all blocks,
     // maintain a worklist of blocks whose inputs have changed.
     // More efficient than chaotic iteration for sparse CFGs.
@@ -338,8 +331,6 @@ fn oracle_prop_dataflow_worklist_algorithm() {
 
 #[test]
 fn oracle_prop_dataflow_constant_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--cp-join
     (lambda (a b)
@@ -474,8 +465,6 @@ fn oracle_prop_dataflow_constant_propagation() {
 
 #[test]
 fn oracle_prop_dataflow_interval_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Abstract domain: intervals [lo, hi], bottom = empty, top = [-inf, inf]
     let form = r#"(progn
   (fset 'neovm--ia-join
@@ -565,8 +554,6 @@ fn oracle_prop_dataflow_interval_analysis() {
 
 #[test]
 fn oracle_prop_dataflow_forward_vs_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Run both reaching definitions (forward) and live variables (backward)
     // on the same CFG and compare the information obtained.
     let form = r#"(progn
@@ -702,8 +689,6 @@ fn oracle_prop_dataflow_forward_vs_backward() {
 
 #[test]
 fn oracle_prop_dataflow_chaotic_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chaotic iteration: process blocks in a fixed but non-standard order
     // (reverse order) and verify that fixpoint is the same.
     let form = r#"(progn
@@ -790,8 +775,6 @@ fn oracle_prop_dataflow_chaotic_iteration() {
 
 #[test]
 fn oracle_prop_dataflow_very_busy_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An expression e is very busy at point p if every path from p must
     // evaluate e before any operand of e is redefined.
     // Backward, intersection (must-analysis).
@@ -927,8 +910,6 @@ fn oracle_prop_dataflow_very_busy_expressions() {
 
 #[test]
 fn oracle_prop_dataflow_dead_code_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use live variable analysis to detect dead definitions:
     // A definition of variable x in block B is dead if x is not live
     // at the point immediately after the definition.

@@ -1,15 +1,11 @@
 //! Oracle parity tests for backquote / quasiquote expansion.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_backquote_simple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("`(1 2 3)", expect);
     assert_ok_eq("(1 2 3)", &o, &n);
@@ -17,8 +13,6 @@ fn oracle_prop_backquote_simple() {
 
 #[test]
 fn oracle_prop_backquote_with_comma() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (a 42 c)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(let ((x 42)) `(a ,x c))", expect);
     assert_ok_eq("(a 42 c)", &o, &n);
@@ -26,8 +20,6 @@ fn oracle_prop_backquote_with_comma() {
 
 #[test]
 fn oracle_prop_backquote_with_comma_at() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 4 5)""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect("(let ((xs '(2 3 4))) `(1 ,@xs 5))", expect);
@@ -36,8 +28,6 @@ fn oracle_prop_backquote_with_comma_at() {
 
 #[test]
 fn oracle_prop_backquote_nested_comma() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((a 1) (b 2) (c 3))
                   `(,a (,b ,c)))";
     let expect = expect_test::expect![[r#""OK (1 (2 3))""#]];
@@ -47,8 +37,6 @@ fn oracle_prop_backquote_nested_comma() {
 
 #[test]
 fn oracle_prop_backquote_splice_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (a b)""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect("(let ((xs nil)) `(a ,@xs b))", expect);
@@ -57,8 +45,6 @@ fn oracle_prop_backquote_splice_empty() {
 
 #[test]
 fn oracle_prop_backquote_in_defmacro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common pattern: backquote in macro definition
     let form = "(progn
                   (defmacro neovm--test-bq-when (cond &rest body)
@@ -73,8 +59,6 @@ fn oracle_prop_backquote_in_defmacro() {
 
 #[test]
 fn oracle_prop_backquote_multiple_splices() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((a '(1 2)) (b '(3 4)) (c '(5 6)))
                   `(,@a ,@b ,@c))";
     let expect = expect_test::expect![[r#""OK (1 2 3 4 5 6)""#]];
@@ -84,8 +68,6 @@ fn oracle_prop_backquote_multiple_splices() {
 
 #[test]
 fn oracle_prop_backquote_with_dot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((x 42)) `(a . ,x))";
     let expect = expect_test::expect![[r#""OK (a . 42)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -94,8 +76,6 @@ fn oracle_prop_backquote_with_dot() {
 
 #[test]
 fn oracle_prop_backquote_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((x 2)) `[1 ,x 3])";
     let expect = expect_test::expect![r#""OK [1 2 3]""#];
     crate::common::assert_oracle_parity_expect(form, expect);
@@ -103,8 +83,6 @@ fn oracle_prop_backquote_vector() {
 
 #[test]
 fn oracle_prop_backquote_let_binding_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common pattern: generating let bindings via backquote
     let form = "(progn
                   (defmacro neovm--test-bq-with-temp (var val &rest body)
@@ -119,8 +97,6 @@ fn oracle_prop_backquote_let_binding_pattern() {
 
 #[test]
 fn oracle_prop_backquote_condition_case_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro that generates condition-case forms
     let form = "(progn
                   (defmacro neovm--test-bq-safe (expr fallback)
@@ -141,8 +117,6 @@ proptest! {
         a in -1000i64..1000i64,
         b in -1000i64..1000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(let ((x {}) (y {})) `(,x ,y ,(+ x y)))", a, b);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
         prop_assert_eq!(neovm.as_str(), oracle.as_str());

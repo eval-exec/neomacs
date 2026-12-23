@@ -7,8 +7,6 @@
 //! `domain-error`), `define-error` for custom hierarchies, error
 //! inheritance (`error` catches all), `error-message-string`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -17,8 +15,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_error_types_error_function_format_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // error with format args produces a well-formed error message
     // that condition-case can catch and introspect
     let form = r#"
@@ -54,8 +50,6 @@ fn oracle_prop_error_types_error_function_format_args() {
 
 #[test]
 fn oracle_prop_error_types_user_error_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; user-error caught by user-error handler
@@ -90,8 +84,6 @@ fn oracle_prop_error_types_user_error_inheritance() {
 
 #[test]
 fn oracle_prop_error_types_wrong_type_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Direct signal of wrong-type-argument
@@ -116,8 +108,6 @@ fn oracle_prop_error_types_wrong_type_argument() {
 
 #[test]
 fn oracle_prop_error_types_wrong_number_of_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Too few arguments
@@ -143,8 +133,6 @@ fn oracle_prop_error_types_wrong_number_of_arguments() {
 
 #[test]
 fn oracle_prop_error_types_void_variable_and_void_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; void-variable: reference to unbound variable
@@ -174,8 +162,6 @@ fn oracle_prop_error_types_void_variable_and_void_function() {
 
 #[test]
 fn oracle_prop_error_types_setting_constant() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Cannot set nil
@@ -203,8 +189,6 @@ fn oracle_prop_error_types_setting_constant() {
 
 #[test]
 fn oracle_prop_error_types_invalid_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Calling a non-function (number)
@@ -230,8 +214,6 @@ fn oracle_prop_error_types_invalid_function() {
 
 #[test]
 fn oracle_prop_error_types_args_out_of_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; substring with out-of-range indices
@@ -263,8 +245,6 @@ fn oracle_prop_error_types_args_out_of_range() {
 
 #[test]
 fn oracle_prop_error_types_arith_error_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Division by zero
@@ -313,8 +293,6 @@ fn oracle_prop_error_types_arith_error_variants() {
 
 #[test]
 fn oracle_prop_error_types_define_error_custom_hierarchy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a custom error hierarchy and verify inheritance
     let form = r#"
 (progn
@@ -371,8 +349,6 @@ fn oracle_prop_error_types_define_error_custom_hierarchy() {
 
 #[test]
 fn oracle_prop_error_types_define_error_multiple_parents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (define-error 'neovm-test-mp-a "error A")
@@ -418,8 +394,6 @@ fn oracle_prop_error_types_define_error_multiple_parents() {
 
 #[test]
 fn oracle_prop_error_types_error_message_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; error-message-string on a plain error
@@ -458,8 +432,6 @@ fn oracle_prop_error_types_error_message_string() {
 
 #[test]
 fn oracle_prop_error_types_error_catches_all_standard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that (error ...) handler catches all standard error types
     let form = r#"
 (list
@@ -489,8 +461,6 @@ fn oracle_prop_error_types_error_catches_all_standard() {
 /// cannot intern it before the check.
 #[test]
 fn oracle_prop_file_locked_is_defined_lazily_by_userlock() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (intern-soft (concat "file-" "locked"))
        (progn
          (load "userlock")

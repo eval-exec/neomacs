@@ -4,11 +4,9 @@
 //! finally/initially, always/never/thereis.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx328_cl_loop_accumulators_full_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx328_cl_loop_accumulators_full_matrix() {
 
 #[test]
 fn div_cx328_cl_loop_iteration_variants_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_cx328_cl_loop_iteration_variants_all() {
 
 #[test]
 fn div_cx328_cl_loop_conditional_clauses_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_cx328_cl_loop_conditional_clauses_all() {
 
 #[test]
 fn div_cx328_cl_loop_finally_initially_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_cx328_cl_loop_finally_initially_side_effects() {
 
 #[test]
 fn div_cx328_cl_loop_always_never_thereis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +96,6 @@ fn div_cx328_cl_loop_always_never_thereis() {
 
 #[test]
 fn div_cx328_cl_loop_hash_iteration_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +115,6 @@ fn div_cx328_cl_loop_hash_iteration_all() {
 
 #[test]
 fn div_cx328_cl_loop_while_until_termination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -140,7 +132,6 @@ fn div_cx328_cl_loop_while_until_termination() {
 
 #[test]
 fn div_cx328_cl_loop_destructuring_with_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -159,7 +150,6 @@ fn div_cx328_cl_loop_destructuring_with_nested() {
 
 #[test]
 fn div_cx328_cl_loop_multiple_for_clauses_parallel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +163,6 @@ fn div_cx328_cl_loop_multiple_for_clauses_parallel() {
 
 #[test]
 fn div_cx328_cl_loop_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

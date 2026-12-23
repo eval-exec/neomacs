@@ -3,11 +3,8 @@
 //! window-point-insertion-type across a buffer with motion.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_point_set_start_end_dynamics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wps*")))
   (unwind-protect
@@ -34,7 +31,6 @@ fn div_v8_window_point_set_start_end_dynamics() {
 
 #[test]
 fn div_v8_window_hscroll_vscroll_pixel_dynamics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wps2*")))
   (unwind-protect
@@ -56,7 +52,6 @@ fn div_v8_window_hscroll_vscroll_pixel_dynamics() {
 
 #[test]
 fn div_v8_window_dedicated_buffer_edges_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wps3*")))
   (unwind-protect

@@ -3,8 +3,6 @@
 //! promise.all (wait for all), promise.race (first to resolve),
 //! promise combinators, and error propagation through promise chains.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_promise_deferred_lazy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A "deferred" is a thunk that computes its value at most once.
     // Represents lazy evaluation with memoization. Subsequent forces
     // return the cached result without re-evaluating.
@@ -105,8 +101,6 @@ fn oracle_prop_promise_deferred_lazy() {
 
 #[test]
 fn oracle_prop_promise_then_catch_chains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A promise is (resolved . value) or (rejected . reason).
     // `then` transforms resolved values; `catch` handles rejections.
     // Build chains that mix success and failure paths.
@@ -224,8 +218,6 @@ fn oracle_prop_promise_then_catch_chains() {
 
 #[test]
 fn oracle_prop_promise_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // promise-all takes a list of promises and returns:
     // - (resolved . (list of values)) if ALL resolved
     // - (rejected . first-rejection-reason) if ANY rejected
@@ -325,8 +317,6 @@ fn oracle_prop_promise_all() {
 
 #[test]
 fn oracle_prop_promise_race() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // promise-race returns the first promise in the list (simulating which
     // resolves first). Also implement promise-any (first resolved, ignoring
     // rejections) and promise-none (all must reject).
@@ -433,8 +423,6 @@ fn oracle_prop_promise_race() {
 
 #[test]
 fn oracle_prop_promise_combinators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Higher-order promise combinators: fanout (run multiple transformations
     // on the same value), sequence (chain a list of promise-returning fns),
     // retry (attempt up to N times before giving up), and fallback (try
@@ -590,8 +578,6 @@ fn oracle_prop_promise_combinators() {
 
 #[test]
 fn oracle_prop_promise_error_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a multi-layer processing pipeline with error context accumulation:
     // each step wraps errors with additional context, and catch handlers can
     // attempt recovery or re-raise with enriched information.
@@ -733,8 +719,6 @@ fn oracle_prop_promise_error_propagation() {
 
 #[test]
 fn oracle_prop_promise_task_scheduler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a task scheduler where tasks have dependencies.
     // A task resolves only if all its dependencies resolve.
     // Build a dependency graph, resolve in topological order,

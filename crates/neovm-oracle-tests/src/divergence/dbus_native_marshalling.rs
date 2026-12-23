@@ -86,7 +86,6 @@ fn valid_compounds_expect() -> expect_test::Expect {
 
 #[test]
 fn dbus_native_marshalling_valid_compounds() {
-    crate::common::return_if_neovm_enable_oracle_proptest_not_set!();
     PrivateBus::start().parity(
         r#"(progn
       (require 'dbus)
@@ -104,7 +103,6 @@ fn dbus_native_marshalling_valid_compounds() {
 
 #[test]
 fn dbus_native_marshalling_rejects_malformed_containers() {
-    crate::common::return_if_neovm_enable_oracle_proptest_not_set!();
     PrivateBus::start().parity(r#"(progn
       (require 'dbus)
       (mapcar (lambda (payload)
@@ -122,7 +120,6 @@ fn dbus_native_marshalling_rejects_malformed_containers() {
 
 #[test]
 fn dbus_native_marshalling_rejects_invalid_path_and_signature() {
-    crate::common::return_if_neovm_enable_oracle_proptest_not_set!();
     PrivateBus::start().parity(r#"(progn
       (require 'dbus)
       (mapcar (lambda (arguments)

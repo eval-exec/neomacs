@@ -1,10 +1,8 @@
 /// Batch 476: ada, asm, makefile, autoconf, automake, cmake, meson, ninja.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx476_ada_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"ada-mode\")""#
     ]];
@@ -18,7 +16,6 @@ fn div_cx476_ada_basic() {
 
 #[test]
 fn div_cx476_asm_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'asm-mode)
@@ -30,7 +27,6 @@ fn div_cx476_asm_basic() {
 
 #[test]
 fn div_cx476_makefile_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'make-mode)
@@ -42,7 +38,6 @@ fn div_cx476_makefile_basic() {
 
 #[test]
 fn div_cx476_autoconf_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'autoconf)
@@ -54,7 +49,6 @@ fn div_cx476_autoconf_basic() {
 
 #[test]
 fn div_cx476_cmake_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"cmake-mode\")""#
     ]];
@@ -68,7 +62,6 @@ fn div_cx476_cmake_basic() {
 
 #[test]
 fn div_cx476_nroff_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'nroff-mode)
@@ -80,7 +73,6 @@ fn div_cx476_nroff_basic() {
 
 #[test]
 fn div_cx476_texinfo_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'texinfo)
@@ -92,7 +84,6 @@ fn div_cx476_texinfo_basic() {
 
 #[test]
 fn div_cx476_latex_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"latex\")""#
     ]];
@@ -106,7 +97,6 @@ fn div_cx476_latex_basic() {
 
 #[test]
 fn div_cx476_bibtex_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'bibtex)
@@ -118,7 +108,6 @@ fn div_cx476_bibtex_basic() {
 
 #[test]
 fn div_cx476_tex_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'tex-mode)
@@ -130,7 +119,6 @@ fn div_cx476_tex_basic() {
 
 #[test]
 fn div_cx476_sgml_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'sgml-mode)
@@ -142,7 +130,6 @@ fn div_cx476_sgml_basic() {
 
 #[test]
 fn div_cx476_html_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"html-mode\")""#
     ]];
@@ -156,7 +143,6 @@ fn div_cx476_html_basic() {
 
 #[test]
 fn div_cx476_css_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'css-mode)
@@ -168,7 +154,6 @@ fn div_cx476_css_basic() {
 
 #[test]
 fn div_cx476_js_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'js)
@@ -180,7 +165,6 @@ fn div_cx476_js_basic() {
 
 #[test]
 fn div_cx476_typescript_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"typescript-mode\")""#
     ]];

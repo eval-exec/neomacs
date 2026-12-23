@@ -3,8 +3,6 @@
 //! expansions, macros that expand to other macro calls, expansion with
 //! side effects, and `macroexpand-1` vs full expansion.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_macroexpand_adv_one_step_vs_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define a chain: mac-a -> mac-b -> mac-c -> final form.
     // macroexpand-1 should expand only one level, macroexpand should
     // chase all the way to the non-macro form.
@@ -49,8 +45,6 @@ fn oracle_prop_macroexpand_adv_one_step_vs_full() {
 
 #[test]
 fn oracle_prop_macroexpand_adv_recursive_self_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A macro that expands to a progn of (print n) followed by itself with n-1,
     // base case n=0 expands to nil. Test both expansion and evaluation.
     let form = r#"(progn
@@ -80,8 +74,6 @@ fn oracle_prop_macroexpand_adv_recursive_self_expansion() {
 
 #[test]
 fn oracle_prop_macroexpand_adv_backquote_splice_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-level macro expansion with splicing and nested backquotes.
     let form = r#"(progn
   (defmacro neovm--mea-wrap (&rest body)
@@ -124,8 +116,6 @@ fn oracle_prop_macroexpand_adv_backquote_splice_nesting() {
 
 #[test]
 fn oracle_prop_macroexpand_adv_env_override_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use macroexpand with environment to override intermediate macro.
     let form = r#"(progn
   (defmacro neovm--mea-outer (x) `(neovm--mea-inner (* ,x 2)))
@@ -162,8 +152,6 @@ fn oracle_prop_macroexpand_adv_env_override_chain() {
 
 #[test]
 fn oracle_prop_macroexpand_adv_side_effects_during_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macros can perform computation during expansion.
     // Here the macro computes a lookup table at expand time.
     let form = r#"(progn
@@ -193,8 +181,6 @@ fn oracle_prop_macroexpand_adv_side_effects_during_expansion() {
 
 #[test]
 fn oracle_prop_macroexpand_repeated_calls_preserve_fresh_expansion_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `load-in-progress' is an execution context, not permission to memoize
     // macro results.  GNU invokes the expander for every call, so both its
     // side effects and the identity of freshly allocated expansion data remain
@@ -225,8 +211,6 @@ fn oracle_prop_macroexpand_repeated_calls_preserve_fresh_expansion_identity() {
 
 #[test]
 fn oracle_prop_macroexpand_adv_keyword_binding_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A macro that takes key-value pairs and generates nested let forms.
     let form = r#"(progn
   (defmacro neovm--mea-with-bindings (&rest args)
@@ -267,8 +251,6 @@ fn oracle_prop_macroexpand_adv_keyword_binding_macro() {
 
 #[test]
 fn oracle_prop_macroexpand_adv_anaphoric_and_macro_generator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Anaphoric `aif` macro that binds `it` to the test result.
     // Plus a macro that generates simple accessor macros for alist fields.
     let form = r#"(progn
@@ -324,8 +306,6 @@ fn oracle_prop_macroexpand_adv_anaphoric_and_macro_generator() {
 
 #[test]
 fn oracle_prop_macroexpand_adv_dispatch_table_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A macro that at expansion time processes clauses to build an
     // optimized dispatch. Tests that macro expansion correctly handles
     // complex list manipulation during expansion.

@@ -1,12 +1,9 @@
 //! Divergence tests: window + buffer + point + marker spatial combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_split_window_point_per_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 15 t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -27,8 +24,6 @@ fn divergence_split_window_point_per_window() {
 
 #[test]
 fn divergence_walk_windows_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-every)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((windows nil))
@@ -42,8 +37,6 @@ fn divergence_walk_windows_consistency() {
 
 #[test]
 fn divergence_set_window_buffer_then_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (#<killed buffer> 7 t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((buf (generate-new-buffer "*test-wbuf*"))
@@ -63,8 +56,6 @@ fn divergence_set_window_buffer_then_point() {
 
 #[test]
 fn divergence_save_selected_window_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((w1 (selected-window)))
@@ -83,8 +74,6 @@ fn divergence_save_selected_window_mutation() {
 
 #[test]
 fn divergence_window_configuration_full_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 2 3 t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((wc1 (current-window-configuration)))
@@ -108,8 +97,6 @@ fn divergence_window_configuration_full_cycle() {
 
 #[test]
 fn divergence_window_scroll_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 t nil 200 nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -129,8 +116,6 @@ fn divergence_window_scroll_positions() {
 
 #[test]
 fn divergence_buffer_in_two_windows_simultaneously() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 15 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -154,8 +139,6 @@ fn divergence_buffer_in_two_windows_simultaneously() {
 
 #[test]
 fn divergence_window_dedicated_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((w (selected-window)))
@@ -170,8 +153,6 @@ fn divergence_window_dedicated_p() {
 
 #[test]
 fn divergence_temp_buffer_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((orig-buf (current-buffer)))
@@ -188,8 +169,6 @@ fn divergence_temp_buffer_display() {
 
 #[test]
 fn divergence_window_margins_fringes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function window-left-margin)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((w (selected-window)))

@@ -5,11 +5,8 @@
 //! variables.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_loop_for_across_parallel_then() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (cl-loop for x in '(1 2 3 4 5) sum x)
       (cl-loop for x across [10 20 30 40] maximize x)
@@ -25,7 +22,6 @@ fn div_v8_cl_loop_for_across_parallel_then() {
 
 #[test]
 fn div_v8_cl_loop_aggregate_into_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (cl-loop for x in '(a b c d) counting (eq x 'b) into n finally (return n))
       (cl-loop for x in '(1 2 3 4) thereis (and (> x 2) x))
@@ -50,7 +46,6 @@ fn div_v8_cl_loop_aggregate_into_finally() {
 
 #[test]
 fn div_v8_cl_loop_while_until_conditionals_named() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (cl-loop named outer for i below 5 do (when (= i 3) (cl-return-from outer i)))
       (cl-loop for x in '(1 2 3 4 5 6) while (< x 4) collect x)

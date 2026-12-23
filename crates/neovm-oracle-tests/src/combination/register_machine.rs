@@ -3,8 +3,6 @@
 //! CMP, JMP, JZ, JNZ, HALT), program counter, and complex programs for
 //! computing GCD, factorial, and Fibonacci sequences.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_register_machine_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a register machine from scratch: registers as alist, program
     // as vector of instructions, PC as integer. Execute step-by-step.
     let form = r#"(progn
@@ -145,8 +141,6 @@ fn oracle_prop_register_machine_basic() {
 
 #[test]
 fn oracle_prop_register_machine_arithmetic_program() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rm-make (lambda () (cons nil 0)))
   (fset 'neovm--rm-get-reg (lambda (m r) (let ((p (assq r (car m)))) (if p (cdr p) 0))))
@@ -213,8 +207,6 @@ fn oracle_prop_register_machine_arithmetic_program() {
 
 #[test]
 fn oracle_prop_register_machine_conditional_jump() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rm-make (lambda () (cons nil 0)))
   (fset 'neovm--rm-get-reg (lambda (m r) (let ((p (assq r (car m)))) (if p (cdr p) 0))))
@@ -321,8 +313,6 @@ fn oracle_prop_register_machine_conditional_jump() {
 
 #[test]
 fn oracle_prop_register_machine_gcd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rm-make (lambda () (cons nil 0)))
   (fset 'neovm--rm-get-reg (lambda (m r) (let ((p (assq r (car m)))) (if p (cdr p) 0))))
@@ -434,8 +424,6 @@ fn oracle_prop_register_machine_gcd() {
 
 #[test]
 fn oracle_prop_register_machine_factorial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rm-make (lambda () (cons nil 0)))
   (fset 'neovm--rm-get-reg (lambda (m r) (let ((p (assq r (car m)))) (if p (cdr p) 0))))
@@ -526,8 +514,6 @@ fn oracle_prop_register_machine_factorial() {
 
 #[test]
 fn oracle_prop_register_machine_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rm-make (lambda () (cons nil 0)))
   (fset 'neovm--rm-get-reg (lambda (m r) (let ((p (assq r (car m)))) (if p (cdr p) 0))))
@@ -604,8 +590,6 @@ fn oracle_prop_register_machine_fibonacci() {
 
 #[test]
 fn oracle_prop_register_machine_power() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rm-make (lambda () (cons nil 0)))
   (fset 'neovm--rm-get-reg (lambda (m r) (let ((p (assq r (car m)))) (if p (cdr p) 0))))

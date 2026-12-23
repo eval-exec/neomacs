@@ -5,12 +5,9 @@
 //! `regexp-opt-depth`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_regexp_opt_grouping_modes_and_empty_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'regexp-opt)
@@ -33,8 +30,6 @@ fn oracle_prop_regexp_opt_grouping_modes_and_empty_input() {
 
 #[test]
 fn oracle_prop_regexp_opt_longest_match_and_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'regexp-opt)
@@ -59,8 +54,6 @@ fn oracle_prop_regexp_opt_longest_match_and_equivalence() {
 
 #[test]
 fn oracle_prop_regexp_opt_charset_and_quoting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'regexp-opt)
@@ -86,8 +79,6 @@ fn oracle_prop_regexp_opt_charset_and_quoting() {
 
 #[test]
 fn oracle_prop_regexp_opt_depth_counts_only_capturing_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'regexp-opt)

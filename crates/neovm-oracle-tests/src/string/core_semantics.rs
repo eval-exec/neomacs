@@ -6,12 +6,9 @@
 //! subarray validation, vector substrings, and character-sequence validation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_string_comparison_symbol_coercion_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (string-equal 'alpha "alpha")
@@ -36,8 +33,6 @@ fn oracle_string_comparison_symbol_coercion_and_errors() {
 
 #[test]
 fn oracle_substring_properties_and_no_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((s (propertize "abcdef" 'face 'bold 'tag 'source))
        (sub (substring s 1 5))
@@ -61,8 +56,6 @@ fn oracle_substring_properties_and_no_properties() {
 
 #[test]
 fn oracle_substring_vector_negative_and_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (substring [a b c d e] -4 -1)
@@ -87,8 +80,6 @@ fn oracle_substring_vector_negative_and_error_payloads() {
 
 #[test]
 fn oracle_substring_rejects_record_without_crashing_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:Fsubstring starts with CHECK_VECTOR_OR_STRING, so records are
     // rejected with `arrayp` and must not be treated as vector storage.
     let form = r#"
@@ -103,8 +94,6 @@ fn oracle_substring_rejects_record_without_crashing_like_gnu() {
 
 #[test]
 fn oracle_substring_rejects_bool_vector_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/fns.c:Fsubstring calls CHECK_VECTOR_OR_STRING, whose
     // src/lisp.h definition accepts only VECTORP and STRINGP.  Bool-vectors
     // are arrays for `aref`, but not valid `substring` inputs.
@@ -120,8 +109,6 @@ fn oracle_substring_rejects_bool_vector_like_gnu() {
 
 #[test]
 fn oracle_substring_rejects_char_table_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:Fsubstring uses CHECK_VECTOR_OR_STRING; char-tables are
     // rejected here even though `copy-sequence` has a char-table-specific path.
     let form = r#"
@@ -138,8 +125,6 @@ fn oracle_substring_rejects_char_table_like_gnu() {
 
 #[test]
 fn oracle_substring_no_properties_rejects_vectorlike_objects_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:Fsubstring_no_properties uses CHECK_STRING, unlike
     // Fsubstring's CHECK_VECTOR_OR_STRING gate.  Vectorlike objects must signal
     // `stringp` here rather than being treated as arrays.
@@ -164,8 +149,6 @@ fn oracle_substring_no_properties_rejects_vectorlike_objects_like_gnu() {
 
 #[test]
 fn oracle_concat_and_vconcat_character_sequence_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((s (propertize "ab" 'face 'bold))
        (joined (concat s '(?c ?d) [?e ?f]))
@@ -195,8 +178,6 @@ fn oracle_concat_and_vconcat_character_sequence_edges() {
 
 #[test]
 fn oracle_copy_sequence_text_properties_and_shallow_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((cell (list 'shared))
        (lst (list cell))
@@ -230,8 +211,6 @@ fn oracle_copy_sequence_text_properties_and_shallow_copy() {
 
 #[test]
 fn oracle_copy_sequence_vectorlike_type_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:Fcopy_sequence has explicit record, char-table, and
     // bool-vector branches, but no closure branch.
     let form = r#"
@@ -258,8 +237,6 @@ fn oracle_copy_sequence_vectorlike_type_boundaries() {
 
 #[test]
 fn oracle_copy_sequence_char_table_deep_subtables_shallow_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/chartab.c:copy_char_table recursively copies sub-char-tables,
     // but directly shares the parent/default/purpose/extra-slot values.
     let form = r#"
@@ -298,8 +275,6 @@ fn oracle_copy_sequence_char_table_deep_subtables_shallow_slots() {
 
 #[test]
 fn oracle_copy_sequence_record_allocates_shallow_slot_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fcopy_sequence copies records with Frecord over the
     // original vectorlike contents.  The record object and slots are new, but
     // objects stored in slots remain shared.
@@ -327,8 +302,6 @@ fn oracle_copy_sequence_record_allocates_shallow_slot_copy() {
 
 #[test]
 fn oracle_copy_sequence_circular_and_improper_list_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fcopy_sequence copies conses with FOR_EACH_TAIL and
     // then CHECK_LIST_END.  Circular data is normalized here by probing the
     // signaled cycle tail instead of printing the circular object directly.

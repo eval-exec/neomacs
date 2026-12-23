@@ -3,8 +3,6 @@
 //! diff hunk generation (add/delete/change), patch application to
 //! reconstruct target, and three-way merge basics.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_diff_lcs_dynamic_programming() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--diff-lcs
@@ -85,8 +81,6 @@ fn oracle_prop_diff_lcs_dynamic_programming() {
 
 #[test]
 fn oracle_prop_diff_edit_distance_with_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--diff-edit-distance
@@ -183,8 +177,6 @@ fn oracle_prop_diff_edit_distance_with_ops() {
 
 #[test]
 fn oracle_prop_diff_hunk_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--diff-lcs-indices
@@ -319,8 +311,6 @@ fn oracle_prop_diff_hunk_generation() {
 
 #[test]
 fn oracle_prop_diff_patch_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--diff-compute-patch
@@ -414,8 +404,6 @@ fn oracle_prop_diff_patch_application() {
 
 #[test]
 fn oracle_prop_diff_three_way_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Simple LCS for merge
@@ -567,8 +555,6 @@ fn oracle_prop_diff_three_way_merge() {
 
 #[test]
 fn oracle_prop_diff_unified_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--diff-split-lines
@@ -678,8 +664,6 @@ fn oracle_prop_diff_unified_format() {
 
 #[test]
 fn oracle_prop_diff_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--diff-stats-lcs-len

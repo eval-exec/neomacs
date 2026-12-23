@@ -12,11 +12,8 @@
 //! Expect recorded from GNU 31.1 with NEOVM_ORACLE_MODE=refresh
 //! UPDATE_EXPECT=1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_find_buffer_reads_variable_per_candidate_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (setq-default gdm-fb-var 'gdm-default)
@@ -44,7 +41,6 @@ fn oracle_prop_find_buffer_reads_variable_per_candidate_buffer() {
 
 #[test]
 fn oracle_prop_find_buffer_sees_a_dynamic_let_of_a_plain_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((plain 'x))
   (buffer-name (find-buffer 'plain 'x)))
@@ -55,7 +51,6 @@ fn oracle_prop_find_buffer_sees_a_dynamic_let_of_a_plain_symbol() {
 
 #[test]
 fn oracle_prop_find_buffer_default_value_wins_in_buffer_list_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (defvar-local gdm-fb-order-var 'x)
@@ -67,7 +62,6 @@ fn oracle_prop_find_buffer_default_value_wins_in_buffer_list_order() {
 
 #[test]
 fn oracle_prop_find_buffer_does_not_start_with_the_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((fbt-b (get-buffer-create "fbt-b")))
   (with-current-buffer fbt-b
@@ -85,7 +79,6 @@ fn oracle_prop_find_buffer_does_not_start_with_the_current_buffer() {
 // pins the DYNAMIC binding GNU's Fdefault_value sees for a PLAINVAL symbol.
 #[test]
 fn oracle_prop_find_buffer_sees_a_dynamic_let_with_no_lexical_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (eval '(let ((plain 'x)) (buffer-name (find-buffer 'plain 'x))) nil)
 "#;

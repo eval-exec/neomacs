@@ -3,8 +3,6 @@
 //! evaluation (AND/OR/NOT), cosine similarity between document vectors,
 //! BM25 scoring, document ranking, simple tokenizer with stop-word removal.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ir_tokenizer_and_term_frequency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple whitespace-based tokenizer that lowercases and removes stop words
   (defvar neovm--test-ir-stop-words
@@ -76,8 +72,6 @@ fn oracle_prop_ir_tokenizer_and_term_frequency() {
 
 #[test]
 fn oracle_prop_ir_inverted_index_and_boolean_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-ir-stop-words2
     '("the" "a" "an" "is" "are" "was" "in" "on" "to" "of" "and" "or" "it"))
@@ -204,8 +198,6 @@ fn oracle_prop_ir_inverted_index_and_boolean_query() {
 
 #[test]
 fn oracle_prop_ir_tfidf_computation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-ir-tokenize3
     (lambda (text)
@@ -279,8 +271,6 @@ fn oracle_prop_ir_tfidf_computation() {
 
 #[test]
 fn oracle_prop_ir_cosine_similarity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Dot product of two hash-table vectors
   (fset 'neovm--test-ir-dot-product
@@ -361,8 +351,6 @@ fn oracle_prop_ir_cosine_similarity() {
 
 #[test]
 fn oracle_prop_ir_bm25_scoring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; BM25 parameters
   (defvar neovm--test-ir-bm25-k1 1.2)
@@ -454,8 +442,6 @@ fn oracle_prop_ir_bm25_scoring() {
 
 #[test]
 fn oracle_prop_ir_document_ranking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple scoring: sum of TF * IDF for each query term
   (fset 'neovm--test-ir-simple-score
@@ -542,8 +528,6 @@ fn oracle_prop_ir_document_ranking() {
 
 #[test]
 fn oracle_prop_ir_jaccard_similarity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Convert token list to a set (sorted unique list)
   (fset 'neovm--test-ir-to-set

@@ -6,12 +6,9 @@
 //! source positions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_primitive_predicates_records_closures_booleans_and_not() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((rec (record 'neovm--oracle-record 'a 'b))
       (closure (lambda (x) (+ x 1))))
@@ -38,8 +35,6 @@ fn oracle_primitive_predicates_records_closures_booleans_and_not() {
 
 #[test]
 fn oracle_primitive_predicates_symbol_positions_and_specials() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--oracle-special-var 42)

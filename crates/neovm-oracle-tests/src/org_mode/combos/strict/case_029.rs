@@ -1,8 +1,7 @@
 //! combo_strict_29.rs + strong 93/94 — exhaustive surface probes
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_org_babel_execute_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:es-fbound t :eb-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core)
@@ -12,7 +11,6 @@ fn strict_org_babel_execute_subtree() {
 }
 #[test]
 fn strict_org_export_backend_name_from_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument org-export-backend nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox) (list
@@ -24,7 +22,6 @@ fn strict_org_export_backend_name_from_alist() {
 }
 #[test]
 fn strict_org_element_parent_of_root() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (require 'org-element)
@@ -37,7 +34,6 @@ fn strict_org_element_parent_of_root() {
 }
 #[test]
 fn strict_org_entity_unicode_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-entities) (with-temp-buffer (org-mode)
@@ -50,7 +46,6 @@ fn strict_org_entity_unicode_replace() {
 }
 #[test]
 fn strict_org_babel_hide_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:hide-result-fbound t :remove-result-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core) (list
@@ -60,7 +55,6 @@ fn strict_org_babel_hide_result() {
 }
 #[test]
 fn strict_org_cycle_local_visibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:after-cycle-C-invis nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -73,7 +67,6 @@ fn strict_org_cycle_local_visibility() {
 }
 #[test]
 fn strict_org_prepare_search_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:psb-fbound nil :psb-day-fbound nil :buf-list t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -85,7 +78,6 @@ fn strict_org_prepare_search_buffer() {
 }
 #[test]
 fn strict_org_macro_case_sensitivity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -99,7 +91,6 @@ fn strict_org_macro_case_sensitivity() {
 }
 #[test]
 fn strict_org_table_relative_row_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:to-lisp ((#(\"a\" 0 1 (face org-table)) #(\"a\" 0 1 (face org-table))) (#(\"1\" 0 1 (face org-table)) #(\"1\" 0 1 (face org-table))) (#(\"3\" 0 1 (face org-table)) #(\"3\" 0 1 (face org-table))) (#(\"4\" 0 1 (face org-table)) #(\"0\" 0 1 (face org-table))))))""#
     ]];
@@ -114,7 +105,6 @@ fn strict_org_table_relative_row_column() {
 }
 #[test]
 fn strict_org_cite_style_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:styles nil :default-style nil :export-bibliography nil)""#]];
     crate::common::assert_oracle_parity_expect(

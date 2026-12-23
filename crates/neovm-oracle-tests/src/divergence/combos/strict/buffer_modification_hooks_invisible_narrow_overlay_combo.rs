@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_t3_buffer_mod_hooks_invisible_narrow_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let ((log nil))
@@ -43,7 +41,6 @@ fn div_t3_buffer_mod_hooks_invisible_narrow_combo() {
 
 #[test]
 fn div_t3_marker_undo_indirect_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let* ((base (get-buffer-create " *probe-mu-base*"))
@@ -80,7 +77,6 @@ fn div_t3_marker_undo_indirect_buffer() {
 
 #[test]
 fn div_t3_text_property_merge_boundary_stickiness() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (with-temp-buffer
@@ -106,7 +102,6 @@ fn div_t3_text_property_merge_boundary_stickiness() {
 
 #[test]
 fn div_t3_overlay_invisible_search_replace_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (with-temp-buffer

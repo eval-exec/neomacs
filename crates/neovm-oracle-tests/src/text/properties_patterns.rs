@@ -3,8 +3,6 @@
 //! text-properties-at collection, syntax highlighting simulation,
 //! and markup language implementation using text properties.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_tpp_propertize_multi_independent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Attach 6 distinct properties, verify each is independently readable
     // and that modifying one does not affect others
     let form = r#"(let ((s (propertize "abcdef" 'face 'bold
@@ -55,8 +51,6 @@ fn oracle_prop_tpp_propertize_multi_independent() {
 
 #[test]
 fn oracle_prop_tpp_put_get_roundtrip_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Put properties on overlapping regions, then verify precise boundary behavior
     let form = r#"(let ((s (copy-sequence "0123456789ABCDEF")))
                    ;; Region 1: face on 0..8
@@ -88,8 +82,6 @@ fn oracle_prop_tpp_put_get_roundtrip_regions() {
 
 #[test]
 fn oracle_prop_tpp_remove_selective_layered() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build string with 3 properties, remove them one at a time in different regions
     let form = r#"(let ((s (copy-sequence (propertize "abcdefghij" 'face 'bold
                                                        'help-echo "tip"
@@ -122,8 +114,6 @@ fn oracle_prop_tpp_remove_selective_layered() {
 
 #[test]
 fn oracle_prop_tpp_properties_at_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a string with position-dependent properties, collect full plists
     let form = r#"(let ((s (copy-sequence "abcdef")))
                    ;; Each position gets different property combinations
@@ -152,8 +142,6 @@ fn oracle_prop_tpp_properties_at_exhaustive() {
 
 #[test]
 fn oracle_prop_tpp_syntax_highlight_overlay_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate font-lock-like highlighting with priority layering
     let form = r#"(progn
   (fset 'neovm--test-highlight-region
@@ -202,8 +190,6 @@ fn oracle_prop_tpp_syntax_highlight_overlay_pattern() {
 
 #[test]
 fn oracle_prop_tpp_markup_to_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a simple markup: *bold*, _italic_, `code` and apply text properties
     let form = r#"(progn
   (fset 'neovm--test-apply-markup
@@ -312,8 +298,6 @@ fn oracle_prop_tpp_markup_to_properties() {
 
 #[test]
 fn oracle_prop_tpp_set_text_properties_wholesale() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // set-text-properties replaces ALL properties in a region
     let form = r#"(let ((s (copy-sequence (propertize "abcdefgh" 'face 'bold
                                                        'help-echo "old"
@@ -351,8 +335,6 @@ fn oracle_prop_tpp_set_text_properties_wholesale() {
 
 #[test]
 fn oracle_prop_tpp_add_vs_put_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // add-text-properties adds without removing existing; put overwrites the specific key
     let form = r#"(let ((s1 (copy-sequence (propertize "test" 'a 1 'b 2)))
                         (s2 (copy-sequence (propertize "test" 'a 1 'b 2))))
@@ -382,8 +364,6 @@ fn oracle_prop_tpp_add_vs_put_semantics() {
 
 #[test]
 fn oracle_prop_tpp_word_frequency_annotator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count word frequencies, then annotate each occurrence with its frequency
     let form = r#"(progn
   (fset 'neovm--test-annotate-freqs

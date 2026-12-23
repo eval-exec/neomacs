@@ -3,12 +3,9 @@
 //! special floats, ash/bignum, text-property-search).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn network_process_contact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((server (make-network-process :name "neo-srv2-xxx" :server t :host 'local
@@ -23,8 +20,6 @@ fn network_process_contact() {
 
 #[test]
 fn tcp_server_client() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hi-server\" \"ack\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((received nil) (server nil) (port nil))
@@ -48,8 +43,6 @@ fn tcp_server_client() {
 
 #[test]
 fn ash_bignum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (1180591620717411303424 32 9223372036854775808 40 717897987691852588770249)""#
     ]];
@@ -62,8 +55,6 @@ fn ash_bignum() {
 
 #[test]
 fn char_fold_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'char-fold)
@@ -78,8 +69,6 @@ fn char_fold_search() {
 
 #[test]
 fn format_message_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"use ‘foo’ here\" \"\\\\‘C-c\\\\’ test\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((text-quoting-style 'curve))
@@ -90,8 +79,6 @@ fn format_message_quotes() {
 
 #[test]
 fn kbd_key_desc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"C-c C-x\" \"M-RET\" (1) \"C-a M-b\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (key-description (kbd "C-c C-x")) (key-description (kbd "M-RET"))
@@ -102,8 +89,6 @@ fn kbd_key_desc() {
 
 #[test]
 fn ngettext_fn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"%d file\" \"%d files\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (ngettext "%d file" "%d files" 1) (ngettext "%d file" "%d files" 2))"##,
@@ -113,8 +98,6 @@ fn ngettext_fn() {
 
 #[test]
 fn number_special_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t \"1.0e+INF\" 3.0 2.0 -2.0 2.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (= 1.0e+INF 1.0e+INF) (isnan 0.0e+NaN)
@@ -126,8 +109,6 @@ fn number_special_floats() {
 
 #[test]
 fn string_pixel_logical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 100 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -140,8 +121,6 @@ fn string_pixel_logical() {
 
 #[test]
 fn text_property_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'text-property-search)

@@ -2,8 +2,6 @@
 //! side-effect clauses, nested cond, cond as dispatch table,
 //! and cond with complex predicates.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cond_multi_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((classify
                          (lambda (x)
                            (cond
@@ -38,8 +34,6 @@ fn oracle_prop_cond_multi_clause() {
 
 #[test]
 fn oracle_prop_cond_multi_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each clause can have multiple body forms
     let form = r#"(let ((log nil) (x 15))
                     (cond
@@ -66,8 +60,6 @@ fn oracle_prop_cond_multi_body() {
 
 #[test]
 fn oracle_prop_cond_pattern_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dispatch on structure of input
     let form = r#"(let ((describe
                          (lambda (form)
@@ -105,8 +97,6 @@ fn oracle_prop_cond_pattern_dispatch() {
 
 #[test]
 fn oracle_prop_cond_clause_returns_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A clause with just a test (no body) returns the test value
     let form = r#"(list
                     (cond (42))          ;; returns 42
@@ -124,8 +114,6 @@ fn oracle_prop_cond_clause_returns_test() {
 
 #[test]
 fn oracle_prop_cond_nested_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((format-value
                          (lambda (type value)
                            (cond
@@ -168,8 +156,6 @@ fn oracle_prop_cond_nested_dispatch() {
 
 #[test]
 fn oracle_prop_cond_type_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a type checker using cond chains
     let form = r#"(let ((type-check
                          (lambda (expr env)

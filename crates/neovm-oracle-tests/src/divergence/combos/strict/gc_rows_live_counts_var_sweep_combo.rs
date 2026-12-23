@@ -10,11 +10,8 @@
 //! editors; every printed element is a boolean or a row length, so the oracle
 //! comparison is exact.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_gc_rows_report_live_counts_and_free_capacity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (garbage-collect)

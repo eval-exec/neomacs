@@ -4,13 +4,11 @@
 //! test-org-capture, test-org-agenda.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ── Pcomplete: drawer ────────────────────────────────────────────────
 
 #[test]
 fn upstream_org_pcomplete_drawer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -35,7 +33,6 @@ fn upstream_org_pcomplete_drawer() {
 
 #[test]
 fn upstream_org_pcomplete_entity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -60,7 +57,6 @@ fn upstream_org_pcomplete_entity() {
 
 #[test]
 fn upstream_org_pcomplete_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -79,7 +75,6 @@ fn upstream_org_pcomplete_block() {
 
 #[test]
 fn upstream_org_protocol_parse_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"abc\" \"def\") (\"abc\" \"def\") (\"p\" \"https://orgmode.org/org.html#capture-protocol\" \"The Org Manual\" \"9.4.2 capture protocol\") (\"abc\" \"def\"))""#
     ]];
@@ -114,7 +109,6 @@ fn upstream_org_protocol_parse_parameters() {
 
 #[test]
 fn upstream_org_colview_get_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"%A\" \"%B\" \"%C\" \"%D\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -151,7 +145,6 @@ fn upstream_org_colview_get_format() {
 
 #[test]
 fn upstream_org_colview_columns_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (9 2 4 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -187,7 +180,6 @@ fn upstream_org_colview_columns_width() {
 
 #[test]
 fn upstream_org_colview_columns_scope() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"H1\" \"H2\" \"H3\") (\"H1\" \"H2\" \"H3\" \"H4\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -217,7 +209,6 @@ fn upstream_org_colview_columns_scope() {
 
 #[test]
 fn upstream_org_capture_fill_template() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"success!\\n\" \"2026\\n\" \"<2026-06-15 Mon>\\n\" \"[2026-06-15 Mon]\\n\" \"\" \"%i\\n\" \"\")""#
     ]];
@@ -248,7 +239,6 @@ fn upstream_org_capture_fill_template() {
 
 #[test]
 fn upstream_org_agenda_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -267,7 +257,6 @@ fn upstream_org_agenda_empty() {
 
 #[test]
 fn upstream_org_agenda_skip_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -288,7 +277,6 @@ fn upstream_org_agenda_skip_function() {
 
 #[test]
 fn upstream_org_lint_add_checker_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -312,7 +300,6 @@ fn upstream_org_lint_add_checker_extended() {
 
 #[test]
 fn upstream_org_lint_deprecated_blocks_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"low\" \"Deprecated syntax for export block.  Use \\\"BEGIN_EXPORT latex\\\" instead\" #s(org-lint-checker deprecated-export-blocks \"Report deprecated export block syntax\" org-lint-deprecated-export-blocks low (obsolete export))])) ((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"low\" \"Deprecated syntax for export block.  Use \\\"BEGIN_EXPORT HTML\\\" instead\" #s(org-lint-checker deprecated-export-blocks \"Report deprecated export block syntax\" org-lint-deprecated-export-blocks low (obsolete export))])) nil)""#
     ]];
@@ -344,7 +331,6 @@ fn upstream_org_lint_deprecated_blocks_extended() {
 
 #[test]
 fn upstream_org_lint_missing_language_extended() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1 [#(\"1\" 0 1 (org-lint-marker #<marker in no buffer>)) \"nil\" \"Missing language in source block\" #s(org-lint-checker missing-language-in-src-block \"Report missing language in source blocks\" org-lint-missing-language-in-src-block nil (babel))])) nil)""#
     ]];

@@ -4,8 +4,6 @@
 //! copying/semi-space collector, generational GC, root set management,
 //! heap allocation with compaction, weak references, and finalization queues.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_combination_gc_sim_mark_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate mark-sweep: allocate objects on a heap (vector), maintain
     // a root set, mark reachable objects, sweep unreachable ones.
     let form = r#"(progn
@@ -119,8 +115,6 @@ fn oracle_prop_combination_gc_sim_mark_sweep() {
 
 #[test]
 fn oracle_prop_combination_gc_sim_refcount_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate reference counting: each object has a refcount.
     // Decrement on unlink, free when 0. Then detect cycles via
     // trial-deletion (decrement counts for internal refs, check for zeros).
@@ -212,8 +206,6 @@ fn oracle_prop_combination_gc_sim_refcount_cycles() {
 
 #[test]
 fn oracle_prop_combination_gc_sim_semispace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Semi-space collector: two halves (from-space, to-space).
     // Copy reachable objects from from-space to to-space, updating refs.
     let form = r#"(progn
@@ -293,8 +285,6 @@ fn oracle_prop_combination_gc_sim_semispace() {
 
 #[test]
 fn oracle_prop_combination_gc_sim_generational() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two-generation GC: young gen collected frequently, old gen rarely.
     // Objects surviving N young collections get promoted.
     let form = r#"(progn
@@ -373,8 +363,6 @@ fn oracle_prop_combination_gc_sim_generational() {
 
 #[test]
 fn oracle_prop_combination_gc_sim_root_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Manage a root set with push/pop frames (like stack frames in a real GC).
     // Each frame owns some roots; popping a frame removes those roots.
     let form = r#"(progn
@@ -451,8 +439,6 @@ fn oracle_prop_combination_gc_sim_root_set() {
 
 #[test]
 fn oracle_prop_combination_gc_sim_compaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After mark-sweep leaves holes, compact the heap by sliding live objects
     // to the front, then update all references via a forwarding table.
     let form = r#"(progn
@@ -520,8 +506,6 @@ fn oracle_prop_combination_gc_sim_compaction() {
 
 #[test]
 fn oracle_prop_combination_gc_sim_weak_refs_finalization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate weak references: they don't prevent collection.
     // When the referent is collected, the weak ref becomes nil
     // and the object's finalizer is enqueued.

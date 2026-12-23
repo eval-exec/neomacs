@@ -2,12 +2,9 @@
 //! Tests prin1/prin1-to-string with circular object references, shared object identity, with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_shared_object_identity_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 19 26)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -77,8 +74,6 @@ fn combo_eieio_shared_object_identity_print() {
 
 #[test]
 fn combo_eieio_shared_list_object_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 12 26)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -141,8 +136,6 @@ fn combo_eieio_shared_list_object_print() {
 
 #[test]
 fn combo_eieio_print_gensym_object_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -213,8 +206,6 @@ fn combo_eieio_print_gensym_object_keys() {
 
 #[test]
 fn combo_eieio_tree_structure_print_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 11 31)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -301,8 +292,6 @@ fn combo_eieio_tree_structure_print_buffer() {
 
 #[test]
 fn combo_eieio_doubly_linked_with_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 21 24)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

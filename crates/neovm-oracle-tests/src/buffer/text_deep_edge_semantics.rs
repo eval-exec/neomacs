@@ -1,14 +1,12 @@
 //! Oracle parity for buffer/text deep edge cases.
 //! GNU src/editfns.c, src/buffer.c.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 // --- erase-buffer ---
 
 #[test]
 fn oracle_erase_buffer_returns_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*eb1*")) (erase-buffer))"#,
@@ -21,7 +19,6 @@ fn oracle_erase_buffer_returns_nil() {
 
 #[test]
 fn oracle_buffer_string_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*bs-e*")) (erase-buffer) (buffer-string))"#,
@@ -34,7 +31,6 @@ fn oracle_buffer_string_empty() {
 
 #[test]
 fn oracle_insert_integers_as_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"ABC\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*ins-ints*")) (erase-buffer) (insert 65 66 67) (buffer-string))"#,
@@ -47,7 +43,6 @@ fn oracle_insert_integers_as_chars() {
 
 #[test]
 fn oracle_buffer_substring_no_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"bcd\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*bsnp*")) (erase-buffer) (insert "abcdef") (buffer-substring-no-properties 2 5))"#,
@@ -60,7 +55,6 @@ fn oracle_buffer_substring_no_properties() {
 
 #[test]
 fn oracle_buffer_size_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*bsize*")) (erase-buffer) (buffer-size))"#,
@@ -71,7 +65,6 @@ fn oracle_buffer_size_empty() {
 
 #[test]
 fn oracle_buffer_size_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*bsize2*")) (erase-buffer) (insert "hello") (buffer-size))"#,
@@ -84,7 +77,6 @@ fn oracle_buffer_size_after_insert() {
 
 #[test]
 fn oracle_point_min_max_empty_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*pmm*")) (erase-buffer) (list (point-min) (point-max)))"#,
@@ -97,7 +89,6 @@ fn oracle_point_min_max_empty_buffer() {
 
 #[test]
 fn oracle_goto_char_beyond_max_goes_to_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 4""#]];
     // goto-char clamps to valid range
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
@@ -111,7 +102,6 @@ fn oracle_goto_char_beyond_max_goes_to_max() {
 
 #[test]
 fn oracle_narrow_to_region_and_widen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 6 9)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (set-buffer (get-buffer-create "*narrow*")) (erase-buffer) (insert "abcdefgh") (narrow-to-region 3 6) (list (point-min) (point-max) (progn (widen) (point-max))))"#,

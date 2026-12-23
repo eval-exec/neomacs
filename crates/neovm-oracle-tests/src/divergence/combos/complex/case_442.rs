@@ -5,12 +5,10 @@
 //! directory-files dots, file-readable-p, file-symlink-p chain.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// directory-files-recursively: recursive file listing.
 #[test]
 fn div_cx442_directory_files_recursively() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (make-temp-file "neo-cx442-dfr-" t)))
@@ -26,7 +24,6 @@ fn div_cx442_directory_files_recursively() {
 /// file-expand-wildcards: glob pattern expansion.
 #[test]
 fn div_cx442_file_expand_wildcards() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (file-expand-wildcards "/nonexistent-cx442-dir/*.txt")
@@ -38,7 +35,6 @@ fn div_cx442_file_expand_wildcards() {
 /// call-process: synchronous subprocess execution.
 #[test]
 fn div_cx442_call_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -51,7 +47,6 @@ fn div_cx442_call_process() {
 /// call-process-region: sending region to process.
 #[test]
 fn div_cx442_call_process_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello world\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -65,7 +60,6 @@ fn div_cx442_call_process_region() {
 /// process-file: like call-process but respects default-directory.
 #[test]
 fn div_cx442_process_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"test\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -78,7 +72,6 @@ fn div_cx442_process_file() {
 /// save-match-data: preserving match data across edits.
 #[test]
 fn div_cx442_save_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((6 11) (0 5))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -96,7 +89,6 @@ fn div_cx442_save_match_data() {
 /// set-match-data with reset flag.
 #[test]
 fn div_cx442_set_match_data_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"a\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -112,7 +104,6 @@ fn div_cx442_set_match_data_reset() {
 /// replace-regexp-in-string with count limit.
 #[test]
 fn div_cx442_replace_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"XXX XXX XXX\" \"XX XXX XXX\" \"X XXX XXX\" \" XXX XXX\")""#
     ]];
@@ -128,7 +119,6 @@ fn div_cx442_replace_count() {
 /// directory-files with dot handling.
 #[test]
 fn div_cx442_directory_files_dots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (make-temp-file "neo-cx442-dfd-" t)))
@@ -143,7 +133,6 @@ fn div_cx442_directory_files_dots() {
 /// file-readable-p / file-writable-p / file-executable-p.
 #[test]
 fn div_cx442_file_access_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-cx442-fap-")))
@@ -165,7 +154,6 @@ fn div_cx442_file_access_predicates() {
 /// avoids a literal path, because macOS resolves "/var" to "/private/var".
 #[test]
 fn div_cx442_file_symlink_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let* ((d (make-temp-file "neo-cx442-fsc-" t))
@@ -181,7 +169,6 @@ fn div_cx442_file_symlink_chain() {
 /// file-newer-than-file-p: comparing file timestamps.
 #[test]
 fn div_cx442_file_newer_than() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f1 (make-temp-file "neo-cx442-fnt1-"))
@@ -201,7 +188,6 @@ fn div_cx442_file_newer_than() {
 /// file-name-extension / file-name-sans-extension deep.
 #[test]
 fn div_cx442_file_name_ext_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"gz\" \".gz\" \"foo.tar\" \"foo.tar\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (file-name-extension "foo.tar.gz")
@@ -215,7 +201,6 @@ fn div_cx442_file_name_ext_deep() {
 /// file-name-directory / file-name-nondirectory edge.
 #[test]
 fn div_cx442_file_name_dir_nondir() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"foo/bar/\" \"\" \"///\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (file-name-directory "foo/bar/")
@@ -229,7 +214,6 @@ fn div_cx442_file_name_dir_nondir() {
 /// directory-name-p / file-directory-p.
 #[test]
 fn div_cx442_directory_name_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (make-temp-file "neo-cx442-dnp-" t)))

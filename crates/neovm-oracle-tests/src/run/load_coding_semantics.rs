@@ -4,12 +4,8 @@
 //! where `find-auto-coding` gives an explicit `coding:` cookie precedence
 //! before the Lisp reader sees any forms.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_load_decodes_iso_2022_source_from_first_line_cookie() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"日本語\" (26085 26412 35486))""#]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r#"(let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
@@ -44,8 +40,6 @@ fn oracle_load_decodes_iso_2022_source_from_first_line_cookie() {
 
 #[test]
 fn oracle_load_auto_detects_iso_2022_source_without_a_valid_cookie() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t \"こん\" (12371 12435) iso-2022-7bit-unix)""#]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r#"(let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
@@ -82,8 +76,6 @@ fn oracle_load_auto_detects_iso_2022_source_without_a_valid_cookie() {
 
 #[test]
 fn oracle_nested_source_load_restores_the_outer_reader() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t (a-start b-start c-start d c-end b-end a-end) (t t t t))""#
     ]];
@@ -148,7 +140,6 @@ fn oracle_nested_source_load_restores_the_outer_reader() {
 
 #[test]
 fn oracle_insert_file_contents_auto_coding_source_extent_depends_on_destination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((4100 4100 nil t t) (1028 1028 nil nil nil))""#]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r#"(let* ((file (expand-file-name "coding-extent.txt"
@@ -186,7 +177,6 @@ fn oracle_insert_file_contents_auto_coding_source_extent_depends_on_destination(
 
 #[test]
 fn oracle_info_reads_utf8_footer_in_a_file_just_over_four_kib() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Top\" utf-8-unix t t)""#]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r#"(progn
@@ -218,7 +208,6 @@ fn oracle_info_reads_utf8_footer_in_a_file_just_over_four_kib() {
 
 #[test]
 fn oracle_nonempty_auto_coding_probe_preserves_physical_file_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1928 1928 nil) (4096 4096 t) (4096 4096 t) (4096 4096 nil) (30 30 nil) (1024 1024 nil) (4096 4096 t) (1024 1024 nil) (1024 1024 nil))""#
     ]];
@@ -259,7 +248,6 @@ fn oracle_nonempty_auto_coding_probe_preserves_physical_file_bounds() {
 
 #[test]
 fn oracle_empty_auto_coding_decodes_callback_mutations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((replace 6000 6000 89 120 t 1) (insert 6002 6002 89 90 t 1) (delete 5998 5998 120 120 t 1) (nil 6000 6000 89 120 t 1) (error error 0 t t 1))""#
     ]];
@@ -298,7 +286,6 @@ fn oracle_empty_auto_coding_decodes_callback_mutations() {
 
 #[test]
 fn oracle_empty_filename_coding_can_change_the_staged_raw_source() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((((0 nil t) 1 1 89 t 1) ((0 nil t) 1 1 89 t 1)) (((6000 nil t) 6001 6001 89 t 1) ((6000 nil t) 6001 6001 89 t 1)))""#
     ]];
@@ -336,7 +323,6 @@ fn oracle_empty_filename_coding_can_change_the_staged_raw_source() {
 /// modification state, including when the filename callback exits with an error.
 #[test]
 fn oracle_empty_auto_coding_staging_preserves_modified_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r#"(let ((file (expand-file-name "staging-modified.txt"
                                         (getenv "NEOVM_ORACLE_TEST_TMPDIR"))))
@@ -393,7 +379,6 @@ fn oracle_empty_auto_coding_staging_preserves_modified_state() {
 /// decoded insertion then applies their ordinary insertion behavior.
 #[test]
 fn oracle_empty_auto_coding_staging_preserves_markers_and_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r#"(let ((file (expand-file-name "staging-markers.txt"
                                         (getenv "NEOVM_ORACLE_TEST_TMPDIR"))))
@@ -424,7 +409,6 @@ fn oracle_empty_auto_coding_staging_preserves_markers_and_overlays() {
 /// accessible end grows, whether that destination is the base or indirect view.
 #[test]
 fn oracle_empty_auto_coding_staging_preserves_indirect_views() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r#"(let ((file (expand-file-name "staging-indirect.txt"
                                         (getenv "NEOVM_ORACLE_TEST_TMPDIR"))))
@@ -471,7 +455,6 @@ fn oracle_empty_auto_coding_staging_preserves_indirect_views() {
 /// character tick; the decoder must consume the callback's resulting owner.
 #[test]
 fn oracle_empty_auto_coding_staging_honors_historical_text_swap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(
         r#"(let ((file (expand-file-name "staging-swap.txt"
                                         (getenv "NEOVM_ORACLE_TEST_TMPDIR"))))

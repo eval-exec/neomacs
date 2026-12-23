@@ -17,11 +17,8 @@
 //! The matrix's other divergence family (NaN compared with nil/t/string/
 //! symbol) is owned by the arithmetic.rs NaN-arm fix and is covered there.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn arithcompare_detached_marker_coercion_precedes_operand_type_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Both orders. A non-number in the first position is the case Neo used
     // to reject before it ever read the marker. A detached marker in the
     // first position must signal the same error.
@@ -46,7 +43,6 @@ fn arithcompare_detached_marker_coercion_precedes_operand_type_check() {
 
 #[test]
 fn arithcompare_coerces_a_detached_marker_before_the_nan_arm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU `coerce_marker` runs before the float/NaN arm, so a detached
     // marker compared with a NaN signals the marker error. NaN compared
     // with nil/t/string/symbol is a different arm and is not pinned here.
@@ -63,7 +59,6 @@ fn arithcompare_coerces_a_detached_marker_before_the_nan_arm() {
 
 #[test]
 fn arithcompare_live_marker_still_reports_the_non_number_operand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((b (generate-new-buffer \" *arithcompare-live-marker*\")))
@@ -77,7 +72,6 @@ fn arithcompare_live_marker_still_reports_the_non_number_operand() {
 
 #[test]
 fn mod_checks_number_or_marker_before_integer_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let nil_expect =
         expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect("(mod (expt 2 70) nil)", nil_expect);

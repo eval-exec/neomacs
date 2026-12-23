@@ -5,8 +5,6 @@
 //! frame, runs the entry debugger, and only then resolves the current cell
 //! in `funcall_general` (`src/eval.c`). Expectations are refreshed from GNU.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const JIT_ENV: &[(&str, &str)] = &[("NEOVM_JIT_THRESHOLD", "1")];
 
 /// The current callback finishes using its old body. Following callbacks
@@ -14,7 +12,6 @@ const JIT_ENV: &[(&str, &str)] = &[("NEOVM_JIT_THRESHOLD", "1")];
 /// retains the called symbol through redefinition and collection.
 #[test]
 fn oracle_mapcar_fset_inside_callback_refreshes_native_callee_and_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--cr-frames nil)
   (defvar neovm--cr-replacement nil)
@@ -47,7 +44,6 @@ fn oracle_mapcar_fset_inside_callback_refreshes_native_callee_and_frames() {
 /// preserving the alias as the named callback in the backtrace.
 #[test]
 fn oracle_mapcar_defalias_inside_callback_refreshes_alias_target() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--cr-alias-frames nil)
   (defalias 'neovm--cr-alias 'neovm--cr-alias-target)
@@ -71,7 +67,6 @@ fn oracle_mapcar_defalias_inside_callback_refreshes_alias_target() {
 /// cancellation by that third callback takes effect before the fourth.
 #[test]
 fn oracle_mapcar_advice_added_and_removed_inside_callbacks_refreshes_callee() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--cr-advice-filter
     (byte-compile (lambda (x) (+ x 100))))
@@ -90,7 +85,6 @@ fn oracle_mapcar_advice_added_and_removed_inside_callbacks_refreshes_callee() {
 
 #[test]
 fn oracle_mapc_and_mapconcat_refresh_redefined_callbacks_mid_walk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--cr-mapc-log nil)
   (defalias 'neovm--cr-mapc-new
@@ -116,7 +110,6 @@ fn oracle_mapc_and_mapconcat_refresh_redefined_callbacks_mid_walk() {
 /// Count activations rather than depending on hash-table enumeration order.
 #[test]
 fn oracle_maphash_fset_inside_callback_refreshes_later_activations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--cr-hash-old 0)
   (defvar neovm--cr-hash-new 0)
@@ -145,7 +138,6 @@ fn oracle_maphash_fset_inside_callback_refreshes_later_activations() {
 
 #[test]
 fn oracle_assoc_testfn_fset_inside_callback_refreshes_native_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--cr-assoc-log nil)
   (defalias 'neovm--cr-assoc-f
@@ -165,7 +157,6 @@ fn oracle_assoc_testfn_fset_inside_callback_refreshes_native_predicate() {
 /// Revalidation must follow the funcall prologue; its frame already exists.
 #[test]
 fn oracle_mapcar_entry_debugger_redefines_cached_native_callee_after_prologue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--cr-debug-entries 0)
   (defvar neovm--cr-debug-log nil)
@@ -209,7 +200,6 @@ fn oracle_mapcar_entry_debugger_redefines_cached_native_callee_after_prologue() 
 /// allow the remaining callbacks to continue with their original frames.
 #[test]
 fn oracle_mapcar_debug_on_entry_installed_and_cancelled_mid_walk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (require 'debug)
   (defvar neovm--cr-entry-log nil)

@@ -1,10 +1,8 @@
 //! GNU's global modes set frame parameters; redisplay reads those requests.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn frame_bar_parameters_are_independent_of_global_mode_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(progn
              (require 'menu-bar) (require 'tool-bar)

@@ -4,11 +4,8 @@
 //! boundary print, and banker's/round-half-even %.2f edges.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_float_hex_high_precision_rational_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (format "%.17g" 0.1)
       (format "%a" 0.1)
@@ -34,7 +31,6 @@ fn div_v8_float_hex_high_precision_rational_print() {
 
 #[test]
 fn div_v8_float_extremes_infinity_zero_denormal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((inf (/ 1.0 0.0)))
   (list (prin1-to-string inf)
@@ -58,7 +54,6 @@ fn div_v8_float_extremes_infinity_zero_denormal() {
 
 #[test]
 fn div_v8_rational_exact_arithmetic_and_convert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (+ (/ 1 3) (/ 1 6))
       (/ (/ 1 3) (/ 1 6))

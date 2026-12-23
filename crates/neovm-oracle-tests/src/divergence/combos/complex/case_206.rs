@@ -2,11 +2,9 @@
 //! deep with regex groups, backreferences, word boundaries across multibyte.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx206_regex_groups_full_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((0 24 0 5 6 9 10 14 15 18 19 24) \"alpha 123 beta 456 gamma\" \"alpha\" \"123\" \"beta\" \"456\" \"gamma\")""#
     ]];
@@ -24,7 +22,6 @@ fn div_cx206_regex_groups_full_match_data() {
 
 #[test]
 fn div_cx206_backreference_in_regex_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"hello\" nil 0 \"42\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_cx206_backreference_in_regex_match() {
 
 #[test]
 fn div_cx206_word_boundary_across_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 \"世界\" 9 \"café\" 17 \"123\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -58,7 +54,6 @@ fn div_cx206_word_boundary_across_multibyte() {
 
 #[test]
 fn div_cx206_looking_at_chain_then_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"First\" 6 \"First\" 13 \"Second\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_cx206_looking_at_chain_then_search() {
 
 #[test]
 fn div_cx206_replace_match_with_backref_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"alpha:name age:42 city:Tokyo\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +89,6 @@ fn div_cx206_replace_match_with_backref_in_buffer() {
 
 #[test]
 fn div_cx206_skip_chars_forward_backward_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 12 15 23 \"hello123\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +110,6 @@ fn div_cx206_skip_chars_forward_backward_combination() {
 
 #[test]
 fn div_cx206_match_data_save_restore_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 0 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +131,6 @@ fn div_cx206_match_data_save_restore_set() {
 
 #[test]
 fn div_cx206_occur_with_multiple_matches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"alpha line\\nbeta line\\nalpha again\\ngamma line\\nalpha third\\n\"""#
     ]];
@@ -161,7 +152,6 @@ fn div_cx206_occur_with_multiple_matches() {
 
 #[test]
 fn div_cx206_case_fold_search_affects_re_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 6 \"Hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -185,7 +175,6 @@ fn div_cx206_case_fold_search_affects_re_search() {
 
 #[test]
 fn div_cx206_regex_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

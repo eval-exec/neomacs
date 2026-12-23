@@ -2,11 +2,8 @@
 //! byte-compile combo. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_define_compiler_macro_function_get_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (define-compiler-macro my-cm-test (a)
@@ -22,7 +19,6 @@ fn div_v8_define_compiler_macro_function_get_expansion() {
 
 #[test]
 fn div_v8_compiler_macro_byte_compile_replacement_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defun my-cm-target (n) (* n 2))
@@ -44,7 +40,6 @@ fn div_v8_compiler_macro_byte_compile_replacement_combo() {
 
 #[test]
 fn div_v8_compiler_macro_whole_form_and_docstring_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (define-compiler-macro my-cm-whole (&whole form a b)

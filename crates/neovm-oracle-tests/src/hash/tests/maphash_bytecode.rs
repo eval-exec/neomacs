@@ -1,7 +1,6 @@
 //! GNU `Fmaphash` uses `DOHASH_SAFE`: visit live occupied slots and read the
 //! value immediately before each callback. Refresh these expectations from
 //! GNU only with `NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1`.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 const KNOB_MATRIX: &[&[(&str, &str)]] = &[
     &[("NEOVM_MAPHASH_BYTECODE", "off")],
@@ -18,7 +17,6 @@ const KNOB_MATRIX: &[&[(&str, &str)]] = &[
 
 #[test]
 fn oracle_maphash_bytecode_order_current_removal_and_value_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (require 'bytecomp)
@@ -52,7 +50,6 @@ fn oracle_maphash_bytecode_order_current_removal_and_value_update() {
 
 #[test]
 fn oracle_maphash_bytecode_reads_live_future_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (require 'bytecomp)
@@ -84,7 +81,6 @@ fn oracle_maphash_bytecode_reads_live_future_slots() {
 
 #[test]
 fn oracle_maphash_bytecode_growth_and_clear_are_safe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (require 'bytecomp)
@@ -120,7 +116,6 @@ fn oracle_maphash_bytecode_growth_and_clear_are_safe() {
 
 #[test]
 fn oracle_maphash_bytecode_gc_error_throw_and_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (require 'bytecomp)
@@ -156,7 +151,6 @@ fn oracle_maphash_bytecode_gc_error_throw_and_unwind() {
 
 #[test]
 fn oracle_maphash_bytecode_optional_rest_and_wrong_arity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (require 'bytecomp)
@@ -189,7 +183,6 @@ fn oracle_maphash_bytecode_optional_rest_and_wrong_arity() {
 
 #[test]
 fn oracle_maphash_bytecode_capture_nested_call_and_symbol_redefinition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (require 'bytecomp)

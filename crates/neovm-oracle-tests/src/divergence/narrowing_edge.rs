@@ -1,12 +1,9 @@
 //! Divergence tests: narrowing, widening, restriction edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_narrow_to_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7 11 \"Worl\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -20,8 +17,6 @@ fn divergence_narrow_to_region() {
 
 #[test]
 fn divergence_widen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Worl\" 1 20 \"Hello World Foo Bar\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -37,8 +32,6 @@ fn divergence_widen() {
 
 #[test]
 fn divergence_narrow_and_restriction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"The mark is not set now, so there is no region\")""#
     ]];
@@ -55,8 +48,6 @@ fn divergence_narrow_and_restriction() {
 
 #[test]
 fn divergence_buffer_narrowed_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -70,8 +61,6 @@ fn divergence_buffer_narrowed_p() {
 
 #[test]
 fn divergence_save_restriction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 5 \"Hell\") 1 12 \"Hello World\" (1 12))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -91,8 +80,6 @@ fn divergence_save_restriction() {
 
 #[test]
 fn divergence_save_excursion_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 1 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -109,8 +96,6 @@ fn divergence_save_excursion_narrow() {
 
 #[test]
 fn divergence_narrow_with_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((#<overlay from 1 to 6 in *scratch*>) 1 \"llo W\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -127,8 +112,6 @@ fn divergence_narrow_with_overlay() {
 
 #[test]
 fn divergence_narrow_with_text_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold bold #(\"llo W\" 0 3 (face bold)))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -144,8 +127,6 @@ fn divergence_narrow_with_text_props() {
 
 #[test]
 fn divergence_narrow_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ABXCDEFGHIJ\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -162,8 +143,6 @@ fn divergence_narrow_insert() {
 
 #[test]
 fn divergence_narrow_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ABEFGHIJ\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

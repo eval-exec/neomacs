@@ -2,11 +2,9 @@
 //! button-at, next-button, previous-button, button-activate, button-get.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx202_button_make_and_query_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -32,7 +30,6 @@ fn div_cx202_button_make_and_query_properties() {
 
 #[test]
 fn div_cx202_insert_button_with_action() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -54,7 +51,6 @@ fn div_cx202_insert_button_with_action() {
 
 #[test]
 fn div_cx202_button_next_previous_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 16 26 16)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +77,6 @@ fn div_cx202_button_next_previous_navigation() {
 
 #[test]
 fn div_cx202_button_at_edge_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -104,7 +99,6 @@ fn div_cx202_button_at_edge_boundaries() {
 
 #[test]
 fn div_cx202_button_category_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -125,7 +119,6 @@ fn div_cx202_button_category_properties() {
 
 #[test]
 fn div_cx202_button_delete_overlay_removes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +138,6 @@ fn div_cx202_button_delete_overlay_removes() {
 
 #[test]
 fn div_cx202_button_with_multiple_in_same_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 \"alpha\" \"beta\" \"gamma\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +159,6 @@ fn div_cx202_button_with_multiple_in_same_buffer() {
 
 #[test]
 fn div_cx202_button_overlay_face_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (link highlight \"Click\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -191,7 +182,6 @@ fn div_cx202_button_overlay_face_query() {
 
 #[test]
 fn div_cx202_button_edit_button_label() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"click here for more\" 1 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -210,7 +200,6 @@ fn div_cx202_button_edit_button_label() {
 
 #[test]
 fn div_cx202_button_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

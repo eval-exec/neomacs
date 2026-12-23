@@ -2,8 +2,6 @@
 //! in-buffer sorting, buffer-based diff, template expansion in buffer,
 //! buffer-based state machine, and streaming buffer processing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bufalgo_sort_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "cherry\napple\nbanana\ndate\nelderberry\n")
                     ;; Collect lines
@@ -43,8 +39,6 @@ fn oracle_prop_bufalgo_sort_lines() {
 
 #[test]
 fn oracle_prop_bufalgo_config_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "name=Alice\nage=30\ncity=Boston\nrole=dev\n")
                     ;; Parse
@@ -79,8 +73,6 @@ fn oracle_prop_bufalgo_config_roundtrip() {
 
 #[test]
 fn oracle_prop_bufalgo_template_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "Dear {{name}},\n\n")
                     (insert "Thank you for your order #{{order_id}}.\n")
@@ -109,8 +101,6 @@ fn oracle_prop_bufalgo_template_expand() {
 
 #[test]
 fn oracle_prop_bufalgo_word_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "The quick brown fox jumps over the lazy dog.\n")
                     (insert "The fox was very quick and very lazy.\n")
@@ -152,8 +142,6 @@ fn oracle_prop_bufalgo_word_stats() {
 
 #[test]
 fn oracle_prop_bufalgo_markdown_toc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(with-temp-buffer
                     (insert "# Introduction\n\nSome text.\n\n")
                     (insert "## Background\n\nMore text.\n\n")
@@ -193,8 +181,6 @@ fn oracle_prop_bufalgo_markdown_toc() {
 
 #[test]
 fn oracle_prop_bufalgo_csv_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read CSV, filter and transform, write back
     let form = r####"(with-temp-buffer
                     (insert "name,age,dept\n")

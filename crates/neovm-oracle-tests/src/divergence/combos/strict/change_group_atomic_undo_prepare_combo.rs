@@ -3,11 +3,8 @@
 //! and with-undo-amalgamate.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_prepare_change_group_undo_atomic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (buffer-enable-undo)
@@ -29,7 +26,6 @@ fn div_v8_prepare_change_group_undo_atomic() {
 
 #[test]
 fn div_v8_change_group_amalgamate_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (buffer-enable-undo)
@@ -51,7 +47,6 @@ fn div_v8_change_group_amalgamate_boundary() {
 
 #[test]
 fn div_v8_undo_outer_limit_amalgamate_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((saved-outer-limit undo-outer-limit))
   (unwind-protect

@@ -4,11 +4,8 @@
 //! and justify-line / current-fill-column edge cases.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_fill_region_adaptive_fill_fill_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "This is a long paragraph of text that should be filled at the configured fill column boundary and wrapped into multiple lines.\n\nSecond paragraph here also long enough to require wrapping at the boundary into several separate filled lines.\n")
@@ -24,7 +21,6 @@ fn div_v8_fill_region_adaptive_fill_fill_prefix() {
 
 #[test]
 fn div_v8_fill_region_with_fill_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "> first line of quoted material that is quite long and needs wrapping\n> second quoted line also long\n")
@@ -41,7 +37,6 @@ fn div_v8_fill_region_with_fill_prefix() {
 
 #[test]
 fn div_v8_comment_region_uncomment_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (emacs-lisp-mode)
@@ -62,7 +57,6 @@ fn div_v8_comment_region_uncomment_roundtrip() {
 
 #[test]
 fn div_v8_indent_region_lisp_source() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (emacs-lisp-mode)
@@ -78,7 +72,6 @@ fn div_v8_indent_region_lisp_source() {
 
 #[test]
 fn div_v8_justify_line_and_fill_column_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "short\nthis line is medium length and justifies\nx\n")

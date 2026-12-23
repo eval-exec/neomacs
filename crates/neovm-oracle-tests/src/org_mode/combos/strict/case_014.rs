@@ -7,11 +7,9 @@
 //! data on individual subtypes, org-export-backend creation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_table_import_csv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-convert \"| a | b | c |\\n| 1 | 2 | 3 |\\n| 4 | 5 | 6 |\\n\") (:to-lisp ((#(\"a\" 0 1 (face org-table)) #(\"b\" 0 1 (face org-table)) #(\"c\" 0 1 (face org-table))) (#(\"1\" 0 1 (face org-table)) #(\"2\" 0 1 (face org-table)) #(\"3\" 0 1 (face org-table))) (#(\"4\" 0 1 (face org-table)) #(\"5\" 0 1 (face org-table)) #(\"6\" 0 1 (face org-table))))) (:cell-count 9))""#
     ]];
@@ -37,7 +35,6 @@ fn strict_table_import_csv() {
 
 #[test]
 fn strict_deep_heading_nesting_15() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:count 15) (:max-level 15) (:raw-values (\"L1\" \"L2\" \"L3\" \"L4\" \"L5\" \"L6\" \"L7\" \"L8\" \"L9\" \"L10\" \"L11\" \"L12\" \"L13\" \"L14\" \"L15\")))""#
     ]];
@@ -64,7 +61,6 @@ fn strict_deep_heading_nesting_15() {
 
 #[test]
 fn strict_publish_basic_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:publish-fbound t) (:publish-alist-fbound t) (:sample-keys (\"web\") :sample-type :base-directory))""#
     ]];
@@ -87,7 +83,6 @@ fn strict_publish_basic_config() {
 
 #[test]
 fn strict_org_macs_string_utils() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:trim-spaces \"hello world\") (:trim-tabs \"tabbed\") (:trim-empty \"\") (:nw-p-true \"hello\") (:nw-p-space nil) (:nw-p-nil nil) (:combine-fbound t) (:combine-1 (:a 1 :b 3 :c 4)))""#
     ]];
@@ -114,7 +109,6 @@ fn strict_org_macs_string_utils() {
 
 #[test]
 fn strict_speed_commands_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:speed-fbound t) (:help-fbound t) :not-bound)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -135,7 +129,6 @@ fn strict_speed_commands_lookup() {
 
 #[test]
 fn strict_babel_mkdirp_header() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:mkdirp-attr \":results value :tangle /tmp/neovm-test-dir/mkdirp-test.el :mkdirp yes\"))""#
     ]];
@@ -162,7 +155,6 @@ fn strict_babel_mkdirp_header() {
 
 #[test]
 fn strict_element_interpret_individual_subtypes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:bold \"*bold text*\") (:italic \"/italic text/\") (:code \"~nil~\") (:verbatim \"=nil=\") (:underline \"_underlined_\") (:strike-through \"+struck+\") (:line-break \"\\\\\\\\\\n\") (:entity \"\\\\alpha{}\"))""#
     ]];
@@ -210,7 +202,6 @@ fn strict_element_interpret_individual_subtypes() {
 
 #[test]
 fn strict_org_combine_plists_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:a 1 :b 2 :c 3) (:a 1 :b 99 :c 3) (:x 10 :y 20 :z 30) (:a 1 :b 2) nil)""#
     ]];
@@ -234,7 +225,6 @@ fn strict_org_combine_plists_variants() {
 
 #[test]
 fn strict_export_backend_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:create-fbound t) (:created t :name test-backend :parent ascii))""#
     ]];
@@ -260,7 +250,6 @@ fn strict_export_backend_creation() {
 
 #[test]
 fn strict_org_table_relative_references() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-recalc #(\"| a | b |\\n| 1 | 2 |\\n| 3 | 2 |\\n#+TBLFM: @>$1=$<::@>$2=vmax(@2..@-1)\\n\" 0 9 (face org-table) 9 10 (face org-table-row) 10 19 (face org-table) 19 20 (face org-table-row) 20 21 (face org-table) 21 24 (face org-table :org-untouchable t) 24 25 (face org-table) 25 29 (face org-table) 29 30 (face org-table-row))) (:recalc-error t))""#
     ]];

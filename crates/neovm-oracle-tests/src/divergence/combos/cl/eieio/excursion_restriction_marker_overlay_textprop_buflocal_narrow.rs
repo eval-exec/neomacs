@@ -2,12 +2,9 @@
 //! Tests nested excursion/restriction with EIEIO objects mediating buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_nested_excursion_object_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -95,8 +92,6 @@ fn combo_eieio_nested_excursion_object_state() {
 
 #[test]
 fn combo_eieio_with_current_buffer_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 15 19)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -165,8 +160,6 @@ fn combo_eieio_with_current_buffer_excursion() {
 
 #[test]
 fn combo_eieio_save_restriction_nested_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable m)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -235,8 +228,6 @@ fn combo_eieio_save_restriction_nested_undo() {
 
 #[test]
 fn combo_eieio_excursion_marker_overlay_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -300,8 +291,6 @@ fn combo_eieio_excursion_marker_overlay_interaction() {
 
 #[test]
 fn combo_eieio_excursion_with_text_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

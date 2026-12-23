@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_prop_gde_overlay_compiled_property_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((f (byte-compile
 (lambda (pos) (list (get-char-property pos 'probe)
                    (car (get-char-property-and-overlay pos 'probe)))))))

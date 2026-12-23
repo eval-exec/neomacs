@@ -11,13 +11,10 @@
 //! Neomacs deliberately answers nil instead (unit-tested), and a deleted
 //! frame has no Neomacs geometry to report (also unit-tested).
 
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn mouse_position_in_root_frame_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"(list
   (mouse-position-in-root-frame)
   (let ((mouse-position-function

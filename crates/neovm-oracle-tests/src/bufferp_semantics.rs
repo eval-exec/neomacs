@@ -3,14 +3,10 @@
 //! GNU implements `bufferp` in `src/buffer.c` — simple type predicate
 //! for buffer objects.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_bufferp_live_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn
@@ -23,8 +19,6 @@ fn oracle_bufferp_live_buffer() {
 
 #[test]
 fn oracle_bufferp_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(bufferp nil)", expect);
     assert_ok_eq("nil", &oracle, &neovm);
@@ -32,8 +26,6 @@ fn oracle_bufferp_nil() {
 
 #[test]
 fn oracle_bufferp_non_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil t)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(list (bufferp 42) (bufferp "hello") (bufferp 'sym) (bufferp (current-buffer)))"#,
@@ -44,8 +36,6 @@ fn oracle_bufferp_non_buffer() {
 
 #[test]
 fn oracle_bufferp_killed_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn

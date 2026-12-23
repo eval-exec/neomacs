@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo86_org_unindent_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:col 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (insert "* A\n  Body.\n")
@@ -11,7 +10,6 @@ fn combo86_org_unindent_buffer() {
 }
 #[test]
 fn combo86_org_block_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:src-count 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -23,7 +21,6 @@ fn combo86_org_block_bounds() {
 }
 #[test]
 fn combo86_org_sparse_tree_regex_date() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:deadline-match (\"A\" \"B\" \"C\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -37,7 +34,6 @@ fn combo86_org_sparse_tree_regex_date() {
 }
 #[test]
 fn combo86_org_update_all_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:after \"* [1/2]\\n- [X] one\\n- [ ] two\\n\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -50,7 +46,6 @@ fn combo86_org_update_all_statistics() {
 }
 #[test]
 fn combo86_org_babel_noweb_tangle_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:tangle-only-fbound t :noweb-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-tangle) (list
@@ -60,7 +55,6 @@ fn combo86_org_babel_noweb_tangle_only() {
 }
 #[test]
 fn combo86_org_entities_ascii_latex_compare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:ascii \"&alpha;\" :latin1 \"alpha\" :utf8 \"alpha\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -71,7 +65,6 @@ fn combo86_org_entities_ascii_latex_compare() {
 }
 #[test]
 fn combo86_org_agenda_span_day_week_month() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:possible-spans (day week month year) :current-span week)""#
     ]];
@@ -84,7 +77,6 @@ fn combo86_org_agenda_span_day_week_month() {
 }
 #[test]
 fn combo86_org_column_view_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:cleanup-fbound t :compute-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-colview) (list
@@ -94,7 +86,6 @@ fn combo86_org_column_view_cleanup() {
 }
 #[test]
 fn combo86_org_table_reference_remote_2level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range [nil 0 1] 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -107,7 +98,6 @@ fn combo86_org_table_reference_remote_2level() {
 }
 #[test]
 fn combo86_org_shiftmeta_right_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:levels (1 2 1)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (insert "* A\n** B\n*** C\n")

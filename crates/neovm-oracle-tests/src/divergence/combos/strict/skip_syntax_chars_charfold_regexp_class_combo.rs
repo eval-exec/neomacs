@@ -6,11 +6,8 @@
 //! probes.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_skip_chars_forward_backward_ranges_negation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "abcXYZ123-_. \t\ndef")
@@ -29,7 +26,6 @@ fn div_v8_skip_chars_forward_backward_ranges_negation() {
 
 #[test]
 fn div_v8_skip_syntax_forward_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "symbols99 ;; a comment\n   \"string\" (parens)")
@@ -48,7 +44,6 @@ fn div_v8_skip_syntax_forward_classes() {
 
 #[test]
 fn div_v8_regexp_char_classes_alpha_alnum_space_punct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((s "Hello, World! 123\tabc"))
   (list (string-match "[[:alpha:]]+" s)
@@ -69,7 +64,6 @@ fn div_v8_regexp_char_classes_alpha_alnum_space_punct() {
 
 #[test]
 fn div_v8_char_fold_to_regexp_ascii_equiv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((s "café naïve résumé"))
   (list (char-fold-to-regexp ?a)
@@ -91,7 +85,6 @@ fn div_v8_char_fold_to_regexp_ascii_equiv() {
 
 #[test]
 fn div_v8_char_category_table_and_syntax_class_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((ct (standard-category-table)))
   (list (char-category-set ?a)

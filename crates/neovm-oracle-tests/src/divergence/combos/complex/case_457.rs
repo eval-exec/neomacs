@@ -1,10 +1,8 @@
 /// Batch 457: process/shell/file I/O deep edge probes.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx457_shell_command_sync() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"wo rld\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-trim (shell-command-to-string "echo hello"))
@@ -15,7 +13,6 @@ fn div_cx457_shell_command_sync() {
 
 #[test]
 fn div_cx457_shell_command_to_string_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"test\\n\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -27,14 +24,12 @@ fn div_cx457_shell_command_to_string_exit() {
 
 #[test]
 fn div_cx457_call_process_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(r##"(call-process "true" nil nil nil)"##, expect);
 }
 
 #[test]
 fn div_cx457_call_process_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -46,7 +41,6 @@ fn div_cx457_call_process_to_string() {
 
 #[test]
 fn div_cx457_start_process_sync() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"test\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -68,7 +62,6 @@ fn div_cx457_start_process_sync() {
 
 #[test]
 fn div_cx457_delete_directory_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (make-temp-file "neo-cx457-dir-" t)))
@@ -82,7 +75,6 @@ fn div_cx457_delete_directory_recursive() {
 
 #[test]
 fn div_cx457_copy_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"content\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((src (make-temp-file "neo-cx457-src-"))
@@ -99,7 +91,6 @@ fn div_cx457_copy_file() {
 
 #[test]
 fn div_cx457_rename_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let* ((src (make-temp-file "neo-cx457-rn-"))
@@ -114,7 +105,6 @@ fn div_cx457_rename_file() {
 
 #[test]
 fn div_cx457_add_name_to_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let* ((f (make-temp-file "neo-cx457-an-"))
@@ -130,7 +120,6 @@ fn div_cx457_add_name_to_file() {
 
 #[test]
 fn div_cx457_make_directory_change_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (expand-file-name "neo-cx457-mkdir" temporary-file-directory)))
@@ -144,7 +133,6 @@ fn div_cx457_make_directory_change_default() {
 
 #[test]
 fn div_cx457_insert_file_contents_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"new data\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-cx457-ifc-")))
@@ -161,7 +149,6 @@ fn div_cx457_insert_file_contents_replace() {
 
 #[test]
 fn div_cx457_write_region_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"test data\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-cx457-wr-")))
@@ -176,7 +163,6 @@ fn div_cx457_write_region_string() {
 
 #[test]
 fn div_cx457_make_temp_file_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-cx457-mtf-")))
@@ -189,7 +175,6 @@ fn div_cx457_make_temp_file_basic() {
 
 #[test]
 fn div_cx457_file_selinux_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-cx457-selinux-")))
@@ -202,7 +187,6 @@ fn div_cx457_file_selinux_context() {
 
 #[test]
 fn div_cx457_path_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable directory-sep-char)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list path-separator directory-sep-char)"##,

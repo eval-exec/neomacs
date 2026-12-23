@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo99_org_cycle_visibility_all_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:overview-heads 4) (:showall-heads 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -15,7 +14,6 @@ fn combo99_org_cycle_visibility_all_levels() {
 }
 #[test]
 fn combo99_org_latex_preview_fragment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:latex-preview-fbound t :toggle-fbound t :fragment-fbound t)""#
     ]];
@@ -28,7 +26,6 @@ fn combo99_org_latex_preview_fragment() {
 }
 #[test]
 fn combo99_org_babel_header_arg_aliases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:aliases-fbound t :results-aliases nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core) (list
@@ -39,7 +36,6 @@ fn combo99_org_babel_header_arg_aliases() {
 }
 #[test]
 fn combo99_org_element_normalize_contents_min_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((paragraph nil \"line1\\n  line2\\nline3\") (paragraph nil \"line1\\n\\n  line2\\n\\nline3\"))""#
     ]];
@@ -52,7 +48,6 @@ fn combo99_org_element_normalize_contents_min_indent() {
 }
 #[test]
 fn combo99_org_export_footnote_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:footnote-sep-fbound nil :footnote-sep nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox) (list
@@ -62,7 +57,6 @@ fn combo99_org_export_footnote_separator() {
 }
 #[test]
 fn combo99_org_timestamp_ia_dates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -75,7 +69,6 @@ fn combo99_org_timestamp_ia_dates() {
 }
 #[test]
 fn combo99_org_table_copy_down_increment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :copy-error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -86,7 +79,6 @@ fn combo99_org_table_copy_down_increment() {
 }
 #[test]
 fn combo99_org_id_get_with_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"‘org-id-get’ expects a file-visiting buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -98,7 +90,6 @@ fn combo99_org_id_get_with_prefix() {
 }
 #[test]
 fn combo99_org_agenda_current_time_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:time-fbound nil :current-time-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-agenda) (list
@@ -108,7 +99,6 @@ fn combo99_org_agenda_current_time_string() {
 }
 #[test]
 fn combo99_org_babel_resolve_var_table_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"b\" 2 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)

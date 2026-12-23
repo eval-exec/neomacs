@@ -1,7 +1,6 @@
 //! Peta-strict combo tests for org-mode extreme edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Peta: org-element with all org-element-parse-buffer granularity combinations
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn peta_all_parse_buffer_granularity_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (16 9 9 16 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -39,7 +37,6 @@ fn peta_all_parse_buffer_granularity_combinations() {
 
 #[test]
 fn peta_all_cache_map_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((org-data headline section drawer paragraph headline))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -63,7 +60,6 @@ fn peta_all_cache_map_combinations() {
 
 #[test]
 fn peta_all_cache_shift_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (18 . 23)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -90,7 +86,6 @@ fn peta_all_cache_shift_combinations() {
 
 #[test]
 fn peta_all_cache_reparent_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK item""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -119,7 +114,6 @@ fn peta_all_cache_reparent_combinations() {
 
 #[test]
 fn peta_all_cache_sensitive_change_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"Para2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -153,7 +147,6 @@ fn peta_all_cache_sensitive_change_combinations() {
 
 #[test]
 fn peta_all_cache_intersecting_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -178,7 +171,6 @@ fn peta_all_cache_intersecting_combinations() {
 
 #[test]
 fn peta_all_cache_merge_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 . 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -205,7 +197,6 @@ fn peta_all_cache_merge_combinations() {
 
 #[test]
 fn peta_all_cache_fixed_width_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 . 32)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -233,7 +224,6 @@ fn peta_all_cache_fixed_width_combinations() {
 
 #[test]
 fn peta_all_cache_post_blank_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (drawer 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -257,7 +247,6 @@ fn peta_all_cache_post_blank_combinations() {
 
 #[test]
 fn peta_all_cache_edit_near_end_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -283,7 +272,6 @@ fn peta_all_cache_edit_near_end_combinations() {
 
 #[test]
 fn peta_all_cache_partial_shift_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -311,7 +299,6 @@ fn peta_all_cache_partial_shift_combinations() {
 
 #[test]
 fn peta_all_cache_preserve_structures_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK table""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -338,7 +325,6 @@ fn peta_all_cache_preserve_structures_combinations() {
 
 #[test]
 fn peta_all_cache_list_structures_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -365,7 +351,6 @@ fn peta_all_cache_list_structures_combinations() {
 
 #[test]
 fn peta_all_cache_remove_sensitive_line_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (end-of-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -391,7 +376,6 @@ fn peta_all_cache_remove_sensitive_line_combinations() {
 
 #[test]
 fn peta_all_cache_slurp_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -419,7 +403,6 @@ fn peta_all_cache_slurp_combinations() {
 
 #[test]
 fn peta_all_cache_empty_line_end_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (headline (:standard-properties [1 1 nil nil 5 0 (:title) first-section element t nil nil nil 1 #<killed buffer> [org-element-deferred org-element--headline-deferred nil t] nil (org-data (:standard-properties [1 1 1 5 5 0 nil org-data nil t nil 3 5 nil #<killed buffer> [org-element-deferred org-element--get-global-node-properties nil t] nil nil] :pre-blank 0 :path nil))] :pre-blank 0 :raw-value [org-element-deferred org-element--headline-parse-title (t) t] :title [org-element-deferred org-element--headline-parse-title (t) t] :level [org-element-deferred org-element--headline-parse-title (t) t] :priority [org-element-deferred org-element--headline-parse-title (t) t] :tags [org-element-deferred org-element--headline-parse-title (t) t] :todo-keyword [org-element-deferred org-element--headline-parse-title (t) t] :todo-type [org-element-deferred org-element--headline-parse-title (t) t] :footnote-section-p [org-element-deferred org-element--headline-parse-title (t) t] :archivedp [org-element-deferred org-element--headline-parse-title (t) t] :commentedp [org-element-deferred org-element--headline-parse-title (t) t]))""#
     ]];
@@ -444,7 +427,6 @@ fn peta_all_cache_empty_line_end_combinations() {
 
 #[test]
 fn peta_all_cache_drawer_end_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (drawer drawer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

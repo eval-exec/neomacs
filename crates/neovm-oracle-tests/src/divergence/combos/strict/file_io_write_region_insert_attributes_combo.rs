@@ -4,11 +4,8 @@
 //! re-check. Uses the shared-tempdir harness so both engines use one path.
 //! Uses assert_oracle_parity_with_shared_tempdir_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_file_write_read_roundtrip_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
        (file (expand-file-name "probe_io_rt.txt" dir)))
@@ -34,7 +31,6 @@ fn div_v8_file_write_read_roundtrip_multibyte() {
 
 #[test]
 fn div_v8_file_append_mode_size_growth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
        (file (expand-file-name "probe_io_app.txt" dir)))
@@ -57,7 +53,6 @@ fn div_v8_file_append_mode_size_growth() {
 
 #[test]
 fn div_v8_directory_files_file_attributes_listing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
        (probe-dir (expand-file-name "probe_dir/" dir)))

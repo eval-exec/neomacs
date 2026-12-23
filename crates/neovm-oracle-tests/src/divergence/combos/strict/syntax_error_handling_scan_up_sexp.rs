@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_r2_syntax_error_handling_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil scan-error scan-error nil nil)""#]];
     // Divergence surfaced 2026-06-27 (up-list error handling):
     // GNU Emacs: OK (nil nil scan-error scan-error nil nil)
@@ -36,7 +34,6 @@ fn div_r2_syntax_error_handling_deep() {
 
 #[test]
 fn div_r2_scan_sexps_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 4 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

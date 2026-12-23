@@ -6,11 +6,8 @@
 //! only when positioned-symbol normalization is enabled. Disabled-mode checks
 //! record GNU equality semantics and same-object hash stability instead.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_positioned_symbol_leaf_hash_mode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let* ((bare (read "neovm--swp-hash-leaf"))
        (a (read-positioning-symbols "neovm--swp-hash-leaf"))
@@ -51,7 +48,6 @@ fn oracle_positioned_symbol_leaf_hash_mode_roundtrip() {
 
 #[test]
 fn oracle_positioned_symbol_nested_hash_mode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let* ((plain-list (read "(neovm--swp-hash-a (neovm--swp-hash-b . neovm--swp-hash-c))"))
        (list-a (read-positioning-symbols "(neovm--swp-hash-a (neovm--swp-hash-b . neovm--swp-hash-c))"))
@@ -98,7 +94,6 @@ fn oracle_positioned_symbol_nested_hash_mode_roundtrip() {
 
 #[test]
 fn oracle_positioned_symbol_bytecompiled_hash_mode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (require 'bytecomp)

@@ -6,25 +6,21 @@
 //! string-glyph-compose, string-limit after, string-pad after.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx452_string_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"a, b, c\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(string-join '("a" "b" "c") ", ")"##, expect);
 }
 
 #[test]
 fn div_cx452_string_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function string-repeat)""#]];
     crate::common::assert_oracle_parity_expect(r##"(string-repeat "ab" 3)"##, expect);
 }
 
 #[test]
 fn div_cx452_string_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"bar bar bar\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(string-replace "foo" "bar" "foo foo foo")"##,
@@ -34,7 +30,6 @@ fn div_cx452_string_replace() {
 
 #[test]
 fn div_cx452_string_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-search "world" "hello world")
@@ -45,7 +40,6 @@ fn div_cx452_string_search() {
 
 #[test]
 fn div_cx452_string_equal_ignore_case_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-equal-ignore-case "cafe" "CAFE")
@@ -57,7 +51,6 @@ fn div_cx452_string_equal_ignore_case_multibyte() {
 
 #[test]
 fn div_cx452_string_lessp_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-lessp "abc" "abc")
@@ -69,7 +62,6 @@ fn div_cx452_string_lessp_deep() {
 
 #[test]
 fn div_cx452_string_version_lessp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-version-lessp "1.0" "2.0")
@@ -80,7 +72,6 @@ fn div_cx452_string_version_lessp() {
 
 #[test]
 fn div_cx452_string_version_greaterp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function string-version-greaterp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-version-greaterp "2.0" "1.0")
@@ -91,7 +82,6 @@ fn div_cx452_string_version_greaterp() {
 
 #[test]
 fn div_cx452_string_to_number_hex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (255 0 10 -42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-to-number "ff" 16)
@@ -104,14 +94,12 @@ fn div_cx452_string_to_number_hex() {
 
 #[test]
 fn div_cx452_string_trim_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(string-trim "  hello  " nil nil)"##, expect);
 }
 
 #[test]
 fn div_cx452_string_limit_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"world\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -123,7 +111,6 @@ fn div_cx452_string_limit_after() {
 
 #[test]
 fn div_cx452_string_pad_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello   \" \"   hello\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -136,7 +123,6 @@ fn div_cx452_string_pad_after() {
 
 #[test]
 fn div_cx452_substring_no_properties_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"el\" #(\"el\" 0 2 (face bold)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "hello"))
@@ -150,7 +136,6 @@ fn div_cx452_substring_no_properties_deep() {
 
 #[test]
 fn div_cx452_make_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"xxxxx\" \"AAA\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (make-string 5 ?x)
@@ -162,7 +147,6 @@ fn div_cx452_make_string() {
 
 #[test]
 fn div_cx452_format_with_printf_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"left      \" \"     right\" \"0000000042\" \"+42\" \" 42\")""#
     ]];

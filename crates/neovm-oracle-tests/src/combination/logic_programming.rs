@@ -3,8 +3,6 @@
 //! backtracking, list operations in logic (append, member, reverse),
 //! and arithmetic constraints.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_logic_prog_facts_and_queries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A facts database stores ground facts as lists of atoms.
     // A query can contain variables (symbols starting with ?).
     // Unification binds variables to values.
@@ -105,8 +101,6 @@ fn oracle_prop_logic_prog_facts_and_queries() {
 
 #[test]
 fn oracle_prop_logic_prog_conjunction_backtracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Query a database of facts with conjunction and backtracking.
     // Returns all solutions (list of substitutions).
     let form = r#"(progn
@@ -222,8 +216,6 @@ fn oracle_prop_logic_prog_conjunction_backtracking() {
 
 #[test]
 fn oracle_prop_logic_prog_rules() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extend the engine with rules: (rule HEAD BODY...)
     // A rule matches if HEAD unifies with the query and all BODY goals succeed.
     let form = r#"(progn
@@ -378,8 +370,6 @@ fn oracle_prop_logic_prog_rules() {
 
 #[test]
 fn oracle_prop_logic_prog_list_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement classic Prolog list operations as logic rules.
     // Lists represented as nested conses: (cons a (cons b nil)) for [a, b]
     let form = r#"(progn
@@ -520,8 +510,6 @@ fn oracle_prop_logic_prog_list_operations() {
 
 #[test]
 fn oracle_prop_logic_prog_arithmetic_constraints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extend the logic engine with arithmetic evaluation and constraints
     let form = r#"(progn
   (fset 'neovm--lp-var-p
@@ -681,8 +669,6 @@ fn oracle_prop_logic_prog_arithmetic_constraints() {
 
 #[test]
 fn oracle_prop_logic_prog_path_finding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find paths in a directed graph using logic programming style
     let form = r#"(progn
   ;; Edge database as alist: (from . ((to1 cost1) (to2 cost2) ...))
@@ -773,8 +759,6 @@ fn oracle_prop_logic_prog_path_finding() {
 
 #[test]
 fn oracle_prop_logic_prog_constraint_satisfaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve constraint satisfaction problems using logic programming approach
     let form = r#"(progn
   ;; Solve: assign distinct digits to variables satisfying constraints

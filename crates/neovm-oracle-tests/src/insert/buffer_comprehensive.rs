@@ -5,8 +5,6 @@
 //! marker behavior, text properties inheritance, `insert-and-inherit`,
 //! and `insert-for-yank`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_insert_buffer_comp_multi_arg_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert accepts strings and characters interleaved in any order.
     let form = r#"(with-temp-buffer
       ;; Mix strings and character codes
@@ -28,8 +24,6 @@ fn oracle_prop_insert_buffer_comp_multi_arg_types() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_empty_and_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Edge cases: empty string, single char, many args, unicode chars.
     let form = r#"(with-temp-buffer
       (insert "" "" "")
@@ -54,8 +48,6 @@ fn oracle_prop_insert_buffer_comp_empty_and_edge_cases() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_insert_char_count_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert-char CHAR &optional COUNT INHERIT
     // Inserts COUNT copies of CHAR. INHERIT controls text property inheritance.
     let form = r#"(with-temp-buffer
@@ -94,8 +86,6 @@ fn oracle_prop_insert_buffer_comp_insert_char_count_inherit() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_insert_before_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert-before-markers inserts text and adjusts markers that were
     // at point to stay AFTER the inserted text (unlike regular insert
     // where markers at point stay before).
@@ -130,8 +120,6 @@ fn oracle_prop_insert_buffer_comp_insert_before_markers() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_buffer_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert-buffer-substring BUFFER &optional START END
     // Inserts a portion of another buffer's contents.
     let form = r#"(let ((src-buf (generate-new-buffer " *test-src*")))
@@ -168,8 +156,6 @@ fn oracle_prop_insert_buffer_comp_buffer_substring() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_no_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert-buffer-substring-no-properties strips text properties.
     let form = r#"(let ((src-buf (generate-new-buffer " *test-props-src*")))
       (unwind-protect
@@ -199,8 +185,6 @@ fn oracle_prop_insert_buffer_comp_no_properties() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_point_movement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After insert, point moves to after the inserted text.
     // Verify for various insertion points within existing text.
     let form = r#"(with-temp-buffer
@@ -240,8 +224,6 @@ fn oracle_prop_insert_buffer_comp_point_movement() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_marker_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Markers before insertion point stay put.
     // Markers after insertion point shift forward.
     // Markers at insertion point: depend on insertion type.
@@ -276,8 +258,6 @@ fn oracle_prop_insert_buffer_comp_marker_behavior() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_insert_and_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert-and-inherit inserts text and inherits sticky text properties
     // from the surrounding text.
     let form = r#"(with-temp-buffer
@@ -305,8 +285,6 @@ fn oracle_prop_insert_buffer_comp_insert_and_inherit() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_insert_for_yank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // insert-for-yank handles yank-handler text property and
     // processes yank-undo-function. Test basic behavior.
     let form = r#"(with-temp-buffer
@@ -341,8 +319,6 @@ fn oracle_prop_insert_buffer_comp_insert_for_yank() {
 
 #[test]
 fn oracle_prop_insert_buffer_comp_narrow_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that insert respects narrowing boundaries and that
     // point/markers behave correctly in narrowed buffers.
     let form = r#"(with-temp-buffer

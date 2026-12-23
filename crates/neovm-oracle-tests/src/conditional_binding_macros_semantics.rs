@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` conditional binding macros.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_subr_conditional_binding_macro_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el implements these through internal--build-bindings.  This
     // fixes short-circuit order, symbol-only bindings, ignored `_` bindings,
     // old if-let/when-let single-binding compatibility, and malformed binding

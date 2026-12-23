@@ -1,12 +1,9 @@
 //! Divergence tests: plist + symbol property + face + font-lock combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_plist_put_get_remove_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 nil t t t t 99 t 4 t 8 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -34,8 +31,6 @@ fn divergence_plist_put_get_remove_cycle() {
 
 #[test]
 fn divergence_symbol_plist_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (val1 t 42 t (a b c) t nil t (prop1 val1 prop2 42 prop3 (a b c)) t)""#
     ]];
@@ -61,8 +56,6 @@ fn divergence_symbol_plist_operations() {
 
 #[test]
 fn divergence_face_attribute_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"red\" t bold t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] t unspecified nil)""#
     ]];
@@ -84,8 +77,6 @@ fn divergence_face_attribute_operations() {
 
 #[test]
 fn divergence_plist_member_vs_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 t nil t 3 t (:b nil :c 3) nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -106,8 +97,6 @@ fn divergence_plist_member_vs_get() {
 
 #[test]
 fn divergence_symbol_function_plist_interplay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (t t \"test function\" t (lambda (x) t) t 6 t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -131,8 +120,6 @@ fn divergence_symbol_function_plist_interplay() {
 
 #[test]
 fn divergence_face_remap_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] nil t bold t italic t)""#
     ]];
@@ -154,8 +141,6 @@ fn divergence_face_remap_alist() {
 
 #[test]
 fn divergence_set_plist_with_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 1 t (x y z) t 42 t 3 3 t 3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -185,8 +170,6 @@ fn divergence_set_plist_with_hash() {
 
 #[test]
 fn divergence_plist_to_alist_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -206,8 +189,6 @@ fn divergence_plist_to_alist_conversion() {
 
 #[test]
 fn divergence_face_all_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] t)""#
     ]];
@@ -229,8 +210,6 @@ fn divergence_face_all_attributes() {
 
 #[test]
 fn divergence_symbol_name_intern_plist_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

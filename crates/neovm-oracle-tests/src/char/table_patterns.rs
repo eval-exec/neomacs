@@ -5,8 +5,6 @@
 //! inheritance, extra slots, building character classifiers, and using
 //! char-tables as Unicode property lookup tables.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_table_patterns_make_subtypes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create char-tables with various subtypes and default values.
     // Verify subtype, char-table-p, and default value behavior.
     let form = r#"(let ((ct-generic (make-char-table 'generic nil))
@@ -54,8 +50,6 @@ fn oracle_prop_char_table_patterns_make_subtypes() {
 
 #[test]
 fn oracle_prop_char_table_patterns_range_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive test of set-char-table-range with all range types:
     // individual character, cons pair range, and t (all characters).
     // Test overwrite semantics and boundary conditions.
@@ -114,8 +108,6 @@ fn oracle_prop_char_table_patterns_range_operations() {
 
 #[test]
 fn oracle_prop_char_table_patterns_parent_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a 3-level parent chain and verify lookup falls through correctly.
     // Also test reparenting (changing parent) and removing parent (set to nil).
     let form = r#"(let ((gp (make-char-table 'generic nil))
@@ -164,8 +156,6 @@ fn oracle_prop_char_table_patterns_parent_inheritance() {
 
 #[test]
 fn oracle_prop_char_table_patterns_extra_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // char-tables can have extra slots beyond the character mapping.
     // The number of extra slots depends on the subtype. Test get/set
     // and error conditions for various slot indices.
@@ -199,8 +189,6 @@ fn oracle_prop_char_table_patterns_extra_slots() {
 
 #[test]
 fn oracle_prop_char_table_patterns_classifier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a character classifier that categorizes characters into groups,
     // then use it to analyze a string by counting chars per category and
     // extracting runs of same-category characters.
@@ -277,8 +265,6 @@ fn oracle_prop_char_table_patterns_classifier() {
 
 #[test]
 fn oracle_prop_char_table_patterns_unicode_property_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a char-table that maps characters to their "script" property,
     // then use parent inheritance to create a derived table that adds
     // custom overrides while preserving the base lookup.
@@ -337,8 +323,6 @@ fn oracle_prop_char_table_patterns_unicode_property_lookup() {
 
 #[test]
 fn oracle_prop_char_table_patterns_transliteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a char-table that maps accented Latin characters to their
     // unaccented ASCII equivalents, then apply it to transform a string.
     // Uses parent table for base ASCII identity mapping.

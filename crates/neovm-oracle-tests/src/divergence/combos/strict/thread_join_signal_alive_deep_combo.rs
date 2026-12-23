@@ -3,11 +3,8 @@
 //! identity, and current-thread uniqueness.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_thread_join_returns_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let ((th (make-thread (lambda () (+ 1 2)) "probe-join-result")))
@@ -22,7 +19,6 @@ fn div_v8_thread_join_returns_result() {
 
 #[test]
 fn div_v8_thread_name_current_main_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let ((th (make-thread (lambda () (thread-name (current-thread))) "probe-named")))
@@ -38,7 +34,6 @@ fn div_v8_thread_name_current_main_identity() {
 
 #[test]
 fn div_v8_thread_error_propagation_alive_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (condition-case err
     (let ((th (make-thread (lambda () (+ 1 2)) "probe-normal")))

@@ -3,11 +3,8 @@
 //! beginning/end-of-thing, and forward-thing navigation.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_thing_at_point_word_symbol_number() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'thingatpt)
 (with-temp-buffer
@@ -26,7 +23,6 @@ fn div_v8_thing_at_point_word_symbol_number() {
 
 #[test]
 fn div_v8_thing_at_point_list_sexp_line_url() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'thingatpt)
 (with-temp-buffer
@@ -46,7 +42,6 @@ fn div_v8_thing_at_point_list_sexp_line_url() {
 
 #[test]
 fn div_v8_thing_at_point_symbol_defun_whitespace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'thingatpt)
 (with-temp-buffer

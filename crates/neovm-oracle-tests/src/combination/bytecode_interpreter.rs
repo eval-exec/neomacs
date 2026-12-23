@@ -4,8 +4,6 @@
 //! conditional branching, function calls, and computing fibonacci and
 //! factorial via bytecode programs.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -168,8 +166,6 @@ const VM_CLEANUP: &str = r#"
 
 #[test]
 fn oracle_prop_bci_basic_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {VM_PREAMBLE}
@@ -205,8 +201,6 @@ fn oracle_prop_bci_basic_arithmetic() {
 
 #[test]
 fn oracle_prop_bci_dup_swap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {VM_PREAMBLE}
@@ -240,8 +234,6 @@ fn oracle_prop_bci_dup_swap() {
 
 #[test]
 fn oracle_prop_bci_branching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {VM_PREAMBLE}
@@ -307,8 +299,6 @@ fn oracle_prop_bci_branching() {
 
 #[test]
 fn oracle_prop_bci_factorial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute factorial using a different VM approach: use two dedicated
     // stack slots for n and accumulator.
     // Strategy: push n, then use a helper that builds the computation.
@@ -360,8 +350,6 @@ fn oracle_prop_bci_factorial() {
 
 #[test]
 fn oracle_prop_bci_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute fibonacci iteratively by generating bytecode that pushes
     // pairs and iterates.
     let form = format!(
@@ -446,8 +434,6 @@ fn oracle_prop_bci_fibonacci() {
 
 #[test]
 fn oracle_prop_bci_call_ret() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {VM_PREAMBLE}
@@ -502,8 +488,6 @@ fn oracle_prop_bci_call_ret() {
 
 #[test]
 fn oracle_prop_bci_expression_compiler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compile simple arithmetic expressions to bytecode, then run them.
     // Expression format: number | (op left right) where op in +, -, *, /
     let form = format!(

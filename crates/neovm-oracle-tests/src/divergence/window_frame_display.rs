@@ -1,12 +1,9 @@
 //! Divergence tests: window, frame, display, and face attributes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_window_basic_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t #<buffer *scratch*> 1 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((w (selected-window)))
@@ -22,8 +19,6 @@ fn divergence_window_basic_props() {
 
 #[test]
 fn divergence_window_dimensions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((w (selected-window)))
@@ -38,8 +33,6 @@ fn divergence_window_dimensions() {
 
 #[test]
 fn divergence_window_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((w (selected-window)))
@@ -52,8 +45,6 @@ fn divergence_window_edges() {
 
 #[test]
 fn divergence_window_configuration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((cfg (current-window-configuration)))
@@ -66,8 +57,6 @@ fn divergence_window_configuration() {
 
 #[test]
 fn divergence_frame_basic_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((f (selected-frame)))
@@ -82,8 +71,6 @@ fn divergence_frame_basic_props() {
 
 #[test]
 fn divergence_frame_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t (name . \"F1\") (foreground-color . \"unspecified-fg\") (background-color . \"unspecified-bg\"))""#
     ]];
@@ -99,8 +86,6 @@ fn divergence_frame_parameters() {
 
 #[test]
 fn divergence_face_attribute_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] nil t)""#
     ]];
@@ -116,8 +101,6 @@ fn divergence_face_attribute_types() {
 
 #[test]
 fn divergence_face_attribute_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"default\" 1 normal)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -130,8 +113,6 @@ fn divergence_face_attribute_values() {
 
 #[test]
 fn divergence_display_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((image :type xpm) #(\"before\" 0 6 (display (image :type xpm))))""#
     ]];
@@ -147,8 +128,6 @@ fn divergence_display_property() {
 
 #[test]
 fn divergence_invisible_text_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t nil 21)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -165,8 +144,6 @@ fn divergence_invisible_text_property() {
 
 #[test]
 fn divergence_line_beginning_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 6 7 13 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -183,8 +160,6 @@ fn divergence_line_beginning_position() {
 
 #[test]
 fn divergence_point_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 12 12 nil t 5 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

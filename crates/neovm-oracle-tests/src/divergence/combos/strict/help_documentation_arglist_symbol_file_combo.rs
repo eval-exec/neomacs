@@ -3,11 +3,8 @@
 //! and indirect-function.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_documentation_arglist_user_and_builtin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defun probe-docd (x y) "Sum two args." (+ x y))
@@ -26,7 +23,6 @@ fn div_v8_documentation_arglist_user_and_builtin() {
 
 #[test]
 fn div_v8_substitute_command_keys_and_describe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (substitute-command-keys "Use \\[forward-char] to move forward.")
       (substitute-command-keys "Type \\[keyboard-quit] to cancel.")
@@ -43,7 +39,6 @@ fn div_v8_substitute_command_keys_and_describe() {
 
 #[test]
 fn div_v8_symbol_file_and_find_function_helpers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defun probe-sf () 'x)

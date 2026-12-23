@@ -4,11 +4,9 @@
 //! vs inactive minibuffers and error conditions.
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn next_previous_window_minibuf_and_all_frames_inactive_and_active() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let* ((f1 (selected-frame))
        (w1 (selected-window))
@@ -74,7 +72,6 @@ fn next_previous_window_minibuf_and_all_frames_inactive_and_active() {
 
 #[test]
 fn next_previous_window_error_conditions_and_buffer_swap_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let* ((w1 (selected-window))
        (w2 (split-window w1))

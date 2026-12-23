@@ -3,8 +3,6 @@
 //! symbol-function on various types, lifecycle transitions, function wrappers,
 //! dispatch tables with dynamic selection, and method resolution order chains.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_defalias_fset_docstring_stored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defalias 'neovm--dfp-doc1
     (lambda (x y) (+ x y))
@@ -55,8 +51,6 @@ fn oracle_prop_defalias_fset_docstring_stored() {
 
 #[test]
 fn oracle_prop_defalias_vs_fset_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (let ((da-result (defalias 'neovm--dfp-vs1 (lambda () 'a)))
         (fset-result (fset 'neovm--dfp-vs2 (lambda () 'b))))
@@ -97,8 +91,6 @@ fn oracle_prop_defalias_vs_fset_return_values() {
 
 #[test]
 fn oracle_prop_fset_non_function_cycle_and_defalias_hook_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/data.c:Ffset stores any Lisp object in a function cell after a
     // cyclic-indirection check.  GNU defalias calls a symbol's
     // `defalias-fset-function` property instead of fset when that property is
@@ -164,8 +156,6 @@ fn oracle_prop_fset_non_function_cycle_and_defalias_hook_edges() {
 
 #[test]
 fn oracle_prop_defalias_fset_symbol_function_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; fset to a lambda
   (fset 'neovm--dfp-sf1 (lambda (x) (* x 2)))
@@ -211,8 +201,6 @@ fn oracle_prop_defalias_fset_symbol_function_types() {
 
 #[test]
 fn oracle_prop_defalias_fset_fboundp_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (let ((trace nil))
     ;; Step 1: initially unbound
@@ -258,8 +246,6 @@ fn oracle_prop_defalias_fset_fboundp_lifecycle() {
 
 #[test]
 fn oracle_prop_defalias_fset_function_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a generic wrapper (decorator) that adds logging and timing
     // around any function, using fset/defalias to install wrappers.
     let form = r#"(progn
@@ -326,8 +312,6 @@ fn oracle_prop_defalias_fset_function_wrapper() {
 
 #[test]
 fn oracle_prop_defalias_fset_dynamic_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a dynamic dispatch system where the dispatch table maps
     // operation names to function symbols, supports fallback handlers,
     // and allows runtime registration/deregistration.
@@ -416,8 +400,6 @@ fn oracle_prop_defalias_fset_dynamic_dispatch() {
 
 #[test]
 fn oracle_prop_defalias_fset_method_resolution_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a simple MRO (method resolution order) system using defalias.
     // Each "class" has a method table and a parent chain.
     // Method lookup walks the chain until it finds a definition.
@@ -532,8 +514,6 @@ fn oracle_prop_defalias_fset_method_resolution_order() {
 
 #[test]
 fn oracle_prop_defalias_fset_nil_and_rebind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dfp-nil1 (lambda () 'alive))
   (unwind-protect

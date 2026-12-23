@@ -15,7 +15,6 @@ use crate::common;
 #[path = "../src/tty_test_terminal.rs"]
 mod tty_test_terminal;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 use tty_test_terminal::TestTerminal;
 
 const SECOND_TERMINAL_FRAME: &str = r#"
@@ -26,7 +25,6 @@ const SECOND_TERMINAL_FRAME: &str = r#"
 /// selected frame's keyboard, and a binding belongs to the keyboard it bound.
 #[test]
 fn kboard_command_variables_are_per_terminal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r#"(let* ((f {SECOND_TERMINAL_FRAME})
@@ -69,7 +67,6 @@ fn kboard_command_variables_are_per_terminal() {
 /// first terminal's untouched.
 #[test]
 fn kboard_default_minibuffer_frame_is_per_terminal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r#"(let* ((f {SECOND_TERMINAL_FRAME})
@@ -106,7 +103,6 @@ fn kboard_default_minibuffer_frame_is_per_terminal() {
 /// initial frame stays selected, so the two differ here.
 #[test]
 fn kboard_c_code_uses_the_current_keyboard_not_the_selected_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r#"(let* ((f {SECOND_TERMINAL_FRAME})
@@ -182,7 +178,6 @@ fn kboard_c_code_uses_the_current_keyboard_not_the_selected_frames() {
 /// session stack, and a refused read leaves it unchanged.
 #[test]
 fn kboard_input_lock_refuses_another_terminals_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let terminal = TestTerminal::new();
     let form = format!(
         r#"(let* ((f {SECOND_TERMINAL_FRAME}))
@@ -242,7 +237,6 @@ fn kboard_input_lock_refuses_another_terminals_frame() {
 /// when appending (`src/macros.c:118`); `kmacro.el` sets `append` itself.
 #[test]
 fn kbd_macro_state_is_the_keyboard_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let (r)
   (setq last-kbd-macro [?a])

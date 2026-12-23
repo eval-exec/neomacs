@@ -4,8 +4,6 @@
 //! interaction with markers, narrowed buffers, text properties, buffer size
 //! tracking, and deletion at buffer boundaries.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_delete_region_comp_boundary_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test delete-region with reversed args (END < START should swap),
     // equal args, single char, full buffer, and from various positions.
     let form = r#"(let ((results nil))
@@ -81,8 +77,6 @@ fn oracle_prop_delete_region_comp_boundary_combinations() {
 
 #[test]
 fn oracle_prop_delete_region_comp_delete_char_count_killp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // delete-char with positive count deletes forward, negative deletes backward.
     // KILLP non-nil means save to kill ring.
     let form = r#"(let ((results nil))
@@ -155,8 +149,6 @@ fn oracle_prop_delete_region_comp_delete_char_count_killp() {
 
 #[test]
 fn oracle_prop_delete_region_comp_extract_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test delete-and-extract-region with various ranges,
     // verifying both the returned text and the buffer state.
     let form = r#"(let ((results nil))
@@ -210,8 +202,6 @@ fn oracle_prop_delete_region_comp_extract_various() {
 
 #[test]
 fn oracle_prop_delete_region_comp_marker_interactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify marker behavior: before, inside (start/middle/end), and after deletion.
     // Also test insertion-type markers.
     let form = r#"(with-temp-buffer
@@ -260,8 +250,6 @@ fn oracle_prop_delete_region_comp_marker_interactions() {
 
 #[test]
 fn oracle_prop_delete_region_comp_narrowed_buffer_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test deletion within narrowed region, at narrowed boundaries,
     // and verify full buffer state after widening.
     let form = r#"(with-temp-buffer
@@ -305,8 +293,6 @@ fn oracle_prop_delete_region_comp_narrowed_buffer_complex() {
 
 #[test]
 fn oracle_prop_delete_region_comp_with_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that deletion properly handles propertized text:
     // remaining text retains properties, extracted text retains properties.
     let form = r#"(with-temp-buffer
@@ -357,8 +343,6 @@ fn oracle_prop_delete_region_comp_with_text_properties() {
 
 #[test]
 fn oracle_prop_delete_region_comp_size_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track buffer-size, point-min, point-max through a series of
     // insertions and deletions.
     let form = r#"(with-temp-buffer
@@ -400,8 +384,6 @@ fn oracle_prop_delete_region_comp_size_tracking() {
 
 #[test]
 fn oracle_prop_delete_region_comp_boundary_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test deletion at the very start and end of buffer, single-char buffer,
     // and repeated boundary deletions.
     let form = r#"(let ((results nil))

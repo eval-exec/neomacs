@@ -2,12 +2,9 @@
 //! Tests defsetf with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_cl_defsetf_marker_overlay_textprop_buflocal_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-elt)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -52,8 +49,6 @@ fn combo_cl_defsetf_marker_overlay_textprop_buflocal_narrow_undo() {
 
 #[test]
 fn combo_cl_defsetf_clone_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -103,8 +98,6 @@ fn combo_cl_defsetf_clone_overlay_undo() {
 
 #[test]
 fn combo_cl_defsetf_multi_buffer_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-elt)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -172,8 +165,6 @@ fn combo_cl_defsetf_multi_buffer_undo() {
 
 #[test]
 fn combo_cl_defsetf_setf_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-elt)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -215,8 +206,6 @@ fn combo_cl_defsetf_setf_replace_undo() {
 
 #[test]
 fn combo_cl_defsetf_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

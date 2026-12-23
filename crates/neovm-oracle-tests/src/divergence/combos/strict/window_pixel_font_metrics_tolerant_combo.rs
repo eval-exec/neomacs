@@ -3,11 +3,8 @@
 //! font/frame pixel sizes are rendering-dependent between the two builds.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_pixel_width_height_font_metrics_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -24,7 +21,6 @@ fn div_v8_window_pixel_width_height_font_metrics_shape() {
 
 #[test]
 fn div_v8_default_font_width_line_pixel_height_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (integerp (default-font-width))
       (integerp (default-font-height))
@@ -40,7 +36,6 @@ fn div_v8_default_font_width_line_pixel_height_shape() {
 
 #[test]
 fn div_v8_window_text_pixel_size_count_screen_lines_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-metric*")))
   (unwind-protect

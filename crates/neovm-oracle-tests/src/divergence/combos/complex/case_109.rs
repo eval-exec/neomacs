@@ -3,11 +3,9 @@
 //! selectivity, sticky rear-nonsticky across insertions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx109_set_text_properties_replaces_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((color red) (color red) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx109_set_text_properties_replaces_all() {
 
 #[test]
 fn div_cx109_add_text_properties_appends_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((color blue weight heavy face bold) (color blue weight heavy face bold) nil nil)""#
     ]];
@@ -47,7 +44,6 @@ fn div_cx109_add_text_properties_appends_keys() {
 
 #[test]
 fn div_cx109_remove_text_properties_specific_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((color blue face bold) (color blue face bold) nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -66,7 +62,6 @@ fn div_cx109_remove_text_properties_specific_keys() {
 
 #[test]
 fn div_cx109_remove_text_properties_all_with_nil_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((color blue weight heavy face bold) (color blue weight heavy face bold) nil)""#
     ]];
@@ -86,7 +81,6 @@ fn div_cx109_remove_text_properties_all_with_nil_props() {
 
 #[test]
 fn div_cx109_rear_nonsticky_blocks_property_at_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold bold nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +99,6 @@ fn div_cx109_rear_nonsticky_blocks_property_at_end() {
 
 #[test]
 fn div_cx109_text_property_stickiness_on_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold bold nil bold bold bold nil nil bold bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +128,6 @@ fn div_cx109_text_property_stickiness_on_insertion() {
 
 #[test]
 fn div_cx109_text_property_at_point_and_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable beg)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +147,6 @@ fn div_cx109_text_property_at_point_and_bounds() {
 
 #[test]
 fn div_cx109_text_property_search_with_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -180,7 +171,6 @@ fn div_cx109_text_property_search_with_predicate() {
 
 #[test]
 fn div_cx109_set_text_properties_with_overlap_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic italic italic nil bold bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -204,7 +194,6 @@ fn div_cx109_set_text_properties_with_overlap_overlay() {
 
 #[test]
 fn div_cx109_text_property_buffer_substring_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -227,7 +216,6 @@ fn div_cx109_text_property_buffer_substring_with_props() {
 
 #[test]
 fn div_cx109_set_text_properties_full_buffer_no_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -247,7 +235,6 @@ fn div_cx109_set_text_properties_full_buffer_no_props() {
 
 #[test]
 fn div_cx109_text_property_undo_redo_with_marker_overlay_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

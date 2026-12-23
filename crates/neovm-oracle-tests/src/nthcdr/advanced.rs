@@ -2,8 +2,6 @@
 //! all parameters, plus `butlast`, `nbutlast`, `safe-length`,
 //! `proper-list-p`, and complex list access patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_nthcdr_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lst '(a b c d e f g)))
                     (list (nthcdr 0 lst)
                           (nthcdr 1 lst)
@@ -35,8 +31,6 @@ fn oracle_prop_nthcdr_comprehensive() {
 
 #[test]
 fn oracle_prop_nth_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lst '(alpha beta gamma delta epsilon)))
                     (list (nth 0 lst)
                           (nth 1 lst)
@@ -54,8 +48,6 @@ fn oracle_prop_nth_comprehensive() {
 
 #[test]
 fn oracle_prop_last_with_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lst '(a b c d e)))
                     (list (last lst)
                           (last lst 1)
@@ -78,8 +70,6 @@ fn oracle_prop_last_with_n() {
 
 #[test]
 fn oracle_prop_butlast_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lst '(1 2 3 4 5)))
                     (list (butlast lst)
                           (butlast lst 1)
@@ -96,8 +86,6 @@ fn oracle_prop_butlast_basic() {
 
 #[test]
 fn oracle_prop_nbutlast_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // nbutlast destructively modifies
     let form = r#"(let ((l1 (list 1 2 3 4 5))
                         (l2 (list 1 2 3 4 5))
@@ -115,8 +103,6 @@ fn oracle_prop_nbutlast_basic() {
 
 #[test]
 fn oracle_prop_elt_list_and_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // elt works on both lists and vectors
     let form = r#"(list (elt '(a b c d e) 0)
                         (elt '(a b c d e) 3)
@@ -134,8 +120,6 @@ fn oracle_prop_elt_list_and_vector() {
 
 #[test]
 fn oracle_prop_nthcdr_rotate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rotate a list by N positions
     let form = r#"(let ((rotate
                          (lambda (lst n)
@@ -161,8 +145,6 @@ fn oracle_prop_nthcdr_rotate() {
 
 #[test]
 fn oracle_prop_nthcdr_sliding_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute sliding window averages
     let form = r#"(let ((data '(10 20 30 40 50 60 70 80 90 100))
                         (window-size 3)
@@ -190,8 +172,6 @@ fn oracle_prop_nthcdr_sliding_window() {
 
 #[test]
 fn oracle_prop_nthcdr_chunk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Split list into chunks of size N
     let form = r#"(let ((chunk
                          (lambda (lst n)
@@ -219,8 +199,6 @@ fn oracle_prop_nthcdr_chunk() {
 
 #[test]
 fn oracle_prop_nthcdr_interleave() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((interleave
                          (lambda (a b)
                            (let ((result nil))

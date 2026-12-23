@@ -1,7 +1,6 @@
 //! Eta-strict combo tests for org-mode complex interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Eta: org-element with complex table formulas
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn eta_table_formula_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a #+TBLFM line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -27,7 +25,6 @@ fn eta_table_formula_sum() {
 
 #[test]
 fn eta_table_formula_multiply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a #+TBLFM line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -45,7 +42,6 @@ fn eta_table_formula_multiply() {
 
 #[test]
 fn eta_table_formula_column_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a #+TBLFM line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -63,7 +59,6 @@ fn eta_table_formula_column_sum() {
 
 #[test]
 fn eta_table_formula_with_title_row() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a #+TBLFM line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -81,7 +76,6 @@ fn eta_table_formula_with_title_row() {
 
 #[test]
 fn eta_table_formula_remote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a #+TBLFM line\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -103,7 +97,6 @@ fn eta_table_formula_remote() {
 
 #[test]
 fn eta_table_align() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| a | b |\\n| c | d |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -118,7 +111,6 @@ fn eta_table_align() {
 
 #[test]
 fn eta_table_insert_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"|   | a | b |\\n|   | c | d |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -133,7 +125,6 @@ fn eta_table_insert_column() {
 
 #[test]
 fn eta_table_delete_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| b | c |\\n| e | f |\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -148,7 +139,6 @@ fn eta_table_delete_column() {
 
 #[test]
 fn eta_table_insert_row() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"|   |   |\\n| a | b |\\n| c | d |\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -163,7 +153,6 @@ fn eta_table_insert_row() {
 
 #[test]
 fn eta_table_kill_row() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| a | b |\\n| e | f |\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -178,7 +167,6 @@ fn eta_table_kill_row() {
 
 #[test]
 fn eta_table_move_column_right() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| b | a | c |\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -193,7 +181,6 @@ fn eta_table_move_column_right() {
 
 #[test]
 fn eta_table_move_column_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| b | a | c |\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -208,7 +195,6 @@ fn eta_table_move_column_left() {
 
 #[test]
 fn eta_table_move_row_down() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| b |\\n| a |\\n| c |\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -223,7 +209,6 @@ fn eta_table_move_row_down() {
 
 #[test]
 fn eta_table_move_row_up() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| a |\\n| c |\\n| b |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -238,7 +223,6 @@ fn eta_table_move_row_up() {
 
 #[test]
 fn eta_table_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Format specifier doesn’t match argument type\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -254,7 +238,6 @@ fn eta_table_sort() {
 
 #[test]
 fn eta_table_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| a | c | e |\\n| b | d | f |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -269,7 +252,6 @@ fn eta_table_transpose() {
 
 #[test]
 fn eta_table_convert_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"| a | b | c |\\n| d | e | f |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -285,7 +267,6 @@ fn eta_table_convert_region() {
 
 #[test]
 fn eta_table_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"|   |   |   |\\n|---+---+---|\\n|   |   |   |\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -301,7 +282,6 @@ fn eta_table_create() {
 
 #[test]
 fn eta_table_get_field() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a\" \"b\" \"c\" \"d\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -317,7 +297,6 @@ fn eta_table_get_field() {
 
 #[test]
 fn eta_table_blank_field() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not in table data field\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -336,7 +315,6 @@ fn eta_table_blank_field() {
 
 #[test]
 fn eta_table_convert_refs_to_an() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A2\" \"A1 = $0\" \"C& = remote(FOO, @@#B&)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -351,7 +329,6 @@ fn eta_table_convert_refs_to_an() {
 
 #[test]
 fn eta_table_convert_refs_to_rc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"@2$1\" \"@1$1 = $0\" \"$3 = remote(FOO, @@#$2)\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -371,7 +348,6 @@ fn eta_table_convert_refs_to_rc() {
 
 #[test]
 fn eta_list_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -387,7 +363,6 @@ fn eta_list_struct() {
 
 #[test]
 fn eta_toggle_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"- item\" \"- [ ] item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -406,7 +381,6 @@ fn eta_toggle_checkbox() {
 
 #[test]
 fn eta_cycle_list_bullet() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"  + item\" \"1. item\" \"- item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -433,7 +407,6 @@ fn eta_cycle_list_bullet() {
 
 #[test]
 fn eta_timer_secs_to_hms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"0:00:30\" \"0:02:10\" \"1:01:30\" \"-1:01:30\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -450,7 +423,6 @@ fn eta_timer_secs_to_hms() {
 
 #[test]
 fn eta_timer_hms_to_secs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (30 130 3690)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -465,7 +437,6 @@ fn eta_timer_hms_to_secs() {
 
 #[test]
 fn eta_timer_fix_incomplete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1:02:03\" \"0:02:03\" \"0:00:03\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -484,7 +455,6 @@ fn eta_timer_fix_incomplete() {
 
 #[test]
 fn eta_duration_to_minutes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (61.0 80.5 130.0 1502.0 150.0 2.0 0.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -503,7 +473,6 @@ fn eta_duration_to_minutes() {
 
 #[test]
 fn eta_duration_from_minutes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"1:00\" \"1:01:30\" \"1:01\" \"1h\" \"1h 0min\" \"0h 50min\")""#
     ]];
@@ -523,7 +492,6 @@ fn eta_duration_from_minutes() {
 
 #[test]
 fn eta_duration_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0 0 0 0 0 0 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -550,7 +518,6 @@ fn eta_duration_p() {
 
 #[test]
 fn eta_columns_compile_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"ITEM\" \"ITEM\" nil nil nil)) ((\"ITEM\" \"ITEM\" nil nil nil) (\"TODO\" \"TODO\" nil nil nil)) ((\"ITEM\" \"ITEM\" 10 nil nil)) ((\"ITEM\" \"some title\" nil nil nil)) ((\"ITEM\" \"ITEM\" nil \"+\" nil)) ((\"ITEM\" \"ITEM\" nil \"+\" \"%.1f\")))""#
     ]];
@@ -570,7 +537,6 @@ fn eta_columns_compile_format() {
 
 #[test]
 fn eta_columns_uncompile_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"%ITEM\" \"%ITEM %TODO\" \"%10ITEM\" \"%ITEM(some title)\" \"%ITEM{+}\" \"%ITEM{+;%.1f}\")""#
     ]];
@@ -594,7 +560,6 @@ fn eta_columns_uncompile_format() {
 
 #[test]
 fn eta_macro_replace_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -628,7 +593,6 @@ fn eta_macro_replace_all() {
 
 #[test]
 fn eta_footnote_new() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Text[fn:1]\\n\\n[fn:1] \\n\" \"Text[fn::]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -651,7 +615,6 @@ fn eta_footnote_new() {
 
 #[test]
 fn eta_footnote_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Don’t know which footnote to remove\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -679,7 +642,6 @@ fn eta_footnote_delete() {
 
 #[test]
 fn eta_archive_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"No file associated to buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -699,7 +661,6 @@ fn eta_archive_subtree() {
 
 #[test]
 fn eta_datetree_find_date_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* 2012\\n\\n** 2012-03 March\\n\\n*** 2012-03-29 Thursday\" \"* 2012\\n\\n** 2012-03 March\\n\\n*** 2012-03-29 Thursday\")""#
     ]];
@@ -728,7 +689,6 @@ fn eta_datetree_find_date_create() {
 
 #[test]
 fn eta_protocol_parse_parameters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"abc\" \"def\") (\"abc\" \"def\") (\"abc\" \"def\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -754,7 +714,6 @@ fn eta_protocol_parse_parameters() {
 
 #[test]
 fn eta_pcomplete_entity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -779,7 +738,6 @@ fn eta_pcomplete_entity() {
 
 #[test]
 fn eta_fold_hide_drawer_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -805,7 +763,6 @@ fn eta_fold_hide_drawer_toggle() {
 
 #[test]
 fn eta_fold_hide_block_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -837,7 +794,6 @@ fn eta_fold_hide_block_toggle() {
 
 #[test]
 fn eta_num_max_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"1 \" 0 2 (face org-level-1)) #(\"1.1 \" 0 4 (face org-level-2)))""#
     ]];
@@ -862,7 +818,6 @@ fn eta_num_max_level() {
 
 #[test]
 fn eta_capture_fill_template() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"success!\\n\" \"2026\\n\" \"<2026-06-15 Mon>\\n\" \"[2026-06-15 Mon]\\n\" \"\" \"%i\\n\")""#
     ]];
@@ -893,7 +848,6 @@ fn eta_capture_fill_template() {
 
 #[test]
 fn eta_clock_table_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK #<killed buffer>""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -914,7 +868,6 @@ fn eta_clock_table_data() {
 
 #[test]
 fn eta_refile_get_targets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A\" \"B\" \"C\" \"D\" \"E\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -936,7 +889,6 @@ fn eta_refile_get_targets() {
 
 #[test]
 fn eta_match_sparse_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A\" \"B\" \"C\" \"D\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -962,7 +914,6 @@ fn eta_match_sparse_tree() {
 
 #[test]
 fn eta_toggle_tag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* H                                                                    :test:\" \"* H\")""#
     ]];
@@ -983,7 +934,6 @@ fn eta_toggle_tag() {
 
 #[test]
 fn eta_set_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* H                                                                    :tag1:\" \"* H                                                                     :new:\" \"* H                                                                     :a:b:\" \"* H\")""#
     ]];
@@ -1014,7 +964,6 @@ fn eta_set_tags() {
 
 #[test]
 fn eta_todo_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"* TODO H\" 0 8 (org-todo-head \"TODO\")) #(\"* DONE H\" 0 8 (org-todo-head \"TODO\")) #(\"* H\" 0 3 (org-todo-head \"TODO\")))""#
     ]];
@@ -1043,7 +992,6 @@ fn eta_todo_cycle() {
 
 #[test]
 fn eta_entry_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1\" \"1\" \"1 2\" nil \"1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1071,7 +1019,6 @@ fn eta_entry_get() {
 
 #[test]
 fn eta_entry_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"* TODO H\" 0 8 (org-todo-head \"TODO\")) #(\"* H\" 0 3 (org-todo-head nil)) \"* [#A] H\" \"* H\\n:PROPERTIES:\\n:A:        2\\n:END:\" \"* H\\n:PROPERTIES:\\n:A:        1\\n:END:\\n\")""#
     ]];
@@ -1101,7 +1048,6 @@ fn eta_entry_put() {
 
 #[test]
 fn eta_delete_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"\" \":PROPERTIES:\\n:T1: t\\n:END:\" \"* H\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -1124,7 +1070,6 @@ fn eta_delete_property() {
 
 #[test]
 fn eta_set_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\":PROPERTIES:\\n:TEST: t\\n:END:\\n\" \"* H\\n:PROPERTIES:\\n:TEST: t\\n:END:\\n\")""#
     ]];
@@ -1153,7 +1098,6 @@ fn eta_set_property() {
 
 #[test]
 fn eta_deadline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* H\\nDEADLINE: <2012-03-29 Thu>\" \"* H\\nDEADLINE: <2014-03-04 Tue>\" \"* H\\nDEADLINE: <2012-03-29 Thu +2y>\" \"* H\\n\")""#
     ]];
@@ -1180,7 +1124,6 @@ fn eta_deadline() {
 
 #[test]
 fn eta_schedule() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* H\\nSCHEDULED: <2012-03-29 Thu>\" \"* H\\nSCHEDULED: <2014-03-04 Tue>\" \"* H\\nSCHEDULED: <2012-03-29 Thu +2y>\" \"* H\\n\")""#
     ]];
@@ -1211,7 +1154,6 @@ fn eta_schedule() {
 
 #[test]
 fn eta_get_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"+1w\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1230,7 +1172,6 @@ fn eta_get_repeat() {
 
 #[test]
 fn eta_timestamp_has_time_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1249,7 +1190,6 @@ fn eta_timestamp_has_time_p() {
 
 #[test]
 fn eta_at_timestamp_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bracket bracket nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1275,7 +1215,6 @@ fn eta_at_timestamp_p() {
 
 #[test]
 fn eta_get_category() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Work\" \"???\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

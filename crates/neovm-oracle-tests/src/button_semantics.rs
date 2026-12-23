@@ -4,12 +4,9 @@
 //! overlay buttons, and boundary lookup in `lisp/button.el`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_button_type_inheritance_and_text_button_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'button)
@@ -45,8 +42,6 @@ fn oracle_prop_button_type_inheritance_and_text_button_properties() {
 
 #[test]
 fn oracle_prop_insert_text_button_next_previous_and_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'button)
@@ -81,8 +76,6 @@ fn oracle_prop_insert_text_button_next_previous_and_put() {
 
 #[test]
 fn oracle_prop_make_text_button_string_and_category_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'button)
@@ -110,8 +103,6 @@ fn oracle_prop_make_text_button_string_and_category_errors() {
 
 #[test]
 fn oracle_prop_overlay_buttons_and_activation_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'button)

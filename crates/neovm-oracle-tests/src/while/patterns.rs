@@ -3,8 +3,6 @@
 //! nested 2D iteration, accumulator patterns, buffer scanning,
 //! merge of sorted lists, and binary search.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_while_pattern_multi_exit_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk a list, stop when we hit a negative OR accumulated sum exceeds 50
     // The and/or in the while test creates complex short-circuit evaluation
     let form = r#"(let ((data '(3 7 12 5 8 20 4 -1 9 6))
@@ -44,8 +40,6 @@ fn oracle_prop_while_pattern_multi_exit_conditions() {
 
 #[test]
 fn oracle_prop_while_pattern_collect_nreverse_sieve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sieve of Eratosthenes using while + nreverse for efficient collection
     let form = r#"(let* ((limit 50)
                          (sieve (make-vector (1+ limit) t))
@@ -76,8 +70,6 @@ fn oracle_prop_while_pattern_collect_nreverse_sieve() {
 
 #[test]
 fn oracle_prop_while_pattern_catch_throw_early_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Search nested alist for a value, throw on first match
     // Also tests that cleanup/accumulation state is preserved up to the throw
     let form = r#"(let ((database '((users . ((alice . ((age . 30) (role . admin)))
@@ -114,8 +106,6 @@ fn oracle_prop_while_pattern_catch_throw_early_exit() {
 
 #[test]
 fn oracle_prop_while_pattern_nested_2d_matrix_multiply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // 2x3 * 3x2 matrix multiplication using nested while loops
     // Each matrix is a vector of vectors
     let form = r#"(let* ((a (vector (vector 1 2 3)
@@ -158,8 +148,6 @@ fn oracle_prop_while_pattern_nested_2d_matrix_multiply() {
 
 #[test]
 fn oracle_prop_while_pattern_accumulator_run_length_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Run-length encoding: '(a a a b b c a a) => '((3 . a) (2 . b) (1 . c) (2 . a))
     let form = r#"(let ((input '(a a a b b c a a d d d d))
                         (remaining nil)
@@ -192,8 +180,6 @@ fn oracle_prop_while_pattern_accumulator_run_length_encode() {
 
 #[test]
 fn oracle_prop_while_pattern_buffer_csv_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse CSV-like lines from a buffer, computing per-column aggregates
     let form = r#"(with-temp-buffer
                     (insert "name,score,grade\nalice,95,A\nbob,82,B\ncarol,91,A\ndave,78,C\n")
@@ -239,8 +225,6 @@ fn oracle_prop_while_pattern_buffer_csv_parser() {
 
 #[test]
 fn oracle_prop_while_pattern_merge_sorted_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two sorted lists, then use merge for merge-sort on a list
     let form = r#"(progn
   (fset 'neovm--test-merge
@@ -309,8 +293,6 @@ fn oracle_prop_while_pattern_merge_sorted_lists() {
 
 #[test]
 fn oracle_prop_while_pattern_binary_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Binary search on sorted vector, returning index or nil
     // Also: binary search to find insertion point (like bisect_left)
     let form = r#"(progn

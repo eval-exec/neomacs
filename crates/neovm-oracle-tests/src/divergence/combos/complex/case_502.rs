@@ -1,10 +1,8 @@
 /// Batch 502: set-buffer-multibyte characterization — various raw byte patterns.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx502_multibyte_raw_trailing_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\310ABC\" 4 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -19,7 +17,6 @@ fn div_cx502_multibyte_raw_trailing_ascii() {
 
 #[test]
 fn div_cx502_multibyte_raw_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\310\\311\\312\" 3 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -33,7 +30,6 @@ fn div_cx502_multibyte_raw_only() {
 
 #[test]
 fn div_cx502_multibyte_ascii_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"ABCDE\" 5 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -47,7 +43,6 @@ fn div_cx502_multibyte_ascii_only() {
 
 #[test]
 fn div_cx502_multibyte_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\" 0 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -60,7 +55,6 @@ fn div_cx502_multibyte_empty() {
 
 #[test]
 fn div_cx502_multibyte_interleaved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\310A\\311B\\312C\" 6 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -74,7 +68,6 @@ fn div_cx502_multibyte_interleaved() {
 
 #[test]
 fn div_cx502_multibyte_larger_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\310\\311\\312\\313\\314ABCDE\" 10 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -88,7 +81,6 @@ fn div_cx502_multibyte_larger_boundary() {
 
 #[test]
 fn div_cx502_multibyte_marker_preserved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 #<killed buffer>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -103,7 +95,6 @@ fn div_cx502_multibyte_marker_preserved() {
 
 #[test]
 fn div_cx502_multibyte_insert_after_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\\310\\311EXTRA\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -118,7 +109,6 @@ fn div_cx502_multibyte_insert_after_toggle() {
 
 #[test]
 fn div_cx502_multibyte_narrow_then_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Changing multibyteness in a narrowed buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -134,7 +124,6 @@ fn div_cx502_multibyte_narrow_then_toggle() {
 
 #[test]
 fn div_cx502_multibyte_overlay_then_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable ov)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -150,7 +139,6 @@ fn div_cx502_multibyte_overlay_then_toggle() {
 
 #[test]
 fn div_cx502_multibyte_property_then_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK bold""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -165,7 +153,6 @@ fn div_cx502_multibyte_property_then_toggle() {
 
 #[test]
 fn div_cx502_multibyte_delete_then_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\\311AB\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -180,7 +167,6 @@ fn div_cx502_multibyte_delete_then_toggle() {
 
 #[test]
 fn div_cx502_multibyte_region_then_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\\310\\311ABC\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -196,7 +182,6 @@ fn div_cx502_multibyte_region_then_toggle() {
 
 #[test]
 fn div_cx502_multibyte_save_excursion_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\\310\\311AB\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -211,7 +196,6 @@ fn div_cx502_multibyte_save_excursion_toggle() {
 
 #[test]
 fn div_cx502_multibyte_two_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"�A\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((a (get-buffer-create " *cx502-a*"))
