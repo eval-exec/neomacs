@@ -12076,6 +12076,54 @@ fn graphical_startup_exposes_only_initial_terminal_before_lisp_frame_creation() 
 }
 
 #[test]
+fn the_font_catalog_is_discovered_ahead_only_for_interactive_gui_startup() {
+    use super::super::should_discover_font_catalog_ahead;
+
+    let parse = |args: &[&str]| {
+        parse_startup_options(args.iter().map(|arg| (*arg).to_owned())).expect("startup options")
+    };
+
+    assert!(
+        should_discover_font_catalog_ahead(RuntimeMode::FinalRun, &parse(&["neomacs"])),
+        "a GUI start measures fonts for its first frame"
+    );
+    for (args, why) in [
+        (
+            &["neomacs", "-nw"][..],
+            "a TTY start has no font catalog to measure",
+        ),
+        (
+            &["neomacs", "--batch"][..],
+            "batch runs never measure GUI fonts",
+        ),
+        (
+            &["neomacs", "--daemon"][..],
+            "a daemon may never make a GUI frame",
+        ),
+        (
+            &["neomacs", "--fg-daemon=work"][..],
+            "a daemon may never make a GUI frame",
+        ),
+    ] {
+        assert!(
+            !should_discover_font_catalog_ahead(RuntimeMode::FinalRun, &parse(args)),
+            "{args:?}: {why}"
+        );
+    }
+    assert!(
+        !should_discover_font_catalog_ahead(RuntimeMode::Raw, &parse(&["neomacs-temacs"])),
+        "neomacs-temacs build runs measure no fonts"
+    );
+    assert!(
+        !should_discover_font_catalog_ahead(
+            RuntimeMode::BootstrapUse,
+            &parse(&["bootstrap-neomacs"])
+        ),
+        "bootstrap-neomacs build runs measure no fonts"
+    );
+}
+
+#[test]
 fn webview_pre_thread_configuration_is_gated_to_gui_and_daemon_startup() {
     use super::super::should_configure_webview_before_threads;
 
