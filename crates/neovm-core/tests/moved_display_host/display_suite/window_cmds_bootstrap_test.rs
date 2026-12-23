@@ -3328,6 +3328,29 @@ fn category_word_wrap_respects_custom_ascii_categories_and_kinsoku() {
     assert_eq!(result, "OK (24 23 23)");
 }
 
+#[test]
+fn category_word_wrap_applies_across_direct_display_stop_clear_spans() {
+    // A non-display text property activates the direct-stop fast path while
+    // leaving the wrapped prefix clear (`DirectDisplayStop::Clear`), which
+    // skips `display_advance_at` and `after_display_stop`. The scan must still
+    // initialize its word-wrap policy from `word-wrap-by-category` at entry.
+    let result = bootstrap_eval_one_with_frame(
+        r#"(progn
+      (delete-other-windows)
+      (select-window (split-window nil -24 'right))
+      (switch-to-buffer (get-buffer-create " *category-wrap-direct-clear*"))
+      (set-category-table (copy-category-table))
+      (setq-local word-wrap t truncate-lines nil truncate-partial-width-windows nil word-wrap-by-category t)
+      (modify-category-entry ?x ?|)
+      (insert "supertag v0.4 " (make-string 60 ?x))
+      (put-text-property 1 (point-max) 'font-lock-face 'bold)
+      (goto-char 1)
+      (let ((noninteractive nil)) (vertical-motion 1))
+      (point))"#,
+    );
+    assert_eq!(result, "OK 24");
+}
+
 /// Word wrapping may add policy reads at display stops, not one obarray walk
 /// per ordinary character. Count real symbol reads around the public command
 /// instead of using a timing threshold that depends on the test machine.

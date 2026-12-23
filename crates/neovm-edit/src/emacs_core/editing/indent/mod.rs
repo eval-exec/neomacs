@@ -827,7 +827,7 @@ trait ScreenLineScanPolicy<H: EditHost>: screen_line_scan_seal::Sealed {
     /// for truncate/window-wrap where printable ASCII runs can batch in SWAR).
     const NEEDS_PER_CHAR_OBSERVE: bool = false;
 
-    fn initial() -> Self::State;
+    fn initial(host: &H, buffer_id: BufferId) -> Self::State;
 
     #[inline(always)]
     fn after_display_stop(_state: &mut Self::State, _host: &H, _buffer_id: BufferId) {}
@@ -897,7 +897,7 @@ impl<H: EditHost> ScreenLineScanPolicy<H> for TruncateScan {
     type State = ();
 
     #[inline(always)]
-    fn initial() {}
+    fn initial(_host: &H, _buffer_id: BufferId) {}
 
     #[inline(always)]
     fn truncate_overflow(
@@ -942,7 +942,7 @@ impl<H: EditHost> ScreenLineScanPolicy<H> for WindowWrapScan {
     type State = ();
 
     #[inline(always)]
-    fn initial() {}
+    fn initial(_host: &H, _buffer_id: BufferId) {}
 
     #[inline(always)]
     fn break_step(_state: (), overflow_at: EmacsBytePos) -> ScreenLineStep {
@@ -959,21 +959,12 @@ impl<H: EditHost> ScreenLineScanPolicy<H> for WordWrapScan {
     const NEEDS_PER_CHAR_OBSERVE: bool = true;
 
     #[inline(always)]
-    fn initial() -> WordWrapScanState {
-        WordWrapScanState {
-            point: WordWrapPoint::new(),
-            policy: WordWrapPolicy::default(),
-        }
+    fn initial(host: &H, buffer_id: BufferId) -> WordWrapScanState {
+        WordWrapScanState::for_buffer(host, buffer_id)
     }
 
     fn after_display_stop(state: &mut WordWrapScanState, host: &H, buffer_id: BufferId) {
-        // The buffer comes by id: a not-live buffer keeps the last policy,
-        // exactly the old early return on the missing buffer.
-        if let Some(mode) = host.word_wrap_mode(buffer_id)
-            && let Some(policy) = host.word_wrap_policy(buffer_id, mode)
-        {
-            state.policy = policy;
-        }
+        state.refresh_policy(host, buffer_id);
     }
 
     #[inline(always)]
@@ -1014,10 +1005,35 @@ impl<H: EditHost> ScreenLineScanPolicy<H> for WordWrapScan {
 }
 
 /// The policy can survive a callback because it owns no live Lisp values.
-/// Display stops refresh it before the next character is observed.
+/// Seeded once at scan entry (so buffers with no display stops or clear
+/// direct-stop spans never stay on a stale whitespace-only default) and
+/// refreshed after any display stop that may have entered Lisp.
 struct WordWrapScanState {
     point: WordWrapPoint,
     policy: WordWrapPolicy,
+}
+
+impl WordWrapScanState {
+    #[inline(always)]
+    fn for_buffer<H: EditHost>(host: &H, buffer_id: BufferId) -> Self {
+        let mut state = Self {
+            point: WordWrapPoint::new(),
+            policy: WordWrapPolicy::default(),
+        };
+        state.refresh_policy(host, buffer_id);
+        state
+    }
+
+    #[inline(always)]
+    fn refresh_policy<H: EditHost>(&mut self, host: &H, buffer_id: BufferId) {
+        // The buffer comes by id: a not-live buffer keeps the last policy,
+        // exactly the old early return on the missing buffer.
+        if let Some(mode) = host.word_wrap_mode(buffer_id)
+            && let Some(policy) = host.word_wrap_policy(buffer_id, mode)
+        {
+            self.policy = policy;
+        }
+    }
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1067,7 +1083,7 @@ fn next_screen_line_scan<H: EditHost, P: ScreenLineScanPolicy<H>>(
     let point_max = headers.end;
     let mut scan = start;
     let mut column = 0usize;
-    let mut word_wrap = P::initial();
+    let mut word_wrap = P::initial(host, buffer_id);
 
     while scan < point_max {
         let mut probes_can_run = stop_cache.probes_at(scan.get());
