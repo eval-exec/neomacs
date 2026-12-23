@@ -2298,22 +2298,59 @@ enum NamedAutoloadCallStep {
     Void,
 }
 
-/// Reserved `function_epoch` marking an empty [`NamedCallSlot`].
-/// No live `Obarray::function_epoch` is ever `u64::MAX`.
-const EMPTY_NAMED_CALL_EPOCH: u64 = u64::MAX;
+/// Epoch tag stored inside direct-mapped, non-rooting per-`Context` symbol
+/// dispatch caches ([`NamedCallCache`], [`FormHeadCache`], and
+/// [`crate::emacs_core::bytecode::vm::SymbolByteCodeCallCache`]).
+///
+/// Reserves `u64::MAX` as [`Self::EMPTY`]; live `Obarray::function_epoch`
+/// values start at `0` and never reach `u64::MAX`, so an empty slot never
+/// matches a live epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct CachedFunctionEpoch(u64);
+
+impl CachedFunctionEpoch {
+    pub(crate) const EMPTY: Self = Self(u64::MAX);
+
+    #[inline(always)]
+    pub(crate) fn from_live(epoch: u64) -> Self {
+        debug_assert_ne!(
+            epoch,
+            Self::EMPTY.0,
+            "live function_epoch must never equal CachedFunctionEpoch::EMPTY"
+        );
+        Self(epoch)
+    }
+
+    #[inline(always)]
+    pub(crate) const fn matches_live(self, epoch: u64) -> bool {
+        self.0 == epoch
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_occupied(self) -> bool {
+        self.0 != Self::EMPTY.0
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline(always)]
+    pub(crate) const fn raw(self) -> u64 {
+        self.0
+    }
+}
 
 const _: () = assert!(NAMED_CALL_CACHE_CAPACITY.is_power_of_two());
 
 #[derive(Clone, Copy, Debug)]
 struct NamedCallSlot {
-    function_epoch: u64,
+    function_epoch: CachedFunctionEpoch,
     symbol: SymId,
     target: NamedCallTarget,
 }
 
 impl NamedCallSlot {
     const EMPTY: Self = Self {
-        function_epoch: EMPTY_NAMED_CALL_EPOCH,
+        function_epoch: CachedFunctionEpoch::EMPTY,
         symbol: neovm_value::intern::NIL_SYM_ID,
         target: NamedCallTarget::Void,
     };
@@ -2324,7 +2361,7 @@ impl NamedCallSlot {
 ///
 /// # Soundness Invariants (Non-Rooted Cache)
 /// - **Epoch invariant:** A slot is valid ONLY while
-///   `slot.function_epoch == current_function_epoch && slot.symbol == sym_id`.
+///   `slot.function_epoch.matches_live(current_function_epoch) && slot.symbol == sym_id`.
 ///   Every `fset`, `defalias`, `fmakunbound`, `advice-add`, and toggle of
 ///   `internal--compiler-function-overrides` advances `function_epoch`,
 ///   invalidating all slots immediately. Entries are never written while
@@ -2361,7 +2398,7 @@ impl NamedCallCache {
     #[inline(always)]
     pub(crate) fn get(&self, sym_id: SymId, function_epoch: u64) -> Option<NamedCallTarget> {
         let slot = &self.slots[Self::index(sym_id)];
-        if slot.function_epoch == function_epoch && slot.symbol == sym_id {
+        if slot.function_epoch.matches_live(function_epoch) && slot.symbol == sym_id {
             Some(slot.target)
         } else {
             None
@@ -2370,16 +2407,15 @@ impl NamedCallCache {
 
     #[inline(always)]
     pub(crate) fn insert(&mut self, sym_id: SymId, function_epoch: u64, target: NamedCallTarget) {
-        debug_assert_ne!(function_epoch, EMPTY_NAMED_CALL_EPOCH);
         self.slots[Self::index(sym_id)] = NamedCallSlot {
-            function_epoch,
+            function_epoch: CachedFunctionEpoch::from_live(function_epoch),
             symbol: sym_id,
             target,
         };
     }
 
     #[inline]
-    pub(crate) fn remove(&mut self, sym_id: SymId) {
+    pub(crate) fn evict(&mut self, sym_id: SymId) {
         let slot = &mut self.slots[Self::index(sym_id)];
         if slot.symbol == sym_id {
             *slot = NamedCallSlot::EMPTY;
@@ -2395,15 +2431,15 @@ impl NamedCallCache {
     #[inline]
     pub(crate) fn contains_key(&self, sym_id: SymId) -> bool {
         let slot = &self.slots[Self::index(sym_id)];
-        slot.function_epoch != EMPTY_NAMED_CALL_EPOCH && slot.symbol == sym_id
+        slot.function_epoch.is_occupied() && slot.symbol == sym_id
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub(crate) fn get_slot_for_test(&self, sym_id: SymId) -> Option<(u64, NamedCallTarget)> {
         let slot = &self.slots[Self::index(sym_id)];
-        if slot.function_epoch != EMPTY_NAMED_CALL_EPOCH && slot.symbol == sym_id {
-            Some((slot.function_epoch, slot.target))
+        if slot.function_epoch.is_occupied() && slot.symbol == sym_id {
+            Some((slot.function_epoch.raw(), slot.target))
         } else {
             None
         }

@@ -11,15 +11,14 @@ use super::*;
 /// One slot: the key beside its answer, so a probe compares the key in
 /// place and copies only the answer out.
 struct FormHeadSlot {
-    epoch: Cell<u64>,
+    epoch: Cell<CachedFunctionEpoch>,
     sym: Cell<SymId>,
     head: Cell<FormHead>,
 }
 
-/// No function epoch is `u64::MAX`: the counter starts at zero and skips it.
-const EMPTY_EPOCH: u64 = u64::MAX;
-
 const FORM_HEAD_CACHE_CAPACITY: usize = 512;
+
+const _: () = assert!(FORM_HEAD_CACHE_CAPACITY.is_power_of_two());
 
 /// What the head symbol of an interpreted cons form resolves to, remembered
 /// for as long as the obarray's function epoch stands still.
@@ -34,7 +33,9 @@ const FORM_HEAD_CACHE_CAPACITY: usize = 512;
 /// repeat work.
 ///
 /// The epoch is the same guard `fset`, `defalias` and advice already bump, and
-/// the one the JIT's speculated call sites validate against.
+/// the one the JIT's speculated call sites validate against. Unreachable
+/// uninterned symbols are evicted via [`Self::evict`] before their `SymId` is
+/// retired.
 pub(crate) struct FormHeadCache {
     slots: [FormHeadSlot; FORM_HEAD_CACHE_CAPACITY],
 }
@@ -43,9 +44,8 @@ impl Default for FormHeadCache {
     fn default() -> Self {
         Self {
             slots: std::array::from_fn(|_| FormHeadSlot {
-                epoch: Cell::new(EMPTY_EPOCH),
-                // SAFETY: round-trip of an interned id cached for the form head (peer seal N8).
-                sym: Cell::new(unsafe { SymId::from_raw(0) }),
+                epoch: Cell::new(CachedFunctionEpoch::EMPTY),
+                sym: Cell::new(neovm_value::intern::NIL_SYM_ID),
                 head: Cell::new(FormHead::EMPTY),
             }),
         }
@@ -61,7 +61,7 @@ impl FormHeadCache {
     #[inline(always)]
     pub(super) fn find(&self, sym_id: SymId, epoch: u64) -> Option<FormHead> {
         let slot = &self.slots[Self::slot(sym_id)];
-        if slot.epoch.get() != epoch || slot.sym.get() != sym_id {
+        if !slot.epoch.get().matches_live(epoch) || slot.sym.get() != sym_id {
             return None;
         }
         Some(slot.head.get())
@@ -70,15 +70,34 @@ impl FormHeadCache {
     #[inline]
     pub(super) fn push(&self, sym_id: SymId, epoch: u64, head: FormHead) {
         let slot = &self.slots[Self::slot(sym_id)];
-        slot.epoch.set(epoch);
+        slot.epoch.set(CachedFunctionEpoch::from_live(epoch));
         slot.sym.set(sym_id);
         slot.head.set(head);
+    }
+
+    #[inline]
+    pub(crate) fn evict(&self, sym_id: SymId) {
+        let slot = &self.slots[Self::slot(sym_id)];
+        if slot.sym.get() == sym_id {
+            slot.epoch.set(CachedFunctionEpoch::EMPTY);
+            slot.sym.set(neovm_value::intern::NIL_SYM_ID);
+            slot.head.set(FormHead::EMPTY);
+        }
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn is_empty_at(&self, sym_id: SymId) -> bool {
+        let slot = &self.slots[Self::slot(sym_id)];
+        !slot.epoch.get().is_occupied() || slot.sym.get() != sym_id
     }
 
     #[doc(hidden)]
     pub fn clear(&self) {
         for slot in &self.slots {
-            slot.epoch.set(EMPTY_EPOCH);
+            slot.epoch.set(CachedFunctionEpoch::EMPTY);
+            slot.sym.set(neovm_value::intern::NIL_SYM_ID);
+            slot.head.set(FormHead::EMPTY);
         }
     }
 }

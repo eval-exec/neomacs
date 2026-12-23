@@ -117,6 +117,121 @@ use neovm_value::tagged::value::{
 };
 use neovm_value::value::{Value, ValueKind};
 
+/// Purity classification of a bytecode [`Op`] for pure-leaf arity analysis
+/// (`compile::leaf`) and pure-callee inline lowering
+/// (`compile::lowering::pure_inline`).
+///
+/// Kept as a single exhaustive table with `#[deny(clippy::wildcard_enum_match_arm)]`
+/// so adding a bytecode opcode forces one classification decision shared by
+/// both consumers and prevents silent drift.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::emacs_core::jit::compile) enum OpPurity {
+    PureInlineable,
+    Impure,
+}
+
+impl OpPurity {
+    #[inline]
+    pub(in crate::emacs_core::jit::compile) const fn is_pure_inlineable(self) -> bool {
+        matches!(self, Self::PureInlineable)
+    }
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
+pub(in crate::emacs_core::jit::compile) const fn classify_op_purity(op: &Op) -> OpPurity {
+    match op {
+        Op::Constant(_)
+        | Op::Nil
+        | Op::True
+        | Op::Pop
+        | Op::Dup
+        | Op::StackRef(_)
+        | Op::StackSet(_)
+        | Op::DiscardN(_)
+        | Op::Goto(_)
+        | Op::GotoIfNil(_)
+        | Op::GotoIfNotNil(_)
+        | Op::GotoIfNilElsePop(_)
+        | Op::GotoIfNotNilElsePop(_)
+        | Op::Return
+        | Op::Null
+        | Op::Not
+        | Op::Consp
+        | Op::Listp
+        | Op::Symbolp
+        | Op::Stringp
+        | Op::Integerp
+        | Op::Numberp
+        | Op::Eq
+        | Op::Car
+        | Op::Cdr
+        | Op::CarSafe
+        | Op::CdrSafe => OpPurity::PureInlineable,
+        Op::Add
+        | Op::Sub
+        | Op::Mul
+        | Op::Div
+        | Op::Rem
+        | Op::Add1
+        | Op::Sub1
+        | Op::Negate
+        | Op::Eqlsign
+        | Op::Lss
+        | Op::Gtr
+        | Op::Leq
+        | Op::Geq
+        | Op::Max
+        | Op::Min
+        | Op::VarRef(..)
+        | Op::VarSet(..)
+        | Op::VarBind(..)
+        | Op::Unbind(..)
+        | Op::Call(..)
+        | Op::Apply(..)
+        | Op::Switch
+        | Op::Cons
+        | Op::List(..)
+        | Op::Length
+        | Op::Nth
+        | Op::Nthcdr
+        | Op::Setcar
+        | Op::Setcdr
+        | Op::Elt
+        | Op::Nconc
+        | Op::Nreverse
+        | Op::Member
+        | Op::Memq
+        | Op::Assq
+        | Op::Equal
+        | Op::Concat(..)
+        | Op::Substring
+        | Op::StringEqual
+        | Op::StringLessp
+        | Op::Aref
+        | Op::Aset
+        | Op::SymbolValue
+        | Op::SymbolFunction
+        | Op::Set
+        | Op::Fset
+        | Op::Get
+        | Op::Put
+        | Op::PushConditionCase(..)
+        | Op::PushConditionCaseRaw(..)
+        | Op::PushCatch(..)
+        | Op::PopHandler
+        | Op::UnwindProtectPop
+        | Op::Throw
+        | Op::SaveCurrentBuffer
+        | Op::SaveExcursion
+        | Op::SaveRestriction
+        | Op::SaveWindowExcursion
+        | Op::MakeClosure(..)
+        | Op::CallBuiltin(..)
+        | Op::CallBuiltinSym(..)
+        | Op::TrapOutOfRangeConstant(..) => OpPurity::Impure,
+    }
+}
+
 /// Coarse opcode category for [`CompileError::UnsupportedOp`] diagnostics.
 fn op_category(op: &Op) -> &'static str {
     match op {

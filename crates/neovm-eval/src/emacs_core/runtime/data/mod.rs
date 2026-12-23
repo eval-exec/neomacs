@@ -9,6 +9,39 @@ use neovm_value::symbol::CanonicalAccess;
 use neovm_value::symbol::SetInternalBind;
 use neovm_value::value::{Value, ValueKind};
 
+/// Strongly-typed variable-watcher operation symbol matching GNU `src/data.c`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VariableWatchOp {
+    Set,
+    Let,
+    Unlet,
+    Makunbound,
+}
+
+impl VariableWatchOp {
+    const fn as_symbol_name(self) -> &'static str {
+        match self {
+            Self::Set => "set",
+            Self::Let => "let",
+            Self::Unlet => "unlet",
+            Self::Makunbound => "makunbound",
+        }
+    }
+
+    fn for_set_internal(bindflag: SetInternalBind, value: Value) -> Option<Self> {
+        match bindflag {
+            SetInternalBind::Set => Some(if value.is_unbound() {
+                Self::Makunbound
+            } else {
+                Self::Set
+            }),
+            SetInternalBind::Bind => Some(Self::Let),
+            SetInternalBind::Unbind => Some(Self::Unlet),
+            SetInternalBind::ThreadSwitch => None,
+        }
+    }
+}
+
 /// GNU `set_default_internal` (`src/data.c`).
 ///
 /// This is the complete Lisp-facing write path for default values. Eval-owned
@@ -132,13 +165,25 @@ fn set_default_internal_with(
         return result;
     }
 
-    // GNU first notifies for any non-plain original redirect (including an
-    // alias), reporting this set-default phase as `set`. It then falls through
-    // set_internal for plain and non-buffer/non-kboard forwarders, which emits
-    // the operation implied by BINDFLAG. Keeping both phases explicit
-    // preserves GNU's two callbacks for alias→plain and integer/object
-    // forwarders without duplicating callbacks for LOCALIZED/BUFFER_OBJFWD.
-    if bindflag != SetInternalBind::ThreadSwitch {
+    /// Phase 1 of GNU `set_default_internal` (`src/data.c:2049-2055`):
+    /// notify watchers as `set` (`Qset_default`, `src/data.c:1934`) for any
+    /// non-plain original redirect whenever `bindflag != ThreadSwitch`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum DefaultTrappedWritePhase {
+        Skip,
+        NotifySet,
+    }
+
+    /// Phase 2 of GNU `set_default_internal` (`src/data.c:2063-2127`),
+    /// evaluated AFTER Phase 1 so any redirect change performed by the Phase 1
+    /// watcher (e.g. `make-variable-buffer-local`) takes effect before dispatch.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum DefaultStorePhase {
+        StoreDefault,
+        FallThroughSetInternal(VariableWatchOp),
+    }
+
+    if let Some(fallthrough_op) = VariableWatchOp::for_set_internal(bindflag, value) {
         use neovm_value::forward::LispFwdType;
         use neovm_value::symbol::SymbolRedirect;
 
@@ -147,8 +192,21 @@ fn set_default_internal_with(
             .get_by_id(symbol)
             .map(|sym| sym.redirect())
             .unwrap_or(SymbolRedirect::Plainval);
-        if original_redirect != SymbolRedirect::Plainval {
-            ctx.run_variable_watchers_by_id(resolved, &value, &Value::NIL, "set")?;
+        let phase1 = if original_redirect != SymbolRedirect::Plainval {
+            DefaultTrappedWritePhase::NotifySet
+        } else {
+            DefaultTrappedWritePhase::Skip
+        };
+        match phase1 {
+            DefaultTrappedWritePhase::Skip => {}
+            DefaultTrappedWritePhase::NotifySet => {
+                ctx.run_variable_watchers_by_id(
+                    resolved,
+                    &value,
+                    &Value::NIL,
+                    VariableWatchOp::Set.as_symbol_name(),
+                )?;
+            }
         }
 
         let resolved_redirect = ctx
@@ -156,42 +214,44 @@ fn set_default_internal_with(
             .get_by_id(resolved)
             .map(|sym| sym.redirect())
             .unwrap_or(SymbolRedirect::Plainval);
-        let falls_through_set_internal = match resolved_redirect {
-            SymbolRedirect::Plainval => true,
-            SymbolRedirect::Forwarded => !matches!(
-                ctx.obarray().forward_type(resolved),
-                Some(LispFwdType::BufferObj | LispFwdType::KboardObj)
-            ),
-            SymbolRedirect::Localized | SymbolRedirect::Varalias => false,
-        };
-        if falls_through_set_internal {
-            let operation = match bindflag {
-                SetInternalBind::Set => {
-                    if value.is_unbound() {
-                        "makunbound"
-                    } else {
-                        "set"
-                    }
+        let phase2 = match resolved_redirect {
+            SymbolRedirect::Plainval => DefaultStorePhase::FallThroughSetInternal(fallthrough_op),
+            SymbolRedirect::Forwarded => {
+                if matches!(
+                    ctx.obarray().forward_type(resolved),
+                    Some(LispFwdType::BufferObj | LispFwdType::KboardObj)
+                ) {
+                    DefaultStorePhase::StoreDefault
+                } else {
+                    DefaultStorePhase::FallThroughSetInternal(fallthrough_op)
                 }
-                SetInternalBind::Bind => "let",
-                SetInternalBind::Unbind => "unlet",
-                SetInternalBind::ThreadSwitch => unreachable!("filtered above"),
-            };
-            let reported_value = if value.is_unbound() {
-                Value::NIL
-            } else {
-                value
-            };
-            ctx.run_variable_watchers_by_id(resolved, &reported_value, &Value::NIL, operation)?;
-            // These arms ARE a `set_internal` call (`src/data.c:2067`,
-            // `:2123`), which stores on the arm the watcher left: a
-            // `make-local-variable` in it sends a `set-default` to the new
-            // buffer-local binding.
-            ctx.set_internal_after_watchers(resolved, value, bindflag)?;
-            if bindflag == SetInternalBind::Set {
-                ctx.note_macro_expansion_mutation();
             }
-            return Ok(value);
+            SymbolRedirect::Localized | SymbolRedirect::Varalias => DefaultStorePhase::StoreDefault,
+        };
+        match phase2 {
+            DefaultStorePhase::StoreDefault => {}
+            DefaultStorePhase::FallThroughSetInternal(op) => {
+                let reported_value = if value.is_unbound() {
+                    Value::NIL
+                } else {
+                    value
+                };
+                ctx.run_variable_watchers_by_id(
+                    resolved,
+                    &reported_value,
+                    &Value::NIL,
+                    op.as_symbol_name(),
+                )?;
+                // These arms ARE a `set_internal` call (`src/data.c:2067`,
+                // `:2123`), which stores on the arm the watcher left: a
+                // `make-local-variable` in it sends a `set-default` to the new
+                // buffer-local binding.
+                ctx.set_internal_after_watchers(resolved, value, bindflag)?;
+                if bindflag == SetInternalBind::Set {
+                    ctx.note_macro_expansion_mutation();
+                }
+                return Ok(value);
+            }
         }
     }
 
@@ -273,20 +333,20 @@ fn store_projected_default_internal(
             store_default_internal(ctx, resolved, value, bindflag)
         });
     }
-    if bindflag != SetInternalBind::ThreadSwitch && arm != CanonicalArm::Plain {
-        let operation = match bindflag {
-            SetInternalBind::Set if value.is_unbound() => "makunbound",
-            SetInternalBind::Set => "set",
-            SetInternalBind::Bind => "let",
-            SetInternalBind::Unbind => "unlet",
-            SetInternalBind::ThreadSwitch => unreachable!("filtered above"),
-        };
+    if arm != CanonicalArm::Plain
+        && let Some(op) = VariableWatchOp::for_set_internal(bindflag, value)
+    {
         let reported_value = if value.is_unbound() {
             Value::NIL
         } else {
             value
         };
-        ctx.run_variable_watchers_by_id(resolved, &reported_value, &Value::NIL, operation)?;
+        ctx.run_variable_watchers_by_id(
+            resolved,
+            &reported_value,
+            &Value::NIL,
+            op.as_symbol_name(),
+        )?;
     }
     // GNU's `set_internal` (`src/data.c:2067`, `:2123`): the owner's binding
     // of the channel it meets, or canonical storage.

@@ -2515,7 +2515,7 @@ fn logxor_sym_id() -> SymId {
 /// the `Vm`, which is constructed per bytecode entry and used to start every
 /// call cold.
 const SYMBOL_BYTECODE_CALL_CACHE_CAPACITY: usize = 4096;
-const EMPTY_FUNCTION_EPOCH: u64 = u64::MAX;
+use crate::emacs_core::eval::CachedFunctionEpoch;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CachedCalleeMeta {
@@ -2561,7 +2561,7 @@ enum CachedCalleeMeta {
 ///   hit via [`Vm::verify_prepared_bytecode_cache_hit`].
 #[derive(Clone, Copy)]
 struct SymbolByteCodeCallCacheEntry {
-    function_epoch: u64,
+    function_epoch: CachedFunctionEpoch,
     symbol: SymId,
     meta: CachedCalleeMeta,
     callee: Value,
@@ -2570,10 +2570,10 @@ struct SymbolByteCodeCallCacheEntry {
 impl SymbolByteCodeCallCacheEntry {
     #[doc(hidden)]
     pub const EMPTY: Self = Self {
-        function_epoch: EMPTY_FUNCTION_EPOCH,
+        function_epoch: CachedFunctionEpoch::EMPTY,
         symbol: neovm_value::intern::NIL_SYM_ID,
-        // `EMPTY_FUNCTION_EPOCH` (`u64::MAX`) is reserved and never matches any
-        // live `function_epoch`, so `meta` is never read on an empty slot.
+        // `CachedFunctionEpoch::EMPTY` (`u64::MAX`) is reserved and never matches
+        // any live `function_epoch`, so `meta` is never read on an empty slot.
         meta: CachedCalleeMeta::Builtin,
         callee: Value::NIL,
         ops: ActiveCodeView::EMPTY,
@@ -2595,7 +2595,7 @@ pub(crate) struct SymbolByteCodeCallCache {
 /// cell mutation, while `nargs` keeps the `setup_frame` proof exact.
 #[derive(Clone, Copy)]
 struct RecentInterpreterCall {
-    function_epoch: u64,
+    function_epoch: CachedFunctionEpoch,
     designator: Value,
     call: PreparedInterpreterCall,
     nargs: u16,
@@ -2720,7 +2720,7 @@ impl OwnerRecentCall {
 impl RecentInterpreterCall {
     #[doc(hidden)]
     pub const EMPTY: Self = Self {
-        function_epoch: EMPTY_FUNCTION_EPOCH,
+        function_epoch: CachedFunctionEpoch::EMPTY,
         designator: Value::NIL,
         call: PreparedInterpreterCall {
             callee: ResolvedByteCodeCallee(Value::NIL),
@@ -2737,7 +2737,7 @@ impl RecentInterpreterCall {
         nargs: usize,
         function_epoch: u64,
     ) -> Option<PreparedInterpreterCall> {
-        (self.function_epoch == function_epoch
+        (self.function_epoch.matches_live(function_epoch)
             && self.designator.bits() == designator.bits()
             && usize::from(self.nargs) == nargs)
             .then_some(self.call)
@@ -2756,7 +2756,7 @@ impl RecentInterpreterCall {
             return;
         };
         *self = Self {
-            function_epoch,
+            function_epoch: CachedFunctionEpoch::from_live(function_epoch),
             designator,
             call,
             nargs,
@@ -2785,7 +2785,7 @@ impl SymbolByteCodeCallCache {
         function_epoch: u64,
     ) -> Option<&SymbolByteCodeCallCacheEntry> {
         let entry = &self.entries[Self::index(symbol)];
-        if entry.function_epoch != function_epoch || entry.symbol != symbol {
+        if !entry.function_epoch.matches_live(function_epoch) || entry.symbol != symbol {
             return None;
         }
         Some(entry)
@@ -2829,9 +2829,17 @@ impl SymbolByteCodeCallCache {
             _ => None,
         }
     }
+    #[inline]
+    pub(crate) fn evict(&mut self, symbol: SymId) {
+        let entry = &mut self.entries[Self::index(symbol)];
+        if entry.symbol == symbol {
+            *entry = SymbolByteCodeCallCacheEntry::EMPTY;
+        }
+    }
     #[cfg(test)]
     pub(crate) fn is_empty_at(&self, symbol: SymId) -> bool {
-        self.entries[Self::index(symbol)].function_epoch == EMPTY_FUNCTION_EPOCH
+        let entry = &self.entries[Self::index(symbol)];
+        !entry.function_epoch.is_occupied() || entry.symbol != symbol
     }
     #[cfg(test)]
     pub(crate) fn corrupt_prepared_ops_for_test(&mut self, symbol: SymId, bogus_ops: &[Op]) {
@@ -2878,7 +2886,7 @@ impl SymbolByteCodeCallCache {
         callee: ResolvedByteCodeCallee,
     ) {
         self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
-            function_epoch,
+            function_epoch: CachedFunctionEpoch::from_live(function_epoch),
             symbol,
             meta: CachedCalleeMeta::ByteCode,
             callee: callee.0,
@@ -2896,7 +2904,7 @@ impl SymbolByteCodeCallCache {
         nmjit_ineligible: bool,
     ) {
         self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
-            function_epoch,
+            function_epoch: CachedFunctionEpoch::from_live(function_epoch),
             symbol,
             meta: CachedCalleeMeta::PreparedByteCode {
                 required,
@@ -2920,7 +2928,7 @@ impl SymbolByteCodeCallCache {
         match vm_leaf::bcall_leaf_of(callee) {
             Some(leaf) => {
                 self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
-                    function_epoch,
+                    function_epoch: CachedFunctionEpoch::from_live(function_epoch),
                     symbol,
                     meta: CachedCalleeMeta::BuiltinLeaf(leaf),
                     callee: callee.0,
@@ -2930,7 +2938,7 @@ impl SymbolByteCodeCallCache {
             }
             None => {
                 self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
-                    function_epoch,
+                    function_epoch: CachedFunctionEpoch::from_live(function_epoch),
                     symbol,
                     meta: CachedCalleeMeta::Builtin,
                     callee: callee.0,
