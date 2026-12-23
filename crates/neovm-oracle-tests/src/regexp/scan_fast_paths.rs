@@ -150,3 +150,107 @@ fn oracle_backward_bol_anchored_with_narrowing() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// Issue #1298: in-place mutations of a buffer's `case-canon-table` (and
+/// `case-eqv-table`) must be observed immediately for characters `< 256` as
+/// well as `>= 256` across literal search, regexp search (including long
+/// buffers that warm `prefilter` and `folded_scans`), and `string-match`.
+///
+/// Source contract (GNU Emacs 31.1, `src/regex-emacs.c:1196-1197`,
+/// `src/search.c:1070-1080, 1137-1152`): `RE_TRANSLATE` and literal
+/// `TRANSLATE` read directly from the live char-table without freezing 0..255.
+#[test]
+fn oracle_inplace_case_table_edit_invalidates_byte_memo_and_accelerators() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(list
+  ;; 1. literal search-forward and search-backward (LITERAL_TRT_CACHE)
+  (with-temp-buffer
+    (let* ((tbl (copy-case-table (standard-case-table)))
+           (case-fold-search t))
+      (set-case-table tbl)
+      (let ((canon (char-table-extra-slot (current-case-table) 1))
+            (eqv   (char-table-extra-slot (current-case-table) 2)))
+        (insert "zb")
+        (goto-char (point-min))
+        (let ((before-fwd (search-forward "ab" nil t))
+              (before-bwd (progn (goto-char (point-max)) (search-backward "ab" nil t))))
+          (aset canon ?z ?a)
+          (let ((next1 (or (aref eqv ?a) ?a)))
+            (aset eqv ?a ?z)
+            (aset eqv ?z next1))
+          (goto-char (point-min))
+          (let ((after-fwd (search-forward "ab" nil t))
+                (after-bwd (progn (goto-char (point-max)) (search-backward "ab" nil t))))
+            (list before-fwd before-bwd after-fwd after-bwd))))))
+  ;; 2. regexp re-search-forward and re-search-backward ASCII (< 256)
+  (with-temp-buffer
+    (let* ((tbl (copy-case-table (standard-case-table)))
+           (case-fold-search t))
+      (set-case-table tbl)
+      (let ((canon (char-table-extra-slot (current-case-table) 1)))
+        (insert "z")
+        (goto-char (point-min))
+        (let ((before-fwd (re-search-forward "a\\|q" nil t))
+              (before-bwd (progn (goto-char (point-max)) (re-search-backward "a\\|q" nil t))))
+          (aset canon ?z ?a)
+          (goto-char (point-min))
+          (let ((after-fwd (re-search-forward "a\\|q" nil t))
+                (after-bwd (progn (goto-char (point-max)) (re-search-backward "a\\|q" nil t))))
+            (list before-fwd before-bwd after-fwd after-bwd))))))
+  ;; 3. regexp re-search-forward and re-search-backward wide (>= 256)
+  (with-temp-buffer
+    (let* ((tbl (copy-case-table (standard-case-table)))
+           (case-fold-search t)
+           (pat (concat (char-to-string #x03b1) "\\|" (char-to-string #x03b3))))
+      (set-case-table tbl)
+      (let ((canon (char-table-extra-slot (current-case-table) 1)))
+        (insert (char-to-string #x03b2))
+        (goto-char (point-min))
+        (let ((before-fwd (re-search-forward pat nil t))
+              (before-bwd (progn (goto-char (point-max)) (re-search-backward pat nil t))))
+          (aset canon #x03b2 #x03b1)
+          (goto-char (point-min))
+          (let ((after-fwd (re-search-forward pat nil t))
+                (after-bwd (progn (goto-char (point-max)) (re-search-backward pat nil t))))
+            (list before-fwd before-bwd after-fwd after-bwd))))))
+  ;; 4. string-match ASCII (< 256)
+  (with-temp-buffer
+    (let* ((tbl (copy-case-table (standard-case-table)))
+           (case-fold-search t))
+      (set-case-table tbl)
+      (let ((canon (char-table-extra-slot (current-case-table) 1)))
+        (let ((before (string-match "a\\|q" "z")))
+          (aset canon ?z ?a)
+          (list before (string-match "a\\|q" "z"))))))
+  ;; 5. long buffer warming prefilter ("abc\|def"), then ASCII->ASCII edit
+  (with-temp-buffer
+    (let* ((tbl (copy-case-table (standard-case-table)))
+           (case-fold-search t))
+      (set-case-table tbl)
+      (let ((canon (char-table-extra-slot (current-case-table) 1)))
+        (insert (make-string 20000 ?x) "zbc")
+        (goto-char (point-min))
+        (let ((before (re-search-forward "abc\\|def" nil t)))
+          (aset canon ?z ?a)
+          (goto-char (point-min))
+          (list before (re-search-forward "abc\\|def" nil t))))))
+  ;; 6. long buffer warming folded_scans ("[a-c]x") forward & backward, then edit
+  (with-temp-buffer
+    (let* ((tbl (copy-case-table (standard-case-table)))
+           (case-fold-search t))
+      (set-case-table tbl)
+      (let ((canon (char-table-extra-slot (current-case-table) 1)))
+        (insert (make-string 20000 ?x) "zx")
+        (goto-char (point-min))
+        (let ((before-fwd (re-search-forward "[a-c]x" nil t))
+              (before-bwd (progn (goto-char (point-max)) (re-search-backward "[a-c]x" nil t))))
+          (aset canon ?z ?a)
+          (goto-char (point-min))
+          (let ((after-fwd (re-search-forward "[a-c]x" nil t))
+                (after-bwd (progn (goto-char (point-max)) (re-search-backward "[a-c]x" nil t))))
+            (list before-fwd before-bwd after-fwd after-bwd)))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((nil nil 3 1) (nil nil 2 1) (nil nil 2 1) (nil 0) (nil 20004) (nil nil 20003 20001))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}

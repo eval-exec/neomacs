@@ -233,7 +233,8 @@ fn number_search_switches_to_teddy_and_finds_the_same_matches() {
             }
             assert_eq!(found, expected, "fold={case_fold} gap={gap}");
         }
-        let table = match pattern.folded_scans.multibyte.get() {
+        let cached_folded = pattern.folded_scans.multibyte.peek_cached();
+        let table = match cached_folded.as_deref() {
             Some(FoldedScan::Table(table)) => table.as_ref(),
             _ => &pattern.fastmap,
         };
@@ -242,7 +243,7 @@ fn number_search_switches_to_teddy_and_finds_the_same_matches() {
             byte_set_scan::teddy_supported(),
             "fold={case_fold}"
         );
-        assert_eq!(pattern.folded_scans.multibyte.get().is_some(), case_fold);
+        assert_eq!(cached_folded.is_some(), case_fold);
     }
 }
 

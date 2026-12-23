@@ -1047,7 +1047,7 @@ pub(crate) struct ClassContext {
     /// The tables behind the syntax lookup, when the classes read it.
     lookup: Option<LookupClassKey>,
     /// `char_table_write_tick` when the classes read a char-table (the
-    /// syntax or category table, or a case table's non-ASCII translations),
+    /// syntax, category, or case-canon table),
     /// else 0.  The tick moves with every char-table write and allocation.
     tick: u64,
     /// `syntax_cons_write_tick` when the classes read a syntax table, else 0,
@@ -1064,7 +1064,7 @@ pub struct ClassContext {
     /// The tables behind the syntax lookup, when the classes read it.
     lookup: Option<LookupClassKey>,
     /// `char_table_write_tick` when the classes read a char-table (the
-    /// syntax or category table, or a case table's non-ASCII translations),
+    /// syntax, category, or case-canon table),
     /// else 0.  The tick moves with every char-table write and allocation.
     pub(crate) tick: u64,
     /// `syntax_cons_write_tick` when the classes read a syntax table, else 0.
@@ -1091,7 +1091,7 @@ impl ClassContext {
             || pattern
                 .translate
                 .as_ref()
-                .is_some_and(|translate| translate.table.is_some());
+                .is_some_and(super::CaseTranslation::is_char_table);
         Some(Self {
             lookup,
             tick: if reads_char_table {
