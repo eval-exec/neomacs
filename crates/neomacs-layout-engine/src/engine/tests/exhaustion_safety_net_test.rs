@@ -1395,3 +1395,111 @@ fn w3_single_chrome_height_excursion_converges_for_redisplay_and_snapshot() {
         "snapshot mode-line must show converged EX:3: {snap_ml:?}"
     );
 }
+
+/// Issue #1317 regression: when chrome exhaustion (`WindowChromeInputsChanged`)
+/// enters `ExhaustionSnapshot` and the captured mode-line string measures
+/// taller than the reserved `regions.mode_line` band, the exhaustion snapshot
+/// must stay contained within its reserved semantic region instead of failing
+/// `PresentationComposer::compose` with `Spatial(StringPositionOutsideSemanticRegion)`.
+#[test]
+fn issue_1317_exhaustion_snapshot_tall_mode_line_publishes_without_spatial_rejection() {
+    let (mut eval, frame, buffer_a, window) = incr_editing_frame("seed-a\n", 800, 240);
+    realize_test_gui_frame(&mut eval, frame);
+    let buffer_b = eval.buffer_manager_mut().create_buffer("*1317-ml-alt*");
+    eval.buffer_manager_mut()
+        .get_mut(buffer_b)
+        .unwrap()
+        .insert("seed-b\n");
+    eval.set_variable("ml-win", Value::make_window(window.0));
+    eval.set_variable("ml-buf-a", Value::make_buffer(buffer_a));
+    eval.set_variable("ml-buf-b", Value::make_buffer(buffer_b));
+    let ml_format = eval
+        .eval_str(
+            r#"(progn
+          (setq ml-calls 0 header-line-format nil tab-line-format nil)
+          '((:eval (progn
+                     (setq ml-calls (1+ ml-calls))
+                     (set-window-buffer
+                       ml-win
+                       (if (eq (window-buffer ml-win) ml-buf-a) ml-buf-b ml-buf-a))
+                     (propertize (format "TALL:%d" ml-calls)
+                                 'face '(:height 2.5))))))"#,
+        )
+        .expect("build tall exhausting mode-line format");
+    for buf_id in [buffer_a, buffer_b] {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buf.set_buffer_local("mode-line-format", ml_format);
+        buf.set_buffer_local("header-line-format", Value::NIL);
+        buf.set_buffer_local("tab-line-format", Value::NIL);
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
+    let outcome = engine.redisplay_frame_attempt(&mut eval, frame);
+    let FrameLayoutAttempt::Prepared(state) = outcome else {
+        panic!(
+            "tall mode-line ExhaustionSnapshot must publish coherently without Spatial(StringPositionOutsideSemanticRegion)"
+        );
+    };
+    assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 1);
+    assert!(
+        state.validate_spatial_projections().is_ok(),
+        "published exhaustion snapshot must keep chrome glyphs inside their semantic regions"
+    );
+    let ml = window_role_text(&state, window, GlyphRowRole::ModeLine);
+    assert!(
+        ml.contains("TALL:2"),
+        "mode-line must show captured TALL:2: {ml:?}"
+    );
+}
+
+/// Issue #1317 regression: when both `tab-line-format` and `header-line-format`
+/// are active and measure taller than their reserved bands during
+/// `ExhaustionSnapshot`, `header-line` must stay anchored to its reserved
+/// semantic region so `PresentationComposer::compose` succeeds.
+#[test]
+fn issue_1317_exhaustion_snapshot_tall_tab_and_header_lines_publish_without_spatial_rejection() {
+    let (mut eval, frame, buffer_a, window) = incr_editing_frame("seed-a\n", 800, 320);
+    realize_test_gui_frame(&mut eval, frame);
+    let buffer_b = eval.buffer_manager_mut().create_buffer("*1317-th-alt*");
+    eval.buffer_manager_mut()
+        .get_mut(buffer_b)
+        .unwrap()
+        .insert("seed-b\n");
+    eval.set_variable("th-win", Value::make_window(window.0));
+    eval.set_variable("th-buf-a", Value::make_buffer(buffer_a));
+    eval.set_variable("th-buf-b", Value::make_buffer(buffer_b));
+    let tab_fmt = eval
+        .eval_str(r#"(propertize "TAB-TALL" 'face '(:height 2.0))"#)
+        .unwrap();
+    let hdr_fmt = eval
+        .eval_str(r#"(propertize "HDR-TALL" 'face '(:height 2.0))"#)
+        .unwrap();
+    let ml_format = eval
+        .eval_str(
+            r#"(progn
+          (setq th-calls 0)
+          '((:eval (progn
+                     (setq th-calls (1+ th-calls))
+                     (set-window-buffer
+                       th-win
+                       (if (eq (window-buffer th-win) th-buf-a) th-buf-b th-buf-a))
+                     (format "ML:%d" th-calls)))))"#,
+        )
+        .unwrap();
+    for buf_id in [buffer_a, buffer_b] {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buf.set_buffer_local("tab-line-format", tab_fmt);
+        buf.set_buffer_local("header-line-format", hdr_fmt);
+        buf.set_buffer_local("mode-line-format", ml_format);
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
+    let FrameLayoutAttempt::Prepared(state) = engine.redisplay_frame_attempt(&mut eval, frame)
+    else {
+        panic!("tall tab-line + header-line ExhaustionSnapshot must publish coherently");
+    };
+    assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 1);
+    assert!(state.validate_spatial_projections().is_ok());
+}

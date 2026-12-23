@@ -811,8 +811,18 @@ impl<'face, 'params> WindowChromeRowsRenderRequest<'face, 'params> {
 
             if kind == WindowChromeKind::HeaderLine && params.header_line_height > 0.0 {
                 let (chrome_tab_policy, status_line_symbol_values) = inputs_for_row(kind);
-                // The header line sits directly below the (measured) tab line.
-                let header_line_y = regions.outer.y + measured.tab_line_height;
+                // The header line sits directly below the (measured) tab line,
+                // except during ExhaustionSnapshot where retries are impossible
+                // and rows must remain inside their reserved semantic regions.
+                let header_line_y = if state.eval_mode.is_exhaustion_snapshot() {
+                    regions
+                        .header_line
+                        .map_or(regions.outer.y + measured.tab_line_height, |bounds| {
+                            bounds.y
+                        })
+                } else {
+                    regions.outer.y + measured.tab_line_height
+                };
                 let header_line_text = state.format_chrome_row_output(
                     WindowChromeKind::HeaderLine,
                     params.window_id,
@@ -1229,6 +1239,7 @@ impl<'face> WindowChromeDisplayRowRenderRequest<'face> {
     ) -> Option<f32> {
         let output = self.output;
         let chrome_strings = self.chrome_strings;
+        let reserved_bounds = self.row.bounds;
         let mut rendered = {
             let resolver = state.render_services.face_resolver;
             let (display_host, obarray, evaluator) = if resolver.has_tty_realization() {
@@ -1275,18 +1286,32 @@ impl<'face> WindowChromeDisplayRowRenderRequest<'face> {
         // to 17px, forcing a second format-mode-line evaluation.
         let mut measured = rendered.measure();
         let measured_height = measured.row_height();
-        let final_y = match anchor {
-            ChromeRowVerticalAnchor::Top => measured.bounds().y,
-            ChromeRowVerticalAnchor::Bottom(window_bottom) => window_bottom - measured_height,
+        let (final_y, effective_height) = if state.eval_mode.is_exhaustion_snapshot() {
+            // ExhaustionSnapshot cannot trigger a chrome-height retry; keep the
+            // row strictly inside its reserved semantic chrome band so
+            // PresentedHitIndex containment cannot reject the frame (#1317).
+            let clamped_height = measured_height.min(reserved_bounds.height);
+            let y = match anchor {
+                ChromeRowVerticalAnchor::Top => reserved_bounds.y,
+                ChromeRowVerticalAnchor::Bottom(window_bottom) => window_bottom - clamped_height,
+            };
+            measured.clamp_vertical_band(y, clamped_height);
+            (y, clamped_height)
+        } else {
+            let y = match anchor {
+                ChromeRowVerticalAnchor::Top => measured.bounds().y,
+                ChromeRowVerticalAnchor::Bottom(window_bottom) => window_bottom - measured_height,
+            };
+            measured.reanchor_y(y);
+            (y, measured_height)
         };
-        measured.reanchor_y(final_y);
         let progress = measured.output_progress();
         state.output.install_measured_window_display_row(measured);
         state.output_emitter.emit_chrome_progress(
             state.evaluator,
             ChromeRowProgress::new(output.with_y(final_y), progress),
         );
-        Some(measured_height)
+        Some(effective_height)
     }
 }
 
