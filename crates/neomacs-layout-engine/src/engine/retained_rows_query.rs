@@ -1261,21 +1261,22 @@ impl LayoutEngine {
         if shifted_rows.is_empty() {
             return None;
         }
-        let covers_to_body_bottom = shifted_rows
-            .last()
-            .is_some_and(|row| row.y.saturating_add(row.height) >= body_bottom);
-        let last_visible_end = shifted_rows.last().and_then(|row| row.end_buffer_pos);
-        let target_strictly_below_viewport =
-            covers_to_body_bottom && last_visible_end.is_some_and(|end| target > end);
-        if target >= window_start && !target_strictly_below_viewport {
-            let pt = published.point_for_buffer_pos(target)?;
-            if pt.row < body_rows[start_row_idx].row
-                || !published.row_has_points(pt.row)
-                || pt.role == neovm_core::window::DisplayPointRole::OverlaidMarker
-            {
-                return None;
-            }
-        }
+        let last_row = shifted_rows.last()?;
+        let last_glyphs = retained
+            .matrix
+            .rows
+            .get(usize::try_from(max_old_row).ok()?)?;
+        let _disposition = verify_shifted_position_target(
+            published,
+            target,
+            window_start,
+            body_rows[start_row_idx].row,
+            max_old_row,
+            body_bottom,
+            last_row,
+            last_glyphs,
+            slice.get(shifted_rows.len()).copied(),
+        )?;
         let map_row = |old_row: i64| -> Option<i64> {
             (old_row >= min_old_row && old_row <= max_old_row)
                 .then(|| old_row.checked_add(row_delta))
@@ -1336,6 +1337,81 @@ enum ShiftedRetainedPositionPlan {
     ForwardScroll { start_row_idx: usize, dy: i64 },
     BackwardScroll { prefix_rows: usize, dy: i64 },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShiftedPositionTargetDisposition {
+    AboveWindowStart,
+    VisibleInShiftedViewport,
+    StrictlyBelowViewport,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_shifted_position_target(
+    published: &neovm_core::window::WindowDisplaySnapshot,
+    target: neovm_core::buffer::LispCharPos1,
+    window_start: neovm_core::buffer::LispCharPos1,
+    first_shifted_old_row: i64,
+    last_shifted_old_row: i64,
+    body_bottom: i64,
+    last_row: &neovm_core::window::DisplayRowSnapshot,
+    last_glyphs: &neomacs_display_protocol::GlyphRow,
+    after_last: Option<&neovm_core::window::DisplayRowSnapshot>,
+) -> Option<ShiftedPositionTargetDisposition> {
+    if target < window_start {
+        return Some(ShiftedPositionTargetDisposition::AboveWindowStart);
+    }
+    let published_point = published.point_for_buffer_pos(target);
+    let last_row_strictly_covers_viewport = last_row.y.checked_add(last_row.height)? >= body_bottom
+        && last_glyphs.pixel_y.fract() == 0.0
+        && last_glyphs.height_px.fract() == 0.0;
+    let next_row_start = last_glyphs
+        .next_buffer_row_start()
+        .and_then(|pos| pos.checked_add(1))
+        .map(neovm_core::buffer::LispCharPos1::from_one_based_usize);
+    // When another retained row follows `last_row` in `published`, its
+    // `start_buffer_pos` is the exact post-wrap/post-display resume position
+    // and was already covered by `published`'s fontification check. When
+    // `last_row` is the final row in `published`, require a clean non-continued
+    // buffer newline break so neither an unfontified wrap-boundary character
+    // nor a trailing replacing `'display` span at the wrap edge can be skipped.
+    let boundary_proves_below = match after_last {
+        Some(next_row) => {
+            last_row.end_source.is_buffer()
+                && next_row
+                    .start_buffer_pos
+                    .is_some_and(|start| target >= start)
+        }
+        None => {
+            !last_glyphs.continued
+                && last_row.end_source == neovm_core::window::DisplayRowEndSource::BufferNewline
+        }
+    };
+    let target_strictly_below_viewport = last_row_strictly_covers_viewport
+        && last_row.truncated_end_buffer_pos.is_none()
+        && last_glyphs.displays_text
+        && !last_glyphs.ends_at_zv
+        && !last_glyphs.ends_in_ellipsis
+        && !last_glyphs.ends_in_newline_from_string
+        && boundary_proves_below
+        && last_row.end_buffer_pos.is_some_and(|end| target > end)
+        && next_row_start.is_some_and(|next| target >= next)
+        && published_point
+            .as_ref()
+            .is_none_or(|pt| pt.row > last_shifted_old_row);
+    if target_strictly_below_viewport {
+        return Some(ShiftedPositionTargetDisposition::StrictlyBelowViewport);
+    }
+    let pt = published_point?;
+    if pt.row < first_shifted_old_row
+        || pt.row > last_shifted_old_row
+        || !published.row_has_points(pt.row)
+        || pt.role == neovm_core::window::DisplayPointRole::OverlaidMarker
+    {
+        return None;
+    }
+    Some(ShiftedPositionTargetDisposition::VisibleInShiftedViewport)
+}
+
 /// Returns `true` when no buffer overlay overlaps `[start, end]` inclusive of
 /// both endpoints (so `before-string` at `start` and `after-string` at `end`
 /// are excluded). Fails closed if the buffer has more than 32 overlays.

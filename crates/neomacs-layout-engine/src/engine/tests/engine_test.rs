@@ -177,8 +177,6 @@ mod display_line_numbers_scroll_perf_test;
 mod fontset_context_test;
 #[path = "ghostel_perf_bench_test.rs"]
 mod ghostel_perf_bench_test;
-#[path = "shifted_position_below_viewport_test.rs"]
-mod shifted_position_below_viewport_test;
 #[path = "../../tests/engine_layout_validity_test.rs"]
 mod layout_validity;
 #[path = "lazy_text_hit_test.rs"]
@@ -212,6 +210,8 @@ mod scroll_back_engine_test;
 mod scroll_input_policy_test;
 #[path = "scroll_surface_test.rs"]
 mod scroll_surface_test;
+#[path = "shifted_position_below_viewport_test.rs"]
+mod shifted_position_below_viewport_test;
 #[path = "single_pass_whole_run_engine_test.rs"]
 mod single_pass_whole_run_engine_test;
 #[path = "text_extent_and_prepared_fonts_test.rs"]
