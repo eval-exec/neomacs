@@ -133,6 +133,24 @@ fn font_assets_reject_missing_identity_or_bytes() {
 
 #[test]
 fn font_asset_deserialization_preserves_constructor_invariants() {
+    assert!(serde_json::from_str::<FontFilePath>(r#""""#).is_err());
+    let roundtrip = FontFilePath::new("/fonts/a.ttc").expect("non-empty path");
+    let json = serde_json::to_string(&roundtrip).expect("serialize FontFilePath");
+    assert_eq!(json, r#""/fonts/a.ttc""#);
+    assert_eq!(
+        serde_json::from_str::<FontFilePath>(&json).expect("deserialize FontFilePath"),
+        roundtrip
+    );
+
+    let identity = ResolvedFontIdentity::from_file("/fonts/a.ttc", 0, None);
+    let mut value = serde_json::to_value(&identity).expect("serialize ResolvedFontIdentity");
+    value["file_path"] = serde_json::Value::String(String::new());
+    assert!(serde_json::from_value::<ResolvedFontIdentity>(value.clone()).is_err());
+    value["file_path"] = serde_json::Value::Null;
+    let without_path: ResolvedFontIdentity =
+        serde_json::from_value(value).expect("null file_path stays valid");
+    assert!(without_path.file_path.is_none());
+
     assert!(serde_json::from_str::<FontFileAsset>(r#"{"path":"","face_index":0}"#).is_err());
     assert!(
         serde_json::from_str::<FontMemoryAsset>(r#"{"key":"","bytes":[1],"face_index":0}"#)

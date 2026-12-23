@@ -8,7 +8,9 @@
 
 use super::super::{CoreTextCoverageBitmap, FontSlant, FontWidth, PlatformFontDesignMetrics};
 use super::{CandidateQueryKey, CandidateRequiredKey, CandidateScopeKey};
-use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{
+    FontBackendKind, FontFilePath, FontVariationCoord, ResolvedFontIdentity,
+};
 use neovm_core::emacs_core::display_host::NonPositivePixelSize;
 use objc2_core_foundation::{
     CFArray, CFCharacterSet, CFDictionary, CFMutableCharacterSet, CFNumber, CFRange, CFRetained,
@@ -677,7 +679,7 @@ pub(crate) fn reset_font_enumerations_for_test() {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CoreTextFaceCacheKey {
-    file_path: Option<String>,
+    file_path: Option<FontFilePath>,
     file_face_index: u32,
     postscript_name: Option<String>,
     variation_coords: Vec<FontVariationCoord>,

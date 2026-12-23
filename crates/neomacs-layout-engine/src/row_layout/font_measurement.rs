@@ -42,7 +42,7 @@ impl PrimaryFontReceipt {
     fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.identity.stable_key.len()
-            + self.identity.file_path.as_ref().map_or(0, String::len)
+            + self.identity.file_path.as_deref().map_or(0, str::len)
             + self
                 .identity
                 .postscript_name
