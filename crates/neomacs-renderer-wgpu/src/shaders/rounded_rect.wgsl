@@ -15,8 +15,17 @@
 //   8 = Iridescent (position + time chromatic shift)
 //   9 = Fire / Plasma (procedural noise)
 //  10 = Heartbeat (pulsing border width, two-color blend)
+//
+// A pipeline compiled with STYLED_BORDERS false draws every border solid
+// and never reads style_id. The backend compiler then removes the other
+// ten styles; on DX12's FXC that is ~15 ms instead of ~100 ms per
+// pipeline. Only the box-border pipelines that draw a styled border set it.
 
 // ─── Constants ───────────────────────────────────────────────────────
+
+// Whether fs_main dispatches on style_id. A pipeline-overridable constant,
+// so each pipeline's shader is specialized when the pipeline is created.
+override STYLED_BORDERS: bool = false;
 
 const PI: f32 = 3.14159265359;
 const TAU: f32 = 6.28318530718;
@@ -345,7 +354,7 @@ fn style_heartbeat(
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let border_width = in.params.x;
     let radius = in.params.y;
-    let style_id = u32(in.style_params.x);
+    let style_id = select(0u, u32(in.style_params.x), STYLED_BORDERS);
     let speed = in.style_params.y;
 
     let pos = in.frag_pos;

@@ -28,6 +28,7 @@ mod dynamic_buffer;
 pub use draw::{DeviceLost, DrawContext};
 mod paint;
 mod pipeline_set;
+mod styled_borders;
 pub use pipeline_set::RenderPipelineSet;
 mod target;
 pub use target::{NativeContentPlacement, NativePlacementError, RenderTarget, SnapshotRegion};
@@ -193,6 +194,9 @@ pub struct WgpuRenderer {
     pub(super) surface_format: wgpu::TextureFormat,
     /// Render pipelines (base + stencil-clipped variants)
     pub(super) pipelines: Pipelines,
+    /// Box-border pipelines for the styles other than solid, compiled on
+    /// first use.
+    pub(super) styled_borders: styled_borders::StyledBorders,
     /// Stencil texture/view for child frame rounded-corner clipping
     pub(super) stencil: StencilTargets,
     pub(super) glyph_bind_group_layout: wgpu::BindGroupLayout,
@@ -253,6 +257,34 @@ pub struct WgpuRenderer {
     pub(super) frame_seq: u64,
     /// Monotonic count of `wgpu::Queue::submit` calls issued by this renderer.
     pub(super) queue_submits: std::sync::atomic::AtomicU64,
+}
+
+impl WgpuRenderer {
+    /// Block until every pipeline compile started on demand has finished.
+    ///
+    /// A frame drawn while one runs uses a stand-in: a box border in a style
+    /// other than solid draws solid until its styled pipeline exists. An
+    /// offscreen render that reads back final pixels calls this between the
+    /// frame that requested the pipelines and the frame it reads.
+    pub fn wait_for_pending_pipelines(&mut self) {
+        self.styled_borders.wait();
+    }
+
+    /// Prepare a box-border batch's draw. STYLED says whether the batch has
+    /// a border style other than solid. Until the styled pipelines exist,
+    /// such a batch starts their compile, draws solid, and asks for another
+    /// frame so the styled pipeline replaces it once compiled. When they
+    /// can never exist it asks for nothing: the border stays solid.
+    pub(super) fn prepare_box_border_batch(&mut self, styled: bool) {
+        if !styled {
+            return;
+        }
+        match self.styled_borders.request() {
+            styled_borders::StyledAvailability::Pending => self.fx.has_animated_borders = true,
+            styled_borders::StyledAvailability::Ready
+            | styled_borders::StyledAvailability::Unavailable => {}
+        }
+    }
 }
 
 impl WgpuRenderer {
@@ -429,6 +461,7 @@ impl WgpuRenderer {
             #[cfg(feature = "video")]
             bi_planar_bind_group_layout,
             pipelines,
+            styled_borders,
         } = pipelines;
 
         let image_cache =
@@ -483,6 +516,7 @@ impl WgpuRenderer {
             surface_config,
             surface_format: target_format,
             pipelines,
+            styled_borders: styled_borders::StyledBorders::new(styled_borders),
             stencil,
             glyph_bind_group_layout,
             draw_parameters: draw::DrawParameterCache::new(uniform_layout),

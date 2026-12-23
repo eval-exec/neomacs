@@ -27,6 +27,8 @@ pub struct RenderPipelineSet {
     #[cfg(feature = "video")]
     pub(super) bi_planar_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) pipelines: Pipelines,
+    /// The styled box-border pipelines' inputs; they compile on first use.
+    pub(super) styled_borders: super::styled_borders::StyledBorderInputs,
 }
 
 // The render thread compiles a set on a worker and moves it back.
@@ -47,6 +49,7 @@ impl RenderPipelineSet {
             .map_or(1, NonZeroUsize::get)
             .clamp(1, MAX_COMPILE_THREADS.min(PipelineSlot::COUNT));
         let mut compiled = inputs.compile_all(threads);
+        let styled_borders = inputs.styled_border_inputs();
         let mut take = |slot: PipelineSlot| {
             compiled[slot as usize]
                 .take()
@@ -100,6 +103,7 @@ impl RenderPipelineSet {
             #[cfg(feature = "video")]
             bi_planar_bind_group_layout: inputs.bi_planar_bind_group_layout,
             pipelines,
+            styled_borders,
         }
     }
 
@@ -792,32 +796,30 @@ impl<'device> PipelineInputs<'device> {
         blend: wgpu::BlendState,
         depth_stencil: Option<wgpu::DepthStencilState>,
     ) -> wgpu::RenderPipeline {
-        self.device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&self.pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &self.rounded_rect_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(RoundedRectVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.rounded_rect_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.target_format,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: TRIANGLES,
-                depth_stencil,
-                multisample: SINGLE_SAMPLE,
-                cache: None,
-                multiview_mask: None,
-            })
+        rounded_rect_pipeline(
+            self.device,
+            &RoundedRectShader {
+                module: &self.rounded_rect_shader,
+                layout: &self.pipeline_layout,
+                target_format: self.target_format,
+            },
+            label,
+            blend,
+            depth_stencil,
+            BorderShading::Solid,
+        )
+    }
+
+    /// What the box-border pipelines with styled borders compile from, for
+    /// [`super::styled_borders::StyledBorders`] to compile on first use.
+    fn styled_border_inputs(&self) -> super::styled_borders::StyledBorderInputs {
+        super::styled_borders::StyledBorderInputs {
+            device: self.device.clone(),
+            module: self.rounded_rect_shader.clone(),
+            layout: self.pipeline_layout.clone(),
+            target_format: self.target_format,
+            stencil_read_state: self.stencil_read_state.clone(),
+        }
     }
 
     /// The SDF rounded rect shader with a blend that multiplies the
@@ -1076,6 +1078,71 @@ const TRANSITION_MARK_FACE: wgpu::StencilFaceState = wgpu::StencilFaceState {
     depth_fail_op: wgpu::StencilOperation::Keep,
     pass_op: wgpu::StencilOperation::Replace,
 };
+
+/// Which border styles a rounded-rect pipeline's fragment shader draws:
+/// the value of `rounded_rect.wgsl`'s `STYLED_BORDERS` override.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BorderShading {
+    /// Every border solid. The backend compiles the solid path only.
+    Solid,
+    /// Every style `style_params.x` names. The backend compiles all of them.
+    Styled,
+}
+
+impl BorderShading {
+    fn constants(self) -> &'static [(&'static str, f64)] {
+        match self {
+            Self::Solid => &[("STYLED_BORDERS", 0.0)],
+            Self::Styled => &[("STYLED_BORDERS", 1.0)],
+        }
+    }
+}
+
+/// The rounded-rect shader module and the layout and target it compiles for.
+pub(super) struct RoundedRectShader<'a> {
+    pub(super) module: &'a wgpu::ShaderModule,
+    pub(super) layout: &'a wgpu::PipelineLayout,
+    pub(super) target_format: wgpu::TextureFormat,
+}
+
+/// A rounded-rect pipeline: SDF fills and borders from `rounded_rect.wgsl`.
+pub(super) fn rounded_rect_pipeline(
+    device: &wgpu::Device,
+    shader: &RoundedRectShader<'_>,
+    label: &str,
+    blend: wgpu::BlendState,
+    depth_stencil: Option<wgpu::DepthStencilState>,
+    shading: BorderShading,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(shader.layout),
+        vertex: wgpu::VertexState {
+            module: shader.module,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(RoundedRectVertex::desc())],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader.module,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: shader.target_format,
+                blend: Some(blend),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: shading.constants(),
+                ..Default::default()
+            },
+        }),
+        primitive: TRIANGLES,
+        depth_stencil,
+        multisample: SINGLE_SAMPLE,
+        cache: None,
+        multiview_mask: None,
+    })
+}
 
 #[cfg(test)]
 #[path = "tests/pipeline_set_test.rs"]
