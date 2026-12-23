@@ -5752,17 +5752,93 @@ impl WindowDisplaySnapshotFreshness {
     }
 }
 
-/// Shifted body geometry projected from an accepted [`WindowDisplaySnapshot`]
-/// without re-running layout. Passed to
-/// [`WindowDisplaySnapshot::project_shifted_body`].
+/// How `body_rows` should be produced during
+/// [`WindowDisplaySnapshot::translate_rows`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotBodyRowsTranslation {
+    /// Translate existing `body_rows` whose `output_row` lies inside
+    /// `row_range` by `(row_delta, y_delta)` (cleared when point/display
+    /// geometry is omitted).
+    TranslateExisting,
+    /// Rebuild `body_rows` directly from the translated rows using
+    /// `first_row_idx` (`body_row = new_row - first_row_idx`) and `body_top`
+    /// (`body_y = new_y - body_top`).
+    RebuildFromTranslatedRows { first_row_idx: i64, body_top: i64 },
+}
+
+/// How `points`, `point_rows`, `display_strings`, and existing `body_rows` are
+/// handled during [`WindowDisplaySnapshot::translate_rows`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotPointTranslation {
+    /// Translate points, `point_rows`, and `display_strings` unconditionally
+    /// for rows in `row_range`.
+    Translate,
+    /// Translate them when `self.content_kind.has_points()`, otherwise clear.
+    RespectContentKind,
+}
+
+/// Which `invisible_entry_starts` positions survive
+/// [`WindowDisplaySnapshot::translate_rows`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvisibleEntryFilter {
+    /// Keep positions `>= start` (suffix translation).
+    FromInclusive(LispCharPos1),
+    /// Keep positions in `[start, end)` (half-open slice).
+    HalfOpen {
+        start: LispCharPos1,
+        end: LispCharPos1,
+    },
+    /// Keep positions in `[start, end]` (closed viewport span).
+    Inclusive {
+        start: LispCharPos1,
+        end: LispCharPos1,
+    },
+}
+
+impl InvisibleEntryFilter {
+    #[inline]
+    fn contains(self, pos: LispCharPos1) -> bool {
+        match self {
+            Self::FromInclusive(start) => pos >= start,
+            Self::HalfOpen { start, end } => pos >= start && pos < end,
+            Self::Inclusive { start, end } => pos >= start && pos <= end,
+        }
+    }
+}
+
+/// Whether the translated snapshot reaches the original snapshot's EOB tail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotTailPreservation {
+    /// The translated slice is a complete suffix through the original end:
+    /// preserve `eob_overlay_motion` and `trailing_newline_ascent`, and shift
+    /// `window_end_record.matrix_row` by `row_delta` when present.
+    CompleteSuffix,
+    /// The translated slice stops before or differs from the original end:
+    /// clear `eob_overlay_motion`, `trailing_newline_ascent`, and
+    /// `window_end_record`.
+    TruncatedOrViewport,
+}
+
+/// Complete, strongly-typed plan for slicing and translating an inclusive row
+/// range of a [`WindowDisplaySnapshot`] by signed `(row_delta, y_delta)`.
+///
+/// [`WindowDisplaySnapshot::translate_rows`] destructures every field of
+/// `WindowDisplaySnapshot` exhaustively, so adding a new coordinate-bearing
+/// field is a compile-time error until its translation/reset policy is decided
+/// once in one place.
 #[derive(Clone, Debug)]
-pub struct ShiftedBodyProjection {
-    pub rows: Vec<DisplayRowSnapshot>,
-    pub body_rows: Vec<PresentedBodyRowSnapshot>,
-    pub points: Vec<DisplayPointSnapshot>,
-    pub point_rows: Option<DisplayPointRows>,
-    pub display_strings: PresentedWindowDisplayStrings,
-    pub invisible_entry_starts: Vec<LispCharPos1>,
+pub struct SnapshotRowTranslation {
+    /// Inclusive range of source `DisplayRowSnapshot::row` indices to keep.
+    pub row_range: std::ops::RangeInclusive<i64>,
+    /// Signed shift added to every kept row index (`new_row = old_row + row_delta`).
+    pub row_delta: i64,
+    /// Signed shift added to every kept pixel `y` (`new_y = old_y + y_delta`).
+    pub y_delta: i64,
+    pub points: SnapshotPointTranslation,
+    pub body_rows: SnapshotBodyRowsTranslation,
+    pub invisible_entries: InvisibleEntryFilter,
+    pub tail: SnapshotTailPreservation,
+    pub layout_freshness: Option<WindowDisplaySnapshotFreshness>,
 }
 
 impl WindowDisplaySnapshot {
@@ -5807,31 +5883,38 @@ impl WindowDisplaySnapshot {
         }
     }
 
-    /// Project a shifted body view from this snapshot, exhaustively naming
-    /// every field so adding a field to [`WindowDisplaySnapshot`] forces an
-    /// explicit preserve-vs-reset decision at compile time.
-    pub fn project_shifted_body(&self, projected: ShiftedBodyProjection) -> Self {
+    /// Slice and translate an inclusive range of rows and all associated
+    /// coordinate-bearing collections (`points`, `point_rows`, `display_strings`,
+    /// `body_rows`, `invisible_entry_starts`, and optional `window_end_record`)
+    /// by signed `(row_delta, y_delta)`.
+    ///
+    /// Exhaustively destructures every field of [`WindowDisplaySnapshot`] so
+    /// adding a field forces an explicit preserve-vs-translate-vs-reset
+    /// decision at compile time, preventing stale `fontified_span_memo`,
+    /// `posn_matrix`, `full_points_from_row`, or cursor state from leaking
+    /// through row translations.
+    pub fn translate_rows(&self, plan: SnapshotRowTranslation) -> Option<Self> {
         let Self {
             window_id,
             content_kind,
             cell_origin,
             regions,
             regions_materialized,
-            body_rows: _,
+            body_rows,
             text_area_left_offset,
             mode_line_height,
             header_line_height,
             tab_line_height,
             chrome_strings: _,
-            display_strings: _,
+            display_strings,
             logical_cursor: _,
             logical_cursor_dimensions: _,
             phys_cursor: _,
-            points: _,
-            point_rows: _,
-            rows: _,
-            eob_overlay_motion: _,
-            trailing_newline_ascent: _,
+            points,
+            point_rows,
+            rows,
+            eob_overlay_motion,
+            trailing_newline_ascent,
             line_number_cols,
             line_number_pixel_width,
             line_number_row_capacity,
@@ -5839,49 +5922,183 @@ impl WindowDisplaySnapshot {
             layout_freshness: _,
             display_when_status,
             fontified_span_memo: _,
-            invisible_entry_starts: _,
+            invisible_entry_starts,
             full_points_from_row: _,
             posn_matrix: _,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode,
-            window_end_record: _,
+            window_end_record,
         } = self;
 
-        Self {
+        // Validate non-empty range and endpoint row shifts upfront so any row
+        // inside `row_range` can add `plan.row_delta` without overflow.
+        let start_row = *plan.row_range.start();
+        let end_row = *plan.row_range.end();
+        if start_row > end_row {
+            return None;
+        }
+        start_row.checked_add(plan.row_delta)?;
+        end_row.checked_add(plan.row_delta)?;
+
+        let capacity_hint = end_row
+            .checked_sub(start_row)
+            .and_then(|span| span.checked_add(1))
+            .and_then(|count| usize::try_from(count).ok())
+            .map_or(rows.len(), |count| count.min(rows.len()));
+        let mut translated_rows = Vec::with_capacity(capacity_hint);
+        for row in rows {
+            if !plan.row_range.contains(&row.row) {
+                continue;
+            }
+            let mut r = row.clone();
+            r.row = r.row.checked_add(plan.row_delta)?;
+            r.y = r.y.checked_add(plan.y_delta)?;
+            translated_rows.push(r);
+        }
+
+        let translate_points = match plan.points {
+            SnapshotPointTranslation::Translate => true,
+            SnapshotPointTranslation::RespectContentKind => content_kind.has_points(),
+        };
+
+        let (translated_points, translated_point_rows, translated_display_strings) =
+            if translate_points {
+                let mut next_points = Vec::with_capacity(points.len());
+                for pt in points {
+                    if !plan.row_range.contains(&pt.row) {
+                        continue;
+                    }
+                    let mut p = pt.clone();
+                    p.row = p.row.checked_add(plan.row_delta)?;
+                    p.y = p.y.checked_add(plan.y_delta)?;
+                    next_points.push(p);
+                }
+                let next_point_rows = match point_rows {
+                    Some(pr) => {
+                        let mut mapped = Vec::with_capacity(pr.rows.len());
+                        for row in &pr.rows {
+                            if !plan.row_range.contains(&row.row()) {
+                                continue;
+                            }
+                            mapped.push(row.try_replaced_placement(
+                                row.row().checked_add(plan.row_delta)?,
+                                row.y().checked_add(plan.y_delta)?,
+                                0,
+                            )?);
+                        }
+                        Some(DisplayPointRows { rows: mapped })
+                    }
+                    None => None,
+                };
+                let next_display_strings = display_strings.filter_map_glyphs(|mut glyph| {
+                    if !plan.row_range.contains(&glyph.row) {
+                        return None;
+                    }
+                    glyph.row = glyph.row.checked_add(plan.row_delta)?;
+                    Some(glyph)
+                });
+                (next_points, next_point_rows, next_display_strings)
+            } else {
+                (Vec::new(), None, Default::default())
+            };
+
+        let translated_body_rows = if !translate_points {
+            Vec::new()
+        } else {
+            match plan.body_rows {
+                SnapshotBodyRowsTranslation::RebuildFromTranslatedRows {
+                    first_row_idx,
+                    body_top,
+                } => {
+                    let mut rebuilt = Vec::with_capacity(translated_rows.len());
+                    for row in &translated_rows {
+                        rebuilt.push(PresentedBodyRowSnapshot {
+                            output_row: row.row,
+                            body_row: row.row.checked_sub(first_row_idx)?,
+                            body_y: row.y.checked_sub(body_top)?,
+                        });
+                    }
+                    rebuilt
+                }
+                SnapshotBodyRowsTranslation::TranslateExisting => {
+                    let mut next_body = Vec::with_capacity(body_rows.len());
+                    for row in body_rows {
+                        if !plan.row_range.contains(&row.output_row) {
+                            continue;
+                        }
+                        next_body.push(PresentedBodyRowSnapshot {
+                            output_row: row.output_row.checked_add(plan.row_delta)?,
+                            body_row: row.body_row.checked_add(plan.row_delta)?,
+                            body_y: row.body_y.checked_add(plan.y_delta)?,
+                        });
+                    }
+                    next_body
+                }
+            }
+        };
+
+        let translated_invisible: Vec<LispCharPos1> = invisible_entry_starts
+            .iter()
+            .copied()
+            .filter(|&pos| plan.invisible_entries.contains(pos))
+            .collect();
+
+        let (next_eob_overlay_motion, next_trailing_newline_ascent, next_window_end_record) =
+            match plan.tail {
+                SnapshotTailPreservation::CompleteSuffix => {
+                    let shifted_end = match *window_end_record {
+                        Some(record) => {
+                            let record_row = i64::try_from(record.matrix_row().get()).ok()?;
+                            if !plan.row_range.contains(&record_row) {
+                                return None;
+                            }
+                            let shifted_row = record_row
+                                .checked_add(plan.row_delta)
+                                .and_then(|r| usize::try_from(r).ok())?;
+                            Some(record.with_matrix_row(MatrixRow0::new(shifted_row)))
+                        }
+                        None => None,
+                    };
+                    (*eob_overlay_motion, *trailing_newline_ascent, shifted_end)
+                }
+                SnapshotTailPreservation::TruncatedOrViewport => (Default::default(), None, None),
+            };
+
+        Some(Self {
             window_id: *window_id,
             content_kind: *content_kind,
             cell_origin: *cell_origin,
             regions: *regions,
             regions_materialized: *regions_materialized,
-            body_rows: projected.body_rows,
+            body_rows: translated_body_rows,
             text_area_left_offset: *text_area_left_offset,
             mode_line_height: *mode_line_height,
             header_line_height: *header_line_height,
             tab_line_height: *tab_line_height,
             chrome_strings: Default::default(),
-            display_strings: projected.display_strings,
+            display_strings: translated_display_strings,
             logical_cursor: None,
             logical_cursor_dimensions: None,
             phys_cursor: None,
-            points: projected.points,
-            point_rows: projected.point_rows,
-            rows: projected.rows,
-            eob_overlay_motion: Default::default(),
-            trailing_newline_ascent: None,
+            points: translated_points,
+            point_rows: translated_point_rows,
+            rows: translated_rows,
+            eob_overlay_motion: next_eob_overlay_motion,
+            trailing_newline_ascent: next_trailing_newline_ascent,
             line_number_cols: *line_number_cols,
             line_number_pixel_width: *line_number_pixel_width,
             line_number_row_capacity: *line_number_row_capacity,
             buffer_modiff: *buffer_modiff,
-            layout_freshness: None,
+            layout_freshness: plan.layout_freshness,
             display_when_status: *display_when_status,
             fontified_span_memo: Default::default(),
-            invisible_entry_starts: projected.invisible_entry_starts,
+            invisible_entry_starts: translated_invisible,
             full_points_from_row: None,
             posn_matrix: None,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode: *test_posn_object_extent_mode,
-            window_end_record: None,
-        }
+            window_end_record: next_window_end_record,
+        })
     }
 
     /// Look up the cumulative source-position span through `target_row` in

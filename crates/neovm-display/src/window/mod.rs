@@ -565,7 +565,8 @@ static_assertions::assert_impl_all!(PresentedWindowDisplayStrings: Send, Sync, C
 static_assertions::assert_not_impl_any!(PresentedWindowDisplayStrings: Copy);
 
 pub use neovm_eval::emacs_core::eval::data::window_state::{
-    ShiftedBodyProjection, WindowDisplaySnapshot,
+    InvisibleEntryFilter, SnapshotBodyRowsTranslation, SnapshotPointTranslation,
+    SnapshotRowTranslation, SnapshotTailPreservation, WindowDisplaySnapshot,
 };
 static_assertions::assert_impl_all!(WindowDisplaySnapshot: Send, Sync, Clone, std::fmt::Debug);
 static_assertions::assert_not_impl_any!(WindowDisplaySnapshot: Copy);

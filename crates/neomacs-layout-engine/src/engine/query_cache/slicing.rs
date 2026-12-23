@@ -6,7 +6,9 @@ use std::num::NonZeroUsize;
 use neovm_core::{
     buffer::LispCharPos1,
     window::{
-        FontificationHookMatch, MatrixRow0, WindowDisplaySnapshotFreshness, WindowLayoutQuery,
+        FontificationHookMatch, InvisibleEntryFilter, SnapshotBodyRowsTranslation,
+        SnapshotPointTranslation, SnapshotRowTranslation, SnapshotTailPreservation,
+        WindowDisplaySnapshotFreshness, WindowLayoutQuery,
         display::{FontificationClearedProof, FontificationSpan},
     },
 };
@@ -92,59 +94,16 @@ pub(super) fn pixels_suffix<'snap>(
     {
         return None;
     }
-    let mut placed = snapshot.clone();
-    placed.rows.drain(..offset);
-    for row in &mut placed.rows {
-        row.row = row.row.checked_sub(row_delta)?;
-        row.y = row.y.checked_sub(y_delta)?;
-    }
-    if let Some(points) = &mut placed.point_rows {
-        points.rows = points
-            .rows
-            .iter()
-            .filter(|row| row.row() >= selected.row)
-            .map(|row| {
-                row.try_replaced_placement(
-                    row.row().checked_sub(row_delta)?,
-                    row.y().checked_sub(y_delta)?,
-                    0,
-                )
-            })
-            .collect::<Option<_>>()?;
-    }
-    placed.points.retain(|point| point.row >= selected.row);
-    for point in &mut placed.points {
-        point.row = point.row.checked_sub(row_delta)?;
-        point.y = point.y.checked_sub(y_delta)?;
-    }
-    placed.display_strings = snapshot.display_strings.filter_map_glyphs(|mut glyph| {
-        if glyph.row < selected.row {
-            return None;
-        }
-        glyph.row = glyph.row.checked_sub(row_delta)?;
-        Some(glyph)
-    });
-    placed
-        .body_rows
-        .retain(|row| row.output_row >= selected.row);
-    for row in &mut placed.body_rows {
-        row.output_row = row.output_row.checked_sub(row_delta)?;
-        row.body_row = row.body_row.checked_sub(row_delta)?;
-        row.body_y = row.body_y.checked_sub(y_delta)?;
-    }
-    placed.invisible_entry_starts.retain(|&pos| pos >= start);
-    placed.logical_cursor = None;
-    placed.logical_cursor_dimensions = None;
-    placed.phys_cursor = None;
-    placed.window_end_record = Some(
-        record.with_matrix_row(MatrixRow0::new(
-            record
-                .matrix_row()
-                .get()
-                .checked_sub(usize::try_from(row_delta).ok()?)?,
-        )),
-    );
-    placed.layout_freshness = Some(current.clone());
+    let placed = snapshot.translate_rows(SnapshotRowTranslation {
+        row_range: selected.row..=last.row,
+        row_delta: row_delta.checked_neg()?,
+        y_delta: y_delta.checked_neg()?,
+        points: SnapshotPointTranslation::Translate,
+        body_rows: SnapshotBodyRowsTranslation::TranslateExisting,
+        invisible_entries: InvisibleEntryFilter::FromInclusive(start),
+        tail: SnapshotTailPreservation::CompleteSuffix,
+        layout_freshness: Some(current.clone()),
+    })?;
     tracing::trace!(target: "neomacs_layout_engine::query_cache", ?start,
         dropped_rows = offset, retained_rows = placed.rows.len(),
         "reused certified pixel-query suffix");
@@ -240,70 +199,18 @@ pub(super) fn row_geometry_slice<'snap>(
     {
         return None;
     }
-    let mut placed = snapshot.clone();
-    placed.rows = slice
-        .iter()
-        .map(|row| {
-            let mut r = row.clone();
-            r.row = r.row.checked_sub(row_delta)?;
-            r.y = r.y.checked_sub(y_delta)?;
-            Some(r)
-        })
-        .collect::<Option<_>>()?;
-    if snapshot.content_kind.has_points() {
-        if let Some(points) = &mut placed.point_rows {
-            points.rows = points
-                .rows
-                .iter()
-                .filter(|row| row.row() >= selected.row && row.row() <= last.row)
-                .map(|row| {
-                    row.try_replaced_placement(
-                        row.row().checked_sub(row_delta)?,
-                        row.y().checked_sub(y_delta)?,
-                        0,
-                    )
-                })
-                .collect::<Option<_>>()?;
-        }
-        placed
-            .points
-            .retain(|point| point.row >= selected.row && point.row <= last.row);
-        for point in &mut placed.points {
-            point.row = point.row.checked_sub(row_delta)?;
-            point.y = point.y.checked_sub(y_delta)?;
-        }
-        placed.display_strings = snapshot.display_strings.filter_map_glyphs(|mut glyph| {
-            if glyph.row < selected.row || glyph.row > last.row {
-                return None;
-            }
-            glyph.row = glyph.row.checked_sub(row_delta)?;
-            Some(glyph)
-        });
-        placed
-            .body_rows
-            .retain(|row| row.output_row >= selected.row && row.output_row <= last.row);
-        for row in &mut placed.body_rows {
-            row.output_row = row.output_row.checked_sub(row_delta)?;
-            row.body_row = row.body_row.checked_sub(row_delta)?;
-            row.body_y = row.body_y.checked_sub(y_delta)?;
-        }
-    } else {
-        placed.points.clear();
-        placed.point_rows = None;
-        placed.display_strings = Default::default();
-        placed.body_rows.clear();
-    }
-    placed
-        .invisible_entry_starts
-        .retain(|&pos| pos >= start && pos < end_pos);
-    placed.logical_cursor = None;
-    placed.logical_cursor_dimensions = None;
-    placed.phys_cursor = None;
-    placed.window_end_record = None;
-    placed.posn_matrix = None;
-    placed.eob_overlay_motion = Default::default();
-    placed.trailing_newline_ascent = None;
-    placed.full_points_from_row = None;
-    placed.layout_freshness = Some(current.clone());
+    let placed = snapshot.translate_rows(SnapshotRowTranslation {
+        row_range: selected.row..=last.row,
+        row_delta: row_delta.checked_neg()?,
+        y_delta: y_delta.checked_neg()?,
+        points: SnapshotPointTranslation::RespectContentKind,
+        body_rows: SnapshotBodyRowsTranslation::TranslateExisting,
+        invisible_entries: InvisibleEntryFilter::HalfOpen {
+            start,
+            end: end_pos,
+        },
+        tail: SnapshotTailPreservation::TruncatedOrViewport,
+        layout_freshness: Some(current.clone()),
+    })?;
     Some(WindowLayoutQuery::new(end_pos, Some(placed)))
 }
