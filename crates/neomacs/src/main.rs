@@ -7156,15 +7156,13 @@ fn should_configure_webview_before_threads(mode: RuntimeMode, startup: &StartupO
 }
 
 /// Whether this start discovers the system font catalog on a background
-/// thread at process entry. An interactive GUI start measures fonts as soon
-/// as Lisp builds its first frame, so the catalog's discovery would otherwise
-/// sit on the evaluator thread. Daemons, TTY and batch runs may never need a
-/// font catalog, so they discover it only on first use.
+/// thread at process entry. A GUI start measures fonts as soon as Lisp builds
+/// its first frame, so the catalog's discovery would otherwise sit on the
+/// evaluator thread. `parse_startup_options` gives batch, script and daemon
+/// starts the TTY frontend; those, like `-nw`, may never need a font catalog
+/// and discover it only on first use.
 fn should_discover_font_catalog_ahead(mode: RuntimeMode, startup: &StartupOptions) -> bool {
-    mode == RuntimeMode::FinalRun
-        && !startup.noninteractive
-        && startup.daemon.is_none()
-        && startup.frontend == FrontendKind::Gui
+    mode == RuntimeMode::FinalRun && startup.frontend == FrontendKind::Gui
 }
 
 /// Entrypoint for the Neomacs binary.
