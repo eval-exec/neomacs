@@ -25,6 +25,25 @@ pub(crate) enum PackageLoadMode {
     ByteCompiled,
 }
 
+/// Closed set of scenarios owned by `harness::scenarios::audit_hot_path`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(test, derive(VariantArray))]
+pub(crate) enum AuditHotPathScenario {
+    GetFileBufferManyBuffers,
+    FindCompositionLongAsciiLine,
+    FindCompositionCombiningRepeat,
+}
+
+impl AuditHotPathScenario {
+    pub(crate) const fn scenario_id(self) -> ScenarioId {
+        match self {
+            Self::GetFileBufferManyBuffers => ScenarioId::GetFileBufferManyBuffers,
+            Self::FindCompositionLongAsciiLine => ScenarioId::FindCompositionLongAsciiLine,
+            Self::FindCompositionCombiningRepeat => ScenarioId::FindCompositionCombiningRepeat,
+        }
+    }
+}
+
 /// Revision-pinned MELPA package required by an editor workload scenario.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct LockedPackageSpec {
@@ -608,6 +627,7 @@ impl VmLoopScenario {
     )
 )]
 pub(crate) enum ScenarioTarget {
+    AuditHotPath(AuditHotPathScenario),
     BoundedSearch(BoundedSearchScenario),
     BuiltinCall(BuiltinCallScenario),
     Bytecode,
@@ -638,6 +658,12 @@ impl ScenarioHarness {
 impl ScenarioTarget {
     pub(crate) fn all() -> Vec<Self> {
         let mut all = Vec::new();
+        all.extend(
+            AuditHotPathScenario::VARIANTS
+                .iter()
+                .copied()
+                .map(Self::AuditHotPath),
+        );
         all.extend(
             BoundedSearchScenario::VARIANTS
                 .iter()
@@ -751,6 +777,7 @@ impl ScenarioTarget {
 
     pub(crate) const fn scenario_id(self) -> ScenarioId {
         match self {
+            Self::AuditHotPath(scenario) => scenario.scenario_id(),
             Self::BoundedSearch(scenario) => scenario.scenario_id(),
             Self::BuiltinCall(scenario) => scenario.scenario_id(),
             Self::Bytecode => ScenarioId::BytecodeCallLoop,
@@ -777,6 +804,15 @@ impl ScenarioId {
     /// schema, validation, and measurements.
     pub(crate) const fn target(self) -> ScenarioTarget {
         match self {
+            Self::GetFileBufferManyBuffers => {
+                ScenarioTarget::AuditHotPath(AuditHotPathScenario::GetFileBufferManyBuffers)
+            }
+            Self::FindCompositionLongAsciiLine => {
+                ScenarioTarget::AuditHotPath(AuditHotPathScenario::FindCompositionLongAsciiLine)
+            }
+            Self::FindCompositionCombiningRepeat => {
+                ScenarioTarget::AuditHotPath(AuditHotPathScenario::FindCompositionCombiningRepeat)
+            }
             Self::BoundedSearchEditSmall => {
                 ScenarioTarget::BoundedSearch(BoundedSearchScenario::EditSmall)
             }

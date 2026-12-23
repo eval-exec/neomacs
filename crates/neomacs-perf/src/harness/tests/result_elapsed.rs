@@ -15,6 +15,7 @@ impl ScenarioResult {
             Self::SearchShape(_, result) => result.elapsed_us(),
             Self::RegexBuffer(_, result) => result.elapsed_us(),
             Self::FirstHotLoop(_, result) => result.elapsed_us(),
+            Self::AuditHotPath(_, result) => result.elapsed_us(),
             Self::BoundedSearch(_, result) => result.elapsed_us(),
             Self::ElispBenchmarks(result) => result.elapsed_us,
             Self::ScaleStress(_, result) => result.elapsed_us,

@@ -28,6 +28,7 @@ mod capture;
 mod dispatch;
 mod launcher;
 mod passthrough;
+mod prepared;
 mod provenance;
 pub(crate) mod scenarios;
 
@@ -44,9 +45,7 @@ pub(crate) use capture::PerfCapture;
 use capture::PerfCapture;
 #[cfg(test)]
 use dispatch::ScenarioResult;
-use dispatch::{
-    PreparedScenario, PreparedWorkload, parse_scenario_result, prepare_scenario, result_verdict,
-};
+use dispatch::{parse_scenario_result, prepare_scenario, result_verdict};
 #[cfg(test)]
 pub(crate) use launcher::configure_benchmark_environment;
 pub(crate) use launcher::configure_benchmark_environment_from;
@@ -60,6 +59,7 @@ use launcher::{
 pub(crate) use passthrough::benchmark_passthrough_environment;
 #[cfg(test)]
 pub(crate) use passthrough::passthrough_from;
+use prepared::{PreparedScenario, PreparedWorkload};
 use provenance::{
     GrammarProvenance, HarnessProvenance, PackageProvenance, collect_harness_provenance,
 };
