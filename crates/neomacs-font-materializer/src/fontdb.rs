@@ -38,12 +38,18 @@ fn discover_system_font_database() -> Result<fontdb::Database, std::convert::Inf
     Ok(database)
 }
 
-/// The current publication's system catalog, shared rather than copied, for
-/// read-only consumers such as SVG rendering. It is discovered at most once
+/// The current publication's system catalog. It is discovered at most once
 /// per native change for the whole process (see [`crate::native_catalog`]),
 /// so a consumer that asks again after a change receives the new catalog.
-pub fn shared_system_font_database() -> Arc<fontdb::Database> {
+pub(crate) fn shared_system_font_database() -> Arc<fontdb::Database> {
     shared_system_font_snapshot().database
+}
+
+/// Point a read-only owner, such as SVG rendering, at the current
+/// publication's system catalog, shared rather than copied. The owner holds
+/// the catalog in a slot it declares, so no raw backing escapes.
+pub fn share_system_font_database(database: &mut Arc<fontdb::Database>) {
+    *database = shared_system_font_database();
 }
 
 /// The current publication's snapshot: its catalog and its faces' weight
