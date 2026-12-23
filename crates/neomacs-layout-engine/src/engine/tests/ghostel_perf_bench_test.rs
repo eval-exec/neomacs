@@ -5438,3 +5438,73 @@ fn shifted_viewport_and_position_fail_closed_on_in_viewport_edit() {
         );
     }
 }
+
+#[test]
+fn shifted_viewport_and_position_fail_closed_on_narrowing_after_offscreen_edit() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let pt0 = line_starts[810];
+    let narrow_end = line_starts[815];
+
+    // Appending at EOB and then narrowing ZV into the visible rows (keeping BEGV
+    // unchanged) must fail closed for both Viewport and Position so inaccessible
+    // positions past the narrowed end are never projected.
+    for query_is_position in [false, true] {
+        let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        apply_ghostel_props(&mut eval);
+        eval.eval_str(&format!(
+            "(progn (set-window-start (selected-window) {start0} t) (goto-char {pt0}))"
+        ))
+        .expect("setup");
+
+        let mut warm = crate::font::metrics::test_catalog::layout_engine();
+        warm.layout_frame_rust(&mut eval, frame_id);
+
+        eval.eval_str(&format!(
+            "(progn
+               (save-excursion
+                 (goto-char (point-max))
+                 (insert (propertize \"[live-eob] 终端输出\\n\" 'face '(:foreground \"#50fa7b\"))))
+               (narrow-to-region (point-min) {narrow_end}))"
+        ))
+        .expect("append EOB and narrow");
+
+        warm.query_body_cache_state = QueryBodyCacheState::Produced;
+        let scope = if query_is_position {
+            neovm_core::window::WindowLayoutQueryScope::Position {
+                target: neovm_edit::buffer::LispCharPos1::new(pt0 as i64),
+            }
+        } else {
+            neovm_core::window::WindowLayoutQueryScope::Viewport
+        };
+        let warm_q = warm
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("query after EOB append + narrow");
+        assert_eq!(
+            warm.query_body_cache_state,
+            QueryBodyCacheState::Produced,
+            "narrowing ZV into retained rows after offscreen edit must fail closed (query_is_position={query_is_position})"
+        );
+        let mut cold = crate::font::metrics::test_catalog::layout_engine();
+        let cold_q = cold
+            .query_window_layout_with_policy(
+                &mut eval,
+                frame_id,
+                win_id,
+                scope,
+                &RowsQueryPolicy::disabled(),
+            )
+            .expect("cold query after EOB append + narrow");
+        assert_eq!(warm_q.end(), cold_q.end());
+    }
+}

@@ -295,7 +295,6 @@ pub(super) enum PartialDirtyTextExtentPrefix {
     NeedsTail(PendingTextExtentPrefixSplice),
 }
 
-
 /// Relationship between a retained window snapshot and the live buffer's edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RetainedEditRelation {
@@ -1662,7 +1661,11 @@ impl LayoutEngine {
                 .checked_add(1)?;
             let last_next_lisp =
                 neovm_core::buffer::LispCharPos1::from_one_based_usize(last_next_start_1);
-            if last_retained_glyphs.ends_at_zv || last_next_lisp >= dirty_start {
+            let live_zv = buffer.accessible_char_region().end_lisp();
+            if last_retained_glyphs.ends_at_zv
+                || last_next_lisp >= dirty_start
+                || last_next_lisp >= live_zv
+            {
                 return None;
             }
             if visible_display_value(
@@ -1902,44 +1905,6 @@ impl LayoutEngine {
             last_glyphs,
             slice.get(kept_len).copied(),
         )?;
-        let query_end = slice[..kept_len]
-
-        let map_row = |old_row: i64| -> Option<i64> {
-            (old_row >= min_old_row && old_row <= max_old_row)
-                .then(|| old_row.checked_add(row_delta))
-                .flatten()
-        };
-        let mut shifted_points = Vec::with_capacity(published.points.len());
-        for pt in &published.points {
-            let Some(new_row) = map_row(pt.row) else {
-                continue;
-            };
-            let mut p = pt.clone();
-            p.row = new_row;
-            p.y = p.y.checked_add(dy)?;
-            shifted_points.push(p);
-        }
-        let shifted_point_rows = match published.point_rows.as_ref() {
-            Some(rows) => {
-                let mut mapped = Vec::with_capacity(rows.rows.len());
-                for row in &rows.rows {
-                    let Some(new_row) = map_row(row.row()) else {
-                        continue;
-                    };
-                    mapped.push(row.try_replaced_placement(
-                        new_row,
-                        row.y().checked_add(dy)?,
-                        0,
-                    )?);
-                }
-                Some(neovm_core::window::DisplayPointRows { rows: mapped })
-            }
-            None => None,
-        };
-        let shifted_display_strings = published.display_strings.filter_map_glyphs(|mut glyph| {
-            glyph.row = map_row(glyph.row)?;
-            Some(glyph)
-        });
         let zv = buffer.accessible_char_region().end_lisp();
         let query_end = if last_glyphs.ends_at_zv {
             zv
@@ -1949,16 +1914,23 @@ impl LayoutEngine {
             )
             .min(zv)
         };
-        let mut invisible_entry_starts = published.invisible_entry_starts.clone();
-        invisible_entry_starts.retain(|&pos| pos >= window_start && pos <= query_end);
-        let snapshot = published.project_shifted_body(neovm_core::window::ShiftedBodyProjection {
-            rows: shifted_rows,
-            body_rows: shifted_body_rows,
-            points: shifted_points,
-            point_rows: shifted_point_rows,
-            display_strings: shifted_display_strings,
-            invisible_entry_starts,
-        });
+        let snapshot = published.translate_rows(neovm_core::window::SnapshotRowTranslation {
+            row_range: min_old_row..=max_old_row,
+            row_delta,
+            y_delta: dy,
+            points: neovm_core::window::SnapshotPointTranslation::Translate,
+            body_rows: neovm_core::window::SnapshotBodyRowsTranslation::RebuildFromTranslatedRows {
+                first_row_idx,
+                body_top,
+            },
+            invisible_entries: neovm_core::window::InvisibleEntryFilter::Inclusive {
+                start: window_start,
+                end: query_end,
+            },
+            tail: neovm_core::window::SnapshotTailPreservation::TruncatedOrViewport,
+            layout_freshness: None,
+        })?;
+        debug_assert_eq!(snapshot.rows.len(), kept_len);
         Some(WindowLayoutQuery::new(query_end, Some(snapshot)))
     }
 
@@ -2126,7 +2098,11 @@ impl LayoutEngine {
                 .checked_add(1)?;
             let last_next_lisp =
                 neovm_core::buffer::LispCharPos1::from_one_based_usize(last_next_start_1);
-            if last_retained_glyphs.ends_at_zv || last_next_lisp >= dirty_start {
+            let live_zv = buffer.accessible_char_region().end_lisp();
+            if last_retained_glyphs.ends_at_zv
+                || last_next_lisp >= dirty_start
+                || last_next_lisp >= live_zv
+            {
                 return None;
             }
             if visible_display_value(
@@ -2223,6 +2199,52 @@ impl LayoutEngine {
             .rev()
             .find_map(|row| row.end_buffer_pos)
             .unwrap_or(window_start);
+        if !layout_query_plists_are_current(evaluator, buffer, published, window_start, span_end) {
+            return None;
+        }
+
+        let first_row_idx = body_rows[0].row;
+        let min_old_row = slice.first()?.row;
+        let row_delta = first_row_idx.checked_sub(min_old_row)?;
+        let mut kept_len = 0usize;
+        let mut max_old_row = min_old_row;
+        let mut last_shifted_y = 0i64;
+        for row in slice {
+            let shifted_y = row.y.checked_add(dy)?;
+            if shifted_y >= body_bottom {
+                break;
+            }
+            if shifted_y.checked_add(row.height)? <= body_top {
+                return None;
+            }
+            max_old_row = row.row;
+            last_shifted_y = shifted_y;
+            kept_len += 1;
+        }
+        if kept_len == 0 {
+            return None;
+        }
+        let last_row = slice[kept_len - 1];
+        let last_glyphs = retained
+            .matrix
+            .rows
+            .get(usize::try_from(max_old_row).ok()?)?;
+        // A full `Viewport` query must cover down to `body_bottom` (or reach
+        // `ZV` on an unedited buffer where no lines exist below).
+        let covers_viewport = last_shifted_y.checked_add(last_row.height)? >= body_bottom
+            || (last_glyphs.ends_at_zv && edit_relation == RetainedEditRelation::Unchanged);
+        if !covers_viewport {
+            return None;
+        }
+        let zv = buffer.accessible_char_region().end_lisp();
+        let query_end = if last_glyphs.ends_at_zv {
+            zv
+        } else {
+            neovm_core::buffer::LispCharPos1::from_one_based_usize(
+                last_glyphs.next_buffer_row_start()?.checked_add(1)?,
+            )
+            .min(zv)
+        };
         let snapshot = published.translate_rows(neovm_core::window::SnapshotRowTranslation {
             row_range: min_old_row..=max_old_row,
             row_delta,
@@ -2240,104 +2262,6 @@ impl LayoutEngine {
             layout_freshness: None,
         })?;
         debug_assert_eq!(snapshot.rows.len(), kept_len);
-
-        if !layout_query_plists_are_current(evaluator, buffer, published, window_start, span_end) {
-            return None;
-        }
-
-        let first_row_idx = body_rows[0].row;
-        let min_old_row = slice.first()?.row;
-        let row_delta = first_row_idx.checked_sub(min_old_row)?;
-        let mut shifted_rows = Vec::with_capacity(slice.len());
-        let mut shifted_body_rows = Vec::with_capacity(slice.len());
-        let mut max_old_row = min_old_row;
-        for (offset, row) in slice.iter().enumerate() {
-            let shifted_y = row.y.checked_add(dy)?;
-            if shifted_y >= body_bottom {
-                break;
-            }
-            if shifted_y.checked_add(row.height)? <= body_top {
-                return None;
-            }
-            let new_row = first_row_idx.checked_add(i64::try_from(offset).ok()?)?;
-            max_old_row = row.row;
-            let mut r = (*row).clone();
-            r.row = new_row;
-            r.y = shifted_y;
-            shifted_body_rows.push(neovm_core::window::PresentedBodyRowSnapshot {
-                output_row: new_row,
-                body_row: new_row.checked_sub(first_row_idx)?,
-                body_y: shifted_y.checked_sub(body_top)?,
-            });
-            shifted_rows.push(r);
-        }
-        let last_row = shifted_rows.last()?;
-        let last_glyphs = retained
-            .matrix
-            .rows
-            .get(usize::try_from(max_old_row).ok()?)?;
-        // A full `Viewport` query must cover down to `body_bottom` (or reach
-        // `ZV` on an unedited buffer where no lines exist below).
-        let covers_viewport = last_row.y.checked_add(last_row.height)? >= body_bottom
-            || (last_glyphs.ends_at_zv && edit_relation == RetainedEditRelation::Unchanged);
-        if !covers_viewport {
-            return None;
-        }
-        let map_row = |old_row: i64| -> Option<i64> {
-            (old_row >= min_old_row && old_row <= max_old_row)
-                .then(|| old_row.checked_add(row_delta))
-                .flatten()
-        };
-        let mut shifted_points = Vec::with_capacity(published.points.len());
-        for pt in &published.points {
-            let Some(new_row) = map_row(pt.row) else {
-                continue;
-            };
-            let mut p = pt.clone();
-            p.row = new_row;
-            p.y = p.y.checked_add(dy)?;
-            shifted_points.push(p);
-        }
-        let shifted_point_rows = match published.point_rows.as_ref() {
-            Some(rows) => {
-                let mut mapped = Vec::with_capacity(rows.rows.len());
-                for row in &rows.rows {
-                    let Some(new_row) = map_row(row.row()) else {
-                        continue;
-                    };
-                    mapped.push(row.try_replaced_placement(
-                        new_row,
-                        row.y().checked_add(dy)?,
-                        0,
-                    )?);
-                }
-                Some(neovm_core::window::DisplayPointRows { rows: mapped })
-            }
-            None => None,
-        };
-        let shifted_display_strings = published.display_strings.filter_map_glyphs(|mut glyph| {
-            glyph.row = map_row(glyph.row)?;
-            Some(glyph)
-        });
-        let zv = buffer.accessible_char_region().end_lisp();
-        let query_end = if last_glyphs.ends_at_zv {
-            zv
-        } else {
-            neovm_core::buffer::LispCharPos1::from_one_based_usize(
-                last_glyphs.next_buffer_row_start()?.checked_add(1)?,
-            )
-            .min(zv)
-        };
-        let mut invisible_entry_starts = published.invisible_entry_starts.clone();
-        invisible_entry_starts.retain(|&pos| pos >= window_start && pos <= query_end);
-        let snapshot = published.project_shifted_body(neovm_core::window::ShiftedBodyProjection {
-            rows: shifted_rows,
-            body_rows: shifted_body_rows,
-            points: shifted_points,
-            point_rows: shifted_point_rows,
-            display_strings: shifted_display_strings,
-            invisible_entry_starts,
-        });
         Some(WindowLayoutQuery::new(query_end, Some(snapshot)))
     }
 }
