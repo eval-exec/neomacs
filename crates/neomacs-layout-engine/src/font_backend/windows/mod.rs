@@ -5,6 +5,7 @@
 
 mod cell_metrics;
 mod family_list;
+mod font_places;
 mod gdi_order;
 pub use family_list::frame_family_list_for as w32_frame_family_list;
 mod glyph_metrics;
@@ -24,6 +25,7 @@ use dwrote::{
     FontFamily, FontFile, FontStretch, FontStyle, FontWeight, InformationalStringId,
     TextAnalysisSource, TextAnalysisSourceMethods,
 };
+use font_places::{FontPlace, FontPlaces};
 use gdi_order::GdiFamilyOrder;
 use neomacs_display_protocol::font::{
     FontBackendKind, FontFilePath, FontVariationCoord, PathComparison, ResolvedFontIdentity,
@@ -64,6 +66,9 @@ pub struct DirectWriteBackend {
     /// GDI's family order for whole-catalog searches, captured once per
     /// catalog generation.
     gdi_family_order: Mutex<Option<Arc<GdiFamilyOrder>>>,
+    /// Where the collection holds each matched face, for the current
+    /// catalog generation.
+    font_places: Mutex<FontPlaces>,
 }
 
 impl DirectWriteBackend {
@@ -92,6 +97,30 @@ impl DirectWriteBackend {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(key, Arc::from(candidates.as_slice()));
         candidates
+    }
+
+    /// The collection font holding IDENTITY, looked for first in FAMILY
+    /// ([`locate_font`]) and located once per catalog generation.
+    fn font_of(&self, family: &str, identity: &ResolvedFontIdentity) -> Option<Font> {
+        let mut places = self
+            .font_places
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let place = places.place_or_locate(family, identity, || locate_font(family, identity))?;
+        place.font(family).or_else(|| {
+            // The collection changed ahead of the generation that would
+            // clear this place. Locate the face again.
+            places
+                .relocate(family, identity, || locate_font(family, identity))?
+                .font(family)
+        })
+    }
+
+    /// The opened face of MATCHED: its collection font's, or its file's.
+    fn open_face_for_match(&self, matched: &PlatformFontMatch) -> Option<FontFace> {
+        self.font_of(matched.family(), &matched.identity)
+            .map(|font| font.create_font_face())
+            .or_else(|| open_font_face_from_identity(&matched.identity))
     }
 
     /// GDI's family order for the current catalog generation.
@@ -253,10 +282,11 @@ impl FontBackend for DirectWriteBackend {
             if let Some(pages) = cached {
                 return pages.has_char(ch);
             }
-            return open_font_face_for_match(matched)
+            return self
+                .open_face_for_match(matched)
                 .is_some_and(|face| face_supports_char(&face, ch));
         }
-        let Some(face) = open_font_face_for_match(matched) else {
+        let Some(face) = self.open_face_for_match(matched) else {
             return false;
         };
         let pages = font_coverage_pages(&face).map(Arc::new);
@@ -280,7 +310,7 @@ impl FontBackend for DirectWriteBackend {
         if matches!(&matched.locator, PlatformFontCandidateLocator::File(_)) {
             return Some(super::ListedFace::Deferred(matched));
         }
-        let font = find_font(matched.family(), &matched.identity)?;
+        let font = self.font_of(matched.family(), &matched.identity)?;
         let face = font.create_font_face();
         let files = face.files().ok()?;
         let [_] = files.as_slice() else {
@@ -292,8 +322,12 @@ impl FontBackend for DirectWriteBackend {
 
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
         if matches!(&matched.locator, PlatformFontCandidateLocator::File(_)) {
-            if let Some(font) = find_font(matched.family(), &matched.identity) {
-                match cell_metrics::resolve_gdi_authority(&font, &matched.metadata) {
+            if let Some(font) = self.font_of(matched.family(), &matched.identity) {
+                match cell_metrics::resolve_gdi_authority(
+                    &font,
+                    &matched.identity,
+                    &matched.metadata,
+                ) {
                     cell_metrics::GdiFaceAuthority::ExactFile => {}
                     cell_metrics::GdiFaceAuthority::RebindToFace {
                         face,
@@ -326,7 +360,7 @@ impl FontBackend for DirectWriteBackend {
             }
             return matched.into_file_match();
         }
-        let font = find_font(matched.family(), &matched.identity)?;
+        let font = self.font_of(matched.family(), &matched.identity)?;
         let face = font.create_font_face();
         let files = face.files().ok()?;
         let [file] = files.as_slice() else {
@@ -343,7 +377,8 @@ impl FontBackend for DirectWriteBackend {
     }
 
     fn design_metrics(&self, matched: &PlatformFontMatch) -> Option<PlatformFontDesignMetrics> {
-        open_font_face_for_match(matched).and_then(|face| font_design_metrics(&face))
+        self.open_face_for_match(matched)
+            .and_then(|face| font_design_metrics(&face))
     }
 
     /// GNU w32font opens `lfHeight = -size` and still reports the request as
@@ -353,7 +388,8 @@ impl FontBackend for DirectWriteBackend {
         matched: &PlatformFontMatch,
         requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
     ) -> super::DriverChosenOpen {
-        match cell_metrics::gdi_driver_chosen_em(matched, requested) {
+        let font = self.font_of(matched.family(), &matched.identity);
+        match cell_metrics::gdi_driver_chosen_em(matched, font, requested) {
             Some(render) => super::DriverChosenOpen::ReportsRequest { render, requested },
             // `w32font_open_internal` returns 0 when GDI creates no font.
             None => super::DriverChosenOpen::Unopenable,
@@ -368,7 +404,8 @@ impl FontBackend for DirectWriteBackend {
         // One Windows cell source: GDI TEXTMETRIC via w32font_open_internal.
         // Design-unit scaling remains only when GDI cannot open this face.
         // A localized face name is not that refusal.
-        cell_metrics::gdi_cell_metrics(matched, pixel_size).or_else(|| {
+        let font = self.font_of(matched.family(), &matched.identity);
+        cell_metrics::gdi_cell_metrics(matched, font, pixel_size).or_else(|| {
             tracing::warn!(
                 target: "font_boundary",
                 family = %matched.metadata.family,
@@ -390,6 +427,10 @@ impl FontBackend for DirectWriteBackend {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
         self.opened_charsets
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.font_places
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
@@ -621,12 +662,6 @@ pub(super) fn open_font_face_from_identity(identity: &ResolvedFontIdentity) -> O
     font_file
         .create_face(identity.file_face_index(), DWRITE_FONT_SIMULATIONS_NONE)
         .ok()
-}
-
-fn open_font_face_for_match(matched: &PlatformFontMatch) -> Option<FontFace> {
-    find_font(matched.family(), &matched.identity)
-        .map(|font| font.create_font_face())
-        .or_else(|| open_font_face_from_identity(&matched.identity))
 }
 
 fn resolve_generic_family(family: &str) -> Option<String> {
@@ -934,27 +969,39 @@ impl DirectWriteReplaySource {
     }
 }
 
+/// The collection font holding IDENTITY, looked for first in the family
+/// named FAMILY_NAME, without the backend's memory of earlier answers
+/// ([`DirectWriteBackend::font_of`]).
+#[cfg(test)]
 fn find_font(family_name: &str, identity: &ResolvedFontIdentity) -> Option<Font> {
-    if let Some(font) = find_font_in_named_family(family_name, identity) {
-        return Some(font);
+    locate_font(family_name, identity)?.font(family_name)
+}
+
+/// Where the collection holds IDENTITY, looked for first in the family
+/// named FAMILY_NAME.
+fn locate_font(family_name: &str, identity: &ResolvedFontIdentity) -> Option<FontPlace> {
+    let collection = FontCollection::system();
+    let font_index_in = |family: &FontFamily| {
+        (0..family.get_font_count()).find(|&index| {
+            family
+                .font(index)
+                .is_ok_and(|font| font_matches(&font, identity))
+        })
+    };
+    if let Some(font) = collection
+        .font_family_by_name(family_name)
+        .ok()
+        .flatten()
+        .and_then(|family| font_index_in(&family))
+    {
+        return Some(FontPlace::NamedFamily { font });
     }
     // The stored family is the GDI lfFaceName. When that string is not a
     // DirectWrite family name, the file identity still names the face.
-    FontCollection::system().families_iter().find_map(|family| {
-        (0..family.get_font_count())
-            .filter_map(|index| family.font(index).ok())
-            .find(|font| font_matches(font, identity))
+    (0..collection.get_font_family_count()).find_map(|family| {
+        let font = font_index_in(&collection.font_family(family).ok()?)?;
+        Some(FontPlace::Collection { family, font })
     })
-}
-
-fn find_font_in_named_family(family_name: &str, identity: &ResolvedFontIdentity) -> Option<Font> {
-    let family = FontCollection::system()
-        .font_family_by_name(family_name)
-        .ok()
-        .flatten()?;
-    (0..family.get_font_count())
-        .filter_map(|index| family.font(index).ok())
-        .find(|font| font_matches(font, identity))
 }
 
 fn font_matches(font: &Font, identity: &ResolvedFontIdentity) -> bool {

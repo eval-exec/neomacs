@@ -13,7 +13,7 @@ use super::super::{
     gdi_italic_from_slant, gdi_pitch_from_spacing, gdi_weight_from_gnu_numeric,
 };
 use dwrote::{Font, FontFace};
-use neomacs_display_protocol::font::PathComparison;
+use neomacs_display_protocol::font::{PathComparison, ResolvedFontIdentity};
 use neovm_core::face::FontWeight;
 use std::mem::{offset_of, size_of};
 use std::path::Path;
@@ -185,10 +185,11 @@ fn collect_accepted_face_names(logfont: &LOGFONTW, localized_aliases: Vec<String
 /// from file A.
 pub(super) fn resolve_gdi_authority(
     font: &Font,
+    identity: &ResolvedFontIdentity,
     metadata: &PlatformFontMetadata,
 ) -> GdiFaceAuthority {
     let probe_size = GdiPixelSize::from_pixel_size(13.0);
-    let original = font.create_font_face();
+    let original = MatchedFace::of_font(identity, font);
     let (mut logfont, origin) = match logfont_from_directwrite_font(font) {
         Some(logfont) => (logfont, LogfontOrigin::DirectWriteInterop),
         None => match logfont_for_metadata(metadata, GdiLfHeight::CharacterEm(probe_size)) {
@@ -226,7 +227,7 @@ pub(super) fn resolve_gdi_authority(
     let realized = text_face(dc.get());
     let selected = font_face_from_dc(dc.get());
     let hdc_probe = match &selected {
-        Some(face) if same_font_face(&original, face) => HdcFaceProbe::SameFile,
+        Some(face) if original.is_selected(face) => HdcFaceProbe::SameFile,
         Some(_) => HdcFaceProbe::DifferentFile,
         None => HdcFaceProbe::Unavailable,
     };
@@ -267,12 +268,14 @@ pub(super) fn resolve_gdi_authority(
 /// realized font never pairs GDI metrics from file B with glyph advances or
 /// outlines from file A; different-file GDI authority is rebound once in
 /// `DirectWriteBackend::finalize_match`.
+#[cfg(test)]
 pub(crate) fn read_gdi_text_metric(
     matched: &PlatformFontMatch,
     pixel_size: f32,
 ) -> Option<GdiTextMetric> {
     read_gdi_text_metric_at_size(
         matched,
+        super::find_font(matched.family(), &matched.identity),
         GdiLfHeight::CharacterEm(GdiPixelSize::from_pixel_size(pixel_size)),
     )
 }
@@ -281,43 +284,47 @@ pub(crate) fn read_gdi_text_metric(
 /// pixel size of zero or less: `lfHeight = -size` lets the font mapper pick
 /// the default height for 0 and reads a negative size as a cell height
 /// (`src/w32font.c:1072-1075`).
+///
+/// FONT is the collection font of `matched`, when the collection holds it.
 pub(crate) fn gdi_driver_chosen_em(
     matched: &PlatformFontMatch,
+    font: Option<Font>,
     requested: neovm_core::emacs_core::display_host::NonPositivePixelSize,
 ) -> Option<std::num::NonZeroU32> {
-    read_gdi_text_metric_at_size(matched, GdiLfHeight::for_driver_chosen(requested))?.character_em()
+    read_gdi_text_metric_at_size(matched, font, GdiLfHeight::for_driver_chosen(requested))?
+        .character_em()
 }
 
 fn read_gdi_text_metric_at_size(
     matched: &PlatformFontMatch,
+    font: Option<Font>,
     gdi_size: GdiLfHeight,
 ) -> Option<GdiTextMetric> {
-    let (original, mut logfont, origin, localized_aliases) =
-        if let Some(font) = super::find_font(matched.family(), &matched.identity) {
-            let original = font.create_font_face();
-            let (logfont, origin) = match logfont_from_directwrite_font(&font) {
-                Some(logfont) => (logfont, LogfontOrigin::DirectWriteInterop),
-                None => (
-                    logfont_for_metadata(&matched.metadata, gdi_size)?,
-                    LogfontOrigin::MatchMetadataFallback,
-                ),
-            };
-            (
-                original,
-                logfont,
-                origin,
-                super::localized_gdi_aliases_for_font(&font),
-            )
-        } else {
-            let original = super::open_font_face_from_identity(&matched.identity)?;
-            let logfont = logfont_for_metadata(&matched.metadata, gdi_size)?;
-            (
-                original,
-                logfont,
+    let (original, mut logfont, origin, localized_aliases) = if let Some(font) = font {
+        let original = MatchedFace::of_font(&matched.identity, &font);
+        let (logfont, origin) = match logfont_from_directwrite_font(&font) {
+            Some(logfont) => (logfont, LogfontOrigin::DirectWriteInterop),
+            None => (
+                logfont_for_metadata(&matched.metadata, gdi_size)?,
                 LogfontOrigin::MatchMetadataFallback,
-                super::localized_gdi_aliases_for_family_name(matched.family()),
-            )
+            ),
         };
+        (
+            original,
+            logfont,
+            origin,
+            super::localized_gdi_aliases_for_font(&font),
+        )
+    } else {
+        let original = MatchedFace::of_identity(&matched.identity)?;
+        let logfont = logfont_for_metadata(&matched.metadata, gdi_size)?;
+        (
+            original,
+            logfont,
+            LogfontOrigin::MatchMetadataFallback,
+            super::localized_gdi_aliases_for_family_name(matched.family()),
+        )
+    };
     // GNU sizes the LOGFONT from the entity. Conversion fills the face name
     // and style; the height is `-size` (`src/w32font.c:1075`).
     logfont.lfHeight = gdi_size.lf_height();
@@ -329,7 +336,7 @@ fn read_gdi_text_metric_at_size(
     let realized = text_face(dc.get());
     let selected = font_face_from_dc(dc.get());
     let hdc_probe = match &selected {
-        Some(face) if same_font_face(&original, face) => HdcFaceProbe::SameFile,
+        Some(face) if original.is_selected(face) => HdcFaceProbe::SameFile,
         Some(_) => HdcFaceProbe::DifferentFile,
         None => HdcFaceProbe::Unavailable,
     };
@@ -385,14 +392,16 @@ fn read_gdi_text_metric_at_size(
     }
 }
 
-/// Cell for every Windows face: GDI TEXTMETRIC at `pixel_size`.
+/// Cell for every Windows face: GDI TEXTMETRIC at `pixel_size`. FONT is the
+/// collection font of `matched`, when the collection holds it.
 pub(crate) fn gdi_cell_metrics(
     matched: &PlatformFontMatch,
+    font: Option<Font>,
     pixel_size: f32,
 ) -> Option<crate::font::probe::FontPxMetrics> {
     let gdi_size = GdiPixelSize::from_pixel_size(pixel_size);
     Some(
-        read_gdi_text_metric_at_size(matched, GdiLfHeight::CharacterEm(gdi_size))?
+        read_gdi_text_metric_at_size(matched, font, GdiLfHeight::CharacterEm(gdi_size))?
             .cell(gdi_size.as_u32()),
     )
 }
@@ -575,6 +584,59 @@ fn font_face_from_dc(dc: HDC) -> Option<FontFace> {
     // SAFETY: `face` is the owned pointer just returned. `FontFace::take`
     // releases it. A null pointer was rejected above.
     Some(FontFace::take(unsafe { ComPtr::from_raw(face) }))
+}
+
+/// The face of a match, as GDI's selection is compared with it.
+enum MatchedFace<'a> {
+    /// A file identity names its file and face index, which is what the
+    /// collection font of the match holds: [`super::font_matches`] admits a
+    /// font only with exactly that one file and index. Comparing with the
+    /// identity spares asking DirectWrite for the font's file, which opens
+    /// it.
+    File { path: &'a str, face_index: u32 },
+    /// A face without a path is compared with its opened face.
+    Native(FontFace),
+}
+
+impl<'a> MatchedFace<'a> {
+    /// The face of IDENTITY, whose collection font is FONT.
+    fn of_font(identity: &'a ResolvedFontIdentity, font: &Font) -> Self {
+        Self::file(identity).unwrap_or_else(|| Self::Native(font.create_font_face()))
+    }
+
+    /// The face of IDENTITY, which the collection does not hold: its file,
+    /// opened by DirectWrite. A file DirectWrite cannot open has no GDI
+    /// metrics.
+    fn of_identity(identity: &'a ResolvedFontIdentity) -> Option<Self> {
+        super::open_font_face_from_identity(identity).map(Self::Native)
+    }
+
+    fn file(identity: &'a ResolvedFontIdentity) -> Option<Self> {
+        identity.file_path.as_deref().map(|path| Self::File {
+            path,
+            face_index: identity.file_face_index(),
+        })
+    }
+
+    /// Whether SELECTED, the face GDI selected, is this face.
+    fn is_selected(&self, selected: &FontFace) -> bool {
+        match self {
+            Self::File { path, face_index } => {
+                if selected.get_index() != *face_index {
+                    return false;
+                }
+                let Ok(files) = selected.files() else {
+                    return false;
+                };
+                let [file] = files.as_slice() else {
+                    return false;
+                };
+                file.font_file_path()
+                    .is_ok_and(|selected| same_font_path(Path::new(path), &selected))
+            }
+            Self::Native(original) => same_font_face(original, selected),
+        }
+    }
 }
 
 fn same_font_face(original: &FontFace, selected: &FontFace) -> bool {
