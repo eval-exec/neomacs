@@ -37,10 +37,12 @@ use neovm_core::window::{DisplayPointSnapshot, DisplayRowSnapshot, WindowCursorS
 pub(crate) static RETAINED_WINDOW_KEY_BUILDS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+pub(crate) mod buffer_mutation;
 pub(crate) mod chrome_memo;
 pub(crate) mod edit_sync;
 pub(crate) mod mode_line_gate;
 mod overlay_damage;
+pub(crate) use buffer_mutation::RetainedBufferMutationRelation;
 use overlay_damage::FaceOverlayCoverage;
 pub(crate) use overlay_damage::face_overlay_aliases_supported;
 
@@ -3920,6 +3922,10 @@ mod scroll_classifier_tests;
 #[cfg(test)]
 #[path = "incremental_layout/tests/edit_sync_lazy_proof_support.rs"]
 pub(crate) mod lazy_proof_test_support;
+
+#[cfg(test)]
+#[path = "incremental_layout/tests/buffer_mutation_test.rs"]
+mod buffer_mutation_tests;
 
 #[cfg(test)]
 #[path = "incremental_layout/tests/retained_face_gather_boundary_test.rs"]

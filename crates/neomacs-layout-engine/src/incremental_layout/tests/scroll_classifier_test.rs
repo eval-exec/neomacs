@@ -73,7 +73,7 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
 
 /// A retained matrix with `n_body` 16px Text rows (10 chars each, the first
 /// starting at `base`) plus a mode-line row.
-fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
+pub(super) fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
     let mut matrix = GlyphMatrix::new(n_body + 1, 100);
     for i in 0..n_body {
         let row = MatrixRow::make_mut(&mut matrix.rows[i]);

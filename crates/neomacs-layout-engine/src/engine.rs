@@ -9691,11 +9691,7 @@ impl LayoutEngine {
         let buffer = evaluator
             .buffer_manager()
             .get(neovm_core::buffer::BufferId(params.buffer_id))?;
-        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
-            || prev.text_props_mutation_tick != Some(buffer.unchanged_text_props_mutation_tick())
-        {
-            return None;
-        }
+        let baseline = prev.prove_damage_baseline(buffer)?;
         let Some((pre_start, _pre_end)) = *self
             .pre_fontify_dirty_spans
             .get(&params.buffer_id)
@@ -9703,19 +9699,12 @@ impl LayoutEngine {
         else {
             return None;
         };
-        let mut dirty_start = match buffer.changed_char_range() {
-            Some((live_start, _)) => pre_start.min(live_start),
-            None => pre_start,
-        };
-        if let Some(effective_start) = buffer.effective_dirty_char_start() {
-            dirty_start = dirty_start.min(effective_start);
-        }
-        if let Some(&beg) = self.pre_fontify_gnu_beg_unchanged.get(&params.buffer_id) {
-            dirty_start = dirty_start.min(beg);
-        }
-        if let Some(beg) = buffer.gnu_beg_unchanged() {
-            dirty_start = dirty_start.min(beg);
-        }
+        let dirty_start = baseline.combined_dirty_char_start_0(
+            pre_start,
+            self.pre_fontify_gnu_beg_unchanged
+                .get(&params.buffer_id)
+                .copied(),
+        );
         if prev.key.point != curr_key.point
             && crate::neovm_bridge::point_breaks_static_composition(
                 buffer,
@@ -10069,11 +10058,7 @@ impl LayoutEngine {
         // damage. The fontification pass has already run by now and widened
         // the live accumulator to the whole jit-lock chunk; using the live
         // range would relay every chunk row for identical faces.
-        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
-            || prev.text_props_mutation_tick != Some(buffer.unchanged_text_props_mutation_tick())
-        {
-            return None;
-        }
+        let baseline = prev.prove_damage_baseline(buffer)?;
         let Some((dirty_start, dirty_end)) = *self
             .pre_fontify_dirty_spans
             .get(&params.buffer_id)
@@ -10098,16 +10083,12 @@ impl LayoutEngine {
             {
                 return None;
             }
-            let mut edit_scroll_dirty_start = dirty_start;
-            if let Some(live_start) = buffer.effective_dirty_char_start() {
-                edit_scroll_dirty_start = edit_scroll_dirty_start.min(live_start);
-            }
-            if let Some(&beg) = self.pre_fontify_gnu_beg_unchanged.get(&params.buffer_id) {
-                edit_scroll_dirty_start = edit_scroll_dirty_start.min(beg);
-            }
-            if let Some(beg) = buffer.gnu_beg_unchanged() {
-                edit_scroll_dirty_start = edit_scroll_dirty_start.min(beg);
-            }
+            let edit_scroll_dirty_start = baseline.combined_dirty_char_start_0(
+                dirty_start,
+                self.pre_fontify_gnu_beg_unchanged
+                    .get(&params.buffer_id)
+                    .copied(),
+            );
             let edit_scroll_positions =
                 EditReplayPositions::new(edit_scroll_dirty_start, dirty_end, delta);
             let mut edit_scroll =

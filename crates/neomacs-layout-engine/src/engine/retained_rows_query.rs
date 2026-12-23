@@ -90,7 +90,7 @@ enum PublishedBufferMutationPolicy {
     Unchanged,
     /// Allow tracked edits/property writes (or raw interval writes) strictly
     /// bounded by `unchanged_modified_tick`, `unchanged_text_props_mutation_tick`,
-    /// and `effective_dirty_char_start()`.
+    /// `effective_dirty_char_start()`, and `gnu_beg_unchanged()`.
     TrackedDirtyAfterStart,
 }
 
@@ -316,35 +316,19 @@ impl RetainedEditRelation {
         retained: &RetainedWindowMatrix,
         buffer: &neovm_core::buffer::Buffer,
     ) -> Option<Self> {
-        let chars_same = retained.key.chars_modified_tick == buffer.chars_modified_tick();
-        let props_same = retained.key.props_modified_tick == buffer.props_modified_tick();
-        let direct_props_same =
-            retained.text_props_mutation_tick == Some(buffer.text_props_mutation_tick());
-        if chars_same && props_same && direct_props_same {
-            return Some(Self::Unchanged);
+        match retained.classify_buffer_mutation(buffer)? {
+            crate::incremental_layout::RetainedBufferMutationRelation::Unchanged => {
+                Some(Self::Unchanged)
+            }
+            crate::incremental_layout::RetainedBufferMutationRelation::TrackedDirty {
+                dirty_start,
+            } => {
+                if retained.key.overlay_digest != buffer.overlay_content_digest() {
+                    return None;
+                }
+                Some(Self::EditedStrictlyBelow { dirty_start })
+            }
         }
-        // Fail closed when either the tracked unchanged-region baseline or the
-        // raw interval-tree mutation baseline was reset by another frame, or
-        // overlays changed. `effective_dirty_char_start()` bounds BOTH tracked
-        // edits/property writes AND direct interval-tree writes
-        // (`text_props_put_property_in_emacs_byte_range`), so a silent visible
-        // property mutation followed by an EOB append can never bypass the
-        // offscreen-below check.
-        if retained.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
-            || retained.text_props_mutation_tick
-                != Some(buffer.unchanged_text_props_mutation_tick())
-            || retained.key.overlay_digest != buffer.overlay_content_digest()
-        {
-            return None;
-        }
-        let mut dirty_start_0 = buffer.effective_dirty_char_start()?;
-        if let Some(beg) = buffer.gnu_beg_unchanged() {
-            dirty_start_0 = dirty_start_0.min(beg);
-        }
-        let dirty_start = neovm_core::buffer::LispCharPos1::from_one_based_usize(
-            usize::try_from(dirty_start_0).ok()?.checked_add(1)?,
-        );
-        Some(Self::EditedStrictlyBelow { dirty_start })
     }
 }
 
@@ -472,40 +456,25 @@ impl LayoutEngine {
         {
             return None;
         }
-        let dirty_start = match mutation_policy {
-            PublishedBufferMutationPolicy::Unchanged => {
-                if retained.key.chars_modified_tick != buffer.chars_modified_tick()
-                    || retained.key.props_modified_tick != buffer.props_modified_tick()
-                    || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
-                {
-                    return None;
-                }
-                None
-            }
-            PublishedBufferMutationPolicy::TrackedDirtyAfterStart => {
-                // `unchanged_modified_tick` and `unchanged_text_props_mutation_tick`
-                // jointly prove that no other frame reset the damage accumulators
-                // since `retained` was published, and `effective_dirty_char_start()`
-                // bounds BOTH tracked edits/property writes AND direct interval
-                // writes (`text_props_put_property_in_emacs_byte_range`).
-                if retained.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
-                    || retained.text_props_mutation_tick
-                        != Some(buffer.unchanged_text_props_mutation_tick())
-                {
-                    return None;
-                }
-                if retained.key.chars_modified_tick == buffer.chars_modified_tick()
-                    && retained.key.props_modified_tick == buffer.props_modified_tick()
-                    && retained.text_props_mutation_tick == Some(buffer.text_props_mutation_tick())
-                {
-                    return None;
-                }
-                let dirty_start_0 = buffer.effective_dirty_char_start()?;
-                let dirty_start_lisp = neovm_core::buffer::LispCharPos1::from_one_based_usize(
-                    usize::try_from(dirty_start_0).ok()?.checked_add(1)?,
-                );
-                Some(dirty_start_lisp)
-            }
+        let dirty_start = match (mutation_policy, retained.classify_buffer_mutation(buffer)?) {
+            (
+                PublishedBufferMutationPolicy::Unchanged,
+                crate::incremental_layout::RetainedBufferMutationRelation::Unchanged,
+            ) => None,
+            (
+                PublishedBufferMutationPolicy::TrackedDirtyAfterStart,
+                crate::incremental_layout::RetainedBufferMutationRelation::TrackedDirty {
+                    dirty_start,
+                },
+            ) => Some(dirty_start),
+            (
+                PublishedBufferMutationPolicy::Unchanged,
+                crate::incremental_layout::RetainedBufferMutationRelation::TrackedDirty { .. },
+            )
+            | (
+                PublishedBufferMutationPolicy::TrackedDirtyAfterStart,
+                crate::incremental_layout::RetainedBufferMutationRelation::Unchanged,
+            ) => return None,
         };
         let history = self.frame_visual_histories.get(frame)?;
         if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites {
@@ -1127,8 +1096,9 @@ impl LayoutEngine {
     /// to anchor the bottom of the window).
     ///
     /// Returns `None` if any non-edit layout input changed, if `begv` moved, if
-    /// `buffer.unchanged_modified_tick()` no longer matches `retained`, or if
-    /// fewer than one clean row can be proven before `dirty_start`.
+    /// `buffer.unchanged_modified_tick()` or `buffer.unchanged_text_props_mutation_tick()`
+    /// no longer matches `retained`, or if fewer than one clean row can be
+    /// proven before `dirty_start` (folding `gnu_beg_unchanged()`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn query_partial_dirty_gui_text_extent_prefix(
         &self,
