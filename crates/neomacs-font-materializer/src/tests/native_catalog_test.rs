@@ -232,3 +232,67 @@ fn a_failed_discovery_ahead_leaves_the_first_owner_to_retry() {
         .expect("the owner discovers");
     assert_eq!(serif(&owner), "3");
 }
+
+/// A catalog of COUNT in-memory faces whose data is not a font.
+fn faces(count: usize) -> fontdb::Database {
+    let mut database = fontdb::Database::new();
+    for n in 0..count {
+        database.push_face_info(fontdb::FaceInfo {
+            id: fontdb::ID::dummy(),
+            source: fontdb::Source::Binary(Arc::new(b"not a font".to_vec())),
+            index: 0,
+            families: vec![(format!("Face {n}"), fontdb::Language::English_UnitedStates)],
+            post_script_name: format!("Face-{n}"),
+            style: fontdb::Style::Normal,
+            weight: fontdb::Weight::NORMAL,
+            stretch: fontdb::Stretch::Normal,
+            monospaced: false,
+        });
+    }
+    database
+}
+
+#[test]
+fn a_read_snapshot_answers_the_weight_axis_of_each_of_its_faces() {
+    use cosmic_text::{WeightAxis, WeightAxisLookup};
+    let changes = FontCatalogChangeCounter::new();
+    let snapshots = CatalogSnapshots::new(&changes);
+    let snapshot = snapshots
+        .snapshot(|| Ok::<_, ()>(faces(3)))
+        .expect("discovered");
+
+    snapshot.weight_axes.sweep(&snapshot.database);
+    for face in snapshot.database.faces() {
+        assert_eq!(
+            snapshot.weight_axes.weight_axis(face.id),
+            Some(WeightAxis::Fixed),
+            "{}",
+            face.post_script_name
+        );
+    }
+    assert_eq!(snapshot.weight_axes.weight_axis(fontdb::ID::dummy()), None);
+}
+
+#[test]
+fn a_publication_s_owners_share_one_reading_of_its_weight_axes() {
+    let changes = FontCatalogChangeCounter::new();
+    let snapshots = CatalogSnapshots::new(&changes);
+
+    let first = snapshots
+        .snapshot(|| Ok::<_, ()>(faces(1)))
+        .expect("discovered");
+    let second = snapshots
+        .snapshot(|| Ok::<_, ()>(faces(1)))
+        .expect("shared");
+    assert!(Arc::ptr_eq(&first.database, &second.database));
+    assert!(Arc::ptr_eq(&first.weight_axes, &second.weight_axes));
+
+    changes.mark_changed();
+    let next = snapshots
+        .snapshot(|| Ok::<_, ()>(faces(1)))
+        .expect("rediscovered");
+    assert!(
+        !Arc::ptr_eq(&first.weight_axes, &next.weight_axes),
+        "a new catalog has new face ids, so it reads its own axes"
+    );
+}

@@ -15,6 +15,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::native_catalog::CatalogSnapshot;
 use crate::raster_sources::{SfntFaceRasterSources, classify_sfnt_face, classify_table_directory};
 
 /// Discover one configured system catalog. Linux Fontconfig is authoritative:
@@ -42,15 +43,24 @@ fn discover_system_font_database() -> Result<fontdb::Database, std::convert::Inf
 /// per native change for the whole process (see [`crate::native_catalog`]),
 /// so a consumer that asks again after a change receives the new catalog.
 pub fn shared_system_font_database() -> Arc<fontdb::Database> {
-    let shared = crate::native_catalog::native_catalog().database(discover_system_font_database);
+    shared_system_font_snapshot().database
+}
+
+/// The current publication's snapshot: its catalog and its faces' weight
+/// axes.
+fn shared_system_font_snapshot() -> CatalogSnapshot {
+    let shared = crate::native_catalog::native_catalog().snapshot(discover_system_font_database);
     #[cfg(target_os = "linux")]
     {
-        font_database_from_native_result(shared)
+        shared.unwrap_or_else(|error| CatalogSnapshot {
+            database: font_database_from_native_result(Err(error)),
+            weight_axes: Arc::default(),
+        })
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let Ok(database) = shared;
-        database
+        let Ok(snapshot) = shared;
+        snapshot
     }
 }
 
@@ -84,9 +94,18 @@ fn system_font_database() -> fontdb::Database {
 /// owner (layout, renderer, secondary services) sees the same faces.
 fn system_font_system() -> FontSystem {
     let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
-    let mut database = system_font_database();
+    font_system_over(&shared_system_font_snapshot(), locale)
+}
+
+/// A font system over a copy of SNAPSHOT's catalog that answers weight axes
+/// from the same snapshot. The copy keeps every face id, and the generic
+/// family names change no face, so the axes describe the copy's faces.
+pub(crate) fn font_system_over(snapshot: &CatalogSnapshot, locale: String) -> FontSystem {
+    let mut database = fontdb::Database::clone(&snapshot.database);
     platform_generic_families().apply(&mut database);
-    FontSystem::new_with_locale_and_db(locale, database)
+    let mut system = FontSystem::new_with_locale_and_db(locale, database);
+    system.set_weight_axis_lookup(Arc::clone(&snapshot.weight_axes) as _);
+    system
 }
 
 /// Generic family names a font system resolves `Family::Monospace` and its

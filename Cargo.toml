@@ -600,7 +600,10 @@ sctk-adwaita = { git = "https://github.com/neomacs-deps/sctk-adwaita", rev = "2c
 wgpu-hal = { git = "https://github.com/neomacs-deps/wgpu", rev = "2bee14621e8ed55eb96bd44ffbe1bbe8ba1ea0c4" }
 # `neomacs` branch (based on neomacs-variable-weight-match).
 # Scoped font-cache insertion is maintained in the cosmic-text fork.
-cosmic-text = { git = "https://github.com/neomacs-deps/cosmic-text", rev = "5951ae9b0a4c794e594c56f596ba04e5f57416a1" }
+# `WeightAxis` and `FontSystem::set_weight_axis_lookup` let the native
+# catalog answer every face's `wght` axis, read once per publication, so weight
+# matching does not open each font file once per font system.
+cosmic-text = { git = "https://github.com/neomacs-deps/cosmic-text", rev = "4d03b839bfbaf87c1a8426059b17208826c88b7f" }
 # `neomacs` branch (bundled zlib/libpng build fixes on Windows).
 freetype-sys = { git = "https://github.com/neomacs-deps/freetype-sys", rev = "a4eb0a7cf08d9b503bda7d7261c97f8973d34bf1" }
 # `neomacs` branch (based on the 0.5.15 release revision, 31d81fed).
