@@ -34,8 +34,9 @@ fn harness_stays_an_engine_after_the_scenario_split() {
     );
     for (relative, ceiling) in [
         ("src/harness/capture.rs", 320),
-        ("src/harness/dispatch.rs", 700),
+        ("src/harness/dispatch.rs", 420),
         ("src/harness/launcher.rs", 350),
+        ("src/harness/prepared.rs", 400),
         ("src/harness/provenance.rs", 360),
         ("src/comparison.rs", 100),
         ("src/comparison/model.rs", 720),

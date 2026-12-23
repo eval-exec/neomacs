@@ -207,7 +207,7 @@
                          (symbol-function 'neomacs-perf-audit--combining-loop))))
          (elapsed-us 0) (wall-us 0) (completed 0)
          (gc0 0) (gc1 0) (gct0 0) (gct1 0) (reuse 0)
-         (status "error") (error-message nil) (exit-code 2))
+         (status "error") (error-message nil))
     (condition-case err
         (progn
           (unless (and (> iterations 0) compiled)
@@ -229,8 +229,7 @@
                   gct0 (nth 5 result)
                   gct1 (nth 6 result)
                   reuse (nth 7 result)
-                  status "ok"
-                  exit-code 0)))
+                  status "ok")))
       (error (setq error-message (error-message-string err))))
     (neomacs-perf-audit--close-profile-gate)
     (with-temp-file (getenv "NEOMACS_PERF_RESULT")
@@ -250,7 +249,10 @@
           (error . ,error-message))
         :false-object :json-false :null-object nil)))
     (write-region "done\n" nil (getenv "SENTINEL") nil 'silent)
-    (kill-emacs exit-code)))
+    ;; Structured workload errors are reported via scenario-result.json and
+    ;; validated by the Rust harness; exit 0 once both files are written so
+    ;; the harness does not discard the structured error as an infra failure.
+    (kill-emacs 0)))
 
 (if noninteractive
     (neomacs-perf-audit--run)

@@ -9,6 +9,7 @@ use std::path::Path;
 use neomacs_melpa_test_support::MelpaSandbox;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::AuditHotPathScenario;
 use crate::harness::{
     CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName,
     PreparedScenario, PreparedWorkload, RunRequest, SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId,
@@ -52,7 +53,7 @@ pub(crate) fn prepare(
         editor,
         host: collect_host_provenance(request.machine_policy()),
         workload_source,
-        workload_source_sha256: sha256_file(&fixture_source)?,
+        workload_source_sha256: sha256_file(&fixture)?,
         file_buffer_count: FILE_BUFFER_COUNT,
         ascii_line_bytes: ASCII_LINE_BYTES,
         environment_policy: "closed-v1",
@@ -163,6 +164,7 @@ impl TryFrom<AuditHotPathResultWire> for AuditHotPathResult {
 
 pub(crate) fn validate(
     request: &RunRequest,
+    scenario: AuditHotPathScenario,
     result: &AuditHotPathResult,
 ) -> Vec<CorrectnessMismatch> {
     let r = &result.wire;
@@ -173,7 +175,12 @@ pub(crate) fn validate(
         SCENARIO_RESULT_SCHEMA_VERSION,
         r.schema_version,
     );
-    mismatch(&mut mismatches, "scenario-id", request.scenario, r.scenario);
+    mismatch(
+        &mut mismatches,
+        "scenario-id",
+        scenario.scenario_id(),
+        r.scenario,
+    );
     mismatch(
         &mut mismatches,
         "scenario-outcome",
@@ -210,12 +217,20 @@ pub(crate) fn validate(
         true,
         r.bytecode_compiled,
     );
-    if r.eq_reuse_count >= r.iterations {
-        mismatches.push(CorrectnessMismatch {
-            invariant: "eq-reuse-count".to_string(),
-            expected: format!("< {}", r.iterations),
-            actual: r.eq_reuse_count.to_string(),
-        });
+    match scenario {
+        AuditHotPathScenario::GetFileBufferManyBuffers
+        | AuditHotPathScenario::FindCompositionLongAsciiLine => {
+            mismatch(&mut mismatches, "eq-reuse-count", 0, r.eq_reuse_count);
+        }
+        AuditHotPathScenario::FindCompositionCombiningRepeat => {
+            if r.eq_reuse_count >= r.iterations {
+                mismatches.push(CorrectnessMismatch {
+                    invariant: "eq-reuse-count".to_string(),
+                    expected: format!("< {}", r.iterations),
+                    actual: r.eq_reuse_count.to_string(),
+                });
+            }
+        }
     }
     crate::harness::require_positive_phase(&mut mismatches, "elapsed-cpu-time", r.elapsed_us);
     crate::harness::require_positive_phase(&mut mismatches, "elapsed-wall-time", r.elapsed_wall_us);

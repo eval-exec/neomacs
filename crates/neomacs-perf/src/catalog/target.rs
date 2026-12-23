@@ -34,7 +34,6 @@ pub(crate) enum AuditHotPathScenario {
     FindCompositionCombiningRepeat,
 }
 
-#[cfg(test)]
 impl AuditHotPathScenario {
     pub(crate) const fn scenario_id(self) -> ScenarioId {
         match self {
