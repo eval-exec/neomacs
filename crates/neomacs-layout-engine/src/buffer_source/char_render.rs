@@ -204,6 +204,11 @@ pub(crate) fn render_source_char_and_apply<
                 state.row_carryover.word_wrap,
                 &mut state.progress.reborrow(),
             );
+            let consumed_end =
+                source_end_charpos.unwrap_or_else(|| source_step_char.start_charpos() + 1);
+            state
+                .source_render
+                .advance_current_row_source_end(consumed_end.max(0) as usize);
             if let Some(end_byte_idx) = source_end_byte_idx {
                 state.progress.set_byte_idx(end_byte_idx);
             }
@@ -361,6 +366,10 @@ pub(crate) fn render_source_char_and_apply<
     if let Some(end_charpos) = source_end_charpos {
         state.progress.max_charpos(end_charpos);
     }
+    let consumed_end = source_end_charpos.unwrap_or_else(|| source_step_char.start_charpos() + 1);
+    state
+        .source_render
+        .advance_current_row_source_end(consumed_end.max(0) as usize);
     if let Some(end_byte_idx) = source_end_byte_idx {
         state.progress.set_byte_idx(end_byte_idx);
     }
@@ -765,6 +774,11 @@ fn render_display_table_vector_and_apply<
                 if let Some(end_charpos) = source_end_charpos {
                     state.progress.max_charpos(end_charpos);
                 }
+                let consumed_end =
+                    source_end_charpos.unwrap_or_else(|| source_step_char.start_charpos() + 1);
+                state
+                    .source_render
+                    .advance_current_row_source_end(consumed_end.max(0) as usize);
                 if let Some(end_byte_idx) = source_end_byte_idx {
                     state.progress.set_byte_idx(end_byte_idx);
                 }

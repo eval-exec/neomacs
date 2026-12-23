@@ -551,3 +551,278 @@ fn display_line_numbers_narrow_window_min_width_unbounded_text_extent_matches_ca
         cold_snap.line_number_pixel_width
     );
 }
+
+#[test]
+fn issue_1312_forward_scroll_replay_with_hidden_cr_and_relative_line_numbers_matches_cold() {
+    // Reproduces #1312: CRLF lines with `?\r` mapped to an empty display-table
+    // vector `[]` (common "hide ^M" config) + `display-line-numbers = 'relative`.
+    // Moving point to line 20 and running `z t` (setting `window-start` to line
+    // 20) triggers forward `scroll_replay`. If the last retained row's
+    // `end_charpos` stopped at `\r` instead of `\n`, the tail walk resumes on
+    // line 37's `\n` and emits a phantom blank row with a repeated relative line
+    // number.
+    let mut text = String::new();
+    let mut line_starts = Vec::new();
+    let mut pos = 1usize;
+    for i in 1..=90 {
+        line_starts.push(pos);
+        let line = format!("    {{&RES_BUF_EQ_{i:02}, &RES_LEN_EQ_{i:02}}}, //line_{i}\r\n");
+        pos += line.chars().count();
+        text.push_str(&line);
+    }
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 900, 520);
+    realize_test_gui_frame(&mut eval, frame_id);
+    eval.eval_str(&format!(
+        "(progn \
+           (make-local-variable 'display-line-numbers) \
+           (setq display-line-numbers 'relative) \
+           (setq buffer-display-table (make-char-table 'display-table)) \
+           (aset buffer-display-table ?\\r []) \
+           (set-window-start (selected-window) {}) \
+           (goto-char {}))",
+        line_starts[0], line_starts[19]
+    ))
+    .expect("setup #1312 buffer");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Simulate Evil `z t`: move window-start to line 20 while point stays on line 20.
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {})",
+        line_starts[19]
+    ))
+    .expect("z t window-start");
+    warm.layout_frame_rust(&mut eval, frame_id);
+    let stats = warm.last_layout_stats();
+    assert_eq!(
+        stats.scroll_windows, 1,
+        "forward scroll with hidden \\r must still hit scroll_replay once row.end_charpos tracks \\n"
+    );
+    let warm_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("warm snapshot")
+        .clone();
+
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    cold.layout_frame_rust(&mut eval, frame_id);
+    let cold_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("cold snapshot")
+        .clone();
+
+    assert_eq!(
+        warm_snap.rows, cold_snap.rows,
+        "forward scroll_replay with hidden \\r must match cold layout without any phantom blank row"
+    );
+}
+
+#[test]
+fn issue_1312_forward_scroll_replay_with_hidden_cr_in_tty_matches_cold() {
+    let mut crlf_text = String::new();
+    let mut crlf_starts = Vec::new();
+    let mut pos = 1usize;
+    for i in 1..=90 {
+        crlf_starts.push(pos);
+        let line = format!("    {{&RES_BUF_EQ_{i:02}}}, //line_{i}\r\n");
+        pos += line.chars().count();
+        crlf_text.push_str(&line);
+    }
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&crlf_text, 800, 480);
+    assert!(
+        eval.frame_manager()
+            .get(frame_id)
+            .expect("tty frame")
+            .effective_window_system()
+            .is_none(),
+        "test must exercise non-GUI (TTY) layout"
+    );
+    eval.eval_str(&format!(
+        "(progn \
+           (make-local-variable 'display-line-numbers) \
+           (setq display-line-numbers 'relative) \
+           (setq buffer-display-table (make-char-table 'display-table)) \
+           (aset buffer-display-table ?\\r []) \
+           (set-window-start (selected-window) {}) \
+           (goto-char {}))",
+        crlf_starts[0], crlf_starts[10]
+    ))
+    .expect("setup tty #1312 buffer");
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {})",
+        crlf_starts[10]
+    ))
+    .expect("tty z t");
+    warm.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        warm.last_layout_stats().scroll_windows,
+        1,
+        "TTY forward scroll with hidden \\r must hit scroll_replay"
+    );
+    let warm_tty = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("warm tty snapshot")
+        .clone();
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    cold.layout_frame_rust(&mut eval, frame_id);
+    let cold_tty = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("cold tty snapshot")
+        .clone();
+    assert_eq!(
+        warm_tty.rows, cold_tty.rows,
+        "TTY forward scroll_replay with hidden \\r must match cold layout"
+    );
+}
+
+#[test]
+fn issue_1312_forward_scroll_after_right_truncated_bottom_row_fails_closed_and_matches_cold() {
+    let mut long_text = String::new();
+    let mut long_starts = Vec::new();
+    let mut pos = 1usize;
+    for i in 1..=80 {
+        long_starts.push(pos);
+        let line = format!(
+            "line-{i:02}-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ-tail\n"
+        );
+        pos += line.chars().count();
+        long_text.push_str(&line);
+    }
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&long_text, 260, 320);
+    realize_test_gui_frame(&mut eval, frame_id);
+    eval.eval_str(&format!(
+        "(progn \
+           (make-local-variable 'truncate-lines) \
+           (setq truncate-lines t) \
+           (set-window-start (selected-window) {}) \
+           (goto-char {}))",
+        long_starts[0], long_starts[8]
+    ))
+    .expect("setup truncated buffer");
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+    let initial_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("initial truncated snapshot")
+        .clone();
+    let last_body_row = initial_snap
+        .rows
+        .iter()
+        .rev()
+        .find(|row| row.start_buffer_pos.is_some())
+        .expect("last body row");
+    assert!(
+        last_body_row.truncated_end_buffer_pos.is_some(),
+        "test fixture must actually have a right-truncated bottom body row"
+    );
+
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {})",
+        long_starts[8]
+    ))
+    .expect("forward scroll truncated");
+    warm.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        warm.last_layout_stats().scroll_windows,
+        0,
+        "forward scroll exposing tail after a right-truncated bottom row must fail closed"
+    );
+    let warm_trunc = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("warm truncated snapshot")
+        .clone();
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    cold.layout_frame_rust(&mut eval, frame_id);
+    let cold_trunc = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("cold truncated snapshot")
+        .clone();
+    assert_eq!(
+        warm_trunc.rows, cold_trunc.rows,
+        "forward scroll after right-truncated bottom row must match cold layout"
+    );
+}
+
+#[test]
+fn issue_1312_forward_scroll_after_trailing_empty_display_span_matches_cold() {
+    let mut disp_text = String::new();
+    let mut disp_starts = Vec::new();
+    let mut pos = 1usize;
+    for i in 1..=80 {
+        disp_starts.push(pos);
+        let line = format!("row-{i:02} bodyXYZ\n");
+        pos += line.chars().count();
+        disp_text.push_str(&line);
+    }
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&disp_text, 600, 320);
+    realize_test_gui_frame(&mut eval, frame_id);
+    // Hide "XYZ" right before '\n' on every line via `'display ""`.
+    let mut prop_expr = String::from("(progn ");
+    for i in 0..disp_starts.len() {
+        let eol = if i + 1 < disp_starts.len() {
+            disp_starts[i + 1] - 1
+        } else {
+            pos - 1
+        };
+        prop_expr.push_str(&format!(
+            "(put-text-property {} {} 'display \"\") ",
+            eol - 3,
+            eol
+        ));
+    }
+    prop_expr.push_str(&format!(
+        "(set-window-start (selected-window) {}) (goto-char {}))",
+        disp_starts[0], disp_starts[8]
+    ));
+    eval.eval_str(&prop_expr)
+        .expect("setup empty display span buffer");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {})",
+        disp_starts[8]
+    ))
+    .expect("forward scroll empty display");
+    warm.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        warm.last_layout_stats().scroll_windows,
+        1,
+        "forward scroll after trailing empty 'display \"\" must hit scroll_replay cleanly"
+    );
+    let warm_disp = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("warm empty display snapshot")
+        .clone();
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    cold.layout_frame_rust(&mut eval, frame_id);
+    let cold_disp = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("cold empty display snapshot")
+        .clone();
+    assert_eq!(
+        warm_disp.rows, cold_disp.rows,
+        "forward scroll after trailing empty display span must match cold layout"
+    );
+}

@@ -3109,6 +3109,15 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
         let line_break_transition = DisplayRowLineBreakTransitionPlan::line_break();
         if self.string_newline_row_end {
             source_render.mark_text_row_ends_in_newline_from_string();
+        } else {
+            // A real buffer newline closes the row at its own 0-based charpos
+            // (`next_buffer_row_start() == end_charpos + 1`, one before GNU's
+            // post-advance `row->end = it->current` at `src/xdisp.c:26736`),
+            // even when trailing zero-width items (such as an empty
+            // display-table vector `[]` for `\r`, zero-width glyphless chars,
+            // or empty `'display ""` spans) emitted no buffer-sourced glyph.
+            source_render
+                .advance_current_row_source_end(self.source_char.start_charpos().max(0) as usize);
         }
         let next_row_start = self.next_row_start_charpos.unwrap_or(synced_charpos);
         let row_transition = DisplayRowTextWindowEmitContext::from_source_render(

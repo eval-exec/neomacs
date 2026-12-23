@@ -5374,13 +5374,19 @@ impl LayoutEngine {
                         })
                 {
                     let reused = scroll.as_ref().map_or(0, |replay| replay.reused_rows.len());
-                    if let Some((replay, faces, sources)) = self.prepared_viewports.scroll_replay(
-                        frame_id,
-                        DisplayWindowId::new(params.window_id),
-                        key,
-                        reused,
-                        params.force_start,
-                    ) {
+                    let live_buffer = evaluator
+                        .buffer_manager()
+                        .get(neovm_core::buffer::BufferId(params.buffer_id));
+                    if let Some((replay, faces, sources)) =
+                        self.prepared_viewports.scroll_replay_with_buffer(
+                            frame_id,
+                            DisplayWindowId::new(params.window_id),
+                            key,
+                            reused,
+                            params.force_start,
+                            live_buffer,
+                        )
+                    {
                         if let Some(sources) = sources {
                             lisp_ledger
                                 .replay_sources
@@ -9772,28 +9778,31 @@ impl LayoutEngine {
         // `chrome` at `None` is that decision. (GNU agrees from the other side —
         // its scroll commands all call `wset_update_mode_line`, window.c:6279,
         // 6418, 6603, 6864.)
-        let mut replay = prev.scroll_replay(curr_key).or_else(|| {
-            use crate::incremental_layout::edit_sync::{self, EditSyncMode};
-            if !self.allow_below_reuse
-                || edit_sync::edit_sync_mode() != EditSyncMode::Sync
-                || !edit_sync::sync_layout_conditions(curr_key, params.scroll_margin)
-            {
-                return None;
-            }
-            let _buffer = evaluator
-                .buffer_manager()
-                .get(neovm_core::buffer::BufferId(params.buffer_id))?;
-            if !crate::incremental_layout::face_overlay_aliases_supported(
-                crate::neovm_bridge::visible_display_value(
-                    evaluator,
-                    neovm_core::buffer::BufferId(params.buffer_id),
-                    crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id(),
-                ),
-            ) {
-                return None;
-            }
-            prev.face_overlay_scroll_replay(curr_key)
-        })?;
+        let live_buffer = evaluator
+            .buffer_manager()
+            .get(neovm_core::buffer::BufferId(params.buffer_id));
+        let mut replay = prev
+            .scroll_replay_with_buffer(curr_key, live_buffer)
+            .or_else(|| {
+                use crate::incremental_layout::edit_sync::{self, EditSyncMode};
+                if !self.allow_below_reuse
+                    || edit_sync::edit_sync_mode() != EditSyncMode::Sync
+                    || !edit_sync::sync_layout_conditions(curr_key, params.scroll_margin)
+                {
+                    return None;
+                }
+                let _buffer = live_buffer?;
+                if !crate::incremental_layout::face_overlay_aliases_supported(
+                    crate::neovm_bridge::visible_display_value(
+                        evaluator,
+                        neovm_core::buffer::BufferId(params.buffer_id),
+                        crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id(),
+                    ),
+                ) {
+                    return None;
+                }
+                prev.face_overlay_scroll_replay_with_buffer(curr_key, live_buffer)
+            })?;
         // P3.5 E2: the scrolled chrome is evaluated; it may still render the
         // string it showed (the `%p` of a long buffer rarely moves).
         if crate::incremental_layout::chrome_memo::chrome_memo_mode().enabled() {
