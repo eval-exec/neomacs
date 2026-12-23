@@ -1059,3 +1059,146 @@ fn unchanged_header_probe_marks_pending_extent_resolved() {
         "an unchanged header probe must not count as a slot move"
     );
 }
+
+#[test]
+fn sync_resolve_accounts_emacs_cache_bytes_synchronously_before_gpu_ready() {
+    use neomacs_display_protocol::ImageCacheUsage;
+    use neomacs_display_runtime::render_thread::ImageUsageReconciliation;
+
+    // 4x4 XPM with one transparent pixel ("None") -> RGBA (4*4*4 = 64) +
+    // Cairo A8 clipping mask (stride align4(4)=4, 4*4 = 16) = 80 bytes.
+    let xpm_with_mask = concat!(
+        "/* XPM */\n",
+        "static char *icon[] = {\n",
+        "\"4 4 2 1\",\n",
+        "\"  c None\",\n",
+        "\"# c #ff0000\",\n",
+        "\" ## \",\n",
+        "\"####\",\n",
+        "\"####\",\n",
+        "\" ## \",\n",
+        "};\n",
+    );
+    let xpm_opaque = concat!(
+        "/* XPM */\n",
+        "static char *opaque[] = {\n",
+        "\"4 4 1 1\",\n",
+        "\"# c #00ff00\",\n",
+        "\"####\",\n",
+        "\"####\",\n",
+        "\"####\",\n",
+        "\"####\",\n",
+        "};\n",
+    );
+
+    let make_xpm_request = |tag: &str, data: &str| {
+        let spec = Value::list(vec![
+            Value::symbol("image"),
+            Value::keyword(":type"),
+            Value::symbol("xpm"),
+            Value::keyword(":data"),
+            Value::string(tag),
+        ]);
+        let items = list_to_vec(&spec).expect("test image spec is a list");
+        ImageResolveRequest {
+            font: neomacs_display_protocol::ImageFontContext::Standalone,
+            spec: ImageSpecIdentity::from_lisp_spec(&spec).expect("test image spec"),
+            identity: image_load_identity(&spec, &items),
+            source: ImageResolveSource::Data(
+                neovm_core::emacs_core::image_catalog::ImageDataSource::Isolated(
+                    neovm_core::emacs_core::image_catalog::EncodedBytes::copy_of(data.as_bytes()),
+                ),
+            ),
+            size: ImageSizeSpec::default(),
+            rotation: Default::default(),
+            colors: ImageColorContext::default(),
+            color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
+            mask: Default::default(),
+            animation: ImageAnimationPolicy::disabled(),
+            frame: Default::default(),
+            realization: Default::default(),
+            failed_extent: Default::default(),
+        }
+    };
+
+    let _ctx = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let (cmd_tx, _cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
+    let metadata = Arc::new(ImageRenderState::default());
+    // Renderer stays in RendererPhase::NotStarted throughout the first half,
+    // matching early startup while GPU discovery / pipeline compilation runs.
+    let catalog = test_catalog(cmd_tx, None, Arc::clone(&metadata), None);
+    let req_masked = make_xpm_request("sync-cache-masked", xpm_with_mask);
+    let req_opaque = make_xpm_request("sync-cache-opaque", xpm_opaque);
+
+    assert_eq!(catalog.cached_size_bytes(), 0);
+
+    // First synchronous query immediately reports exact GNU Cairo bytes (RGBA + A8 mask).
+    let load_masked = match catalog.resolve_sync(req_masked.clone(), ImageSizeLimit::UNLIMITED) {
+        ImageSyncResolution::Ready(ready) => ready.load,
+        other => panic!("expected Ready resolution for masked XPM, got {other:?}"),
+    };
+    assert_eq!(catalog.cached_size_bytes(), 80);
+
+    // Repeating synchronous query before GPU upload must not double-count.
+    assert!(matches!(
+        catalog.resolve_sync(req_masked.clone(), ImageSizeLimit::UNLIMITED),
+        ImageSyncResolution::Ready(_)
+    ));
+    assert_eq!(catalog.cached_size_bytes(), 80);
+
+    // Second image adds its exact RGBA-only footprint (4*4*4 = 64).
+    let load_opaque = match catalog.resolve_sync(req_opaque.clone(), ImageSizeLimit::UNLIMITED) {
+        ImageSyncResolution::Ready(ready) => ready.load,
+        other => panic!("expected Ready resolution for opaque XPM, got {other:?}"),
+    };
+    assert_eq!(catalog.cached_size_bytes(), 144);
+
+    // Per-spec invalidation before GPU ready immediately subtracts its pending bytes.
+    assert_eq!(
+        catalog.invalidate(ImageInvalidation::Spec {
+            spec: req_masked.spec.clone(),
+        }),
+        ImageInvalidationResult::Changed
+    );
+    assert_eq!(catalog.cached_size_bytes(), 64);
+
+    // Whole-cache clear before GPU ready immediately drops remaining pending bytes to 0.
+    let _ = catalog.invalidate(ImageInvalidation::All {
+        cleared_after_presentation: 0,
+    });
+    assert_eq!(catalog.cached_size_bytes(), 0);
+
+    // A post-clear synchronous decode before GPU ready must clear the post-clear
+    // zero latch and immediately report the newly decoded image's bytes.
+    let reloaded_masked = match catalog.resolve_sync(req_masked.clone(), ImageSizeLimit::UNLIMITED)
+    {
+        ImageSyncResolution::Ready(ready) => ready.load,
+        other => panic!("expected Ready resolution after clear, got {other:?}"),
+    };
+    assert_ne!(reloaded_masked.image(), load_masked.image());
+    assert_eq!(catalog.cached_size_bytes(), 80);
+
+    // Simulated renderer GPU upload handoff keeps the exact total without dip or double-count.
+    let mut reconciliation = ImageUsageReconciliation::default();
+    reconciliation.record_settled(reloaded_masked);
+    metadata.publish_cache_usage_reconciled(ImageCacheUsage::new(80, 0), &reconciliation);
+    assert_eq!(catalog.cached_size_bytes(), 80);
+
+    // Sequence retirement before GPU upload clears pending bytes for matching
+    // pending entries so animation invalidation cannot leak pending bytes.
+    let reloaded_opaque = match catalog.resolve_sync(req_opaque.clone(), ImageSizeLimit::UNLIMITED)
+    {
+        ImageSyncResolution::Ready(ready) => ready.load,
+        other => panic!("expected Ready resolution for reloaded opaque XPM, got {other:?}"),
+    };
+    assert_ne!(reloaded_opaque.image(), load_opaque.image());
+    assert_eq!(catalog.cached_size_bytes(), 144);
+    assert_eq!(
+        catalog.invalidate_animation(ImageAnimationInvalidation::Source(
+            req_opaque.source.clone()
+        )),
+        ImageInvalidationResult::Changed
+    );
+    assert_eq!(catalog.cached_size_bytes(), 80);
+}

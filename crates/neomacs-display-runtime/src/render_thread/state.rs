@@ -12,11 +12,14 @@ pub use crate::thread_comm::MonitorInfo;
 use crate::thread_comm::{FrameShaderAvailability, RenderComms};
 pub(super) use neomacs_display_protocol::PointerAppearancePhase;
 use neomacs_display_protocol::{
-    EffectsConfig, FrameGlyphBuffer, FrameRect, ImageCacheUsage, ImageId, ImageLoadToken,
-    InteractionId, PointerAppearanceId, PointerAppearanceSelection, PresentationId,
+    EffectsConfig, FrameGlyphBuffer, FrameRect, ImageCacheUsage, ImageId, ImageLoadAttempt,
+    ImageLoadToken, InteractionId, PointerAppearanceId, PointerAppearanceSelection, PresentationId,
     PresentedResizeAxis, TransitionPolicy, VisualConfig,
 };
-use neomacs_renderer_wgpu::{RowRange, WgpuRenderer};
+use neomacs_renderer_wgpu::{
+    ImageAdmissionTicket, ImageReconciliationEvent, ImageUsageReconciliation, RowRange,
+    WgpuRenderer,
+};
 use neovm_core::emacs_core::image_catalog::ResolvedImageMetadata;
 
 use super::cursor::CursorState;
@@ -108,6 +111,179 @@ impl Drop for ImageTerminalPublication<'_> {
     }
 }
 
+/// One CPU-decoded Emacs image whose exact GNU cache byte contribution has
+/// been observed synchronously by the evaluator before the renderer publishes
+/// GPU residency covering the same load attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingGpuUploadBytes {
+    load: ImageLoadToken,
+    admission: ImageAdmissionTicket,
+    emacs_bytes: u64,
+}
+
+/// Coherent cross-thread accounting for Emacs's `(image-cache-size)`.
+///
+/// The renderer publishes GPU-resident texture and decoded animation-sequence
+/// bytes (`published_usage`), while synchronous Lisp metadata queries
+/// (`image-size`, `image-mask-p`, `image-metadata`) may observe CPU-decoded
+/// pixels before the renderer wakes up to upload them — or while GPU startup
+/// and pipeline compilation are still running.
+///
+/// Holding `published_usage`, `pending_gpu_upload`, `band_allocated`,
+/// `settled_attempts`, and `cleared_through` under one lock makes the
+/// CPU-decoded -> GPU-resident handoff atomic:
+/// - No zero dip between CPU decode completion and GPU upload (including
+///   clipping-masked banded decodes).
+/// - No double counting regardless of whether the evaluator or the renderer
+///   reaches this state first.
+/// - No pre-clear bytes surviving a whole-cache clear, while post-clear
+///   decodes (`admission > cleared_through`) remain accounted.
+#[derive(Default)]
+struct ImageCacheAccounting {
+    published_usage: ImageCacheUsage,
+    pending_gpu_upload: HashMap<ImageId, PendingGpuUploadBytes>,
+    band_allocated: HashMap<ImageId, (ImageLoadAttempt, u64)>,
+    settled_attempts: HashMap<ImageId, ImageLoadAttempt>,
+    cleared_through: ImageAdmissionTicket,
+}
+
+impl ImageCacheAccounting {
+    fn total_bytes(&self) -> u64 {
+        let pending_bytes = self
+            .pending_gpu_upload
+            .iter()
+            .fold(0u64, |acc, (image, entry)| {
+                let already_banded = self
+                    .band_allocated
+                    .get(image)
+                    .filter(|(attempt, _)| *attempt == entry.load.attempt())
+                    .map_or(0, |(_, rgba_bytes)| *rgba_bytes);
+                acc.saturating_add(entry.emacs_bytes.saturating_sub(already_banded))
+            });
+        self.published_usage
+            .total_bytes()
+            .saturating_add(pending_bytes)
+    }
+
+    fn record_decoded_pending_upload(
+        &mut self,
+        load: ImageLoadToken,
+        admission: ImageAdmissionTicket,
+        emacs_bytes: u64,
+    ) -> bool {
+        if admission <= self.cleared_through {
+            return false;
+        }
+        if self
+            .settled_attempts
+            .get(&load.image())
+            .is_some_and(|settled| load.attempt() <= *settled)
+        {
+            return false;
+        }
+        if self
+            .pending_gpu_upload
+            .get(&load.image())
+            .is_some_and(|existing| load.attempt() <= existing.load.attempt())
+        {
+            return false;
+        }
+        self.pending_gpu_upload.insert(
+            load.image(),
+            PendingGpuUploadBytes {
+                load,
+                admission,
+                emacs_bytes,
+            },
+        );
+        true
+    }
+
+    fn retire_pending_upload(&mut self, image: ImageId) -> bool {
+        let removed_pending = self.pending_gpu_upload.remove(&image).is_some();
+        let removed_band = self.band_allocated.remove(&image).is_some();
+        removed_pending || removed_band
+    }
+
+    fn clear_pending_uploads_through(&mut self, through: ImageAdmissionTicket) -> bool {
+        self.cleared_through = self.cleared_through.max(through);
+        let before = self.pending_gpu_upload.len();
+        let cutoff = self.cleared_through;
+        self.pending_gpu_upload
+            .retain(|_, pending| pending.admission > cutoff);
+        self.pending_gpu_upload.len() != before
+    }
+
+    fn publish_reconciled(
+        &mut self,
+        usage: ImageCacheUsage,
+        reconciliation: &ImageUsageReconciliation,
+    ) {
+        self.published_usage = usage;
+        if let Some(through) = reconciliation.cleared_through() {
+            self.cleared_through = self.cleared_through.max(through);
+            let cutoff = self.cleared_through;
+            self.pending_gpu_upload
+                .retain(|_, pending| pending.admission > cutoff);
+            // Any load admitted before `cutoff` is already rejected by
+            // `admission <= self.cleared_through`, so clearing both maps keeps
+            // accounting bounded across long sessions while replaying any
+            // post-clear events in this batch below.
+            self.band_allocated.clear();
+            self.settled_attempts.clear();
+        }
+        for &event in reconciliation.events() {
+            match event {
+                ImageReconciliationEvent::BandAllocated { load, rgba_bytes } => {
+                    if self
+                        .settled_attempts
+                        .get(&load.image())
+                        .is_some_and(|settled| load.attempt() <= *settled)
+                    {
+                        continue;
+                    }
+                    self.band_allocated
+                        .entry(load.image())
+                        .and_modify(|existing| {
+                            if load.attempt() >= existing.0 {
+                                *existing = (load.attempt(), rgba_bytes);
+                            }
+                        })
+                        .or_insert((load.attempt(), rgba_bytes));
+                }
+                ImageReconciliationEvent::Terminal(load) => {
+                    self.settled_attempts
+                        .entry(load.image())
+                        .and_modify(|existing| {
+                            if load.attempt() > *existing {
+                                *existing = load.attempt();
+                            }
+                        })
+                        .or_insert(load.attempt());
+                    if self
+                        .band_allocated
+                        .get(&load.image())
+                        .is_some_and(|(attempt, _)| *attempt <= load.attempt())
+                    {
+                        self.band_allocated.remove(&load.image());
+                    }
+                    if self
+                        .pending_gpu_upload
+                        .get(&load.image())
+                        .is_some_and(|pending| pending.load.attempt() <= load.attempt())
+                    {
+                        self.pending_gpu_upload.remove(&load.image());
+                    }
+                }
+                ImageReconciliationEvent::RetiredUnadmitted(image) => {
+                    self.pending_gpu_upload.remove(&image);
+                    self.band_allocated.remove(&image);
+                }
+            }
+        }
+    }
+}
+
 /// Cross-thread image facts published by the renderer and read by Elisp.
 ///
 /// Terminal decode results need a condition variable for bounded synchronous
@@ -119,6 +295,7 @@ impl Drop for ImageTerminalPublication<'_> {
 pub struct ImageRenderState {
     terminals: Mutex<HashMap<ImageLoadToken, ImageDecodeTerminal>>,
     terminal_changed: Condvar,
+    accounting: Mutex<ImageCacheAccounting>,
     cache_bytes: AtomicU64,
     /// Lifecycle of the renderer that owns the image cache. A synchronous
     /// cache read must know whether there is a renderer that can retain
@@ -194,6 +371,7 @@ impl Default for ImageRenderState {
         Self {
             terminals: Mutex::new(HashMap::new()),
             terminal_changed: Condvar::new(),
+            accounting: Mutex::new(ImageCacheAccounting::default()),
             cache_bytes: AtomicU64::new(0),
             renderer_phase: std::sync::atomic::AtomicU8::new(RendererPhase::NotStarted as u8),
             renderer_phase_lock: Mutex::new(()),
@@ -324,9 +502,77 @@ impl ImageRenderState {
         }
     }
 
+    fn lock_accounting(&self) -> MutexGuard<'_, ImageCacheAccounting> {
+        self.accounting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     pub fn publish_cache_usage(&self, usage: ImageCacheUsage) {
+        let mut accounting = self.lock_accounting();
+        accounting.published_usage = usage;
         self.cache_bytes
-            .store(usage.total_bytes(), Ordering::Release);
+            .store(accounting.total_bytes(), Ordering::Release);
+    }
+
+    /// Clear renderer-owned GPU/band usage when no renderer is installed
+    /// (startup or GPU device loss), preserving any evaluator-pending decodes.
+    pub fn clear_renderer_cache_usage(&self) {
+        let mut accounting = self.lock_accounting();
+        accounting.published_usage = ImageCacheUsage::default();
+        accounting.band_allocated.clear();
+        self.cache_bytes
+            .store(accounting.total_bytes(), Ordering::Release);
+    }
+
+    /// Atomically publish renderer-owned GPU/sequence cache usage and reconcile
+    /// any pending CPU-decoded Emacs images settled, retired, or cleared by the
+    /// renderer since the previous publish.
+    pub fn publish_cache_usage_reconciled(
+        &self,
+        usage: ImageCacheUsage,
+        reconciliation: &ImageUsageReconciliation,
+    ) {
+        let mut accounting = self.lock_accounting();
+        accounting.publish_reconciled(usage, reconciliation);
+        self.cache_bytes
+            .store(accounting.total_bytes(), Ordering::Release);
+    }
+
+    /// Account for a synchronously CPU-decoded Emacs image until the renderer
+    /// publishes GPU residency (or failure/retirement/clear) covering `load`.
+    pub fn record_decoded_pending_upload(
+        &self,
+        load: ImageLoadToken,
+        admission: ImageAdmissionTicket,
+        emacs_bytes: u64,
+    ) {
+        let mut accounting = self.lock_accounting();
+        if accounting.record_decoded_pending_upload(load, admission, emacs_bytes) {
+            self.cache_bytes
+                .store(accounting.total_bytes(), Ordering::Release);
+        }
+    }
+
+    /// Drop any pending CPU-decoded accounting for `image` when it is flushed,
+    /// retired, or re-queued on device loss.
+    pub fn retire_pending_upload(&self, image: ImageId) {
+        let mut accounting = self.lock_accounting();
+        if accounting.retire_pending_upload(image) {
+            self.cache_bytes
+                .store(accounting.total_bytes(), Ordering::Release);
+        }
+    }
+
+    /// Drop all pending CPU-decoded accounting admitted at or before `through`
+    /// for a whole-cache clear, while keeping decodes admitted strictly after
+    /// `through`.
+    pub fn clear_pending_uploads_through(&self, through: ImageAdmissionTicket) {
+        let mut accounting = self.lock_accounting();
+        if accounting.clear_pending_uploads_through(through) {
+            self.cache_bytes
+                .store(accounting.total_bytes(), Ordering::Release);
+        }
     }
 
     #[must_use]

@@ -3154,3 +3154,72 @@ fn fixed_point_reductions_within_the_tap_cap_stay_within_one_level_of_float_lanc
         );
     }
 }
+
+#[test]
+fn reconciliation_events_track_known_retire_unadmitted_retire_and_sequence_retirement() {
+    let decoder = ImageDecoder::new();
+    let client = decoder.client();
+    let seq = ImageSequenceId::new(77).expect("non-zero sequence");
+    let img = ImageId::new(0x4000_0001);
+    let load = ImageLoadToken::new(img, ImageLoadAttempt::new(1).expect("non-zero"));
+    let xpm = concat!(
+        "/* XPM */\n",
+        "static char *i[] = {\n",
+        "\"2 2 2 1\",\n",
+        "\"  c None\",\n",
+        "\"# c #ffffff\",\n",
+        "\" #\",\n",
+        "\"# \",\n",
+        "};\n",
+    );
+
+    client.load_data_with_id(
+        load,
+        EncodedBytes::copy_of(xpm.as_bytes()),
+        ImageSizeSpec::default(),
+        ImageRotation::None,
+        ImageRealization::default(),
+        ImageColorContext::default(),
+        ImageFontContext::Standalone,
+        Default::default(),
+        neomacs_display_protocol::PlatformColorMap::empty_arc(),
+        ImageMaskPolicy::default(),
+        ImageAnimationPolicy::disabled(),
+        ImageFrameIndex::default(),
+        seq,
+        crate::svg::SvgResourceContext::Isolated,
+        ImageLoadIdentity::unspecified(),
+        neomacs_display_protocol::ImageSizeLimit::UNLIMITED,
+    );
+
+    let terminal = client
+        .wait_for_terminal_with_admission(load, std::time::Duration::from_secs(2))
+        .expect("decoded XPM terminal");
+    assert!(terminal.admission.get() >= 1);
+    let metadata = terminal.result.expect("valid XPM metadata");
+    // 2x2 RGBA (16) + Cairo A8 clipping mask (align4(2)=4 * 2 = 8) = 24 bytes.
+    assert_eq!(metadata.emacs_cache_bytes, 24);
+
+    // Retiring the sequence reports the retired load token once so ImageCache
+    // settles pending accounting without repopulating settled_attempts on later clears.
+    let retired = client.retire_sequence(ImageSequenceRetirement::One(seq));
+    assert_eq!(retired, vec![load]);
+    assert!(
+        client
+            .retire_sequence(ImageSequenceRetirement::AllocatedThrough(seq))
+            .is_empty(),
+        "already-retired entries must not be re-reported by subsequent sequence retirements"
+    );
+
+    // Recording known vs unadmitted retirements uses distinct typed variants.
+    let mut rec = ImageUsageReconciliation::default();
+    rec.record_retired(img, Some(load));
+    rec.record_retired(ImageId::new(0x4000_0002), None);
+    assert_eq!(
+        rec.events(),
+        &[
+            ImageReconciliationEvent::Terminal(load),
+            ImageReconciliationEvent::RetiredUnadmitted(ImageId::new(0x4000_0002)),
+        ]
+    );
+}

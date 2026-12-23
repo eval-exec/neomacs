@@ -9,7 +9,7 @@
 use neomacs_display_protocol::ImageFontContext;
 mod decoder;
 use decoder::DecodeOutputSink;
-pub use decoder::{ImageDecodeClient, ImageDecoder};
+pub use decoder::{DecodedTerminal, ImageAdmissionTicket, ImageDecodeClient, ImageDecoder};
 
 use neomacs_display_protocol::image::EncodedBytes;
 use neomacs_display_protocol::image_diagnostic::{
@@ -279,6 +279,12 @@ pub(crate) fn emacs_mask_bytes(raster: ImageRasterExtent, mask: ImageMaskKind) -
     } else {
         0
     }
+}
+
+fn rgba_texture_bytes(raster: ImageRasterExtent) -> usize {
+    (raster.width() as usize)
+        .saturating_mul(raster.height() as usize)
+        .saturating_mul(4)
 }
 
 fn emacs_entry_bytes(
@@ -670,6 +676,18 @@ impl ImageLoadLifecycle {
         self.current.keys().copied()
     }
 
+    fn admitted_tokens(&self) -> impl Iterator<Item = ImageLoadToken> + '_ {
+        self.current
+            .iter()
+            .map(|(&image, phase)| ImageLoadToken::new(image, phase.attempt()))
+    }
+
+    fn current_token(&self, image: ImageId) -> Option<ImageLoadToken> {
+        self.current
+            .get(&image)
+            .map(|phase| ImageLoadToken::new(image, phase.attempt()))
+    }
+
     /// Accept `outcome` if its attempt is still the current one.
     ///
     /// A band and a terminal outcome differ here: a band is progress from a
@@ -726,6 +744,81 @@ impl ImageResidencyLifecycle {
     }
 }
 
+/// One renderer-side image lifecycle transition that reconciles pending
+/// CPU-decoded Emacs cache accounting against published GPU residency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageReconciliationEvent {
+    /// First band of a banded decode allocated its RGBA GPU texture
+    /// (`rgba_bytes` are now reflected in `published_usage`); any clipping-mask
+    /// byte delta remains pending until [`Self::Terminal`].
+    BandAllocated {
+        load: ImageLoadToken,
+        rgba_bytes: u64,
+    },
+    /// The load reached a terminal renderer outcome (full upload, decode
+    /// failure, sequence retirement, per-image retire/flush with a known load
+    /// token, or whole-cache clear).
+    Terminal(ImageLoadToken),
+    /// An image was retired or flushed on the renderer before any load token
+    /// was admitted for it.
+    RetiredUnadmitted(ImageId),
+}
+
+/// Renderer-side image lifecycle facts accumulated since the previous
+/// [`ImageCacheUsage`] publication.
+///
+/// Publishing [`ImageCacheUsage`] together with this reconciliation under one
+/// lock makes the CPU-decoded -> GPU-resident cache-size handoff atomic:
+/// synchronously resolved Emacs images contribute their exact GNU Cairo byte
+/// footprint immediately after CPU decode (even while GPU startup or pipeline
+/// compilation is still running), and never double-count or dip to zero when
+/// their GPU textures upload.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ImageUsageReconciliation {
+    events: Vec<ImageReconciliationEvent>,
+    cleared_through: Option<ImageAdmissionTicket>,
+}
+
+impl ImageUsageReconciliation {
+    pub fn record_band_allocated(&mut self, load: ImageLoadToken, rgba_bytes: u64) {
+        self.events
+            .push(ImageReconciliationEvent::BandAllocated { load, rgba_bytes });
+    }
+
+    pub fn record_settled(&mut self, load: ImageLoadToken) {
+        self.events.push(ImageReconciliationEvent::Terminal(load));
+    }
+
+    pub fn record_retired(&mut self, image: ImageId, current_load: Option<ImageLoadToken>) {
+        match current_load {
+            Some(load) => self.events.push(ImageReconciliationEvent::Terminal(load)),
+            None => self
+                .events
+                .push(ImageReconciliationEvent::RetiredUnadmitted(image)),
+        }
+    }
+
+    pub fn record_clear(
+        &mut self,
+        through: ImageAdmissionTicket,
+        admitted: impl IntoIterator<Item = ImageLoadToken>,
+    ) {
+        self.cleared_through = Some(self.cleared_through.map_or(through, |old| old.max(through)));
+        self.events
+            .extend(admitted.into_iter().map(ImageReconciliationEvent::Terminal));
+    }
+
+    #[must_use]
+    pub fn events(&self) -> &[ImageReconciliationEvent] {
+        &self.events
+    }
+
+    #[must_use]
+    pub const fn cleared_through(&self) -> Option<ImageAdmissionTicket> {
+        self.cleared_through
+    }
+}
+
 /// Facts published with a completed decoded image realization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageMetadata {
@@ -738,6 +831,10 @@ pub struct ImageMetadata {
     pub mask: ImageMaskKind,
     /// Decoder-owned metadata returned by GNU's `image-metadata`.
     pub embedded: ImageEmbeddedMetadata,
+    /// Exact Emacs `(image-cache-size)` byte contribution for this image under
+    /// the pinned `linux-gtk3` (`USE_CAIRO`) accounting model (RGBA pixmap +
+    /// optional A8 clipping mask).
+    pub emacs_cache_bytes: u64,
 }
 
 /// Async image cache
@@ -767,6 +864,9 @@ pub struct ImageCache {
     total_memory: usize,
     /// Subset of `total_memory` owned by Emacs's Lisp-visible image cache.
     emacs_cache_memory: usize,
+    /// Renderer-side image lifecycle events pending atomic reconciliation into
+    /// `ImageRenderState` on the next cache-usage publish.
+    pending_reconciliation: ImageUsageReconciliation,
     /// Monotonic clock stamping `CachedImage::last_access` (LRU order).
     access_clock: Cell<u64>,
 }
@@ -1007,6 +1107,7 @@ impl ImageCache {
             sampler,
             total_memory: 0,
             emacs_cache_memory: 0,
+            pending_reconciliation: ImageUsageReconciliation::default(),
             access_clock: Cell::new(0),
         }
     }
@@ -1867,6 +1968,14 @@ impl ImageCache {
             (u32::from(pixel[0]) << 16) | (u32::from(pixel[1]) << 8) | u32::from(pixel[2])
         });
         let mask = most_frequent(corners, |pixel| u32::from(pixel[3] == 0));
+        let memory_size = rgba_texture_bytes(geometry.raster());
+        let emacs_cache_bytes = u64::try_from(emacs_entry_bytes(
+            ImageAccountingDomain::EmacsCache,
+            memory_size,
+            geometry.raster(),
+            mask_kind,
+        ))
+        .unwrap_or(u64::MAX);
         ImageMetadata {
             layout: geometry.layout(),
             background: (u32::from(background[0]) << 16)
@@ -1875,6 +1984,7 @@ impl ImageCache {
             background_transparent: mask[3] == 0,
             mask: mask_kind,
             embedded,
+            emacs_cache_bytes,
         }
     }
 
@@ -2312,8 +2422,12 @@ impl ImageCache {
         self.allocate_image_id()
     }
 
-    pub fn retire_sequence(&self, retirement: ImageSequenceRetirement) {
-        self.decoder.client.retire_sequence(retirement);
+    pub fn retire_sequence(&mut self, retirement: ImageSequenceRetirement) {
+        for load in self.decoder.client.retire_sequence(retirement) {
+            if self.image_domain(load.image()) == ImageAccountingDomain::EmacsCache {
+                self.pending_reconciliation.record_settled(load);
+            }
+        }
     }
 
     pub(crate) fn memory_usage(&self) -> ImageCacheUsage {
@@ -2329,6 +2443,17 @@ impl ImageCache {
         ImageCacheUsage::new(
             u64::try_from(self.emacs_cache_memory).unwrap_or(u64::MAX),
             u64::try_from(self.decoder.client.sequence_cache.resident_bytes()).unwrap_or(u64::MAX),
+        )
+    }
+
+    /// Snapshot Emacs-visible cache usage together with all renderer lifecycle
+    /// reconciliations accumulated since the previous publish.
+    pub(crate) fn take_emacs_usage_update(
+        &mut self,
+    ) -> (ImageCacheUsage, ImageUsageReconciliation) {
+        (
+            self.emacs_memory_usage(),
+            std::mem::take(&mut self.pending_reconciliation),
         )
     }
 
@@ -2597,7 +2722,7 @@ impl ImageCache {
             });
 
             let raster = ImageRasterExtent::new(width, height);
-            let memory_size = (width * height * 4) as usize;
+            let memory_size = rgba_texture_bytes(raster);
             let domain = ImageAccountingDomain::EmacsCache;
             let emacs_memory_size =
                 emacs_entry_bytes(domain, memory_size, raster, ImageMaskKind::None);
@@ -2680,6 +2805,9 @@ impl ImageCache {
                     // A failed decode keeps no texture: a band may already have
                     // created one, and it holds rows of an image that will never
                     // arrive. Leaving it would draw them forever.
+                    if self.image_domain(load.image()) == ImageAccountingDomain::EmacsCache {
+                        self.pending_reconciliation.record_settled(load);
+                    }
                     self.release(load.image());
                     self.states.insert(
                         load.image(),
@@ -2782,13 +2910,19 @@ impl ImageCache {
         let raster = placement.raster();
         if !self.textures.contains_key(&image) {
             let (texture, view, bind_group) = self.create_image_texture(device, raster);
-            let memory_size = (raster.width() * raster.height() * 4) as usize;
+            let memory_size = rgba_texture_bytes(raster);
             let domain = self.image_domain(image);
             // Bands stream before full decode metadata arrives; `upload_texture`
             // reconciles `emacs_memory_size` with `decoded.metadata.mask`.
             let emacs_memory_size =
                 emacs_entry_bytes(domain, memory_size, raster, ImageMaskKind::None);
             self.add_memory(memory_size, emacs_memory_size);
+            if domain == ImageAccountingDomain::EmacsCache {
+                self.pending_reconciliation.record_band_allocated(
+                    load,
+                    u64::try_from(emacs_memory_size).unwrap_or(u64::MAX),
+                );
+            }
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Registered {
                     media_type: crate::media_budget::MediaType::Image,
@@ -2917,7 +3051,7 @@ impl ImageCache {
                         });
                 }
                 let (texture, view, bind_group) = self.create_image_texture(device, raster);
-                let memory_size = (raster_width * raster_height * 4) as usize;
+                let memory_size = rgba_texture_bytes(raster);
                 let emacs_memory_size =
                     emacs_entry_bytes(domain, memory_size, raster, decoded.metadata.mask);
                 self.add_memory(memory_size, emacs_memory_size);
@@ -2972,6 +3106,9 @@ impl ImageCache {
 
         self.states.insert(image, ImageState::Ready);
         self.pending_dimensions.remove(&image);
+        if domain == ImageAccountingDomain::EmacsCache {
+            self.pending_reconciliation.record_settled(decoded.load);
+        }
 
         tracing::debug!(
             "Uploaded image {} (layout {}x{}, raster {}x{}, {}KB)",
@@ -3004,7 +3141,6 @@ impl ImageCache {
             {
                 self.sub_memory(cached.memory_size, cached.emacs_memory_size);
                 self.states.remove(&id);
-                self.image_domains.remove(&id);
                 self.accounting
                     .push(crate::media_budget::MediaAccounting::Freed {
                         media_type: crate::media_budget::MediaType::Image,
@@ -3073,13 +3209,19 @@ impl ImageCache {
     /// Logically retire an image. Its texture remains drawable until no
     /// accepted or queued presentation references the identity.
     pub fn retire(&mut self, image: ImageId) {
+        let current = self.loads.current_token(image);
+        let is_emacs_cache = self.image_domain(image) == ImageAccountingDomain::EmacsCache;
         self.decoder.client.retire_image(image);
         self.loads.free(image);
+        if is_emacs_cache {
+            self.pending_reconciliation.record_retired(image, current);
+        }
         self.pending_dimensions.remove(&image);
         if self.textures.contains_key(&image) {
             self.residency.request_retirement(image);
             self.states.insert(image, ImageState::Retiring);
         } else {
+            self.image_domains.remove(&image);
             self.states.remove(&image);
         }
     }
@@ -3091,11 +3233,17 @@ impl ImageCache {
     /// state are dropped now instead of waiting for the presentation lifetime
     /// fence; the display realizes the image again on its next lookup.
     pub fn flush(&mut self, image: ImageId) {
+        let current = self.loads.current_token(image);
+        let is_emacs_cache = self.image_domain(image) == ImageAccountingDomain::EmacsCache;
         self.decoder.client.retire_image(image);
         self.loads.free(image);
+        if is_emacs_cache {
+            self.pending_reconciliation.record_retired(image, current);
+        }
         self.pending_dimensions.remove(&image);
         self.residency.cancel_retirement(image);
         self.release(image);
+        self.image_domains.remove(&image);
     }
 
     /// Publish the complete presentation lifetime fence and release every
@@ -3104,6 +3252,7 @@ impl ImageCache {
         self.retained_images = retained;
         for image in self.residency.take_releasable(&self.retained_images) {
             self.release(image);
+            self.image_domains.remove(&image);
         }
     }
 
@@ -3117,7 +3266,6 @@ impl ImageCache {
                 });
         }
         self.states.remove(&image);
-        self.image_domains.remove(&image);
     }
 
     /// Drain budget accounting events accumulated since the last call.
@@ -3151,9 +3299,16 @@ impl ImageCache {
         self.accounting
             .extend(Self::cleared_image_accounting(self.textures.keys()));
         let renderer_admitted: Vec<ImageId> = self.loads.admitted_images().collect();
+        let admitted_emacs_tokens: Vec<ImageLoadToken> = self
+            .loads
+            .admitted_tokens()
+            .filter(|load| self.image_domain(load.image()) == ImageAccountingDomain::EmacsCache)
+            .collect();
         self.decoder
             .client
             .clear_through(through, &renderer_admitted);
+        self.pending_reconciliation
+            .record_clear(ImageAdmissionTicket::new(through), admitted_emacs_tokens);
         self.loads.clear();
         self.residency.clear();
         self.retained_images = RetainedImageSet::default();

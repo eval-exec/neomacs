@@ -85,6 +85,7 @@ fn toolbar_decode_completion_redraws_without_an_evaluator_frame() {
             background_transparent: true,
             mask: ImageMaskKind::Clipping,
             embedded: Default::default(),
+            emacs_cache_bytes: 24 * 24 * 5,
         },
     };
     app.handle_image_event(completion(ImageId::new(999)));
