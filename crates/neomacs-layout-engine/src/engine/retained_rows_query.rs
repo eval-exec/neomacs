@@ -1751,8 +1751,7 @@ impl LayoutEngine {
         let row_delta = first_row_idx
             .checked_add(row_offset)?
             .checked_sub(min_old_row)?;
-        let mut shifted_rows = Vec::with_capacity(slice.len());
-        let mut shifted_body_rows = Vec::with_capacity(slice.len());
+        let mut kept_len = 0usize;
         let mut max_old_row = min_old_row;
         for (offset, row) in slice.iter().enumerate() {
             let shifted_y = row.y.checked_add(dy)?;
@@ -1762,24 +1761,16 @@ impl LayoutEngine {
             if shifted_y.checked_add(row.height)? <= body_top {
                 return None;
             }
-            let new_row = first_row_idx
-                .checked_add(row_offset)?
-                .checked_add(i64::try_from(offset).ok()?)?;
+            row.row.checked_add(row_delta)?;
             max_old_row = row.row;
-            let mut r = (*row).clone();
-            r.row = new_row;
-            r.y = shifted_y;
-            shifted_body_rows.push(neovm_core::window::PresentedBodyRowSnapshot {
-                output_row: new_row,
-                body_row: new_row.checked_sub(first_row_idx)?,
-                body_y: shifted_y.checked_sub(body_top)?,
-            });
-            shifted_rows.push(r);
+            kept_len = offset + 1;
         }
-        if shifted_rows.is_empty() {
+        if kept_len == 0 {
             return None;
         }
-        let last_row = shifted_rows.last()?;
+        let mut last_row = (*slice[kept_len - 1]).clone();
+        last_row.row = last_row.row.checked_add(row_delta)?;
+        last_row.y = last_row.y.checked_add(dy)?;
         let last_glyphs = retained
             .matrix
             .rows
@@ -1788,64 +1779,35 @@ impl LayoutEngine {
             published,
             target,
             window_start,
-            body_rows[start_row_idx].row,
+            min_old_row,
             max_old_row,
             body_bottom,
-            last_row,
+            &last_row,
             last_glyphs,
-            slice.get(shifted_rows.len()).copied(),
+            slice.get(kept_len).copied(),
         )?;
-        let map_row = |old_row: i64| -> Option<i64> {
-            (old_row >= min_old_row && old_row <= max_old_row)
-                .then(|| old_row.checked_add(row_delta))
-                .flatten()
-        };
-        let mut shifted_points = Vec::with_capacity(published.points.len());
-        for pt in &published.points {
-            let Some(new_row) = map_row(pt.row) else {
-                continue;
-            };
-            let mut p = pt.clone();
-            p.row = new_row;
-            p.y = p.y.checked_add(dy)?;
-            shifted_points.push(p);
-        }
-        let shifted_point_rows = match published.point_rows.as_ref() {
-            Some(rows) => {
-                let mut mapped = Vec::with_capacity(rows.rows.len());
-                for row in &rows.rows {
-                    let Some(new_row) = map_row(row.row()) else {
-                        continue;
-                    };
-                    mapped.push(row.try_replaced_placement(
-                        new_row,
-                        row.y().checked_add(dy)?,
-                        0,
-                    )?);
-                }
-                Some(neovm_core::window::DisplayPointRows { rows: mapped })
-            }
-            None => None,
-        };
-        let shifted_display_strings = published.display_strings.filter_map_glyphs(|mut glyph| {
-            glyph.row = map_row(glyph.row)?;
-            Some(glyph)
-        });
-        let query_end = shifted_rows
+        let query_end = slice[..kept_len]
             .iter()
             .rev()
             .find_map(|row| row.end_buffer_pos)
             .unwrap_or(window_start);
-        let mut invisible_entry_starts = published.invisible_entry_starts.clone();
-        invisible_entry_starts.retain(|&pos| pos >= window_start && pos <= query_end);
-        let snapshot = published.project_shifted_body(neovm_core::window::ShiftedBodyProjection {
-            rows: shifted_rows,
-            body_rows: shifted_body_rows,
-            points: shifted_points,
-            point_rows: shifted_point_rows,
-            display_strings: shifted_display_strings,
-            invisible_entry_starts,
-        });
+        let snapshot = published.translate_rows(neovm_core::window::SnapshotRowTranslation {
+            row_range: min_old_row..=max_old_row,
+            row_delta,
+            y_delta: dy,
+            points: neovm_core::window::SnapshotPointTranslation::Translate,
+            body_rows: neovm_core::window::SnapshotBodyRowsTranslation::RebuildFromTranslatedRows {
+                first_row_idx,
+                body_top,
+            },
+            invisible_entries: neovm_core::window::InvisibleEntryFilter::Inclusive {
+                start: window_start,
+                end: query_end,
+            },
+            tail: neovm_core::window::SnapshotTailPreservation::TruncatedOrViewport,
+            layout_freshness: None,
+        })?;
+        debug_assert_eq!(snapshot.rows.len(), kept_len);
         Some(WindowLayoutQuery::new(query_end, Some(snapshot)))
     }
 }

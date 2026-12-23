@@ -3031,43 +3031,257 @@ fn published_gui_text_extent_reuses_with_face_remapping_and_disjoint_eob_overlay
 }
 
 #[test]
-fn project_shifted_body_preserves_window_metadata_and_test_policy() {
-    let base = neovm_core::window::WindowDisplaySnapshot {
-        window_id: neovm_core::window::WindowId(42),
-        content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
+fn translate_rows_preserves_metadata_translates_geometry_and_resets_stale_caches() {
+    use neovm_core::buffer::{EmacsBytePos, LispCharPos1};
+    use neovm_core::window::{
+        DisplayPointRole, DisplayPointSnapshot, DisplayRowSnapshot, EobOverlayMotionCoverage,
+        InvisibleEntryFilter, MatrixRow0, PresentedBodyRowSnapshot, SnapshotBodyRowsTranslation,
+        SnapshotContentKind, SnapshotDisplayWhenStatus, SnapshotPointTranslation,
+        SnapshotRowTranslation, SnapshotTailPreservation, WindowDisplaySnapshot, WindowEndRecord,
+        WindowId,
+    };
+
+    let row = |idx: i64, y: i64, start: i64, end: i64| DisplayRowSnapshot {
+        row: idx,
+        y,
+        height: 16,
+        start_buffer_pos: Some(LispCharPos1::new(start)),
+        end_buffer_pos: Some(LispCharPos1::new(end)),
+        ..Default::default()
+    };
+    let pt = |idx: i64, y: i64, pos: i64| DisplayPointSnapshot {
+        buffer_pos: LispCharPos1::new(pos),
+        role: DisplayPointRole::Glyph,
+        x: 0,
+        y,
+        width: 8,
+        height: 16,
+        row: idx,
+        col: 0,
+    };
+
+    let base = WindowDisplaySnapshot {
+        window_id: WindowId(42),
+        content_kind: SnapshotContentKind::FullPresentation,
         regions_materialized: true,
         text_area_left_offset: 12,
         line_number_cols: 4,
         line_number_pixel_width: 32,
         line_number_row_capacity: 50,
         buffer_modiff: Some(7),
-        display_when_status: neovm_core::window::SnapshotDisplayWhenStatus::NoSites,
+        display_when_status: SnapshotDisplayWhenStatus::NoSites,
         test_posn_object_extent_mode: Some(neovm_core::window::PosnObjectExtentMode::On),
+        rows: vec![row(0, 0, 1, 5), row(1, 16, 6, 10), row(2, 32, 11, 15)],
+        points: vec![pt(0, 0, 1), pt(1, 16, 6), pt(2, 32, 11)],
+        body_rows: vec![
+            PresentedBodyRowSnapshot {
+                output_row: 0,
+                body_row: 0,
+                body_y: 0,
+            },
+            PresentedBodyRowSnapshot {
+                output_row: 1,
+                body_row: 1,
+                body_y: 16,
+            },
+            PresentedBodyRowSnapshot {
+                output_row: 2,
+                body_row: 2,
+                body_y: 32,
+            },
+        ],
+        invisible_entry_starts: vec![
+            LispCharPos1::new(2),
+            LispCharPos1::new(7),
+            LispCharPos1::new(12),
+        ],
+        eob_overlay_motion: EobOverlayMotionCoverage::Incomplete {
+            anchor: LispCharPos1::new(15),
+        },
+        trailing_newline_ascent: Some(11),
+        full_points_from_row: Some(1),
+        window_end_record: Some(WindowEndRecord::from_positions(
+            LispCharPos1::new(15),
+            EmacsBytePos::new(14),
+            LispCharPos1::new(15),
+            EmacsBytePos::new(14),
+            MatrixRow0::new(2),
+        )),
         ..Default::default()
     };
-    let projected = base.project_shifted_body(neovm_core::window::ShiftedBodyProjection {
-        rows: Vec::new(),
-        body_rows: Vec::new(),
-        points: Vec::new(),
-        point_rows: None,
-        display_strings: Default::default(),
-        invisible_entry_starts: Vec::new(),
-    });
-    assert_eq!(projected.window_id, base.window_id);
-    assert_eq!(projected.content_kind, base.content_kind);
-    assert_eq!(projected.text_area_left_offset, 12);
-    assert_eq!(projected.line_number_cols, 4);
-    assert_eq!(projected.line_number_pixel_width, 32);
-    assert_eq!(projected.line_number_row_capacity, 50);
-    assert_eq!(projected.buffer_modiff, Some(7));
-    assert_eq!(projected.display_when_status, base.display_when_status);
+    // Populate the lazy row-indexed prefix span memo before translating so we
+    // prove `translate_rows` resets it instead of cloning stale row indices.
+    let before_span = base.prefix_row_span(1).expect("row 1 span");
+    assert_eq!(before_span.prefix_min, Some(LispCharPos1::new(1)));
+
+    // Complete suffix translation (rows 1..=2 shifted by -1, y by -16).
+    let suffix = base
+        .translate_rows(SnapshotRowTranslation {
+            row_range: 1..=2,
+            row_delta: -1,
+            y_delta: -16,
+            points: SnapshotPointTranslation::Translate,
+            body_rows: SnapshotBodyRowsTranslation::TranslateExisting,
+            invisible_entries: InvisibleEntryFilter::FromInclusive(LispCharPos1::new(6)),
+            tail: SnapshotTailPreservation::CompleteSuffix,
+            layout_freshness: None,
+        })
+        .expect("complete suffix translation");
+    assert_eq!(suffix.window_id, base.window_id);
+    assert_eq!(suffix.content_kind, base.content_kind);
+    assert_eq!(suffix.text_area_left_offset, 12);
+    assert_eq!(suffix.line_number_cols, 4);
+    assert_eq!(suffix.line_number_pixel_width, 32);
+    assert_eq!(suffix.line_number_row_capacity, 50);
+    assert_eq!(suffix.buffer_modiff, Some(7));
+    assert_eq!(suffix.display_when_status, base.display_when_status);
     assert_eq!(
-        projected.test_posn_object_extent_mode,
+        suffix.test_posn_object_extent_mode,
         Some(neovm_core::window::PosnObjectExtentMode::On),
-        "project_shifted_body must preserve test_posn_object_extent_mode instead of zeroing via ..Default::default()"
+        "translate_rows must preserve test_posn_object_extent_mode instead of zeroing via ..Default::default()"
     );
-    assert!(projected.logical_cursor.is_none());
-    assert!(projected.layout_freshness.is_none());
+    assert_eq!(suffix.rows.len(), 2);
+    assert_eq!((suffix.rows[0].row, suffix.rows[0].y), (0, 0));
+    assert_eq!((suffix.rows[1].row, suffix.rows[1].y), (1, 16));
+    assert_eq!(suffix.points.len(), 2);
+    assert_eq!((suffix.points[0].row, suffix.points[0].y), (0, 0));
+    assert_eq!((suffix.points[1].row, suffix.points[1].y), (1, 16));
+    assert_eq!(suffix.body_rows.len(), 2);
+    assert_eq!(
+        (
+            suffix.body_rows[0].output_row,
+            suffix.body_rows[0].body_row,
+            suffix.body_rows[0].body_y
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(
+        suffix.invisible_entry_starts,
+        vec![LispCharPos1::new(7), LispCharPos1::new(12)]
+    );
+    assert_eq!(suffix.eob_overlay_motion, base.eob_overlay_motion);
+    assert_eq!(suffix.trailing_newline_ascent, Some(11));
+    assert_eq!(
+        suffix.window_end_record.map(|r| r.matrix_row()),
+        Some(MatrixRow0::new(1))
+    );
+    assert!(suffix.logical_cursor.is_none());
+    assert!(suffix.layout_freshness.is_none());
+    assert!(suffix.full_points_from_row.is_none());
+    assert!(suffix.posn_matrix.is_none());
+    // Recomputed prefix_row_span must reflect the translated rows (start=6), not the old row 0 (start=1).
+    let after_span = suffix.prefix_row_span(0).expect("translated row 0 span");
+    assert_eq!(after_span.prefix_min, Some(LispCharPos1::new(6)));
+
+    // Truncated / viewport slice resets tail fields and respects half-open invisible filter.
+    let truncated = base
+        .translate_rows(SnapshotRowTranslation {
+            row_range: 1..=1,
+            row_delta: -1,
+            y_delta: -16,
+            points: SnapshotPointTranslation::RespectContentKind,
+            body_rows: SnapshotBodyRowsTranslation::RebuildFromTranslatedRows {
+                first_row_idx: 0,
+                body_top: 0,
+            },
+            invisible_entries: InvisibleEntryFilter::HalfOpen {
+                start: LispCharPos1::new(6),
+                end: LispCharPos1::new(11),
+            },
+            tail: SnapshotTailPreservation::TruncatedOrViewport,
+            layout_freshness: None,
+        })
+        .expect("truncated translation");
+    assert_eq!(truncated.rows.len(), 1);
+    assert_eq!(
+        truncated.body_rows,
+        vec![PresentedBodyRowSnapshot {
+            output_row: 0,
+            body_row: 0,
+            body_y: 0,
+        }]
+    );
+    assert_eq!(
+        truncated.eob_overlay_motion,
+        EobOverlayMotionCoverage::NotObserved
+    );
+    assert_eq!(truncated.trailing_newline_ascent, None);
+    assert_eq!(truncated.window_end_record, None);
+    assert_eq!(truncated.invisible_entry_starts, vec![LispCharPos1::new(7)]);
+
+    // Geometry-only snapshot with RespectContentKind clears points and body_rows,
+    // and Inclusive invisible filter retains both boundary endpoints.
+    let mut geom_only = base.clone();
+    geom_only.content_kind = SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY;
+    let geom_slice = geom_only
+        .translate_rows(SnapshotRowTranslation {
+            row_range: 1..=2,
+            row_delta: -1,
+            y_delta: -16,
+            points: SnapshotPointTranslation::RespectContentKind,
+            body_rows: SnapshotBodyRowsTranslation::RebuildFromTranslatedRows {
+                first_row_idx: 0,
+                body_top: 0,
+            },
+            invisible_entries: InvisibleEntryFilter::Inclusive {
+                start: LispCharPos1::new(7),
+                end: LispCharPos1::new(12),
+            },
+            tail: SnapshotTailPreservation::TruncatedOrViewport,
+            layout_freshness: None,
+        })
+        .expect("geometry-only translation");
+    assert_eq!(geom_slice.rows.len(), 2);
+    assert!(geom_slice.points.is_empty());
+    assert!(geom_slice.point_rows.is_none());
+    assert!(geom_slice.display_strings.is_empty());
+    assert!(geom_slice.body_rows.is_empty());
+    assert_eq!(
+        geom_slice.invisible_entry_starts,
+        vec![LispCharPos1::new(7), LispCharPos1::new(12)]
+    );
+
+    // Empty range, out-of-range CompleteSuffix window_end_record, and overflow all fail closed.
+    assert!(
+        base.translate_rows(SnapshotRowTranslation {
+            row_range: 2..=1,
+            row_delta: 0,
+            y_delta: 0,
+            points: SnapshotPointTranslation::Translate,
+            body_rows: SnapshotBodyRowsTranslation::TranslateExisting,
+            invisible_entries: InvisibleEntryFilter::FromInclusive(LispCharPos1::new(1)),
+            tail: SnapshotTailPreservation::CompleteSuffix,
+            layout_freshness: None,
+        })
+        .is_none()
+    );
+    assert!(
+        base.translate_rows(SnapshotRowTranslation {
+            row_range: 0..=1,
+            row_delta: 0,
+            y_delta: 0,
+            points: SnapshotPointTranslation::Translate,
+            body_rows: SnapshotBodyRowsTranslation::TranslateExisting,
+            invisible_entries: InvisibleEntryFilter::FromInclusive(LispCharPos1::new(1)),
+            tail: SnapshotTailPreservation::CompleteSuffix,
+            layout_freshness: None,
+        })
+        .is_none(),
+        "CompleteSuffix must fail closed when window_end_record.matrix_row lies outside row_range"
+    );
+    assert!(
+        base.translate_rows(SnapshotRowTranslation {
+            row_range: 1..=2,
+            row_delta: i64::MAX,
+            y_delta: 0,
+            points: SnapshotPointTranslation::Translate,
+            body_rows: SnapshotBodyRowsTranslation::TranslateExisting,
+            invisible_entries: InvisibleEntryFilter::FromInclusive(LispCharPos1::new(1)),
+            tail: SnapshotTailPreservation::TruncatedOrViewport,
+            layout_freshness: None,
+        })
+        .is_none()
+    );
 }
 
 #[test]
