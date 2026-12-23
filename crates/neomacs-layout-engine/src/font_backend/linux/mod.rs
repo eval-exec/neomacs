@@ -10,7 +10,9 @@ use super::{
     FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontMatch,
     PlatformFontMetadata,
 };
-use neomacs_display_protocol::font::{FontBackendKind, FontFileAsset, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{
+    FontBackendKind, FontFileAsset, FontFilePath, ResolvedFontIdentity,
+};
 use neovm_core::face::FontWidth;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};
@@ -67,7 +69,7 @@ pub struct FontconfigBackend {
     /// Per-backend `FcCharSet` page snapshots for opened/inspected fonts, keyed
     /// by `(file_path, freetype_selector)` (coverage does not depend on
     /// variation coordinates) and cleared on every catalog generation bump.
-    opened_charsets: Mutex<FxHashMap<(String, u32), Option<Arc<FontCoveragePages>>>>,
+    opened_charsets: Mutex<FxHashMap<(FontFilePath, u32), Option<Arc<FontCoveragePages>>>>,
     /// Per-backend base candidate lists for named-family queries (independent
     /// of the requested character), cleared on every catalog generation bump.
     family_candidates: Mutex<FxHashMap<(String, Vec<String>), Vec<FontCandidate>>>,
@@ -75,7 +77,7 @@ pub struct FontconfigBackend {
     /// probed by `finalize_match`, keyed by `(file_path, freetype_selector)`
     /// and cleared on every catalog generation bump so repeated face queries
     /// never re-run `FT_Init_FreeType` (`dlsym`) + `FT_New_Face`.
-    finalized_faces: Mutex<FxHashMap<(String, u32), FinalizedFontconfigFace>>,
+    finalized_faces: Mutex<FxHashMap<(FontFilePath, u32), FinalizedFontconfigFace>>,
     /// Lazy per-backend union of `FC_CHARSET` pages across the catalog, built
     /// only after an unconstrained single-character lookup returns empty so
     /// subsequent uncovered characters skip full-catalog `FcFontList` scans.
@@ -188,12 +190,12 @@ impl FontconfigBackend {
     fn identity_has_char(&self, identity: &ResolvedFontIdentity, ch: char) -> bool {
         let Some((file, selector)) = identity
             .file_path
-            .as_deref()
+            .as_ref()
             .zip(identity.freetype_selector())
         else {
             return false;
         };
-        let key = (file.to_owned(), selector);
+        let key = (file.clone(), selector);
         if let Some(cached) = self
             .opened_charsets
             .lock()
@@ -214,7 +216,7 @@ impl FontconfigBackend {
                     crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
                 }
             },
-            file,
+            file.as_str(),
             selector,
         )
         .map(Arc::new);

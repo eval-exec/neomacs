@@ -958,7 +958,10 @@ fn renderer_keeps_missing_ascii_on_primary_font() {
     else {
         return;
     };
-    assert_eq!(resolved.identity.file_path, platform.file);
+    assert_eq!(
+        resolved.identity.file_path.as_deref(),
+        platform.file.as_deref()
+    );
     let Some(mut atlas) = try_test_atlas() else {
         return;
     };

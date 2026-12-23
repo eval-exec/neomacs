@@ -15,8 +15,9 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 pub use neovm_display_identity::font::{
-    BackendFontSelector, FontBackendKind, FontFileKey, FontOtfCapability, FontSynthesis,
-    FontVariationCoord, FontVariationSet, OtfSideCapability, PathComparison, ResolvedFontIdentity,
+    BackendFontSelector, FontBackendKind, FontFileKey, FontFilePath, FontOtfCapability,
+    FontSynthesis, FontVariationCoord, FontVariationSet, OtfSideCapability, PathComparison,
+    ResolvedFontIdentity,
 };
 
 /// Version of the native system-font catalog used to realize one frame.
@@ -147,52 +148,22 @@ pub enum FixedFontSpacing {
 /// thread. Process-local font handles never cross the display protocol.
 ///
 /// Two assets are equal when they name the same collection face of the same
-/// file under the host's [`PathComparison`], whatever spelling each catalog
-/// reported.
-#[derive(Clone, Debug, serde::Serialize)]
+/// file under the host's [`PathComparison`], enforced by [`FontFilePath`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FontFileAsset {
-    path: String,
+    path: FontFilePath,
     face_index: u32,
-}
-
-impl PartialEq for FontFileAsset {
-    fn eq(&self, other: &Self) -> bool {
-        self.face_index == other.face_index
-            && PathComparison::HOST.same_path(&self.path, &other.path)
-    }
-}
-
-impl Eq for FontFileAsset {}
-
-impl std::hash::Hash for FontFileAsset {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        PathComparison::HOST.hash_path(&self.path, state);
-        self.face_index.hash(state);
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for FontFileAsset {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(serde::Deserialize)]
-        struct WireAsset {
-            path: String,
-            face_index: u32,
-        }
-
-        let wire = WireAsset::deserialize(deserializer)?;
-        Self::new(wire.path, wire.face_index)
-            .ok_or_else(|| serde::de::Error::custom("font file asset path must not be empty"))
-    }
 }
 
 impl FontFileAsset {
     /// Describe one exact collection face in a non-empty local font file.
     pub fn new(path: impl Into<String>, face_index: u32) -> Option<Self> {
-        let path = path.into();
-        (!path.is_empty()).then_some(Self { path, face_index })
+        FontFilePath::new(path).map(|path| Self { path, face_index })
+    }
+
+    /// Construct from an already-validated [`FontFilePath`].
+    pub const fn from_path(path: FontFilePath, face_index: u32) -> Self {
+        Self { path, face_index }
     }
 
     /// Build the parser-facing asset for a file-backed platform identity.
@@ -201,10 +172,17 @@ impl FontFileAsset {
     /// Fontconfig's selector may also contain FreeType named-instance bits,
     /// which are not part of a font-file collection index.
     pub fn from_identity(identity: &ResolvedFontIdentity) -> Option<Self> {
-        Self::new(identity.file_path.clone()?, identity.file_face_index())
+        Some(Self::from_path(
+            identity.file_path.clone()?,
+            identity.file_face_index(),
+        ))
     }
 
     pub fn path(&self) -> &str {
+        self.path.as_str()
+    }
+
+    pub fn file_path(&self) -> &FontFilePath {
         &self.path
     }
 

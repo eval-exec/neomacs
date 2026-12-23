@@ -26,7 +26,7 @@ use dwrote::{
 };
 use gdi_order::GdiFamilyOrder;
 use neomacs_display_protocol::font::{
-    FontBackendKind, FontVariationCoord, PathComparison, ResolvedFontIdentity,
+    FontBackendKind, FontFilePath, FontVariationCoord, PathComparison, ResolvedFontIdentity,
 };
 use neovm_core::face::{FontSlant, FontWidth};
 use std::borrow::Cow;
@@ -47,7 +47,7 @@ use wio::com::ComPtr;
 
 /// Bounded per-font coverage key (character coverage does not depend on
 /// variation coordinates).
-type DirectWriteCoverageKey = (Option<String>, u32, Option<String>);
+type DirectWriteCoverageKey = (Option<FontFilePath>, u32, Option<String>);
 
 /// DirectWrite adapter for native Windows matching and system fallback.
 #[derive(Debug, Default)]

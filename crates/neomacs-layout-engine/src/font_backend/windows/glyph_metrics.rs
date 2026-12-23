@@ -16,7 +16,9 @@
 
 use super::font_matches;
 use dwrote::{DWRITE_FONT_SIMULATIONS_NONE, FontCollection, FontFace, FontFile};
-use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{
+    FontBackendKind, FontFilePath, FontVariationCoord, ResolvedFontIdentity,
+};
 use std::collections::VecDeque;
 use std::ptr;
 use std::slice;
@@ -53,7 +55,7 @@ pub(crate) fn exact_directwrite_face_opens() -> usize {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DirectWriteFaceCacheKey {
-    file_path: Option<String>,
+    file_path: Option<FontFilePath>,
     file_face_index: u32,
     postscript_name: Option<String>,
     variation_coords: Vec<FontVariationCoord>,

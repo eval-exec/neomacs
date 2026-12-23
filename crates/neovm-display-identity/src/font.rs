@@ -264,6 +264,14 @@ impl PathComparison {
         }
     }
 
+    /// Compare A and B under this comparison, consistent with [`Self::same_path`].
+    pub fn cmp_path(self, a: &str, b: &str) -> std::cmp::Ordering {
+        match self {
+            Self::Exact => a.cmp(b),
+            Self::OrdinalIgnoreCase => self.fold(a).cmp(self.fold(b)),
+        }
+    }
+
     /// Hash PATH so that paths [`Self::same_path`] accepts hash alike.
     pub fn hash_path<H: Hasher>(self, path: &str, state: &mut H) {
         match self {
@@ -355,6 +363,126 @@ impl std::fmt::Display for FontFileKey {
     }
 }
 
+/// Non-empty local font file path whose equality, hashing, and ordering follow
+/// [`PathComparison::HOST`] while retaining the catalog-reported spelling for
+/// opening files and diagnostics.
+///
+/// `#[repr(transparent)]` over `String` keeps the exact 24-byte representation
+/// (preserving [`ResolvedFontIdentity`]'s 104-byte ABI) while making raw-string
+/// equality bugs across catalogs unrepresentable at the type level.
+///
+/// `Borrow<str>` is intentionally not implemented because `str`'s bytewise
+/// `Eq`/`Hash`/`Ord` disagree with [`PathComparison::OrdinalIgnoreCase`] on
+/// Windows.
+#[derive(Clone, Debug)]
+#[repr(transparent)]
+pub struct FontFilePath(String);
+
+impl FontFilePath {
+    /// Construct a typed path from a non-empty catalog spelling.
+    pub fn new(spelling: impl Into<String>) -> Option<Self> {
+        let spelling = spelling.into();
+        (!spelling.is_empty()).then_some(Self(spelling))
+    }
+
+    /// Construct a typed path from a file-system [`std::path::Path`].
+    pub fn from_path(path: &std::path::Path) -> Option<Self> {
+        Self::new(path.to_string_lossy().into_owned())
+    }
+
+    /// Catalog-reported spelling for opening the font file or logging.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Host-normalized comparison key for this font file path.
+    pub fn key(&self) -> FontFileKey {
+        FontFileKey::of(&self.0)
+    }
+
+    /// Consume the wrapper and return the catalog-reported spelling.
+    pub fn into_string(self) -> String {
+        self.0
+    }
+
+    /// Reserved string byte capacity, used only by heap-accounting code.
+    pub fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+}
+
+impl std::ops::Deref for FontFilePath {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<str> for FontFilePath {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for FontFilePath {
+    fn as_ref(&self) -> &std::path::Path {
+        std::path::Path::new(&self.0)
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for FontFilePath {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        std::ffi::OsStr::new(&self.0)
+    }
+}
+
+impl std::fmt::Display for FontFilePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq for FontFilePath {
+    fn eq(&self, other: &Self) -> bool {
+        PathComparison::HOST.same_path(&self.0, &other.0)
+    }
+}
+
+impl Eq for FontFilePath {}
+
+impl std::hash::Hash for FontFilePath {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        PathComparison::HOST.hash_path(&self.0, state);
+    }
+}
+
+impl PartialOrd for FontFilePath {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FontFilePath {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        PathComparison::HOST.cmp_path(&self.0, &other.0)
+    }
+}
+
+impl serde::Serialize for FontFilePath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FontFilePath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let spelling = String::deserialize(deserializer)?;
+        Self::new(spelling)
+            .ok_or_else(|| serde::de::Error::custom("font file path must not be empty"))
+    }
+}
+
 /// Exact, platform-openable font identity.
 ///
 /// Not "file path only": macOS/Windows may need native descriptors, so
@@ -371,7 +499,7 @@ pub struct ResolvedFontIdentity {
     /// Platform selector encodings and diagnostic names never enter this key.
     pub stable_key: String,
     /// Absolute font file path when the backend exposes one.
-    pub file_path: Option<String>,
+    pub file_path: Option<FontFilePath>,
     /// Backend-native face selector.
     ///
     /// For Fontconfig/FreeType, bits 0-15 are the face index within the font
@@ -432,7 +560,7 @@ impl ResolvedFontIdentity {
         Self {
             backend: FontBackendKind::Fontconfig,
             stable_key,
-            file_path: Some(file_path.to_string()),
+            file_path: FontFilePath::new(file_path),
             face_selector: BackendFontSelector::from_raw(face_index),
             postscript_name,
             variation_coords,
@@ -469,7 +597,7 @@ impl ResolvedFontIdentity {
         Self {
             backend,
             stable_key,
-            file_path: Some(file_path.to_string()),
+            file_path: FontFilePath::new(file_path),
             face_selector: BackendFontSelector::from_raw(face_selector),
             postscript_name,
             variation_coords,
@@ -778,5 +906,70 @@ mod tests {
             FontBackendKind::DirectWrite.gnu_font_driver_name(),
             "harfbuzz"
         );
+    }
+
+    #[test]
+    fn font_file_path_rejects_empty_preserves_spelling_and_matches_host_comparison() {
+        use super::FontFilePath;
+        use std::hash::{Hash, Hasher};
+
+        assert!(FontFilePath::new("").is_none());
+        assert!(FontFilePath::from_path(std::path::Path::new("")).is_none());
+        assert_eq!(
+            FontFilePath::from_path(std::path::Path::new("/usr/share/fonts/DejaVuSansMono.ttf"))
+                .as_deref(),
+            Some("/usr/share/fonts/DejaVuSansMono.ttf")
+        );
+        assert_eq!(
+            std::mem::size_of::<FontFilePath>(),
+            std::mem::size_of::<String>(),
+            "FontFilePath must remain #[repr(transparent)] over String"
+        );
+
+        let a = FontFilePath::new("/usr/share/fonts/DejaVuSansMono.ttf").expect("non-empty");
+        let b = FontFilePath::new("/usr/share/fonts/DejaVuSansMono.ttf").expect("non-empty");
+        let c = FontFilePath::new("/usr/share/fonts/Hack-Regular.ttf").expect("non-empty");
+        assert_eq!(a, b);
+        assert_eq!(a.cmp(&b), std::cmp::Ordering::Equal);
+        assert_eq!(a.partial_cmp(&b), Some(std::cmp::Ordering::Equal));
+        assert!(a < c);
+        assert!(c > a);
+        assert_eq!(a.as_str(), "/usr/share/fonts/DejaVuSansMono.ttf");
+        assert_eq!(a.key(), FontFileKey::of(a.as_str()));
+
+        let hash_of = |p: &FontFilePath| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            p.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash_of(&a), hash_of(&b));
+
+        // Cross-host check: OrdinalIgnoreCase ordering agrees with same_path on all hosts.
+        assert_eq!(
+            PathComparison::OrdinalIgnoreCase.cmp_path(
+                r"C:\WINDOWS\FONTS\COUR.TTF",
+                r"\\?\C:/Windows/Fonts/cour.ttf"
+            ),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(
+            PathComparison::OrdinalIgnoreCase
+                .cmp_path(r"C:\WINDOWS\FONTS\ARIAL.TTF", r"C:\WINDOWS\Fonts\cour.ttf"),
+            std::cmp::Ordering::Less
+        );
+
+        let upper = FontFilePath::new(r"C:\WINDOWS\FONTS\COUR.TTF").expect("non-empty");
+        let lower = FontFilePath::new(r"\\?\C:/Windows/Fonts/cour.ttf").expect("non-empty");
+        assert_eq!(
+            upper == lower,
+            PathComparison::HOST == PathComparison::OrdinalIgnoreCase
+        );
+        assert_eq!(
+            upper.cmp(&lower) == std::cmp::Ordering::Equal,
+            upper == lower
+        );
+        if PathComparison::HOST == PathComparison::OrdinalIgnoreCase {
+            assert_eq!(hash_of(&upper), hash_of(&lower));
+        }
     }
 }

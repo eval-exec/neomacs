@@ -47,7 +47,13 @@ fn listed_files(
     service
         .list_font_entities(query, &FontEntityListConstraints::default(), None, None)
         .into_iter()
-        .filter_map(|entity| entity.matched.identity.file_path)
+        .filter_map(|entity| {
+            entity
+                .matched
+                .identity
+                .file_path
+                .map(neomacs_display_protocol::font::FontFilePath::into_string)
+        })
         .collect()
 }
 
@@ -55,9 +61,13 @@ fn resolved_file(
     service: &crate::font::metrics::FontMetricsService,
     query: &FontEntityQuery,
 ) -> Option<String> {
-    service
-        .resolve_font_entity(query)
-        .and_then(|entity| entity.matched.identity.file_path)
+    service.resolve_font_entity(query).and_then(|entity| {
+        entity
+            .matched
+            .identity
+            .file_path
+            .map(neomacs_display_protocol::font::FontFilePath::into_string)
+    })
 }
 
 #[test]
