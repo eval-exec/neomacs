@@ -63,3 +63,27 @@ fn oracle_string_literal_loop_overflows_the_fail_stack_like_gnu() {
         expect_test::expect![[r#""OK (13 130003 (error \"Stack overflow in regexp matcher\"))""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// Enough text for Neomacs to switch the digit scan to its SIMD searcher,
+/// which happens after 64 KiB, in both case modes and across the gap.
+#[test]
+fn oracle_number_search_over_a_large_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(with-temp-buffer
+  (dotimes (i 400)
+    (insert (make-string (+ 200 (% (* i 37) 301)) ?x) (format " é%d v%d.%dé 7. .8\n" i i (% i 7))))
+  (goto-char (/ (point-max) 2)) (insert "y") (delete-char -1)
+  (mapcar
+   (lambda (case-fold-search)
+     (goto-char (point-min))
+     (let ((count 0) (sum 0) last)
+       (while (re-search-forward "[0-9]+\\.[0-9]+" nil t)
+         (setq count (1+ count) last (match-data t)
+               sum (% (+ (* sum 31) (match-beginning 0) (* 7 (match-end 0))) 1000003)))
+       (list count sum (seq-filter #'integerp last) (> (buffer-size) 100000))))
+   '(nil t)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((400 716562 (147758 147763) t) (400 716562 (147758 147763) t))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}

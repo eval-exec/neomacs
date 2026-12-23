@@ -131,21 +131,100 @@ fn table_scan_finds_each_offset_and_skips_continuation_bytes() {
     let mut accept = [false; 256];
     accept[usize::from(b'7')] = true;
     accept[0xA9] = true;
+    let searcher = SmallSetSearcher::default();
     for length in 0..40 {
         let blank = vec![b' '; length];
-        assert_eq!(position_accepted(&blank, &accept), None);
+        assert_eq!(searcher.find(&blank, &accept), None);
         for at in 0..length {
             let mut text = blank.clone();
             text[at] = b'7';
             text[length - 1] = b'7';
-            assert_eq!(position_accepted(&text, &accept), Some(at));
+            assert_eq!(searcher.find(&text, &accept), Some(at));
         }
     }
     // `é` is C3 A9: the accepted A9 is not a character start.
     let text = "ééééééé7".as_bytes();
-    let scan = || AsciiScan::Table(&accept);
+    let scan = || AsciiScan::Table(&accept, &searcher);
     assert_eq!(scan_forward(text, scan(), true), Some(14));
     assert_eq!(scan_forward(text, scan(), false), Some(1));
+}
+
+/// Every distance on both sides of the switch from the table to Teddy.
+#[test]
+fn small_set_searcher_agrees_with_the_table_before_and_after_teddy() {
+    crate::test_utils::init_test_tracing();
+    let digits = |byte: u8| byte.is_ascii_digit();
+    let letters = |byte: u8| byte.is_ascii_lowercase();
+    let sets: [(fn(u8) -> bool, bool); 2] = [(digits, true), (letters, false)];
+    for (member, small) in sets {
+        let accept: [bool; 256] = std::array::from_fn(|byte| member(byte as u8));
+        let searcher = SmallSetSearcher::default();
+        let hit = if small { b'7' } else { b'q' };
+        // Without a hit, then with one on each side of the build threshold.
+        let mut text = vec![b' '; 70_000];
+        for at in [None, Some(65_567), Some(65_568), Some(69_999)] {
+            let cold = SmallSetSearcher::default();
+            if let Some(at) = at {
+                text[at] = hit;
+            }
+            assert_eq!(cold.find(&text, &accept), at);
+            assert_eq!(searcher.find(&text, &accept), at);
+            if let Some(at) = at {
+                text[at] = b' ';
+            }
+        }
+        assert_eq!(searcher.uses_teddy(), small);
+        for length in 0..120 {
+            for at in 0..length {
+                let mut text = vec![b' '; length];
+                text[at] = hit;
+                text[length - 1] = hit;
+                assert_eq!(searcher.find(&text, &accept), Some(at));
+                assert_eq!(searcher.find(&text[..at], &accept), None);
+            }
+        }
+    }
+}
+
+/// Long text, so that both searches reach Teddy, with and without case
+/// folding, contiguous and across a gap.
+#[test]
+fn number_search_switches_to_teddy_and_finds_the_same_matches() {
+    let filler = "some text, é and more; ".repeat(40);
+    let text: String = (0..120)
+        .map(|index| format!("{filler}{index} v{index}.5é"))
+        .collect();
+    let expected: Vec<_> = text
+        .match_indices(".5")
+        .map(|(dot, _)| text[..dot].rfind('v').expect("version") + 1)
+        .collect();
+    for case_fold in [false, true] {
+        let pattern = compile(r"[0-9]+\.[0-9]+", case_fold);
+        for gap in [0, text.len() / 2 + 1] {
+            let (left, right) = text.as_bytes().split_at(gap);
+            let mut found = Vec::new();
+            let mut start = 0;
+            let syntax = DefaultSyntaxLookup;
+            loop {
+                let range = (text.len() - start) as isize;
+                let hit = if gap == 0 {
+                    re_search(&pattern, right, start, range, &syntax, 0)
+                } else {
+                    re_search_segments(&pattern, left, right, start, range, &syntax, 0)
+                };
+                let Some((at, registers)) = hit else { break };
+                found.push(at);
+                start = registers.end[0] as usize;
+            }
+            assert_eq!(found, expected, "fold={case_fold} gap={gap}");
+        }
+        let searcher = match pattern.folded_scans.multibyte.get() {
+            Some(FoldedScan::Table(table)) => &table.searcher,
+            _ => &pattern.fastmap_searcher,
+        };
+        assert!(searcher.uses_teddy(), "fold={case_fold}");
+        assert_eq!(pattern.folded_scans.multibyte.get().is_some(), case_fold);
+    }
 }
 
 /// Before the backward newline scan, every blank here entered the matcher.

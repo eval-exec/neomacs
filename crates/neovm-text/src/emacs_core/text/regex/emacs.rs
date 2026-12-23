@@ -264,6 +264,9 @@ pub struct CompiledPattern {
     /// Rebuilt with the fastmap, including syntax-table recomputation.
     sparse_ascii_fastmap: std::cell::OnceCell<Option<SparseAsciiFastmap>>,
 
+    /// Scans for the candidates of `fastmap`. Rebuilt with it.
+    fastmap_searcher: SmallSetSearcher,
+
     /// How a case-folded search finds its next candidate: `TRANSLATE` folded
     /// into the fastmap once, per text representation (see
     /// [`CompiledPattern::folded_scan`]).  Rebuilt with the fastmap.
@@ -450,6 +453,9 @@ pub struct CompiledPattern {
     /// The tiny ASCII candidate set used by memchr, derived on first use.
     /// Rebuilt with the fastmap, including syntax-table recomputation.
     sparse_ascii_fastmap: std::cell::OnceCell<Option<SparseAsciiFastmap>>,
+
+    /// Scans for the candidates of `fastmap`. Rebuilt with it.
+    fastmap_searcher: SmallSetSearcher,
 
     /// How a case-folded search finds its next candidate: `TRANSLATE` folded
     /// into the fastmap once, per text representation (see
@@ -1145,6 +1151,7 @@ impl CompiledPattern {
             fastmap_translated: [false; 256],
             fastmap_accurate: false,
             sparse_ascii_fastmap: std::cell::OnceCell::new(),
+            fastmap_searcher: SmallSetSearcher::default(),
             folded_scans: FoldedScans::default(),
             suffix_literal: None,
             posix: false,
@@ -10106,6 +10113,7 @@ fn compile_fastmap(pattern: &mut CompiledPattern, syntax: &dyn SyntaxLookup) {
     // A cached skip set describes this exact map, including the active syntax
     // table. Leave it empty until a search actually needs the ASCII shortcut.
     pattern.sparse_ascii_fastmap.take();
+    pattern.fastmap_searcher = SmallSetSearcher::default();
     pattern.folded_scans = FoldedScans::default();
     let mut folded_multibyte_literal = false;
     compile_fastmap_walk(pattern, syntax, &mut folded_multibyte_literal);
@@ -10898,10 +10906,18 @@ enum FoldedScan {
     /// bytes: memchr finds them.
     Sparse(SparseAsciiFastmap),
     /// The candidates are exactly the positions `p` with `accept[text[p]]`.
-    Table(Box<[bool; 256]>),
+    Table(Box<FoldedTable>),
     /// Candidacy needs a decoded character's translated leading code, or the
     /// translation is a char-table: keep the per-character loop.
     PerChar,
+}
+
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+/// A folded fastmap and the searcher over it; both are frozen when built.
+#[derive(Clone, Debug)]
+struct FoldedTable {
+    pub accept: [bool; 256],
+    searcher: SmallSetSearcher,
 }
 
 /// The case-folded candidate scans of one pattern, one per text
@@ -10942,9 +10958,9 @@ fn build_folded_scan(pattern: &CompiledPattern, table: &CaseTranslation) -> Fold
     let scan = fold_translation_into_fastmap(pattern, table);
     let multibyte = pattern.target_multibyte;
     match &scan {
-        FoldedScan::Table(accept) => tracing::debug!(
+        FoldedScan::Table(table) => tracing::debug!(
             target: "neovm::regex",
-            accepted_bytes = accept.iter().filter(|&&accepted| accepted).count(),
+            accepted_bytes = table.accept.iter().filter(|&&accepted| accepted).count(),
             multibyte,
             "case-folded candidate scan: table"
         ),
@@ -10983,7 +10999,10 @@ fn fold_translation_into_fastmap(pattern: &CompiledPattern, table: &CaseTranslat
     }
     match sparse_ascii_fastmap(&accept) {
         Some(bytes) => FoldedScan::Sparse(bytes),
-        None => FoldedScan::Table(Box::new(accept)),
+        None => FoldedScan::Table(Box::new(FoldedTable {
+            accept,
+            searcher: SmallSetSearcher::default(),
+        })),
     }
 }
 
@@ -11535,8 +11554,8 @@ pub(crate) fn re_search_with_quit(
                     // admits no byte >= 0x80 of multibyte text, or the raw
                     // fastmap, which may admit a continuation byte.
                     let table_scan = match (translate, folded) {
-                        (None, _) => Some((&pattern.fastmap, pattern.target_multibyte)),
-                        (Some(_), Some(FoldedScan::Table(accept))) => Some((&**accept, false)),
+                        (None, _) => Some((pattern.fastmap_scan(), pattern.target_multibyte)),
+                        (Some(_), Some(FoldedScan::Table(table))) => Some((table.scan(), false)),
                         (Some(_), _) => None,
                     };
                     if let Some(bytes) = sparse {
@@ -11581,13 +11600,12 @@ pub(crate) fn re_search_with_quit(
                             }
                             pos += 1;
                         }
-                    } else if let Some((accept, skip_continuation)) = table_scan {
+                    } else if let Some((scan, skip_continuation)) = table_scan {
                         // GNU `while (range > lim && !fastmap[*d]) d++`, with
                         // TRANSLATE already folded into the table.
                         let hi = if end < text_len { end + 1 } else { text_len };
                         while pos <= end {
                             if pos < hi {
-                                let scan = AsciiScan::Table(accept);
                                 match scan_forward(&text[pos..hi], scan, skip_continuation) {
                                     Some(idx) => pos += idx,
                                     // Only the end of the text remains, when in range.
@@ -11749,8 +11767,8 @@ pub(crate) fn re_search_with_quit(
                             FoldedScan::Sparse(SparseAsciiFastmap::Three(b0, b1, b2)) => {
                                 memchr::memrchr3(*b0, *b1, *b2, window)
                             }
-                            FoldedScan::Table(accept) => {
-                                window.iter().rposition(|&b| accept[b as usize])
+                            FoldedScan::Table(table) => {
+                                window.iter().rposition(|&b| table.accept[b as usize])
                             }
                             FoldedScan::PerChar => unreachable!("excluded by the pattern above"),
                         };
@@ -12457,12 +12475,8 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                     };
                     let byte_scan = match (sparse, folded, translate) {
                         (Some(bytes), _, _) => Some((AsciiScan::Sparse(bytes), false)),
-                        (_, Some(FoldedScan::Table(accept)), _) => {
-                            Some((AsciiScan::Table(accept), false))
-                        }
-                        (_, _, None) => {
-                            Some((AsciiScan::Table(&pattern.fastmap), pattern.target_multibyte))
-                        }
+                        (_, Some(FoldedScan::Table(table)), _) => Some((table.scan(), false)),
+                        (_, _, None) => Some((pattern.fastmap_scan(), pattern.target_multibyte)),
                         _ => None,
                     };
                     if let Some((scan, skip_continuation)) = byte_scan {
@@ -12618,14 +12632,12 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                         (Some(FoldedScan::Sparse(bytes)), _) => {
                             Some((AsciiScan::Sparse(*bytes), false))
                         }
-                        (Some(FoldedScan::Table(accept)), _) => {
-                            Some((AsciiScan::Table(accept), false))
-                        }
+                        (Some(FoldedScan::Table(table)), _) => Some((table.scan(), false)),
                         (_, None) => Some((
                             pattern
                                 .sparse_ascii_fastmap()
                                 .map(AsciiScan::Sparse)
-                                .unwrap_or(AsciiScan::Table(&pattern.fastmap)),
+                                .unwrap_or(pattern.fastmap_scan()),
                             pattern.target_multibyte,
                         )),
                         _ => None,
@@ -12755,9 +12767,24 @@ enum AsciiScan<'a> {
     Sparse(SparseAsciiFastmap),
     /// Raw or folded `accept[byte]`, optionally on character boundaries only.
     /// Raw maps may admit non-ASCII leading bytes, including Emacs five-byte heads.
-    Table(&'a [bool; 256]),
+    Table(&'a [bool; 256], &'a SmallSetSearcher),
 }
 
+impl CompiledPattern {
+    #[inline]
+    fn fastmap_scan(&self) -> AsciiScan<'_> {
+        AsciiScan::Table(&self.fastmap, &self.fastmap_searcher)
+    }
+}
+
+impl FoldedTable {
+    #[inline]
+    fn scan(&self) -> AsciiScan<'_> {
+        AsciiScan::Table(&self.accept, &self.searcher)
+    }
+}
+
+// Always inlined: a call per candidate costs `[a-z]+` searches about 4%.
 #[inline(always)]
 fn scan_forward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Option<usize> {
     match scan {
@@ -12766,10 +12793,10 @@ fn scan_forward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Opt
         AsciiScan::Sparse(SparseAsciiFastmap::Three(b0, b1, b2)) => {
             memchr::memchr3(b0, b1, b2, hay)
         }
-        AsciiScan::Table(accept) => {
+        AsciiScan::Table(accept, searcher) => {
             let mut from = 0;
             loop {
-                let at = from + position_accepted(&hay[from..], accept)?;
+                let at = from + searcher.find(&hay[from..], accept)?;
                 if !skip_continuation || (hay[at] & 0xC0) != 0x80 {
                     return Some(at);
                 }
@@ -12777,37 +12804,6 @@ fn scan_forward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Opt
             }
         }
     }
-}
-
-/// Bytes tested singly before the table is read in blocks. Under `[a-z]+`
-/// the next candidate is usually this close, and a block would be wasted.
-const SINGLE_BYTES: usize = 8;
-
-/// First byte of HAY that ACCEPT admits.
-// Always inlined: a call per candidate costs `[a-z]+` searches about 4%.
-#[inline(always)]
-fn position_accepted(hay: &[u8], accept: &[bool; 256]) -> Option<usize> {
-    for (at, &byte) in hay.iter().take(SINGLE_BYTES).enumerate() {
-        if accept[usize::from(byte)] {
-            return Some(at);
-        }
-    }
-    let far = hay.get(SINGLE_BYTES..)?;
-    position_in_blocks(far, accept).map(|at| SINGLE_BYTES + at)
-}
-
-/// [`position_accepted`] where candidates are far apart: rejecting eight
-/// bytes per branch more than doubles the scan's throughput.
-#[inline(never)]
-fn position_in_blocks(hay: &[u8], accept: &[bool; 256]) -> Option<usize> {
-    let accepted = |&byte: &u8| accept[usize::from(byte)];
-    let (chunks, tail) = hay.as_chunks::<8>();
-    for (index, chunk) in chunks.iter().enumerate() {
-        if chunk.iter().fold(false, |any, byte| any | accepted(byte)) {
-            return Some(index * 8 + chunk.iter().position(accepted)?);
-        }
-    }
-    Some(chunks.len() * 8 + tail.iter().position(accepted)?)
 }
 
 #[inline]
@@ -12818,7 +12814,7 @@ fn scan_backward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Op
         AsciiScan::Sparse(SparseAsciiFastmap::Three(b0, b1, b2)) => {
             memchr::memrchr3(b0, b1, b2, hay)
         }
-        AsciiScan::Table(accept) => hay
+        AsciiScan::Table(accept, _) => hay
             .iter()
             .rposition(|&b| (!skip_continuation || (b & 0xC0) != 0x80) && accept[b as usize]),
     }
@@ -12997,6 +12993,9 @@ pub(crate) mod dfa;
 #[path = "dfa.rs"]
 pub mod dfa;
 
+#[path = "byte_set_scan.rs"]
+mod byte_set_scan;
+use byte_set_scan::SmallSetSearcher;
 #[path = "suffix_literal.rs"]
 mod suffix_literal;
 
