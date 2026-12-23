@@ -1271,11 +1271,26 @@ pub mod authority {
         let function_epoch = ctx.obarray().function_epoch();
         ctx.named_call_cache.insert(
             sym,
-            crate::emacs_core::eval::NamedCallCacheEntry {
-                function_epoch,
-                target: crate::emacs_core::eval::NamedCallTarget::Void,
-            },
+            function_epoch,
+            crate::emacs_core::eval::NamedCallTarget::Void,
         );
+    }
+
+    /// FENCE delegate: inspect a `named_call_cache` slot without mutating it.
+    pub fn named_call_cache_slot_for_test(
+        ctx: &crate::emacs_core::eval::Context,
+        sym: SymId,
+    ) -> Option<(u64, Option<usize>)> {
+        ctx.named_call_cache
+            .get_slot_for_test(sym)
+            .map(|(epoch, target)| {
+                let bits = match target {
+                    crate::emacs_core::eval::NamedCallTarget::Obarray(value)
+                    | crate::emacs_core::eval::NamedCallTarget::Subr(value) => Some(value.bits()),
+                    crate::emacs_core::eval::NamedCallTarget::Void => None,
+                };
+                (epoch, bits)
+            })
     }
 
     /// FENCE delegates for the JIT force knobs (thread-local test overrides;

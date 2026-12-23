@@ -10683,6 +10683,166 @@ fn named_call_cache_invalidates_on_function_cell_mutation() {
 }
 
 #[test]
+fn named_call_cache_does_not_pin_superseded_closures_or_freeze_past_4096_symbols() {
+    crate::test_utils::init_test_tracing();
+    let result = eval_one_lexical(
+        r#"(let ((ht-ctrl (make-hash-table :weakness 'value))
+                 (ht-fmak (make-hash-table :weakness 'value))
+                 (ht-redef (make-hash-table :weakness 'value))
+                 (ht-cap (make-hash-table :weakness 'value))
+                 (ht-uninterned (make-hash-table :weakness 'value))
+                 (i 0)
+                 (cap-ok t)
+                 (unint-self-ok t)
+                 (closure-ok t))
+             ;; Case 1 (control): bind & fmakunbound without calling.
+             (setq i 0)
+             (while (< i 32)
+               (let* ((sym (intern (format "test--ncc-ctrl-%d" i)))
+                      (payload (make-vector 32 i))
+                      (fn (lambda () (aref payload 0))))
+                 (if (null (closurep fn)) (setq closure-ok nil))
+                 (puthash i fn ht-ctrl) (fset sym fn) (fmakunbound sym))
+               (setq i (1+ i)))
+             ;; Case 2: call then fmakunbound.
+             (setq i 0)
+             (while (< i 32)
+               (let* ((sym (intern (format "test--ncc-fmak-%d" i)))
+                      (payload (make-vector 32 i))
+                      (fn (lambda () (aref payload 0))))
+                 (puthash i fn ht-fmak) (fset sym fn) (funcall sym) (fmakunbound sym))
+               (setq i (1+ i)))
+             ;; Case 3: call then redefine via fset in a separate scope (so the
+             ;; new closure does not capture `fn` in its lexical environment)
+             ;; and keep the new definition bound across GC.
+             (setq i 0)
+             (while (< i 32)
+               (let* ((sym (intern (format "test--ncc-redef-%d" i)))
+                      (payload (make-vector 32 i))
+                      (fn (lambda () (aref payload 0))))
+                 (puthash i fn ht-redef) (fset sym fn) (funcall sym))
+               (setq i (1+ i)))
+             (setq i 0)
+             (while (< i 32)
+               (fset (intern (format "test--ncc-redef-%d" i)) (lambda () 'new))
+               (setq i (1+ i)))
+             ;; Case 4: call, fill >4096 distinct symbols, redefine & re-call (keep bound across GC).
+             (setq i 0)
+             (while (< i 32)
+               (let* ((sym (intern (format "test--ncc-cap-%d" i)))
+                      (payload (make-vector 32 i))
+                      (fn (lambda () (aref payload 0))))
+                 (puthash i fn ht-cap) (fset sym fn) (funcall sym))
+               (setq i (1+ i)))
+             (setq i 0)
+             (while (< i 4150)
+               (let ((s (intern (format "test--ncc-filler-%d" i))))
+                 (fset s (lambda () i)) (funcall s) (fmakunbound s))
+               (setq i (1+ i)))
+             (setq i 0)
+             (while (< i 32)
+               (let ((sym (intern (format "test--ncc-cap-%d" i))))
+                 (fset sym (lambda () 'cap-new))
+                 (if (null (eq (funcall sym) 'cap-new))
+                     (setq cap-ok nil)))
+               (setq i (1+ i)))
+             ;; Case 5: self-referencing uninterned lexical closure called via named_call_cache,
+             ;; then dropped without fmakunbound.
+             (setq i 0)
+             (while (< i 32)
+               (let* ((s (make-symbol (format "test--ncc-unint-%d" i)))
+                      (fn (lambda () s)))
+                 (puthash i fn ht-uninterned)
+                 (fset s fn)
+                 (if (null (eq (funcall s) s))
+                     (setq unint-self-ok nil)))
+               (setq i (1+ i)))
+             (garbage-collect)
+             (garbage-collect)
+             (garbage-collect)
+             (list (hash-table-count ht-ctrl)
+                   (hash-table-count ht-fmak)
+                   (hash-table-count ht-redef)
+                   (hash-table-count ht-cap)
+                   (hash-table-count ht-uninterned)
+                   closure-ok
+                   cap-ok
+                   unint-self-ok))"#,
+    );
+    assert_eq!(result, "OK (0 0 0 0 0 t t t)");
+}
+
+#[test]
+fn named_call_cache_updates_slot_past_4096_and_never_caches_compiler_overrides() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+
+    // 1. Verify direct-mapped slot updates in place after >4096 distinct symbols.
+    ev.eval_str(
+        r#"(progn
+             (fset 'test--ncc-slot-target (lambda () 'old))
+             (funcall 'test--ncc-slot-target)
+             (let ((i 0))
+               (while (< i 4150)
+                 (let ((s (intern (format "test--ncc-slot-fill-%d" i))))
+                   (fset s (lambda () i))
+                   (funcall s)
+                   (fmakunbound s))
+                 (setq i (1+ i))))
+             (fset 'test--ncc-slot-target (lambda () 'updated))
+             (funcall 'test--ncc-slot-target))"#,
+    )
+    .expect("redefinition past 4096 must succeed");
+    let sym = intern("test--ncc-slot-target");
+    let expected_fn = ev
+        .obarray()
+        .symbol_function_id(sym)
+        .expect("target must remain bound");
+    let cached = neovm_eval::test_support::authority::named_call_cache_slot_for_test(&ev, sym)
+        .expect("named_call_cache must store updated slot past 4096 symbols");
+    assert_eq!(cached.0, ev.obarray().function_epoch());
+    assert_eq!(cached.1, Some(expected_fn.bits()));
+
+    // 2. Global `internal--compiler-function-overrides` + buffer-local `nil` must
+    //    NEVER insert the override closure into `named_call_cache` (would dangle
+    //    after mutating the global override and running GC).
+    let first = ev
+        .eval_str(
+            r#"(eval
+                 '(progn
+                    (setq test--ncc-ovr-ht (make-hash-table :weakness 'value))
+                    (fset 'test--ncc-ovr-sym (lambda () 'base))
+                    (let* ((payload (make-vector 16 1))
+                           (ovr (lambda () (progn (aref payload 0) 'override))))
+                      (puthash 0 ovr test--ncc-ovr-ht)
+                      (setq internal--compiler-function-overrides
+                            (list (cons 'test--ncc-ovr-sym ovr))))
+                    (make-local-variable 'internal--compiler-function-overrides)
+                    (setq internal--compiler-function-overrides nil)
+                    (funcall 'test--ncc-ovr-sym))
+                 t)"#,
+        )
+        .expect("override call must succeed");
+    assert_eq!(crate::emacs_core::print::print_value(&first), "override");
+    let ovr_sym = intern("test--ncc-ovr-sym");
+    assert!(
+        neovm_eval::test_support::authority::named_call_cache_slot_for_test(&ev, ovr_sym).is_none(),
+        "compiler-override closure must never be inserted into non-rooted named_call_cache"
+    );
+    let after = ev
+        .eval_str(
+            r#"(progn
+                 (set-default 'internal--compiler-function-overrides nil)
+                 (garbage-collect)
+                 (garbage-collect)
+                 (list (funcall 'test--ncc-ovr-sym)
+                       (hash-table-count test--ncc-ovr-ht)))"#,
+        )
+        .expect("post-GC base call must succeed without UAF");
+    assert_eq!(crate::emacs_core::print::print_value(&after), "(base 0)");
+}
+
+#[test]
 fn compiler_function_overrides_cache_tracks_dynamic_binding() {
     crate::test_utils::init_test_tracing();
     assert_eq!(

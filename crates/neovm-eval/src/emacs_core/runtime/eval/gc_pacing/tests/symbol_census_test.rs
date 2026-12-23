@@ -245,7 +245,7 @@ fn release_unreached_uninterned_symbols_evicts_world_side_attachments() {
     neovm_value::symbol::SymbolPropertyRevision::observe(sym);
 
     assert!(ctx.watchers.has_watchers(sym));
-    assert!(ctx.named_call_cache.contains_key(&sym));
+    assert!(ctx.named_call_cache.contains_key(sym));
     assert!(neovm_value::symbol::SymbolPropertyRevision::is_observed_for_test(sym));
 
     // Drop all Lisp references and run a full GC.
@@ -260,7 +260,7 @@ fn release_unreached_uninterned_symbols_evicts_world_side_attachments() {
         "watchers entry must be evicted on symbol release"
     );
     assert!(
-        !ctx.named_call_cache.contains_key(&sym),
+        !ctx.named_call_cache.contains_key(sym),
         "named_call_cache entry must be evicted on symbol release"
     );
     assert!(

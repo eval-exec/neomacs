@@ -122,6 +122,70 @@ fn oracle_gc_reclaims_self_referencing_unreachable_gensyms() {
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 
+/// Issue #1297: calling a symbol by name must not pin its closure across
+/// `fmakunbound`, `fset` redefinition, >4096 distinct called symbols, or
+/// unreachable self-referencing uninterned symbols.
+///
+/// Source contract (GNU Emacs 31.1, `src/data.c:792-808, 897-931`,
+/// `src/alloc.c:5670-5696`, `src/fns.c:5251-5269`): updating or clearing
+/// `symbol->u.s.function` immediately drops the reference so weak hash tables
+/// drop unreferenced closures on the next GC.
+#[test]
+fn oracle_named_call_cache_does_not_pin_superseded_closures_or_freeze_at_cap() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(let ((ht-ctrl (make-hash-table :weakness 'value))
+      (ht-fmak (make-hash-table :weakness 'value))
+      (ht-redef (make-hash-table :weakness 'value))
+      (ht-cap (make-hash-table :weakness 'value))
+      (ht-unint (make-hash-table :weakness 'value))
+      (cap-ok t)
+      (unint-ok t))
+  (dotimes (i 50)
+    (let* ((sym (intern (format "repro--ncc-ctrl-%d" i)))
+           (payload (make-vector 64 i))
+           (fn (lambda () (aref payload 0))))
+      (puthash i fn ht-ctrl) (fset sym fn) (fmakunbound sym)))
+  (dotimes (i 50)
+    (let* ((sym (intern (format "repro--ncc-fmak-%d" i)))
+           (payload (make-vector 64 i))
+           (fn (lambda () (aref payload 0))))
+      (puthash i fn ht-fmak) (fset sym fn) (funcall sym) (fmakunbound sym)))
+  (dotimes (i 50)
+    (let* ((sym (intern (format "repro--ncc-redef-%d" i)))
+           (payload (make-vector 64 i))
+           (fn (lambda () (aref payload 0))))
+      (puthash i fn ht-redef) (fset sym fn) (funcall sym)))
+  (dotimes (i 50)
+    (fset (intern (format "repro--ncc-redef-%d" i)) (lambda () 'new)))
+  (dotimes (i 50)
+    (let* ((sym (intern (format "repro--ncc-cap-%d" i)))
+           (payload (make-vector 64 i))
+           (fn (lambda () (aref payload 0))))
+      (puthash i fn ht-cap) (fset sym fn) (funcall sym)))
+  (dotimes (i 4150)
+    (let ((s (intern (format "repro--ncc-filler-%d" i))))
+      (fset s (lambda () i)) (funcall s) (fmakunbound s)))
+  (dotimes (i 50)
+    (let ((sym (intern (format "repro--ncc-cap-%d" i))))
+      (fset sym (lambda () 'cap-new))
+      (unless (eq (funcall sym) 'cap-new) (setq cap-ok nil))))
+  (dotimes (i 50)
+    (let* ((s (make-symbol (format "repro--ncc-unint-%d" i)))
+           (fn (lambda () s)))
+      (puthash i fn ht-unint) (fset s fn)
+      (unless (eq (funcall s) s) (setq unint-ok nil))))
+  (dotimes (_ 3) (garbage-collect))
+  (list (hash-table-count ht-ctrl)
+        (hash-table-count ht-fmak)
+        (hash-table-count ht-redef)
+        (hash-table-count ht-cap)
+        (hash-table-count ht-unint)
+        cap-ok
+        unint-ok))"#;
+    let expect = expect_test::expect![[r#""OK (0 0 0 0 0 t t)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
 // --- scan-lists ---
 
 #[test]
