@@ -98,10 +98,12 @@ fn folded_scan_kind_matches_the_pattern_shape() {
         FoldedScan::Sparse(Two(b'K', b'k'))
     ));
     // Six bytes: one table load per byte.
-    let FoldedScan::Table(accept) = multibyte("[a-c]x") else {
+    let FoldedScan::Table(table) = multibyte("[a-c]x") else {
         panic!("[a-c]x should scan with a table");
     };
-    let accepted: Vec<u8> = (0..=u8::MAX).filter(|&b| accept[b as usize]).collect();
+    let accepted: Vec<u8> = (0..=u8::MAX)
+        .filter(|&b| table.accept[b as usize])
+        .collect();
     assert_eq!(accepted, b"ABCabc");
     // A leading non-ASCII character needs the decoded character.
     assert!(matches!(multibyte("é"), FoldedScan::PerChar));

@@ -13,6 +13,11 @@ pub mod encoding;
 #[doc(hidden)]
 pub mod fuzz_support;
 
+/// Engine entry points for `benches/regex_engine.rs`.
+#[cfg(feature = "regex-bench")]
+#[doc(hidden)]
+pub mod regex_bench;
+
 /// Test-only authority fence for core-owned tests of moved text fixtures:
 /// the signed test_support::authority delegates for the regex/DFA/parse-cache
 /// TLS resets and the regex perf probes.

@@ -416,6 +416,30 @@ impl SearchShapeScenario {
     }
 }
 
+/// Whole-buffer regexp passes owned by `harness::scenarios::regex_buffer`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(test, derive(VariantArray))]
+pub(crate) enum RegexBufferScenario {
+    Forward,
+    ForwardCasefold,
+    Numbers,
+    Backward,
+    LookingAt,
+}
+
+impl RegexBufferScenario {
+    #[cfg(test)]
+    pub(crate) const fn scenario_id(self) -> ScenarioId {
+        match self {
+            Self::Forward => ScenarioId::RegexBufferForward,
+            Self::ForwardCasefold => ScenarioId::RegexBufferForwardCasefold,
+            Self::Numbers => ScenarioId::RegexBufferNumbers,
+            Self::Backward => ScenarioId::RegexBufferBackward,
+            Self::LookingAt => ScenarioId::RegexBufferLookingAt,
+        }
+    }
+}
+
 /// Steady-state long-running VM loops under `harness::scenarios::vm_loop`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(test, derive(VariantArray))]
@@ -594,6 +618,7 @@ pub(crate) enum ScenarioTarget {
     ImagePreview,
     MxTab(MxTabMode),
     OrgJournal(OrgJournalScenario),
+    RegexBuffer(RegexBufferScenario),
     RustLsp(RustLspScale),
     ScaleStress(ScaleStressScenario),
     Scrolling(ScrollingScenario),
@@ -670,6 +695,12 @@ impl ScenarioTarget {
                 .copied()
                 .map(Self::OrgJournal),
         );
+        all.extend(
+            RegexBufferScenario::VARIANTS
+                .iter()
+                .copied()
+                .map(Self::RegexBuffer),
+        );
         all.extend(RustLspScale::VARIANTS.iter().copied().map(Self::RustLsp));
         all.extend(
             ScaleStressScenario::VARIANTS
@@ -730,6 +761,7 @@ impl ScenarioTarget {
             Self::ImagePreview => ScenarioId::ImagePreview,
             Self::MxTab(mode) => mode.scenario_id(),
             Self::OrgJournal(scenario) => scenario.scenario_id(),
+            Self::RegexBuffer(scenario) => scenario.scenario_id(),
             Self::RustLsp(scale) => scale.scenario_id(),
             Self::ScaleStress(scenario) => scenario.scenario_id(),
             Self::Scrolling(scenario) => scenario.scenario_id(),
@@ -929,6 +961,15 @@ impl ScenarioId {
                 SearchKind::Posix,
                 SearchDirection::Backward,
             )),
+            Self::RegexBufferForward => ScenarioTarget::RegexBuffer(RegexBufferScenario::Forward),
+            Self::RegexBufferForwardCasefold => {
+                ScenarioTarget::RegexBuffer(RegexBufferScenario::ForwardCasefold)
+            }
+            Self::RegexBufferNumbers => ScenarioTarget::RegexBuffer(RegexBufferScenario::Numbers),
+            Self::RegexBufferBackward => ScenarioTarget::RegexBuffer(RegexBufferScenario::Backward),
+            Self::RegexBufferLookingAt => {
+                ScenarioTarget::RegexBuffer(RegexBufferScenario::LookingAt)
+            }
             Self::SustainedNativeVideo => ScenarioTarget::SustainedNativeVideo,
             Self::LexicalLoop => {
                 ScenarioTarget::VmLoop(VmLoopScenario::Steady(SteadyVmLoop::Lexical))

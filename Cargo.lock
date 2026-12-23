@@ -4661,6 +4661,7 @@ name = "neovm-text"
 version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
+ "criterion",
  "encoding_rs",
  "enumflags2",
  "flate2",

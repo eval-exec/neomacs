@@ -10,8 +10,9 @@ use neomacs_melpa_test_support::{MelpaSandbox, PreparedPackageSet};
 
 use crate::catalog::{
     BoundedSearchScenario, BuiltinCallScenario, EditorWorkloadScenario, FirstEntryLoop,
-    GreenThreadScenario, MxTabMode, OrgJournalScenario, RustLspScale, ScaleStressScenario,
-    ScenarioTarget, ScrollingScenario, SearchShapeScenario, SteadyVmLoop, VmLoopScenario,
+    GreenThreadScenario, MxTabMode, OrgJournalScenario, RegexBufferScenario, RustLspScale,
+    ScaleStressScenario, ScenarioTarget, ScrollingScenario, SearchShapeScenario, SteadyVmLoop,
+    VmLoopScenario,
 };
 use crate::native_video::{NativeVideoExecutionIdentity, NativeVideoPresentationTarget};
 use crate::{ArtifactFile, ArtifactKind, Measurement, RunVerdict, ScenarioId};
@@ -46,11 +47,8 @@ pub(super) enum PreparedWorkload {
     },
     MxTab(MxTabMode),
     Scrolling,
-    BytecodeCallLoop,
-    GreenThread,
-    VmLoop,
-    BuiltinCall,
-    SearchShape,
+    /// The fixture is the whole input: no extra artifact, argument or variable.
+    FixtureOnly,
     BoundedSearch(scenarios::bounded_search::Settings),
     ElispBenchmarks {
         package_dir: PathBuf,
@@ -224,11 +222,7 @@ impl PreparedScenario {
             }
             PreparedWorkload::MxTab(_)
             | PreparedWorkload::Scrolling
-            | PreparedWorkload::BytecodeCallLoop
-            | PreparedWorkload::GreenThread
-            | PreparedWorkload::VmLoop
-            | PreparedWorkload::BuiltinCall
-            | PreparedWorkload::SearchShape
+            | PreparedWorkload::FixtureOnly
             | PreparedWorkload::BoundedSearch(_)
             | PreparedWorkload::ElispBenchmarks { .. }
             | PreparedWorkload::GuiStartup(_)
@@ -250,11 +244,7 @@ impl PreparedScenario {
             PreparedWorkload::EditorWorkload { startup: None, .. }
             | PreparedWorkload::MxTab(_)
             | PreparedWorkload::Scrolling
-            | PreparedWorkload::BytecodeCallLoop
-            | PreparedWorkload::GreenThread
-            | PreparedWorkload::VmLoop
-            | PreparedWorkload::BuiltinCall
-            | PreparedWorkload::SearchShape
+            | PreparedWorkload::FixtureOnly
             | PreparedWorkload::BoundedSearch(_)
             | PreparedWorkload::ElispBenchmarks { .. }
             | PreparedWorkload::ScaleStress { .. }
@@ -362,11 +352,7 @@ impl PreparedScenario {
             }
             PreparedWorkload::MxTab(MxTabMode::Cold)
             | PreparedWorkload::Scrolling
-            | PreparedWorkload::BytecodeCallLoop
-            | PreparedWorkload::GreenThread
-            | PreparedWorkload::VmLoop
-            | PreparedWorkload::BuiltinCall
-            | PreparedWorkload::SearchShape => {}
+            | PreparedWorkload::FixtureOnly => {}
         }
     }
 
@@ -409,6 +395,9 @@ pub(super) fn prepare_scenario(
         }
         ScenarioTarget::SearchShape(_) => {
             scenarios::search_shape::prepare(workspace_root, request, run_directory)
+        }
+        ScenarioTarget::RegexBuffer(_) => {
+            scenarios::regex_buffer::prepare(workspace_root, request, run_directory)
         }
         ScenarioTarget::GreenThread(variant) => {
             scenarios::green_thread::prepare(workspace_root, request, variant, run_directory)
@@ -455,6 +444,10 @@ pub(super) enum ScenarioResult {
     SearchShape(
         SearchShapeScenario,
         scenarios::search_shape::SearchShapeResult,
+    ),
+    RegexBuffer(
+        RegexBufferScenario,
+        scenarios::regex_buffer::RegexBufferResult,
     ),
     FirstHotLoop(
         FirstEntryLoop,
@@ -514,6 +507,9 @@ pub(super) fn parse_scenario_result(
         ScenarioTarget::SearchShape(shape) => {
             serde_json::from_str(raw).map(|result| ScenarioResult::SearchShape(shape, result))
         }
+        ScenarioTarget::RegexBuffer(pass) => {
+            serde_json::from_str(raw).map(|result| ScenarioResult::RegexBuffer(pass, result))
+        }
         ScenarioTarget::VmLoop(VmLoopScenario::FirstEntry(first_entry)) => {
             serde_json::from_str(raw)
                 .map(|result| ScenarioResult::FirstHotLoop(first_entry, result))
@@ -559,6 +555,9 @@ pub(super) fn result_verdict(
         }
         ScenarioResult::SearchShape(shape, result) => {
             scenarios::search_shape::validate(request, *shape, result)
+        }
+        ScenarioResult::RegexBuffer(pass, result) => {
+            scenarios::regex_buffer::validate(request, *pass, result)
         }
         ScenarioResult::FirstHotLoop(first_entry, result) => {
             scenarios::vm_loop::first_entry::validate(request, *first_entry, result)
@@ -628,6 +627,9 @@ pub(super) fn valid_measurements(
         }
         ScenarioResult::SearchShape(_, result) => {
             scenarios::search_shape::measurements(result, wall_elapsed_us)
+        }
+        ScenarioResult::RegexBuffer(_, result) => {
+            scenarios::regex_buffer::measurements(result, wall_elapsed_us)
         }
         ScenarioResult::FirstHotLoop(_, result) => {
             scenarios::vm_loop::first_entry::measurements(result, wall_elapsed_us)

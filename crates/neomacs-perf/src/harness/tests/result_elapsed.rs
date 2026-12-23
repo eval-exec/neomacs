@@ -13,6 +13,7 @@ impl ScenarioResult {
             Self::VmLoop(_, result) => result.elapsed_us(),
             Self::BuiltinCall(_, result) => result.elapsed_us(),
             Self::SearchShape(_, result) => result.elapsed_us(),
+            Self::RegexBuffer(_, result) => result.elapsed_us(),
             Self::FirstHotLoop(_, result) => result.elapsed_us(),
             Self::BoundedSearch(_, result) => result.elapsed_us(),
             Self::ElispBenchmarks(result) => result.elapsed_us,
