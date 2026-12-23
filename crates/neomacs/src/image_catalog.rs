@@ -25,8 +25,8 @@ use neomacs_display_protocol::{
     ImageSequenceId, ImageSequenceRetirement, ProvisionalExtent, SlotChange,
 };
 use neomacs_display_runtime::render_thread::{
-    ImageDecodeClient, ImageDecodeTerminal, ImageProbeSource, ImageTerminalProbe,
-    SharedImageRenderState, probe_image_layout_for_frame,
+    ImageAdmissionTicket, ImageDecodeClient, ImageDecodeTerminal, ImageProbeSource,
+    ImageTerminalProbe, SharedImageRenderState, probe_image_layout_for_frame,
 };
 use neomacs_display_runtime::thread_comm::{AssetCommand, RenderCommand, SendTimeoutOutcome};
 use neovm_core::emacs_core::image_catalog::{
@@ -369,6 +369,7 @@ impl AsyncImageCatalog {
         for (request, state) in entries.iter_mut() {
             let placement = state.placement();
             let image_id = placement.image_id();
+            self.image_metadata.retire_pending_upload(image_id);
             let load = self.next_load(image_id);
             let (request, resolution) = self.classify_request(request.clone());
             let command =
@@ -425,7 +426,7 @@ impl AsyncImageCatalog {
 
         let Some(terminal) = self
             .image_decode_client
-            .wait_for_terminal(pending.load(), timeout)
+            .wait_for_terminal_with_admission(pending.load(), timeout)
         else {
             // Bounded wait: do not invent dimensions. Callers surface a typed
             // timeout rather than fabricating a placeholder size.
@@ -438,10 +439,13 @@ impl AsyncImageCatalog {
         // completion event reconciles it, but publish the resolved layout
         // geometry into the Pending slot and geometry cache so any subsequent
         // nonblocking lookup observes the true decoded extent rather than the
-        // 1x1 placeholder. A Failed load will never gain a GPU texture, so
-        // publish Failed immediately so redisplay and measurement observe
-        // GNU's failed geometry right away.
-        match terminal {
+        // 1x1 placeholder, and record the exact Emacs cache byte contribution
+        // immediately so `(image-cache-size)` matches GNU synchronously even
+        // before GPU upload or while startup pipeline compilation is running.
+        // A Failed load will never gain a GPU texture, so publish Failed
+        // immediately so redisplay and measurement observe GNU's failed
+        // geometry right away.
+        match terminal.result {
             Ok(metadata) => {
                 let (classified, _) = self.classify_request_ref(request);
                 let classified_key = classified.as_ref();
@@ -452,6 +456,12 @@ impl AsyncImageCatalog {
                     *current = PendingImage::resolved(current.load(), metadata.layout);
                 }
                 self.remember_geometry(classified_key, metadata.layout);
+                self.note_ready_after_clear(pending.load());
+                self.image_metadata.record_decoded_pending_upload(
+                    pending.load(),
+                    terminal.admission,
+                    metadata.emacs_cache_bytes,
+                );
                 ImageSyncResolution::Ready(ReadyImage {
                     load: pending.load(),
                     metadata: neovm_core::emacs_core::image_catalog::ResolvedImageMetadata {
@@ -1029,6 +1039,8 @@ impl ImageCatalog for AsyncImageCatalog {
             // decode submitted after this ticket belongs to a later load and
             // must not be retired by this physical clear.
             let through = self.image_decode_client.admission_ticket();
+            self.image_metadata
+                .clear_pending_uploads_through(ImageAdmissionTicket::new(through));
             let command = RenderCommand::Asset(AssetCommand::ClearImageCache {
                 through,
                 cleared_after_presentation,
@@ -1102,6 +1114,14 @@ impl ImageCatalog for AsyncImageCatalog {
                 let Some(sequence) = self.sequence_ids.borrow_mut().remove(&source) else {
                     return ImageInvalidationResult::Unchanged;
                 };
+                for (request, state) in self.entries.borrow().iter() {
+                    if request.source == source
+                        && let CatalogEntry::Pending(pending) = state
+                    {
+                        self.image_metadata
+                            .retire_pending_upload(pending.load().image());
+                    }
+                }
                 ImageSequenceRetirement::One(sequence)
             }
             ImageAnimationInvalidation::All => {
@@ -1109,6 +1129,12 @@ impl ImageCatalog for AsyncImageCatalog {
                     return ImageInvalidationResult::Unchanged;
                 }
                 self.sequence_ids.borrow_mut().clear();
+                for state in self.entries.borrow().values() {
+                    if let CatalogEntry::Pending(pending) = state {
+                        self.image_metadata
+                            .retire_pending_upload(pending.load().image());
+                    }
+                }
                 ImageSequenceRetirement::AllocatedThrough(
                     ImageSequenceId::new(self.next_sequence_id.get())
                         .expect("a non-empty sequence map has allocated an identity"),
@@ -1165,27 +1191,38 @@ impl ImageCatalog for AsyncImageCatalog {
 }
 
 impl AsyncImageCatalog {
+    fn consume_pre_clear_load(&self, load: ImageLoadToken) -> bool {
+        let mut pre_clear = self.pre_clear_loads.borrow_mut();
+        if let Some(position) = pre_clear.iter().position(|token| *token == load) {
+            pre_clear.remove(position);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Record a terminal state against a pending whole-cache clear.
     ///
     /// A source that fails or never becomes drawable charges nothing in GNU,
     /// so it must not invalidate the clear's known zero. A load that becomes
-    /// READY adds bytes and does invalidate it (its exact byte count is the
-    /// evaluator-ledger case). A terminal for a pre-clear load describes an
-    /// image the clear freed and is discarded.
+    /// READY adds bytes and does invalidate it. A terminal for a pre-clear load
+    /// describes an image the clear freed and is discarded.
     fn note_terminal_after_clear(&self, load: ImageLoadToken, terminal: &ImageDecodeTerminal) {
+        if matches!(terminal, ImageDecodeTerminal::Ready(_)) {
+            self.note_ready_after_clear(load);
+        } else if self.usage_sync_clear_all.get() {
+            let _ = self.consume_pre_clear_load(load);
+        }
+    }
+
+    fn note_ready_after_clear(&self, load: ImageLoadToken) {
         if !self.usage_sync_clear_all.get() {
             return;
         }
-        {
-            let mut pre_clear = self.pre_clear_loads.borrow_mut();
-            if let Some(position) = pre_clear.iter().position(|token| *token == load) {
-                pre_clear.remove(position);
-                return;
-            }
+        if self.consume_pre_clear_load(load) {
+            return;
         }
-        if matches!(terminal, ImageDecodeTerminal::Ready(_)) {
-            self.usage_sync_clear_all.set(false);
-        }
+        self.usage_sync_clear_all.set(false);
     }
 
     /// Report a failure unless this load attempt has already been reported.
@@ -1494,6 +1531,7 @@ impl AsyncImageCatalog {
             }
         }
         for image in removed {
+            self.image_metadata.retire_pending_upload(image);
             self.image_decode_client.retire_image(image);
             let command = RenderCommand::Asset(AssetCommand::ImageFlush { image });
             // A flush that cannot be committed is not applied; the read that
@@ -1793,7 +1831,7 @@ fn submit_image_decode(decoder: &ImageDecodeClient, command: &RenderCommand) {
         RenderCommand::Asset(AssetCommand::ImageRetire { image })
         | RenderCommand::Asset(AssetCommand::ImageFlush { image }) => decoder.retire_image(*image),
         RenderCommand::Asset(AssetCommand::ImageSequenceRetire { retirement }) => {
-            decoder.retire_sequence(*retirement)
+            let _ = decoder.retire_sequence(*retirement);
         }
         _ => {}
     }

@@ -17,6 +17,34 @@ pub struct ImageDecoder {
     pub(super) client: ImageDecodeClient,
 }
 
+/// Monotonic ticket assigned when a CPU decode enters [`ImageDecoder`].
+///
+/// Carries causal ordering for whole-cache clears: decodes admitted at or
+/// before `through` belong to the cleared cache, while strictly newer tickets
+/// survive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ImageAdmissionTicket(u64);
+
+impl ImageAdmissionTicket {
+    #[must_use]
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// Result of a synchronous CPU decode wait, carrying the decoder admission
+/// ticket assigned when the job entered [`ImageDecoder`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecodedTerminal {
+    pub admission: ImageAdmissionTicket,
+    pub result: Result<ImageMetadata, ImageDecodeFailure>,
+}
+
 /// Submission and terminal CPU metadata observation, available before GPU setup.
 #[derive(Clone)]
 pub struct ImageDecodeClient {
@@ -373,6 +401,18 @@ impl ImageDecodeClient {
         load: ImageLoadToken,
         timeout: Duration,
     ) -> Option<Result<ImageMetadata, ImageDecodeFailure>> {
+        self.wait_for_terminal_with_admission(load, timeout)
+            .map(|terminal| terminal.result)
+    }
+
+    /// Wait for this exact generation's fully decoded metadata together with
+    /// the monotonic admission ticket assigned when it entered the decoder.
+    #[must_use]
+    pub fn wait_for_terminal_with_admission(
+        &self,
+        load: ImageLoadToken,
+        timeout: Duration,
+    ) -> Option<DecodedTerminal> {
         let started = Instant::now();
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
@@ -385,7 +425,12 @@ impl ImageDecodeClient {
                 }
                 if entry.load == load {
                     match &entry.status {
-                        DecodeStatus::Complete(result) => return Some(result.clone()),
+                        DecodeStatus::Complete(result) => {
+                            return Some(DecodedTerminal {
+                                admission: ImageAdmissionTicket::new(entry.admission),
+                                result: result.clone(),
+                            });
+                        }
                         DecodeStatus::Retired => return None,
                         DecodeStatus::Pending => {}
                     }
@@ -420,7 +465,7 @@ impl ImageDecodeClient {
         self.shared.changed.notify_all();
     }
 
-    pub fn retire_sequence(&self, retirement: ImageSequenceRetirement) {
+    pub fn retire_sequence(&self, retirement: ImageSequenceRetirement) -> Vec<ImageLoadToken> {
         self.sequence_cache.retire(retirement);
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
         match retirement {
@@ -433,23 +478,28 @@ impl ImageDecodeClient {
                 state.retired_sequences.retain(|sequence| *sequence > last);
             }
         }
-        let retired: HashSet<_> = state
+        let retired: Vec<(ImageId, ImageLoadToken)> = state
             .entries
             .iter()
             .filter_map(|(image, entry)| {
-                entry
-                    .sequence
+                (!matches!(entry.status, DecodeStatus::Retired))
+                    .then_some(entry.sequence)
+                    .flatten()
                     .filter(|sequence| state.sequence_retired(*sequence))
-                    .map(|_| *image)
+                    .map(|_| (*image, entry.load))
             })
             .collect();
-        for image in &retired {
-            state.entries.get_mut(image).expect("existing entry").status = DecodeStatus::Retired;
+        let retired_ids: HashSet<ImageId> = retired.iter().map(|(image, _)| *image).collect();
+        for &(image, _) in &retired {
+            if let Some(entry) = state.entries.get_mut(&image) {
+                entry.status = DecodeStatus::Retired;
+            }
         }
         state
             .outcomes
-            .retain(|outcome| !retired.contains(&outcome.load().image()));
+            .retain(|outcome| !retired_ids.contains(&outcome.load().image()));
         self.shared.changed.notify_all();
+        retired.into_iter().map(|(_, load)| load).collect()
     }
 
     /// The admission ticket most recently issued by this shared decoder.

@@ -59,8 +59,9 @@ pub use glyph_atlas::{
     allocator, pages, types,
 };
 pub use image_cache::{
-    CachedImage, FilledRows, ImageCache, ImageCacheEvent, ImageDecodeClient, ImageDecoder,
-    ImageMetadata, ImageState,
+    CachedImage, DecodedTerminal, FilledRows, ImageAdmissionTicket, ImageCache, ImageCacheEvent,
+    ImageDecodeClient, ImageDecoder, ImageMetadata, ImageReconciliationEvent, ImageState,
+    ImageUsageReconciliation,
 };
 pub use image_probe::{ImageProbeSource, admit, probe_image_layout};
 pub use renderer::{

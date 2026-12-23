@@ -113,7 +113,10 @@ pub use neomacs_renderer_wgpu::image_probe::{
 
 /// Rows of an image whose decode is still running, as published by
 /// `ImageDecodeTerminal::Band`.
-pub use neomacs_renderer_wgpu::{ImageDecodeClient, ImageDecoder, RowRange, SvgResourceContext};
+pub use neomacs_renderer_wgpu::{
+    DecodedTerminal, ImageAdmissionTicket, ImageDecodeClient, ImageDecoder,
+    ImageReconciliationEvent, ImageUsageReconciliation, RowRange, SvgResourceContext,
+};
 
 /// Native event loop owned by the display startup family.
 ///

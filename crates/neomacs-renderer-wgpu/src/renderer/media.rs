@@ -74,6 +74,18 @@ impl WgpuRenderer {
         self.caches.image.emacs_memory_usage()
     }
 
+    /// Snapshot Emacs Lisp-visible image cache usage together with pending
+    /// renderer lifecycle reconciliations for atomic publication into
+    /// `ImageRenderState`.
+    pub fn take_emacs_image_cache_usage_update(
+        &mut self,
+    ) -> (
+        neomacs_display_protocol::ImageCacheUsage,
+        crate::ImageUsageReconciliation,
+    ) {
+        self.caches.image.take_emacs_usage_update()
+    }
+
     /// Load image from file path (async - returns immediately)
     /// Returns image ID, actual texture loads in background
     pub fn load_image_file(

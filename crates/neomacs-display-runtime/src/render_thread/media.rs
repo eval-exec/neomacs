@@ -119,13 +119,14 @@ fn publish_image_cache_event(
 }
 
 impl RenderApp {
-    pub(super) fn publish_image_cache_usage(&self) {
-        let usage = self
-            .renderer
-            .as_ref()
-            .map(neomacs_renderer_wgpu::WgpuRenderer::emacs_image_cache_usage)
-            .unwrap_or_default();
-        self.image_metadata.publish_cache_usage(usage);
+    pub(super) fn publish_image_cache_usage(&mut self) {
+        if let Some(renderer) = self.renderer.as_mut() {
+            let (usage, reconciliation) = renderer.take_emacs_image_cache_usage_update();
+            self.image_metadata
+                .publish_cache_usage_reconciled(usage, &reconciliation);
+        } else {
+            self.image_metadata.clear_renderer_cache_usage();
+        }
     }
 
     #[cfg(feature = "neo-term")]

@@ -18,6 +18,7 @@ fn renderer_eviction_removes_published_residency_metadata() {
             3,
             ImageFrameDelay::milliseconds(75, 1).expect("valid delay"),
         ),
+        emacs_cache_bytes: 48 * 48 * 4,
     };
     let expected_embedded = metadata.embedded.clone();
 
