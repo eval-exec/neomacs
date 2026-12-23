@@ -1276,7 +1276,7 @@ impl WgpuRenderer {
         // Select pipelines: stencil-aware variants when clipping to rounded corners
         let use_stencil = clip_corner_radius > 0.0;
         let border_clip = super::styled_borders::BorderClip::from_corner_stencil(use_stencil);
-        self.prepare_box_border_batch(styled_borders, border_clip);
+        self.prepare_box_border_batch(styled_borders);
         let rect_pl = if use_stencil {
             &self.pipelines.stencil_rect
         } else {

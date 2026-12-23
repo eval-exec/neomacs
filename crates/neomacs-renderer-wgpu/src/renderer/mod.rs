@@ -273,15 +273,16 @@ impl WgpuRenderer {
     /// Prepare a box-border batch's draw. STYLED says whether the batch has
     /// a border style other than solid. Until the styled pipelines exist,
     /// such a batch starts their compile, draws solid, and asks for another
-    /// frame so the styled pipeline replaces it once compiled.
-    pub(super) fn prepare_box_border_batch(
-        &mut self,
-        styled: bool,
-        clip: styled_borders::BorderClip,
-    ) {
-        if styled && self.styled_borders.pipeline(clip).is_none() {
-            self.styled_borders.request();
-            self.fx.has_animated_borders = true;
+    /// frame so the styled pipeline replaces it once compiled. When they
+    /// can never exist it asks for nothing: the border stays solid.
+    pub(super) fn prepare_box_border_batch(&mut self, styled: bool) {
+        if !styled {
+            return;
+        }
+        match self.styled_borders.request() {
+            styled_borders::StyledAvailability::Pending => self.fx.has_animated_borders = true,
+            styled_borders::StyledAvailability::Ready
+            | styled_borders::StyledAvailability::Unavailable => {}
         }
     }
 }

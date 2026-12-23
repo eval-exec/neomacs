@@ -1538,10 +1538,7 @@ impl WgpuRenderer {
                     styled_borders = true;
                 }
             }
-            self.prepare_box_border_batch(
-                styled_borders,
-                super::styled_borders::BorderClip::Unclipped,
-            );
+            self.prepare_box_border_batch(styled_borders);
 
             // Draw sharp box borders
             if let Some(upload) =

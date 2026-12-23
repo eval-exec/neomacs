@@ -1,12 +1,14 @@
+use std::sync::Arc;
+
 use super::*;
 
-fn real_device() -> wgpu::Device {
+fn real_device() -> (Arc<wgpu::Device>, Arc<wgpu::Queue>) {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .expect("the styled-border tests require a real wgpu adapter");
-    let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("styled-borders-test"),
         required_features: wgpu::Features::empty(),
         required_limits: wgpu::Limits::default(),
@@ -15,7 +17,7 @@ fn real_device() -> wgpu::Device {
         trace: wgpu::Trace::Off,
     }))
     .expect("styled-borders test device");
-    device
+    (Arc::new(device), Arc::new(queue))
 }
 
 fn inputs(device: &wgpu::Device) -> StyledBorderInputs {
@@ -27,7 +29,7 @@ fn inputs(device: &wgpu::Device) -> StyledBorderInputs {
 /// against the layout the startup pipelines share.
 #[test]
 fn styled_border_pipelines_compile_and_validate() {
-    let device = real_device();
+    let (device, _queue) = real_device();
     let inputs = inputs(&device);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let _pipelines = inputs.compile();
@@ -41,7 +43,7 @@ fn styled_border_pipelines_compile_and_validate() {
 /// keeps the startup pipeline.
 #[test]
 fn styled_pipelines_compile_on_first_request_and_then_draw_styled_batches() {
-    let device = real_device();
+    let (device, _queue) = real_device();
     let solid_set =
         super::super::RenderPipelineSet::compile(&device, wgpu::TextureFormat::Bgra8UnormSrgb);
     let solid = &solid_set.pipelines.rounded_rect;
@@ -54,9 +56,9 @@ fn styled_pipelines_compile_on_first_request_and_then_draw_styled_batches() {
         ));
     }
 
-    borders.request();
+    assert_eq!(borders.request(), StyledAvailability::Pending);
     assert!(matches!(borders, StyledBorders::Compiling(_)));
-    borders.request();
+    assert_eq!(borders.request(), StyledAvailability::Pending);
     assert!(matches!(borders, StyledBorders::Compiling(_)));
     // Still compiling or just arrived: a styled batch draws solid until polled.
     assert!(std::ptr::eq(
@@ -66,6 +68,7 @@ fn styled_pipelines_compile_on_first_request_and_then_draw_styled_batches() {
 
     borders.wait();
     assert!(matches!(borders, StyledBorders::Ready(_)));
+    assert_eq!(borders.request(), StyledAvailability::Ready);
     let unclipped = borders.batch_pipeline(solid, true, BorderClip::Unclipped);
     let stencil = borders.batch_pipeline(solid, true, BorderClip::CornerStencil);
     assert!(!std::ptr::eq(unclipped, solid));
@@ -81,7 +84,7 @@ fn styled_pipelines_compile_on_first_request_and_then_draw_styled_batches() {
 /// borders solid for good: no second worker is started.
 #[test]
 fn a_worker_that_stops_without_pipelines_leaves_borders_solid() {
-    let device = real_device();
+    let (device, _queue) = real_device();
     let solid_set =
         super::super::RenderPipelineSet::compile(&device, wgpu::TextureFormat::Bgra8UnormSrgb);
     let solid = &solid_set.pipelines.rounded_rect;
@@ -90,10 +93,59 @@ fn a_worker_that_stops_without_pipelines_leaves_borders_solid() {
     let mut borders = StyledBorders::Compiling(receiver);
     borders.poll();
     assert!(matches!(borders, StyledBorders::Unavailable));
-    borders.request();
+    assert_eq!(borders.request(), StyledAvailability::Unavailable);
     assert!(matches!(borders, StyledBorders::Unavailable));
     assert!(std::ptr::eq(
         borders.batch_pipeline(solid, true, BorderClip::Unclipped),
         solid
     ));
+}
+
+/// A styled batch asks for another frame only while its pipelines compile:
+/// that frame is what swaps the solid stand-in for the style. Once they are
+/// compiled the batch asks nothing more (the layer that draws it decides
+/// about its animation), and when they can never exist it asks nothing, so a
+/// failed compile cannot keep the renderer drawing frames forever.
+#[test]
+fn a_styled_batch_asks_for_another_frame_only_while_its_pipelines_compile() {
+    let (device, queue) = real_device();
+    let set =
+        super::super::RenderPipelineSet::compile(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut renderer = super::super::WgpuRenderer::with_pipelines_and_image_decoder(
+        Arc::clone(&device),
+        queue,
+        set,
+        64,
+        32,
+        1.0,
+        crate::ImageDecoder::new(),
+    );
+
+    renderer.prepare_box_border_batch(false);
+    assert!(
+        !renderer.fx.has_animated_borders,
+        "a solid batch asks for nothing"
+    );
+    assert!(matches!(renderer.styled_borders, StyledBorders::Idle(_)));
+
+    renderer.prepare_box_border_batch(true);
+    assert!(
+        renderer.fx.has_animated_borders,
+        "a styled batch drawn solid must ask for the frame that draws its style"
+    );
+
+    renderer.wait_for_pending_pipelines();
+    renderer.fx.has_animated_borders = false;
+    renderer.prepare_box_border_batch(true);
+    assert!(
+        !renderer.fx.has_animated_borders,
+        "compiled: nothing is pending"
+    );
+
+    renderer.styled_borders = StyledBorders::Unavailable;
+    renderer.prepare_box_border_batch(true);
+    assert!(
+        !renderer.fx.has_animated_borders,
+        "unavailable pipelines must not keep the renderer drawing frames"
+    );
 }

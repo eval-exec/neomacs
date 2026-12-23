@@ -81,6 +81,20 @@ impl BorderClip {
     }
 }
 
+/// Whether the styled pipelines can draw a styled border, as `request`
+/// reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StyledAvailability {
+    /// Compiled: styled borders draw with their style.
+    Ready,
+    /// A worker is compiling them: styled borders draw solid, and the
+    /// frame must ask for another so the style appears once they arrive.
+    Pending,
+    /// They will never exist: styled borders draw solid for good, and no
+    /// frame needs to ask for another on their account.
+    Unavailable,
+}
+
 /// Where the styled box-border pipelines are.
 pub(crate) enum StyledBorders {
     /// No styled border has been drawn; nothing is compiled.
@@ -98,14 +112,24 @@ impl StyledBorders {
         Self::Idle(inputs)
     }
 
-    /// A frame draws a styled border: start compiling if nothing has.
-    pub(crate) fn request(&mut self) {
-        if !matches!(self, Self::Idle(_)) {
-            return;
-        }
-        let Self::Idle(inputs) = std::mem::replace(self, Self::Unavailable) else {
-            unreachable!("matched Idle above");
+    /// A frame draws a styled border: start compiling if nothing has, and
+    /// say whether the styled pipelines can draw it.
+    pub(crate) fn request(&mut self) -> StyledAvailability {
+        let (state, availability) = match std::mem::replace(self, Self::Unavailable) {
+            Self::Idle(inputs) => match Self::start_worker(inputs) {
+                Some(receiver) => (Self::Compiling(receiver), StyledAvailability::Pending),
+                None => (Self::Unavailable, StyledAvailability::Unavailable),
+            },
+            Self::Compiling(receiver) => (Self::Compiling(receiver), StyledAvailability::Pending),
+            Self::Ready(pipelines) => (Self::Ready(pipelines), StyledAvailability::Ready),
+            Self::Unavailable => (Self::Unavailable, StyledAvailability::Unavailable),
         };
+        *self = state;
+        availability
+    }
+
+    /// Start the compile worker, or log why it could not start.
+    fn start_worker(inputs: StyledBorderInputs) -> Option<Receiver<StyledBorderPipelines>> {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new()
             .name("gpu-styled-borders".into())
@@ -119,13 +143,13 @@ impl StyledBorders {
                 // The renderer may be gone; then nobody wants them.
                 let _ = sender.send(pipelines);
             });
-        *self = match spawned {
-            Ok(_) => Self::Compiling(receiver),
+        match spawned {
+            Ok(_) => Some(receiver),
             Err(error) => {
                 tracing::warn!(%error, "styled box borders stay solid: compile worker did not start");
-                Self::Unavailable
+                None
             }
-        };
+        }
     }
 
     /// Take the worker's pipelines if they have arrived. Called once per
@@ -178,7 +202,7 @@ impl StyledBorders {
     }
 
     /// The pipeline that draws every style for CLIP, once compiled.
-    pub(crate) fn pipeline(&self, clip: BorderClip) -> Option<&wgpu::RenderPipeline> {
+    fn pipeline(&self, clip: BorderClip) -> Option<&wgpu::RenderPipeline> {
         match self {
             Self::Ready(pipelines) => Some(match clip {
                 BorderClip::Unclipped => &pipelines.unclipped,
