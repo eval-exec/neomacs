@@ -65,7 +65,7 @@ jobs:
       # setup independent of repository-local actions also permits backfills
       # for releases made before the shared setup-nix action existed.
       - name: Install Nix
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v31
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v31
         with:
           extra_nix_config: |
             accept-flake-config = true
