@@ -848,6 +848,7 @@ fn windows_display_supports_face_attributes_and_remapping_resolve_platform_color
 
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     eval.set_display_host(Box::new(ColorCapabilityHost));
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
     eval.frame_manager_mut()

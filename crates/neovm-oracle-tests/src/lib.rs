@@ -137,6 +137,7 @@ mod event;
 mod executable_find_strict_edge_semantics;
 mod expand_file_name_strict_edge_semantics;
 mod expt_sqrt_log_patterns;
+mod face_ref_semantics;
 mod field_at_pos_semantics;
 mod file;
 mod fillarray_advanced;
